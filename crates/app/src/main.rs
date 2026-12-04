@@ -109,6 +109,8 @@ struct Settings {
     repeat: bool,
     /// Most recent search queries, newest first (at most eight).
     recent_searches: Vec<String>,
+    /// Songs last played from search results, newest first, for one-press replay.
+    recent_picks: Vec<Track>,
     /// Interface animations. On by default; off for reduced motion.
     animations: bool,
     /// How many times Tide has been opened, for the one-time star request.
@@ -156,6 +158,7 @@ impl Default for Settings {
             audio_device: "auto".into(),
             repeat: false,
             recent_searches: Vec::new(),
+            recent_picks: Vec::new(),
             animations: true,
             launches: 0,
             star_prompt_done: false,
@@ -566,6 +569,21 @@ fn request_library_view(
         // Latest navigation wins: remember the newest page instead of
         // dropping the click, and open it when the current request finishes.
         if s.pending_saved_connection.is_none() && radio_seed.is_none() && is_navigation(&request) {
+            let loading_page = loading_detail_page(s);
+            if loading_page
+                && s.queued_library_request.is_none()
+                && s.library_request
+                    .as_ref()
+                    .is_some_and(|current| same_page(current, &request))
+            {
+                // Pressing the page that is already loading changes nothing.
+                return;
+            }
+            // A page the listener is leaving: stop fetching it so the newer
+            // one opens as soon as the helper exits.
+            if loading_page {
+                s.library_cancel.store(true, Ordering::Release);
+            }
             s.queued_library_request = Some(request);
         }
         return;
@@ -798,6 +816,30 @@ fn same_playlist(current: &tide_provider::Request, next: &tide_provider::Request
     match (current, next) {
         (Liked { .. }, Liked { .. }) => true,
         (Playlist { id: a, .. }, Playlist { id: b, .. }) => a == b,
+        _ => false,
+    }
+}
+
+/// The in-flight request only shows a detail page, so a newer page replaces it.
+fn loading_detail_page(s: &State) -> bool {
+    s.library_worker.is_some()
+        && matches!(
+            s.library_action,
+            LibraryAction::Preview {
+                radio_seed: None,
+                ..
+            } | LibraryAction::Artist
+        )
+        && s.library_request.as_ref().is_some_and(is_navigation)
+}
+
+fn same_page(current: &tide_provider::Request, next: &tide_provider::Request) -> bool {
+    use tide_provider::Request::{Album, Liked, Playlist, Supermix};
+    match (current, next) {
+        (Playlist { id: a, page: x }, Playlist { id: b, page: y }) => a == b && x == y,
+        (Liked { page: x }, Liked { page: y }) => x == y,
+        (Album { id: a }, Album { id: b }) => a == b,
+        (Supermix, Supermix) => true,
         _ => false,
     }
 }
@@ -1701,6 +1743,7 @@ fn restore_settings(value: serde_json::Value) -> Settings {
         audio_device,
         repeat,
         recent_searches,
+        recent_picks,
         animations,
         launches,
         star_prompt_done,
@@ -2195,6 +2238,56 @@ fn remember_search(settings: &mut Settings, query: &str) {
         .recent_searches
         .insert(0, query.chars().take(200).collect());
     settings.recent_searches.truncate(8);
+}
+
+const MAX_RECENT_PICKS: usize = 5;
+
+fn remember_pick(settings: &mut Settings, track: &Track) {
+    if settings.transient {
+        return;
+    }
+    settings
+        .recent_picks
+        .retain(|previous| previous.source != track.source);
+    settings.recent_picks.insert(0, track.clone());
+    settings.recent_picks.truncate(MAX_RECENT_PICKS);
+}
+
+fn pick_caption(track: &Track) -> String {
+    if track.artist.is_empty() {
+        track.title.clone()
+    } else {
+        format!("{} · {}", track.title, track.artist)
+    }
+}
+
+fn picks_model(settings: &Settings) -> ModelRc<slint::SharedString> {
+    ModelRc::new(VecModel::from(
+        settings
+            .recent_picks
+            .iter()
+            .map(|track| pick_caption(track).into())
+            .collect::<Vec<slint::SharedString>>(),
+    ))
+}
+
+/// Played-from-search songs whose title or artist contains every typed word.
+fn matching_picks(settings: &Settings, input: &str) -> Vec<usize> {
+    let words: Vec<String> = input.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    settings
+        .recent_picks
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| {
+            let haystack = format!("{} {}", track.title, track.artist).to_lowercase();
+            words.iter().all(|word| haystack.contains(word.as_str()))
+        })
+        .map(|(index, _)| index)
+        .take(3)
+        .collect()
 }
 
 /// Time-of-day greeting for Home.
@@ -3123,6 +3216,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_notify_song_change(state.borrow().settings.notify_song_change);
     ui.set_follow_windows_theme(state.borrow().settings.follow_windows_theme);
     ui.set_recent_searches(recent_model(&state.borrow().settings));
+    ui.set_recent_picks(picks_model(&state.borrow().settings));
     {
         let animations = state.borrow().settings.animations && !state.borrow().settings.transient;
         ui.global::<ControlMotion>().set_enabled(animations);
@@ -3520,7 +3614,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.on_open_supermix(move || {
             if let Some(u) = weak.upgrade() {
                 let mut s = state.borrow_mut();
-                if s.library_worker.is_some() || s.pending_saved_connection.is_some() {
+                if s.pending_saved_connection.is_some() {
                     return;
                 }
                 u.set_jam_open(false);
@@ -3536,7 +3630,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.on_play_liked(move || {
             if let Some(u) = weak.upgrade() {
                 let mut s = state.borrow_mut();
-                if s.library_worker.is_some() || s.pending_saved_connection.is_some() {
+                if s.pending_saved_connection.is_some() {
                     return;
                 }
                 u.set_jam_open(false);
@@ -3730,7 +3824,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|i| s.search_tracks.get(i))
                     .cloned()
                 {
+                    remember_pick(&mut s.settings, &track);
+                    u.set_recent_picks(picks_model(&s.settings));
                     start_tracks(&mut s, &u, vec![track], 0, false);
+                    save(&s.settings);
                 }
             }
         });
@@ -4283,9 +4380,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     bind!(on_clear_recent_searches, |s, u| {
         s.settings.recent_searches.clear();
+        s.settings.recent_picks.clear();
         u.set_recent_searches(recent_model(&s.settings));
+        u.set_recent_picks(picks_model(&s.settings));
+        u.set_suggested_picks(ModelRc::default());
         save(&s.settings);
     });
+    {
+        let state = state.clone();
+        let weak = ui.as_weak();
+        ui.on_play_recent_pick(move |index| {
+            if let Some(u) = weak.upgrade() {
+                let mut s = state.borrow_mut();
+                if let Some(track) = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| s.settings.recent_picks.get(i))
+                    .cloned()
+                {
+                    remember_pick(&mut s.settings, &track);
+                    u.set_recent_picks(picks_model(&s.settings));
+                    u.set_suggested_picks(ModelRc::default());
+                    start_tracks(&mut s, &u, vec![track], 0, false);
+                    save(&s.settings);
+                }
+            }
+        });
+    }
     {
         // Opening Now Playing fetches its large cover; closing drops it.
         let state = state.clone();
@@ -5195,13 +5315,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
-                    // A detail page the listener already left: skip it and open
-                    // the newer page now. Errors, retries and the
-                    // playback session refresh above still apply.
+                    // A detail page the listener already left: skip it, even
+                    // when it was cancelled or failed, and open the newer page
+                    // now. The playback session refresh above still applies.
                     if s.queued_library_request.is_some()
                         && matches!(s.library_action, LibraryAction::Preview { radio_seed: None, .. } | LibraryAction::Artist)
                         && s.library_request.as_ref().is_some_and(is_navigation)
-                        && result.is_ok()
                     {
                         if let Some(next) = s.queued_library_request.take() {
                             request_library_view(&mut s, &u, &library_tx, next, None);
@@ -6789,6 +6908,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_repeated_press_on_the_loading_page_is_recognised() {
+        use tide_provider::Request::{Album, Liked, Playlist, Supermix};
+        let page = |id: &str, page| Playlist {
+            id: id.into(),
+            page,
+        };
+        assert!(same_page(&page("PLa", 0), &page("PLa", 0)));
+        assert!(!same_page(&page("PLa", 0), &page("PLa", 1)));
+        assert!(!same_page(&page("PLa", 0), &page("PLb", 0)));
+        assert!(same_page(&Liked { page: 0 }, &Liked { page: 0 }));
+        assert!(same_page(&Supermix, &Supermix));
+        assert!(!same_page(
+            &Album { id: "a".into() },
+            &Album { id: "b".into() }
+        ));
+        assert!(!same_page(&Supermix, &Liked { page: 0 }));
+    }
+
+    #[test]
+    fn songs_played_from_search_are_remembered_newest_first_and_matched() {
+        let song = |title: &str, artist: &str, id: &str| Track {
+            title: title.into(),
+            artist: artist.into(),
+            artists: Vec::new(),
+            album: String::new(),
+            source: format!("https://music.youtube.com/watch?v={id}"),
+            duration_seconds: None,
+            artwork_url: None,
+            recommended: false,
+        };
+        let mut settings = Settings::default();
+        for index in 0..7 {
+            remember_pick(
+                &mut settings,
+                &song(&format!("Song {index}"), "Band", &index.to_string()),
+            );
+        }
+        remember_pick(&mut settings, &song("Blinding Lights", "The Weeknd", "bl"));
+        remember_pick(&mut settings, &song("Song 6", "Band", "6"));
+        assert_eq!(settings.recent_picks.len(), MAX_RECENT_PICKS);
+        assert_eq!(settings.recent_picks[0].title, "Song 6");
+        assert_eq!(settings.recent_picks[1].title, "Blinding Lights");
+        assert_eq!(
+            pick_caption(&settings.recent_picks[1]),
+            "Blinding Lights · The Weeknd"
+        );
+        assert_eq!(matching_picks(&settings, "weeknd BLIND"), [1]);
+        assert!(matching_picks(&settings, "   ").is_empty());
+        assert!(matching_picks(&settings, "nothing here").is_empty());
+        let mut private = Settings {
+            transient: true,
+            ..Default::default()
+        };
+        remember_pick(&mut private, &song("Hidden", "", "h"));
+        assert!(private.recent_picks.is_empty());
+    }
+
     #[test]
     fn paging_keeps_rows_only_for_the_same_collection() {
         use tide_provider::Request::{Album, Liked, Playlist};
