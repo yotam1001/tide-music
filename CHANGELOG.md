@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.39 - 2026-12-04
+
 - A new Tide logo: a cream disc split by a breaking wave, used for the app icon.
 - You can switch to another playlist, Liked Songs or My Supermix while one is
   still loading. Tide drops the unfinished page and opens the one you picked.
