@@ -220,6 +220,13 @@ fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
             return;
         };
         ui.set_search_suggestions(ModelRc::default());
+        // Songs already played from search show at once, without a network round trip.
+        ui.set_suggested_picks(ModelRc::new(VecModel::from(
+            super::matching_picks(&state.borrow().settings, &input)
+                .into_iter()
+                .map(|index| index as i32)
+                .collect::<Vec<_>>(),
+        )));
         let query = input.trim().to_owned();
         let eligible = (2..=120).contains(&query.chars().count())
             && !query.contains(['/', '\\', ':'])

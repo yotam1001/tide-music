@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- A new Tide logo: a cream disc split by a breaking wave, used for the app icon.
+- You can switch to another playlist, Liked Songs or My Supermix while one is
+  still loading. Tide drops the unfinished page and opens the one you picked.
+- The background glow follows the song that's playing, including on playlist
+  pages, so it changes colour with every new song.
+- Songs you played from search come back with one press. Click the empty
+  search box to see them under **Played from search**, and matching ones appear
+  at the top of the search suggestions as you type. **Clear** removes them
+  along with your recent searches.
+
 ## 0.4.38 - 2026-11-24
 
 - Songs play again. YouTube changed its player on 2026-11-24 and the bundled
