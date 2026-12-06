@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- In bit-perfect mode the full player's mute button is now greyed out, as in
+  the mini player, because your device sets the volume.
+- The seek and volume sliders show the same focus ring as the rest of Tide in
+  dark mode.
+- Like and Dislike sit right beside the song details when the artist name is
+  longer than the title.
+
 ## 0.4.39 - 2026-12-04
 
 - A new Tide logo: a cream disc split by a breaking wave, used for the app icon.
