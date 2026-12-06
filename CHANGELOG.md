@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.40 - 2026-12-06
+
 - In bit-perfect mode the full player's mute button is now greyed out, as in
   the mini player, because your device sets the volume.
 - The seek and volume sliders show the same focus ring as the rest of Tide in
