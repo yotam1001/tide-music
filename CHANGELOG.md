@@ -9,6 +9,35 @@
   - Sign-in keys are stored in your desktop keyring. **Sign in with Google** uses WebKitGTK, and the browser companion works with Chrome, Edge, Brave, Chromium and Firefox.
   - **Check for updates** downloads the new AppImage, checks its publisher signature and replaces this copy, then restarts Tide.
 
+## 0.4.40 - 2026-12-06
+
+- In bit-perfect mode the full player's mute button is now greyed out, as in
+  the mini player, because your device sets the volume.
+- The seek and volume sliders show the same focus ring as the rest of Tide in
+  dark mode.
+- Like and Dislike sit right beside the song details when the artist name is
+  longer than the title.
+
+## 0.4.39 - 2026-12-04
+
+- A new Tide logo: a cream disc split by a breaking wave, used for the app icon.
+- You can switch to another playlist, Liked Songs or My Supermix while one is
+  still loading. Tide drops the unfinished page and opens the one you picked.
+- The background glow follows the song that's playing, including on playlist
+  pages, so it changes colour with every new song.
+- Songs you played from search come back with one press. Click the empty
+  search box to see them under **Played from search**, and matching ones appear
+  at the top of the search suggestions as you type. **Clear** removes them
+  along with your recent searches.
+
+## 0.4.38 - 2026-11-24
+
+- Songs play again. YouTube changed its player on 2026-11-24 and the bundled
+  yt-dlp could no longer solve its stream challenges, so Tide now ships
+  yt-dlp 2026.11.23.
+- Starting a Jam right after opening Tide works again. Tide now resumes the
+  song it restored and shares it, instead of asking you to press play first.
+
 ## 0.4.37 - 2026-11-24
 
 - Polished Jams, song menus, Add to playlist, the updater, the queue, the mini player and error messages:
