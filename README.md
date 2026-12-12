@@ -15,6 +15,7 @@ A fast, native player that stays light on RAM, even while you game.
 [![Latest release](https://img.shields.io/github/v/release/yotam1001/tide-music?label=latest&color=c2185b)](https://github.com/yotam1001/tide-music/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-8e2449)](LICENSE)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-b7410e?logo=rust)](docs/DEVELOPMENT.md)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/yotam1001)
 
 <br>
 
