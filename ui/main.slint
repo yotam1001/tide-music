@@ -197,7 +197,13 @@ export component AppWindow inherits Window {
     in-out property <bool> suggestions-open: false;
     private property <int> suggestion-index: -1;
     private property <bool> search-field-focused: false;
-    private property <bool> suggestions-visible: root.suggestions-open && root.search-suggestions.length > 0
+    // Songs played from search before ("Title · Artist"), newest first. One
+    // press plays them again; the autocomplete list shows those matching the input.
+    in property <[string]> recent-picks;
+    in property <[int]> suggested-picks;
+    callback play-recent-pick(int);
+    private property <bool> suggestions-visible: root.suggestions-open
+        && (root.search-suggestions.length > 0 || root.suggested-picks.length > 0)
         && !root.collapsed && !root.lyrics-open && !root.settings-open && !root.account-open
         && !root.jam-open && !root.update-panel-open;
     function select-suggestion(value: string) {
@@ -216,7 +222,7 @@ export component AppWindow inherits Window {
     in property <bool> update-available: false;
     // The last update check found nothing newer.
     in property <bool> update-current: false;
-    // The version on offer, for the dialog's "0.1.1 → 0.4.38" line.
+    // The version on offer, for the dialog's "0.1.1 → 0.4.40" line.
     in property <string> update-version;
     callback open-update-notes();
     in property <bool> update-installable: false;
@@ -418,7 +424,7 @@ export component AppWindow inherits Window {
     in property <[string]> recent-searches;
     callback clear-recent-searches();
     private property <bool> recents-visible: root.search-field-focused && root.source-input == ""
-        && root.recent-searches.length > 0 && root.account-connected
+        && (root.recent-searches.length > 0 || root.recent-picks.length > 0) && root.account-connected
         && !root.collapsed && !root.lyrics-open && !root.settings-open && !root.account-open
         && !root.jam-open && !root.update-panel-open;
     // The large, artwork-first view of the current song.
@@ -431,12 +437,14 @@ export component AppWindow inherits Window {
     changed page-key => { if ControlMotion.enabled { root.page-curtain = true; } }
     // Colours sampled from artwork by the app: the open collection's cover and
     // the current song's cover. The content glow and player take these tints.
+    // The current song leads, so the glow follows each song change even on a
+    // playlist page; the collection's cover colours it while nothing plays.
     in property <color> detail-tint;
     in property <bool> has-detail-tint: false;
     in property <color> now-tint;
     in property <bool> has-now-tint: false;
-    private property <color> hero-color: root.detail-open && root.has-detail-tint ? root.detail-tint
-        : !root.detail-open && root.has-now-tint ? root.now-tint : Theme.accent;
+    private property <color> hero-color: root.has-now-tint ? root.now-tint
+        : root.detail-open && root.has-detail-tint ? root.detail-tint : Theme.accent;
     animate hero-color { duration: ControlMotion.enabled ? 420ms : 0ms; easing: ease-in-out; }
     in property <bool> collapsed;
     in property <bool> repeat-enabled;
@@ -613,7 +621,7 @@ export component AppWindow inherits Window {
     private property <bool> sidebar-profile: false;
     in-out property <bool> advanced-open: false;
     private property <bool> music-search-enabled: root.account-connected && root.browsing-enabled;
-    private property <bool> collection-navigation-enabled: root.account-connected && !root.account-busy
+    private property <bool> collection-navigation-enabled: root.account-connected
         && !root.settings-open && !root.account-open && !root.artist-picker-open && !root.lyrics-open
         && !(root.queue-open && !root.wide);
     private property <bool> browsing-enabled: !root.settings-open && !root.account-open && !root.artist-picker-open && !root.jam-open && !root.lyrics-open && !(root.queue-open && !root.wide);
@@ -1397,10 +1405,10 @@ export component AppWindow inherits Window {
                                     spacing: 10px;
                                     // Shortcut tiles keep a card-like width instead of stretching into banners.
                                     alignment: root.sidebar-profile ? start : stretch;
-                                    if root.sidebar-profile : QuickTile { width: min(340px, (parent.width - 10px) / 2); title: "My Supermix"; kind: "mix"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected && !root.account-busy; open => { root.open-supermix(); } }
-                                    if root.sidebar-profile : QuickTile { width: min(340px, (parent.width - 10px) / 2); title: "Liked Songs"; kind: "liked"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected && !root.account-busy; open => { root.play-liked(); } }
-                                    if !root.sidebar-profile : LibraryButton { quiet: false; horizontal-stretch: 1; height: 34px; caption: "My Supermix"; label: "Open My Supermix"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected && !root.account-busy; clicked => { root.open-supermix(); } }
-                                    if !root.sidebar-profile : LibraryButton { quiet: false; horizontal-stretch: 1; height: 34px; caption: "Liked Songs"; label: "Open Liked Songs"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected && !root.account-busy; clicked => { root.play-liked(); } }
+                                    if root.sidebar-profile : QuickTile { width: min(340px, (parent.width - 10px) / 2); title: "My Supermix"; kind: "mix"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; open => { root.open-supermix(); } }
+                                    if root.sidebar-profile : QuickTile { width: min(340px, (parent.width - 10px) / 2); title: "Liked Songs"; kind: "liked"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; open => { root.play-liked(); } }
+                                    if !root.sidebar-profile : LibraryButton { quiet: false; horizontal-stretch: 1; height: 34px; caption: "My Supermix"; label: "Open My Supermix"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; clicked => { root.open-supermix(); } }
+                                    if !root.sidebar-profile : LibraryButton { quiet: false; horizontal-stretch: 1; height: 34px; caption: "Liked Songs"; label: "Open Liked Songs"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; clicked => { root.play-liked(); } }
                                 }
                                 if root.library-note != "" : Text { height: 18px; text: root.library-note; font-size: 12px; color: root.secondary; overflow: elide; }
                                 if root.library-section == 0 && root.playlist-count > 0 : library-list := ListView {
@@ -1419,13 +1427,13 @@ export component AppWindow inherits Window {
                                                 if self.item-index < root.library-playlists.length && root.library-tiles : PlaylistTile {
                                                     width: parent.width; height: parent.height;
                                                     cover-variant: root.library-playlists[parent.item-index].cover-variant; title: root.library-playlists[parent.item-index].title; subtitle: root.library-playlists[parent.item-index].subtitle; artwork: root.library-playlists[parent.item-index].artwork;
-                                                    light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected && !root.account-busy;
+                                                    light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected;
                                                     open => { root.select-library-playlist(parent.item-index); }
                                                 }
                                                 if self.item-index < root.library-playlists.length && !root.library-tiles : LibraryEntry {
                                                     width: parent.width; height: parent.height;
                                                     cover-variant: root.library-playlists[parent.item-index].cover-variant; title: root.library-playlists[parent.item-index].title; subtitle: root.library-playlists[parent.item-index].subtitle; artwork: root.library-playlists[parent.item-index].artwork;
-                                                    light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected && !root.account-busy;
+                                                    light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected;
                                                     open => { root.select-library-playlist(parent.item-index); }
                                                 }
                                             }
@@ -1505,7 +1513,7 @@ export component AppWindow inherits Window {
                                         property <int> columns: root.browse-width >= 760px ? 3 : 2;
                                         property <int> count: min(self.columns * 2, root.library-playlists.length + 2);
                                         property <length> tile-width: (self.width - 10px * (self.columns - 1)) / self.columns;
-                                        property <bool> tiles-enabled: root.browsing-enabled && root.account-connected && !root.account-busy;
+                                        property <bool> tiles-enabled: root.browsing-enabled && root.account-connected;
                                         height: ceil(self.count / self.columns) * 66px - 10px;
                                         QuickTile { x: 0px; y: 0px; width: quick.tile-width; title: "Liked Songs"; kind: "liked"; light-mode: root.light-mode; enabled: quick.tiles-enabled; open => { root.play-liked(); } }
                                         QuickTile { x: quick.tile-width + 10px; y: quick.columns == 2 ? 0px : 0px; width: quick.tile-width; title: "My Supermix"; kind: "mix"; light-mode: root.light-mode; enabled: quick.tiles-enabled; open => { root.open-supermix(); } }
@@ -1558,19 +1566,19 @@ export component AppWindow inherits Window {
                                                     height: 56px; spacing: 12px; alignment: start;
                                                     // At most four across; never wider than a quarter row.
                                                     property <length> tile: min(420px, (self.width - 36px) / 4);
-                                                    QuickTile { width: parent.tile; title: "Liked Songs"; kind: "liked"; play-visible: true; light-mode: root.light-mode; enabled: root.browsing-enabled && !root.account-busy; open => { root.play-liked(); } }
-                                                    QuickTile { width: parent.tile; title: "My Supermix"; kind: "mix"; play-visible: true; light-mode: root.light-mode; enabled: root.browsing-enabled && !root.account-busy; open => { root.open-supermix(); } }
+                                                    QuickTile { width: parent.tile; title: "Liked Songs"; kind: "liked"; play-visible: true; light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.play-liked(); } }
+                                                    QuickTile { width: parent.tile; title: "My Supermix"; kind: "mix"; play-visible: true; light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.open-supermix(); } }
                                                     // Only the first two playlists: no hidden tiles for the rest.
                                                     if root.library-playlists.length > 0 : QuickTile {
                                                         width: parent.tile;
                                                         title: root.library-playlists[0].title; kind: "playlist"; variant: root.library-playlists[0].cover-variant; artwork: root.library-playlists[0].artwork; play-visible: true;
-                                                        light-mode: root.light-mode; enabled: root.browsing-enabled && !root.account-busy;
+                                                        light-mode: root.light-mode; enabled: root.browsing-enabled;
                                                         open => { root.select-library-playlist(0); }
                                                     }
                                                     if root.library-playlists.length > 1 : QuickTile {
                                                         width: parent.tile;
                                                         title: root.library-playlists[1].title; kind: "playlist"; variant: root.library-playlists[1].cover-variant; artwork: root.library-playlists[1].artwork; play-visible: true;
-                                                        light-mode: root.light-mode; enabled: root.browsing-enabled && !root.account-busy;
+                                                        light-mode: root.light-mode; enabled: root.browsing-enabled;
                                                         open => { root.select-library-playlist(1); }
                                                     }
                                                 }
@@ -1579,7 +1587,7 @@ export component AppWindow inherits Window {
                                                 property <int> columns: root.browse-width >= 760px ? 3 : 2;
                                                 property <int> count: min(self.columns * 2, root.library-playlists.length + 2);
                                                 property <length> tile-width: (self.width - 10px * (self.columns - 1)) / self.columns;
-                                                property <bool> tiles-enabled: root.browsing-enabled && root.account-connected && !root.account-busy;
+                                                property <bool> tiles-enabled: root.browsing-enabled && root.account-connected;
                                                 height: ceil(self.count / self.columns) * 66px - 10px;
                                                 QuickTile { x: 0px; y: 0px; width: home-quick.tile-width; title: "Liked Songs"; kind: "liked"; light-mode: root.light-mode; enabled: home-quick.tiles-enabled; open => { root.play-liked(); } }
                                                 QuickTile { x: home-quick.tile-width + 10px; y: home-quick.columns == 2 ? 0px : 0px; width: home-quick.tile-width; title: "My Supermix"; kind: "mix"; light-mode: root.light-mode; enabled: home-quick.tiles-enabled; open => { root.open-supermix(); } }
@@ -2229,15 +2237,25 @@ export component AppWindow inherits Window {
                 // Anchor under the search field; an unset y centres it.
                 x: root.header-branding ? 126px : 60px; y: 4px;
                 width: min(480px, root.width - self.x - 18px);
-                height: 52px + 36px * min(8, root.recent-searches.length);
+                height: 52px + 36px * (min(8, root.recent-searches.length) + root.recent-picks.length)
+                    + (root.recent-picks.length > 0 && root.recent-searches.length > 0 ? 32px : 0px);
                 border-radius: 12px; border-width: 1px; border-color: root.outline; background: root.surface;
                 drop-shadow-blur: 22px; drop-shadow-offset-y: 6px; drop-shadow-color: Theme.shadow;
                 VerticalLayout {
                     padding: 8px;
                     HorizontalLayout {
                         height: 32px; padding-left: 8px; cross-axis-alignment: center;
-                        Text { horizontal-stretch: 1; text: "Recent searches"; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                        Text { horizontal-stretch: 1; text: root.recent-picks.length > 0 ? "Played from search" : "Recent searches"; color: Theme.muted; font-size: 12px; font-weight: 600; }
                         LibraryButton { width: 64px; height: 28px; light-mode: root.light-mode; caption: "Clear"; label: "Clear recent searches"; clicked => { root.clear-recent-searches(); } }
+                    }
+                    for pick[index] in root.recent-picks : LibraryButton {
+                        height: 36px; light-mode: root.light-mode; caption: pick; label: "Play " + pick;
+                        caption-start: true; leading-icon: "M 7 4 L 20 12 L 7 20 Z";
+                        clicked => { app-focus.focus(); root.play-recent-pick(index); }
+                    }
+                    if root.recent-picks.length > 0 && root.recent-searches.length > 0 : HorizontalLayout {
+                        height: 32px; padding-left: 8px; cross-axis-alignment: center;
+                        Text { text: "Recent searches"; color: Theme.muted; font-size: 12px; font-weight: 600; }
                     }
                     for query in root.recent-searches : LibraryButton {
                         height: 36px; light-mode: root.light-mode; caption: query; label: "Search again for " + query;
@@ -2255,10 +2273,15 @@ export component AppWindow inherits Window {
                 // Anchor under the search field; an unset y centres it.
                 x: root.header-branding ? 126px : 60px; y: 4px;
                 width: min(480px, root.width - self.x - 18px);
-                height: 16px + 36px * root.search-suggestions.length;
+                height: 16px + 36px * (root.search-suggestions.length + root.suggested-picks.length);
                 border-radius: 9px; border-width: 1px; border-color: root.outline; background: root.surface;
                 VerticalLayout {
                     padding: 8px;
+                    for pick in root.suggested-picks : LibraryButton {
+                        height: 36px; light-mode: root.light-mode; caption: root.recent-picks[pick]; label: "Play " + root.recent-picks[pick];
+                        caption-start: true; leading-icon: "M 7 4 L 20 12 L 7 20 Z";
+                        clicked => { root.suggestions-open = false; app-focus.focus(); root.play-recent-pick(pick); }
+                    }
                     for suggestion[index] in root.search-suggestions : LibraryButton {
                         height: 36px; light-mode: root.light-mode; caption: suggestion; label: "Search for " + suggestion;
                         caption-start: true; leading-icon: "M 10.5 3 A 7.5 7.5 0 1 0 10.5 18 A 7.5 7.5 0 1 0 10.5 3 Z M 16 16 L 22 22";
