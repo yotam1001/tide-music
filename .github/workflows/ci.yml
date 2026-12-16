@@ -79,7 +79,14 @@ jobs:
           cargo run -p tide-music --locked --features experimental-jams -- --smoke-jam-ownership
           if ($LASTEXITCODE -ne 0) { throw 'Guest ownership verification failed' }
   preview:
-    if: github.event_name != 'pull_request'
+    # Package only release merges (release_tide.py signs this run's artifacts)
+    # and manual runs. Feature merges already passed their PR checks, so main
+    # keeps lint/native checks but skips the ~18 minute installer build/test.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       startsWith(github.event.head_commit.message, 'Merge pull request #') &&
+       contains(github.event.head_commit.message, '/release/'))
     # Packaging is isolated and may build while tests/lint run. Publication is
     # gated on every job by release-ready below.
     runs-on: windows-latest
@@ -180,8 +187,9 @@ jobs:
           retention-days: 7
   release-ready:
     name: Release validation
-    if: ${{ always() && github.event_name != 'pull_request' }}
-    needs: [fast-checks, checks, installed-preview]
+    # Runs whenever packaging ran; release_tide.py requires this job to pass.
+    if: ${{ always() && needs.preview.result != 'skipped' }}
+    needs: [fast-checks, checks, preview, installed-preview]
     runs-on: ubuntu-latest
     steps:
       - name: Require all validations
