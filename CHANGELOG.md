@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.41 - 2026-12-18
+
 - Bit-perfect output no longer blocks other apps while Tide is paused. Tide
   gives the speakers back as soon as you pause, so YouTube, Instagram and
   games in Chrome play sound again, and takes them back when you press play.
