@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.IO.Compression;
 using System.Diagnostics;
 using System.Text;
@@ -41,6 +43,15 @@ internal static class PayloadTests {
     }
     [STAThread] public static int Main(string[] args) {
         var fixtureName = Path.GetFileName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+        if (args.Length == 4 && args[0] == "--print-registration") {
+            // Compared with install-common.ps1 by scripts/test_installer_bootstrap.py.
+            var links = Registration.Shortcuts(args[1], args[2]).ToDictionary(pair => pair.Key, pair => (object)new Dictionary<string, object> {
+                { "Target", pair.Value.Target }, { "Arguments", pair.Value.Arguments }, { "WorkingDirectory", pair.Value.WorkingDirectory }, { "Icon", pair.Value.Icon } });
+            Console.WriteLine(Json.Write(new Dictionary<string, object> {
+                { "registration", Registration.Expected(args[1], args[2], args[3]) }, { "links", links },
+                { "payload", InstallEngine.PayloadNames(true, true) } }));
+            return 0;
+        }
         if (fixtureName == "startup-failure.exe") return 37;
         if (fixtureName == "startup-success.exe") { System.Threading.Thread.Sleep(30000); return 0; }
         if (args.Length == 2 && args[0] == "--reopen-child") {
@@ -69,7 +80,6 @@ internal static class PayloadTests {
                     throw new Exception("Installer control is outside its client area: " + control.GetType().Name);
             }
         }
-        var script = Path.Combine(Path.GetTempPath(), "fixture folder", "install-windows.ps1");
         if (Payload.AppVersion != "0.1.0-preview.1") throw new Exception("Embedded installer version was lost.");
         foreach (var invalid in new string[][] { new[] { "--update-from", "0" }, new[] { "--update-from", "-1" }, new[] { "--update-from", "1", "extra" }, new[] { "--unknown" }, new[] { "--update-from", Process.GetCurrentProcess().Id.ToString() } }) {
             try { UpdateOptions.Parse(invalid); throw new Exception("Invalid update handoff accepted."); }
@@ -127,16 +137,6 @@ internal static class PayloadTests {
                 if (!child.HasExited || child.ExitCode != 0) throw new Exception("Setup did not wait for normal Tide shutdown.");
             }
         } finally { File.Delete(childPath); Directory.Delete(handoffRoot); }
-        var plain = new InstallOptions();
-        if (!plain.Arguments(script).Contains("-AppVersion 0.1.0-preview.1")) throw new Exception("Update version not forwarded.");
-        if (plain.Arguments(script).Contains("-Browser") || !plain.Arguments(script).Contains("-File \"" + script + "\""))
-            throw new Exception("Default installer arguments changed browser consent or path quoting.");
-        if (plain.StartInfo(script).Arguments.Contains("-CloseRunningPlayers")
-            || plain.StartInfo(script, true).Arguments.Contains("-CloseRunningPlayers")
-            || !plain.StartInfo(script, false, true).Arguments.EndsWith(" -CloseRunningPlayers", StringComparison.Ordinal))
-            throw new Exception("Closing other player windows must be restricted to committed updates.");
-        try { plain.StartInfo(script, true, true); throw new Exception("Preflight accepted player shutdown."); }
-        catch (ArgumentException) { }
         var scratch = Path.Combine(Path.GetTempPath(), "tide setup process " + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(scratch);
         var failedPlayer = Path.Combine(scratch, "startup-failure.exe");
@@ -172,23 +172,7 @@ internal static class PayloadTests {
                 }
             }
         } finally { File.Delete(failedPlayer); File.Delete(goodPlayer); }
-        var previousModules = Environment.GetEnvironmentVariable("PSModulePath");
-        try {
-            var fixtureScript = Path.Combine(scratch, "fixture.ps1");
-            File.WriteAllText(fixtureScript, "param($Mode,$Browser,$ChromiumExtensionId,$AppVersion)\n$ErrorActionPreference='Stop'\nGet-FileHash -LiteralPath $PSCommandPath | Out-Null\nif ($Mode -ne 'Install' -or $Browser -or $ChromiumExtensionId -or $AppVersion -ne '0.1.0-preview.1') { throw 'Argument transfer failed' }\nWrite-Output 'PASS native setup process arguments and system modules'\n");
-            Environment.SetEnvironmentVariable("PSModulePath", Path.Combine(scratch, "nonexistent-pwsh-modules"));
-            using (var process = Process.Start(plain.StartInfo(fixtureScript))) {
-                var stdout = process.StandardOutput.ReadToEndAsync();
-                var stderr = process.StandardError.ReadToEndAsync();
-                // Cold PowerShell startup on a busy hosted runner can exceed 15 seconds.
-                if (!process.WaitForExit(60000)) { process.Kill(); process.WaitForExit(); throw new Exception("Setup process test timed out."); }
-                if (process.ExitCode != 0 || !stdout.Result.Contains("PASS native setup process arguments and system modules"))
-                    throw new Exception("Setup process could not use its system modules or arguments: " + stderr.Result);
-            }
-        } finally {
-            Environment.SetEnvironmentVariable("PSModulePath", previousModules);
-            File.Delete(Path.Combine(scratch, "fixture.ps1")); Directory.Delete(scratch);
-        }
+        Directory.Delete(scratch);
         foreach (var mutation in new string[] { "good", "host", "native", "host-native", "missing", "traversal", "duplicate", "case", "checksum", "partial" }) {
             bool valid = true;
             using (var stream = Fixture(mutation)) using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
@@ -196,9 +180,9 @@ internal static class PayloadTests {
             }
             if (valid != (mutation == "good" || mutation == "host" || mutation == "native" || mutation == "host-native")) throw new Exception("Payload gate regression: " + mutation);
         }
-        var unsafePath = Path.Combine(Path.GetTempPath(), "unowned-directory");
-        try { Payload.Remove(unsafePath); throw new Exception("Unowned removal was allowed"); } catch (IOException) { }
-        Console.WriteLine("PASS: payload checksums, exact file set, traversal, duplicates and confined cleanup");
+        Console.WriteLine("PASS: payload checksums, exact file set, traversal, duplicates and case");
+        EngineTests();
+        Console.WriteLine("PASS: native install engine paths, archives, downloads and registration matching");
         if (Program.Mode(new string[0]) != "gui" || Program.Mode(new[] { "--silent" }) != "silent" ||
             Program.Mode(new[] { "--preview" }) != "preview" || Program.Mode(new[] { "--help" }) != "help" ||
             Program.Mode(new[] { "--verify-payload" }) != "verify" ||
@@ -206,17 +190,65 @@ internal static class PayloadTests {
             Program.Mode(new[] { "--update-from", "-1" }) != "invalid" || Program.Mode(new[] { "--update-from", "12345", "--confirm-ready" }) != "update")
             throw new Exception("Command-line routing regression");
         if (Program.SetupVersion() != "0.1.0-preview.1") throw new Exception("Embedded setup version was not read");
-        try { Program.InstallArguments("unused", "1.0\"; exit 0"); throw new Exception("Unsafe version accepted"); }
-        catch (ArgumentException) { }
-        var fakeRoot = Path.Combine(Path.GetTempPath(), "tide-cli-fixture-" + Guid.NewGuid().ToString("N"));
+        Console.WriteLine("PASS: silent setup routing and embedded version"); return 0;
+    }
+
+    static void Expect<T>(Action action, string message) where T : Exception {
+        try { action(); } catch (T) { return; }
+        throw new Exception(message);
+    }
+    static void EngineTests() {
+        var root = Path.Combine(Path.GetTempPath(), "tide-engine-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
         try {
-            Directory.CreateDirectory(Path.Combine(fakeRoot, "scripts"));
-            var silentScript = Path.Combine(fakeRoot, "scripts", "install-windows.ps1");
-            File.WriteAllText(silentScript, "param($Mode, $AppVersion)\n$ErrorActionPreference = 'Stop'\nif ($Mode -ne 'Install' -or $AppVersion -ne '0.4.6') { exit 99 }\nGet-FileHash -LiteralPath $PSCommandPath | Out-Null\n1..1000 | ForEach-Object { [Console]::Out.WriteLine('out'); [Console]::Error.WriteLine('err') }\nexit 0\n");
-            if (Program.RunUnattended(fakeRoot, "0.4.6") != 0) throw new Exception("Silent setup arguments or stream draining failed");
-            File.WriteAllText(silentScript, "param($Mode, $AppVersion)\nexit 23\n");
-            if (Program.RunUnattended(fakeRoot, "0.4.6") != 23) throw new Exception("Silent setup lost child failure code");
-        } finally { Directory.Delete(fakeRoot, true); }
-        Console.WriteLine("PASS: silent setup, embedded version, stream draining and failure exit code"); return 0;
+            foreach (var invalid in new[] { "../outside", "a/../../b", "a\\b", "C:/x", "", "name*" })
+                Expect<IOException>(delegate { SafePath.Child(root, invalid); }, "Unsafe relative path accepted: " + invalid);
+            if (SafePath.Child(root, "scripts/install-windows.ps1") != Path.Combine(root, "scripts", "install-windows.ps1"))
+                throw new Exception("Installation child path was not normalized.");
+            Expect<IOException>(delegate { Downloads.File("http://example.invalid/a", new String('a', 64), Path.Combine(root, "a")); }, "Plain HTTP download accepted.");
+            Expect<IOException>(delegate { Downloads.File("https://example.invalid/a", "not-a-hash", Path.Combine(root, "a")); }, "Unpinned download accepted.");
+
+            // Packages are verified against their own checksum list before use.
+            var package = Path.Combine(root, "package");
+            var names = InstallEngine.PayloadNames(false, false);
+            var sums = new StringBuilder();
+            foreach (var name in names) {
+                var path = Path.Combine(package, name.Replace('/', '\\'));
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(path, "fixture " + name);
+                using (var stream = File.OpenRead(path)) sums.Append(Payload.Hash(stream)).Append("  ").Append(name).Append('\n');
+            }
+            File.WriteAllText(Path.Combine(package, "SHA256SUMS.txt"), sums.ToString());
+            if (InstallEngine.VerifiedPayload(package).Count != names.Count) throw new Exception("Verified package names differ.");
+            File.AppendAllText(Path.Combine(package, "LICENSE"), "tampered");
+            Expect<IOException>(delegate { InstallEngine.VerifiedPayload(package); }, "Tampered package accepted.");
+
+            // Archives never overwrite, duplicate or escape their destination.
+            var archive = Path.Combine(root, "fixture.zip");
+            using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create)) {
+                zip.CreateEntry("tools/");
+                using (var writer = new StreamWriter(zip.CreateEntry("tools/a.txt").Open())) writer.Write("a");
+            }
+            var expanded = Path.Combine(root, "expanded");
+            Downloads.Expand(archive, expanded);
+            if (File.ReadAllText(Path.Combine(expanded, "tools", "a.txt")) != "a") throw new Exception("Archive was not expanded.");
+            Expect<IOException>(delegate { Downloads.Expand(archive, expanded); }, "Archive overwrote existing files.");
+            var hostile = Path.Combine(root, "hostile.zip");
+            using (var zip = ZipFile.Open(hostile, ZipArchiveMode.Create)) zip.CreateEntry("../escape.txt");
+            Expect<IOException>(delegate { Downloads.Expand(hostile, Path.Combine(root, "hostile")); }, "Archive traversal accepted.");
+
+            // Registry snapshots compare like PowerShell and never leak values.
+            var expected = Registration.Expected(Path.Combine(root, "releases", new String('a', 32)), root, "1.2.3");
+            var actual = new Dictionary<string, object>(expected, StringComparer.OrdinalIgnoreCase);
+            actual["DisplayIcon"] = ((string)actual["DisplayIcon"]).ToUpperInvariant();
+            actual["NoModify"] = "1";
+            if (!Registration.Matches(actual, expected)) throw new Exception("Equivalent uninstall registration did not match.");
+            actual["DisplayVersion"] = "private-value"; actual["Extra"] = "x";
+            var conflict = Registration.Conflict(actual, expected);
+            if (Registration.Matches(actual, expected) || !conflict.Contains("DisplayVersion, AdditionalRegistryFields") || conflict.Contains("private-value"))
+                throw new Exception("Uninstall conflict report regressed: " + conflict);
+            if (!Registration.Matches(null, null) || Registration.Matches(actual, null)) throw new Exception("Missing registration comparison regressed.");
+            Expect<ArgumentException>(delegate { new InstallEngine(null).Install(null, "1.0.0", true, true); }, "Preflight accepted player shutdown.");
+        } finally { Directory.Delete(root, true); }
     }
 }

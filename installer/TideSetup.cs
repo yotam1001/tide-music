@@ -1,4 +1,5 @@
 // Windows-only setup shell. Player code and its memory footprint are independent.
+// Installation itself runs in-process (InstallEngine.cs); setup starts no script host.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -69,76 +70,21 @@ namespace TideSetup {
                 if (Hash(stream) != pair.Value) throw new InvalidDataException("Installer checksum failed. Download Tide again.");
             }
         }
-        internal static string Extract() {
+        // Opens the embedded package after checking its digest and exact file
+        // set. Setup installs straight from it: nothing is unpacked to TEMP.
+        internal static ZipArchive OpenVerified() {
             if (String.IsNullOrEmpty(AppVersion)) throw new InvalidDataException("Installer version is missing.");
             var assembly = Assembly.GetExecutingAssembly();
-            using (var stream = assembly.GetManifestResourceStream("Tide.Payload"))
+            var stream = assembly.GetManifestResourceStream("Tide.Payload");
             using (var digest = assembly.GetManifestResourceStream("Tide.Payload.sha256")) {
                 if (stream == null || digest == null) throw new InvalidDataException("Installer payload missing.");
                 string expected;
                 using (var reader = new StreamReader(digest)) expected = reader.ReadToEnd().Trim();
-                if (Hash(stream) != expected) throw new InvalidDataException("Installer checksum failed. Download Tide again.");
+                if (Hash(stream) != expected) { stream.Dispose(); throw new InvalidDataException("Installer checksum failed. Download Tide again."); }
                 stream.Position = 0;
-                using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
-                    Validate(zip);
-                    var root = Path.Combine(Path.GetTempPath(), "TideSetup-" + Guid.NewGuid().ToString("N"));
-                    AssertPlain(root);
-                    Directory.CreateDirectory(root);
-                    try {
-                        foreach (var entry in zip.Entries) {
-                            var path = Path.GetFullPath(Path.Combine(root, entry.FullName));
-                            if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsafe payload path.");
-                            AssertPlain(path);
-                            Directory.CreateDirectory(Path.GetDirectoryName(path));
-                            using (var input = entry.Open()) using (var output = new FileStream(path, FileMode.CreateNew)) input.CopyTo(output);
-                        }
-                        return root;
-                    } catch { Remove(root); throw; }
-                }
+                var zip = new ZipArchive(stream, ZipArchiveMode.Read);
+                try { Validate(zip); return zip; } catch { zip.Dispose(); throw; }
             }
-        }
-        internal static void AssertPlain(string path) {
-            for (var current = Path.GetFullPath(path); current != null; current = Path.GetDirectoryName(current)) {
-                if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("Setup cannot use a folder containing a symbolic link or junction.");
-            }
-        }
-        internal static void Remove(string root) {
-            // Only this process's random direct child of TEMP can be removed.
-            if (Path.GetDirectoryName(root) != Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar)
-                || !Regex.IsMatch(Path.GetFileName(root), "^TideSetup-[a-f0-9]{32}$")) throw new IOException("Invalid temporary setup path.");
-            AssertPlain(root);
-            if (!Directory.Exists(root)) return;
-            RemoveChildren(root);
-            Directory.Delete(root);
-        }
-        static void RemoveChildren(string root) {
-            foreach (var path in Directory.GetFileSystemEntries(root)) {
-                AssertPlain(path);
-                if (Directory.Exists(path)) { RemoveChildren(path); Directory.Delete(path); }
-                else File.Delete(path);
-            }
-        }
-    }
-
-    internal sealed class InstallOptions {
-        internal string Arguments(string script) {
-            return "-NoLogo -NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -Mode Install"
-                + " -AppVersion " + Payload.AppVersion;
-        }
-        internal ProcessStartInfo StartInfo(string script, bool preflight = false, bool closePlayers = false) {
-            if (preflight && closePlayers) throw new ArgumentException("Read-only preflight cannot close player windows.");
-            var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
-            var start = new ProcessStartInfo {
-                FileName = Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
-                Arguments = Arguments(script) + (preflight ? " -PreflightOnly" : "") + (closePlayers ? " -CloseRunningPlayers" : ""), UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
-            };
-            // A setup launched from pwsh must not load incompatible PowerShell 7
-            // modules in its Windows PowerShell 5.1 child. Do not edit user env.
-            start.EnvironmentVariables["PSModulePath"] = Path.Combine(system, "WindowsPowerShell", "v1.0", "Modules");
-            return start;
         }
     }
 
@@ -224,7 +170,6 @@ namespace TideSetup {
         readonly UpdateOptions update;
         bool busy, completed, updateStarted, revealUpdateError;
         string installed;
-        readonly InstallOptions options = new InstallOptions();
         // Layout previews must not take keyboard focus from a running game.
         protected override bool ShowWithoutActivation { get { return preview || update != null; } }
         protected override void SetVisibleCore(bool value) {
@@ -245,7 +190,6 @@ namespace TideSetup {
             ShowInTaskbar = true;
             Show();
         }
-        readonly string installRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Tide");
         internal SetupWindow(bool demo, UpdateOptions handoff = null) {
             update = handoff;
             if (update != null) ShowInTaskbar = false;
@@ -311,40 +255,20 @@ namespace TideSetup {
         }
         void RunInstall(object sender, DoWorkEventArgs args) {
             if (preview) { worker.ReportProgress(100, "Preview complete · nothing installed"); args.Result = null; return; }
-            string root = null, result = null;
-            try {
-                root = Payload.Extract();
-                var start = options.StartInfo(Path.Combine(root, "scripts", "install-windows.ps1"), false, update != null);
-                if (!File.Exists(start.FileName)) throw new IOException("Windows PowerShell is unavailable; setup has not changed your installation.");
+            var engine = new InstallEngine(delegate(int percent, string message) { worker.ReportProgress(percent, message); });
+            using (var zip = Payload.OpenVerified()) {
                 if (update != null) {
-                    if (update.RequiresConfirmation && RunSetup(options.StartInfo(Path.Combine(root, "scripts", "install-windows.ps1"), true)) != "TIDE_PREFLIGHT_OK")
+                    if (update.RequiresConfirmation && engine.Install(zip, Payload.AppVersion, true, false) != "TIDE_PREFLIGHT_OK")
                         throw new IOException("Setup did not finish its read-only installation checks.");
                     update.ConfirmPrepared();
                     worker.ReportProgress(0, "Waiting for Tide to close…");
                     update.WaitForPlayer();
                 }
-                result = RunSetup(start);
-                if (result == null || !Path.GetFullPath(result).StartsWith(installRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(result) != "tide-music.exe" || !File.Exists(result))
+                var result = engine.Install(zip, Payload.AppVersion, false, update != null);
+                if (result == null || !Path.GetFullPath(result).StartsWith(engine.InstallRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(result) != "tide-music.exe" || !File.Exists(result))
                     throw new IOException("Setup finished without a valid application path. Try setup again.");
                 args.Result = result;
-            } finally { if (root != null) { try { Payload.Remove(root); } catch (IOException) { /* A locked staging file can be cleared by Windows temp cleanup. */ } } }
-        }
-        string RunSetup(ProcessStartInfo start) {
-                string result = null; var errors = new StringBuilder();
-                using (var process = new Process { StartInfo = start }) {
-                    process.OutputDataReceived += delegate(object source, DataReceivedEventArgs line) {
-                        if (line.Data == null) return;
-                        var parts = line.Data.Split(new char[] { '|' }, 3);
-                        int percent;
-                        if (parts.Length == 3 && parts[0] == "TIDE_PROGRESS" && Int32.TryParse(parts[1], out percent)) worker.ReportProgress(percent, parts[2]);
-                        if (line.Data.StartsWith("TIDE_RESULT|", StringComparison.Ordinal)) result = line.Data.Substring(12);
-                        if (line.Data == "TIDE_PREFLIGHT_OK") result = line.Data;
-                    };
-                    process.ErrorDataReceived += delegate(object source, DataReceivedEventArgs line) { if (line.Data != null) lock (errors) { if (errors.Length < 4000) errors.AppendLine(line.Data); } };
-                    process.Start(); process.BeginOutputReadLine(); process.BeginErrorReadLine(); process.WaitForExit();
-                    if (process.ExitCode != 0) throw new IOException(errors.Length == 0 ? "Installation failed. Check your connection and close Tide before retrying." : errors.ToString());
-                }
-                return result;
+            }
         }
         void OpenTide(bool account) {
             if (preview) { MessageBox.Show(this, "This is a visual preview. No application was installed.", "Tide Setup"); return; }
@@ -375,10 +299,6 @@ namespace TideSetup {
     }
     internal static class Program {
         internal static string SetupVersion() { return Payload.AppVersion; }
-        internal static string InstallArguments(string root, string version) {
-            if (!Regex.IsMatch(version, @"^[0-9][A-Za-z0-9.+-]{0,63}$")) throw new ArgumentException("Invalid setup version.");
-            return "-NoLogo -NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(root, "scripts", "install-windows.ps1") + "\" -Mode Install -AppVersion \"" + version + "\"";
-        }
         internal static string Mode(string[] args) {
             if (args.Length == 0) return "gui";
             if (args[0] == "--update-from") {
@@ -393,15 +313,13 @@ namespace TideSetup {
                 default: return "invalid";
             }
         }
-        internal static int RunUnattended(string root, string version) {
-            var start = new InstallOptions().StartInfo(Path.Combine(root, "scripts", "install-windows.ps1"));
-            start.Arguments = InstallArguments(root, version);
-            using (var process = new Process { StartInfo = start }) {
-                process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs line) { if (line.Data != null) Console.Out.WriteLine(line.Data); };
-                process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs line) { if (line.Data != null) Console.Error.WriteLine(line.Data); };
-                process.Start(); process.BeginOutputReadLine(); process.BeginErrorReadLine(); process.WaitForExit();
-                return process.ExitCode;
-            }
+        // Silent install keeps the line protocol of earlier setups on stdout.
+        internal static int RunUnattended() {
+            try {
+                var engine = new InstallEngine(delegate(int percent, string message) { Console.Out.WriteLine("TIDE_PROGRESS|" + percent + "|" + message); });
+                using (var zip = Payload.OpenVerified()) Console.Out.WriteLine("TIDE_RESULT|" + engine.Install(zip, Payload.AppVersion, false, false));
+                return 0;
+            } catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
         }
         [STAThread] static int Main(string[] args) {
             var mode = Mode(args);
@@ -409,12 +327,8 @@ namespace TideSetup {
             if (mode == "help") { Console.Out.WriteLine("TideSetup.exe [--silent | --preview | --verify-payload | --update-from PID [--confirm-ready] | --help]"); return 0; }
             try {
                 var update = mode == "update" ? UpdateOptions.Parse(args) : null;
-                if (mode == "silent") {
-                    string root = null;
-                    try { root = Payload.Extract(); return RunUnattended(root, SetupVersion()); }
-                    finally { if (root != null) Payload.Remove(root); }
-                }
-                if (args.Length == 1 && args[0] == "--verify-payload") { var root = Payload.Extract(); Payload.Remove(root); return 0; }
+                if (mode == "silent") return RunUnattended();
+                if (mode == "verify") { using (Payload.OpenVerified()) { } return 0; }
                 Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new SetupWindow(args.Length == 1 && args[0] == "--preview", update)); return 0;
             } catch (Exception error) {

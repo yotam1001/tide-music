@@ -25,7 +25,8 @@ You do not need an extension for native sign-in. The
 4. Choose **Open Tide**, or search for **Tide** in the Windows Start menu.
 
 The current installer is unsigned, so Windows may show an unknown-publisher or
-download warning. Verify that it came from this repository before deciding to
+download warning. A new release can also be flagged by Microsoft Defender until
+Microsoft reviews it; see [troubleshooting](TROUBLESHOOTING.md#setup-is-flagged-by-microsoft-defender). Verify that it came from this repository before deciding to
 continue. If a device policy blocks it, follow your administrator's rules and
 report the exact message rather than disabling protections.
 
