@@ -79,6 +79,8 @@ def main():
     parser.add_argument('--no-runtime', action='store_true')
     parser.add_argument('--installed', action='store_true',
                         help='appdir is / with the Debian package installed')
+    parser.add_argument('--libraries-only', action='store_true',
+                        help='stop after the library checks, which need no display')
     args = parser.parse_args()
     appdir = args.appdir.resolve()
     bin_dir = appdir / 'usr/bin'
@@ -100,6 +102,8 @@ def main():
     verify_portable(bin_dir / 'tide-music', installed=args.installed)
     verify_portable(bin_dir / 'tide-session-host', installed=args.installed)
     verify_portable(bin_dir / 'tide-login', allow_webkit=True, installed=args.installed)
+    if args.libraries_only:
+        return
     verify_session_host(bin_dir / 'tide-session-host')
     share = appdir / 'usr/share/tide-music'
     for family in ('chromium', 'firefox'):

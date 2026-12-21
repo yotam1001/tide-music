@@ -9,7 +9,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
@@ -73,6 +73,8 @@ struct PlayerState {
     track: Track,
     playing: bool,
     has_track: bool,
+    /// The song's clock is running: false while it loads or buffers.
+    moving: bool,
     position_us: i64,
     at: Instant,
 }
@@ -80,7 +82,7 @@ struct PlayerState {
 impl PlayerState {
     fn position(&self) -> i64 {
         let mut position = self.position_us;
-        if self.playing {
+        if self.playing && self.moving {
             position += self.at.elapsed().as_micros() as i64;
         }
         if self.track.length_us > 0 {
@@ -93,7 +95,46 @@ impl PlayerState {
 enum Update {
     Track(Track),
     Status(bool),
-    Seeked(i64),
+    Position { us: i64, moving: bool },
+}
+
+/// Decides when the published position needs correcting. Desktops run their
+/// own clock from the last report, so it is told of jumps and of the clock
+/// starting and stopping: a song that is still loading is "Playing" at 0:00.
+#[derive(Default)]
+struct Timeline {
+    seen: Option<f64>,
+    advanced: Option<Instant>,
+    sent: Option<(f64, Instant, bool)>,
+}
+
+impl Timeline {
+    /// The engine reports a playing song's position at least this often.
+    const STALLED: Duration = Duration::from_secs(3);
+
+    fn observe(&mut self, position: f64, playing: bool, now: Instant) -> Option<(f64, bool)> {
+        if self.seen.is_some_and(|seen| position > seen) {
+            self.advanced = Some(now);
+        }
+        self.seen = Some(position);
+        let moving = playing
+            && self
+                .advanced
+                .is_some_and(|at| now.duration_since(at) < Self::STALLED);
+        let current = self.sent.is_some_and(|(base, at, was_moving)| {
+            let predicted = if was_moving {
+                base + now.duration_since(at).as_secs_f64()
+            } else {
+                base
+            };
+            was_moving == moving && (predicted - position).abs() <= 1.5
+        });
+        if current {
+            return None;
+        }
+        self.sent = Some((position, now, moving));
+        Some((position, moving))
+    }
 }
 
 struct Root {
@@ -311,6 +352,7 @@ fn connect(shared: Arc<Shared>) -> Result<(zbus::blocking::Connection, SharedSta
         track: Track::default(),
         playing: false,
         has_track: false,
+        moving: false,
         position_us: 0,
         at: Instant::now(),
     }));
@@ -362,6 +404,7 @@ fn serve(
                 if let Ok(mut s) = state.lock() {
                     s.has_track = !track.title.is_empty();
                     s.track = track;
+                    s.moving = false;
                     s.position_us = 0;
                     s.at = Instant::now();
                 }
@@ -377,12 +420,13 @@ fn serve(
                 }
                 let _ = zbus::block_on(iface.playback_status_changed(&emitter));
             }
-            Update::Seeked(position) => {
+            Update::Position { us, moving } => {
                 if let Ok(mut s) = state.lock() {
-                    s.position_us = position;
+                    s.position_us = us;
+                    s.moving = moving;
                     s.at = Instant::now();
                 }
-                let _ = zbus::block_on(Player::seeked(&emitter, position));
+                let _ = zbus::block_on(Player::seeked(&emitter, us));
             }
         }
     }
@@ -488,7 +532,7 @@ pub struct MediaSession {
     tray: Option<ksni::blocking::Handle<TideTray>>,
     track_cache: Option<Track>,
     status_cache: Option<bool>,
-    expected: Option<(f64, Instant)>,
+    timeline: Timeline,
     art_url: String,
     art_file: Option<std::path::PathBuf>,
 }
@@ -502,7 +546,9 @@ pub fn start(
         window,
         callback: Arc::new(Mutex::new(Box::new(callback))),
         close_to_tray: AtomicBool::new(false),
-        tray_ready: AtomicBool::new(false),
+        // ksni reports a missing watcher during spawn, but calls
+        // `watcher_online` only when one returns after being lost.
+        tray_ready: AtomicBool::new(true),
         quit: AtomicBool::new(false),
         playing: AtomicBool::new(false),
         enabled: AtomicBool::new(true),
@@ -535,7 +581,7 @@ pub fn start(
         tray,
         track_cache: None,
         status_cache: None,
-        expected: None,
+        timeline: Timeline::default(),
         art_url: String::new(),
         art_file: None,
     })
@@ -659,7 +705,7 @@ impl MediaSession {
             self.track_cache = Some(track.clone());
             self.send(Update::Track(track));
             self.status_cache = None;
-            self.expected = None;
+            self.timeline = Timeline::default();
             if let Some(tray) = &self.tray {
                 let song = if artist.is_empty() {
                     title.to_owned()
@@ -678,18 +724,12 @@ impl MediaSession {
             }
         }
         // Report jumps (seeks, restarts) so desktop progress bars resync.
-        let now = Instant::now();
-        let predicted = self.expected.map(|(base, at)| {
-            base + if playing {
-                now.duration_since(at).as_secs_f64()
-            } else {
-                0.0
-            }
-        });
-        if predicted.is_none_or(|predicted| (predicted - position).abs() > 1.5) {
-            self.send(Update::Seeked((position * 1_000_000.0) as i64));
+        if let Some((position, moving)) = self.timeline.observe(position, playing, Instant::now()) {
+            self.send(Update::Position {
+                us: (position * 1_000_000.0) as i64,
+                moving,
+            });
         }
-        self.expected = Some((position, now));
         Ok(())
     }
 }
@@ -782,11 +822,38 @@ mod tests {
             },
             playing: false,
             has_track: true,
+            moving: true,
             position_us: 1_500_000,
-            at: Instant::now() - std::time::Duration::from_secs(5),
+            at: Instant::now() - Duration::from_secs(5),
         };
         assert_eq!(state.position(), 1_500_000);
         state.playing = true;
         assert_eq!(state.position(), 2_000_000);
+        // Still loading: "Playing", but the clock has not started.
+        state.moving = false;
+        assert_eq!(state.position(), 1_500_000);
+    }
+
+    #[test]
+    fn the_clock_starts_with_the_sound_and_stops_when_it_stalls() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut timeline = Timeline::default();
+        assert_eq!(timeline.observe(0.0, true, at(0)), Some((0.0, false)));
+        // Five seconds of loading publish nothing new.
+        for ms in (250..5000).step_by(250) {
+            assert_eq!(timeline.observe(0.0, true, at(ms)), None);
+        }
+        assert_eq!(timeline.observe(0.4, true, at(5000)), Some((0.4, true)));
+        // Coarse one-second reports agree with the desktop's own clock.
+        for ms in (5250..9000).step_by(250) {
+            let position = 0.4 + ((ms - 5000) / 1000) as f64;
+            assert_eq!(timeline.observe(position, true, at(ms)), None);
+        }
+        assert_eq!(timeline.observe(60.0, true, at(9000)), Some((60.0, true)));
+        assert_eq!(
+            timeline.observe(60.0, true, at(12_000)),
+            Some((60.0, false))
+        );
     }
 }

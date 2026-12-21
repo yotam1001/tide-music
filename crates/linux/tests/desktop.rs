@@ -290,3 +290,55 @@ fn registered_chords_fire_and_unregister() {
     keyboard.chord(&[CONTROL_L, ALT_L, KEY_P]);
     assert!(receive.recv_timeout(Duration::from_millis(700)).is_err());
 }
+
+/// A minimal panel: enough of the watcher for a tray icon to register.
+struct Watcher;
+
+#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+impl Watcher {
+    fn register_status_notifier_item(&self, _service: &str) {}
+    #[zbus(property)]
+    fn is_status_notifier_host_registered(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+#[ignore = "needs a D-Bus session bus and an X11 display"]
+fn closing_hides_to_a_tray_that_was_there_from_the_start() {
+    use x11rb::protocol::xproto::{ConnectionExt as _, MapState};
+    let (x, window) = test_window();
+    let mapped = || {
+        x.get_window_attributes(window)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .map_state
+            != MapState::UNMAPPED
+    };
+    let view = window as usize as *mut std::ffi::c_void;
+
+    // Without a tray, hiding would strand the window: closing must quit.
+    let session = tide_linux::start(view, |_| {}).unwrap();
+    session.set_close_to_tray(true);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!session.hide_to_tray());
+    assert!(mapped());
+    drop(session);
+
+    let _panel = zbus::blocking::connection::Builder::session()
+        .unwrap()
+        .serve_at("/StatusNotifierWatcher", Watcher)
+        .unwrap()
+        .name("org.kde.StatusNotifierWatcher")
+        .unwrap()
+        .build()
+        .unwrap();
+    let session = tide_linux::start(view, |_| {}).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!session.hide_to_tray(), "the setting is off");
+    session.set_close_to_tray(true);
+    assert!(session.hide_to_tray());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!mapped());
+}

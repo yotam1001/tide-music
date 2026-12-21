@@ -33,14 +33,18 @@ test -z "$loose$foreign" || { printf 'Bad ownership or mode:\n%s\n%s\n' "$loose"
 # From here on Tide runs as an ordinary user, who cannot write to /usr.
 useradd --create-home tide-smoke
 install -m 644 "$here/verify_linux.py" "$work/verify_linux.py"
-# The bundled Python runs the check, so installing one cannot hide a
-# dependency the package forgot.
+verify=(/usr/lib/tide-music/python/bin/python3 -B "$work/verify_linux.py" / --installed)
+# Before any test tool is installed, and with the bundled Python, so nothing
+# can hide a dependency the package forgot.
 runuser -u tide-smoke -- env -i HOME=/home/tide-smoke PATH=/usr/bin:/bin \
-    /usr/lib/tide-music/python/bin/python3 -B "$work/verify_linux.py" / --installed
+    "${verify[@]}" --libraries-only
 
 echo "== Open the window"
 apt-get install -y -qq --no-install-recommends \
     xvfb xauth dbus dbus-x11 xdotool imagemagick desktop-file-utils procps > /dev/null
+# The Jam check starts the UI toolkit, so the full check needs a display.
+runuser -u tide-smoke -- env -i HOME=/home/tide-smoke PATH=/usr/bin:/bin \
+    xvfb-run -a "${verify[@]}"
 desktop-file-validate /usr/share/applications/tide-music.desktop
 cat > "$work/open.sh" <<'EOF'
 set -eu
