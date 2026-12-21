@@ -6,6 +6,9 @@
   current checkout before clearing that checkout's generated Cargo output.
 - Prefer hosted CI for full workspace and installer validation. Local dev/test
   profiles deliberately disable incremental snapshots and limit debug symbols.
+- Run each CI check at one stage only (see `docs/CI.md`). Do not add slow jobs
+  to PRs or release merges that repeat another stage. When renaming a job that
+  a release depends on, update `scripts/release_tide.py` too.
 - Keep development output, local toolchains, credentials and sessions out of
   commits and installer payloads. Run `scripts/check_public_files.py` on the
   staged content before publishing.

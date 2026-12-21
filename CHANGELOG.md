@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The Mac version is back in step with Windows. It includes the 0.4.41 changes:
+  other apps keep their sound while bit-perfect output is paused, and Tide uses
+  less CPU in the background.
+- The Windows installer now installs directly instead of running a hidden
+  PowerShell script, a pattern that made Microsoft Defender flag some
+  installers as a virus by mistake.
+- The privacy policy explains in more detail what Tide stores and which
+  services it connects to.
+
 ## 0.4.41 - 2026-12-18
 
 - Bit-perfect output no longer blocks other apps while Tide is paused. Tide
