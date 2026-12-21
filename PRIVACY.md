@@ -168,6 +168,9 @@ native audio extraction/playback. These requests can include account identifiers
 cookies, visitor/browser information and the requested music identifiers. Native
 playback contacts YouTube and its media infrastructure, including Google video
 servers. Those services receive network information such as your IP address.
+To start songs sooner, Tide can also request the audio address of a song you
+have not played yet: the next song in the queue, the top search result, or the
+first song of an open playlist, album or artist.
 
 Public cover art is downloaded from allowed HTTPS hosts under `ytimg.com`,
 `ggpht.com` and `googleusercontent.com`. These artwork requests do not include

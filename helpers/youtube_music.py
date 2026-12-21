@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import warnings
@@ -285,23 +286,34 @@ def switch_account(headers, index):
         return request_failure(error)
 
 
-def create_client(auth):
+_COOKIE_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_LYRICS_BROWSE_RE = re.compile(r"MPLYt[A-Za-z0-9_=\-]{1,500}")
+_ALBUM_ID_RE = re.compile(r"MPRE[A-Za-z0-9_-]{4,156}")
+_ARTIST_ID_RE = re.compile(r"UC[A-Za-z0-9_-]{22}")
+
+
+def create_client(auth, reusable_session=None):
     from ytmusicapi import YTMusic
     from ytmusicapi.helpers import initialize_headers
     import requests
     from functools import partial
-    session = requests.Session()
+    owned = reusable_session is None
+    session = requests.Session() if owned else reusable_session
+    session.cookies.clear()
+    session.hooks["response"].clear()
     session._tide_request_timeout = 20
-    transport = session.request
+    if "_tide_base_request" not in vars(session):
+        session._tide_base_request = session.request
+        transport = session._tide_base_request
 
-    def contained_request(*args, **kwargs):
-        # Session.get supplies allow_redirects=True itself, which would override
-        # a partial's default. Enforce the boundary at the final request call.
-        kwargs["allow_redirects"] = False
-        kwargs["timeout"] = session._tide_request_timeout
-        return transport(*args, **kwargs)
+        def contained_request(*args, **kwargs):
+            # Session.get supplies allow_redirects=True itself, which would override
+            # a partial's default. Enforce the boundary at the final request call.
+            kwargs["allow_redirects"] = False
+            kwargs["timeout"] = session._tide_request_timeout
+            return transport(*args, **kwargs)
 
-    session.request = partial(contained_request, timeout=20)
+        session.request = partial(contained_request, timeout=20)
     headers = initialize_headers()
     headers.update(auth)
     # Avoid ytmusicapi's unrelated anonymous webpage bootstrap. Captured browser
@@ -310,9 +322,15 @@ def create_client(auth):
     headers.setdefault("x-goog-visitor-id", "")
     current = dict(auth)
     holder = []
+    # Parallel reads share this session; renewals must not interleave.
+    cookie_lock = threading.Lock()
     session._tide_refreshed_headers = None
 
     def refresh_cookies(response, *args, **kwargs):
+        with cookie_lock:
+            merge_cookies(response)
+
+    def merge_cookies(response):
         if urlsplit(response.url).hostname not in ("music.youtube.com", "www.youtube.com", "youtube.com"):
             return
         values = dict(part.strip().split("=", 1) for part in current.get("cookie", "").split(";") if "=" in part)
@@ -322,7 +340,7 @@ def create_client(auth):
             if not cookie_matches_music(cookie.domain, cookie.path,
                                         getattr(cookie, "domain_specified", None)):
                 continue
-            if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", cookie.name):
+            if not _COOKIE_NAME_RE.fullmatch(cookie.name):
                 continue
             if cookie.expires is not None and cookie.expires <= time.time():
                 changed |= cookie.name in values
@@ -354,7 +372,12 @@ def create_client(auth):
         holder.append(client)
         return client, session
     except Exception:
-        session.close()
+        if owned:
+            session.close()
+        else:
+            session.cookies.clear()
+            session.hooks["response"].clear()
+            session._tide_refreshed_headers = None
         raise
 
 
@@ -732,14 +755,20 @@ def autoplay_tracks(client, video, exclude, playlist=""):
     remains, fall back to the song radio so playback can continue.
     """
     limit = min(MAX_AUTOPLAY_FETCH, MAX_RADIO_TRACKS + len(exclude))
-    data = client.get_watch_playlist(videoId=video, limit=limit)
-    items = data.get("tracks", []) if isinstance(data, dict) else []
-    selected = radio_tracks(items if isinstance(items, list) else [], video, exclude)
-    # A queue started from a playlist continues in that playlist's spirit:
-    # blend its radio with the last song's Up next, as YouTube Music does
-    # when a playlist runs out, rather than narrowing to one song.
     if playlist:
-        selected = interleave(playlist_radio(client, playlist, video, exclude), selected)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            watch_future = pool.submit(client.get_watch_playlist, videoId=video, limit=limit)
+            radio_future = pool.submit(playlist_radio, client, playlist, video, exclude)
+            data = watch_future.result()
+            playlist_items = radio_future.result()
+        items = data.get("tracks", []) if isinstance(data, dict) else []
+        selected = radio_tracks(items if isinstance(items, list) else [], video, exclude)
+        selected = interleave(playlist_items, selected)
+    else:
+        data = client.get_watch_playlist(videoId=video, limit=limit)
+        items = data.get("tracks", []) if isinstance(data, dict) else []
+        selected = radio_tracks(items if isinstance(items, list) else [], video, exclude)
     if not selected:
         data = client.get_watch_playlist(videoId=video, limit=MAX_RADIO_TRACKS, radio=True)
         items = data.get("tracks", []) if isinstance(data, dict) else []
@@ -1188,18 +1217,32 @@ def lyrics(client, video, allow_external=True):
     try:
         watch = client.get_watch_playlist(videoId=video, limit=1)
         browse = watch.get("lyrics") if isinstance(watch, dict) else None
-        data = None
-        failed = False
-        if isinstance(browse, str) and re.fullmatch(r"MPLYt[A-Za-z0-9_=\-]{1,500}", browse):
+        has_browse = isinstance(browse, str) and bool(_LYRICS_BROWSE_RE.fullmatch(browse))
+
+        def fetch_native():
             try:
-                data = client.get_lyrics(browse, timestamps=True)
+                return client.get_lyrics(browse, timestamps=True), False
             except Exception:
                 try:
-                    data = client.get_lyrics(browse, timestamps=False)
+                    return client.get_lyrics(browse, timestamps=False), False
                 except Exception:
-                    failed = True
+                    return None, True
+
+        data = None
+        failed = False
+        fallback = None
+        if has_browse and allow_external:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                native_future = pool.submit(fetch_native)
+                external_future = pool.submit(lrclib_lyrics, watch, video)
+                data, failed = native_future.result()
+                fallback = external_future.result()
+        elif has_browse:
+            data, failed = fetch_native()
+        elif allow_external:
+            fallback = lrclib_lyrics(watch, video)
         native_synced = isinstance(data, dict) and data.get("hasTimestamps") is True
-        fallback = lrclib_lyrics(watch, video) if allow_external else None
         if fallback and fallback["lines"] and (
                 not native_synced or any(line.get("words") for line in fallback["lines"])):
             return fallback
@@ -1255,11 +1298,26 @@ def run(client, request):
         return lyrics(client, request.get("video_id"), request.get("allow_external", True) is True)
     action = request["action"]
     if action == "explore":
-        explore_error = None
-        try:
-            data = client.get_explore()
-        except Exception as error:
-            data, explore_error = {}, error
+        from concurrent.futures import ThreadPoolExecutor
+
+        def fetch_explore():
+            try:
+                return client.get_explore(), None
+            except Exception as error:
+                return {}, error
+
+        def fetch_categories():
+            try:
+                cat = client.get_mood_categories()
+                return cat, isinstance(cat, dict)
+            except Exception:
+                return {}, False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            explore_future = pool.submit(fetch_explore)
+            categories_future = pool.submit(fetch_categories)
+            data, explore_error = explore_future.result()
+            category_data, categories_available = categories_future.result()
         data = data if isinstance(data, dict) else {}
         cards = []
         truncated = False
@@ -1276,12 +1334,6 @@ def run(client, request):
                      and item.get("resultType") not in ("podcast", "episode")
                      and item.get("videoType") != "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"]
             cards.extend(browse_cards(music, kind, title))
-        try:
-            category_data = client.get_mood_categories()
-            categories_available = isinstance(category_data, dict)
-        except Exception:
-            # A category/parser failure must not discard otherwise valid charts.
-            category_data, categories_available = {}, False
         if not categories_available or not category_data:
             # The main Explore response can carry usable category links even
             # when the dedicated catalog is temporarily unavailable.
@@ -1346,6 +1398,8 @@ def run(client, request):
             # a few songs, albums, artists and playlists, in its order.
             items = client.search(query.strip(), limit=MAX_SEARCH_CARDS)
             cards = []
+            seen_keys = set()
+            order_map = {}
             for item in items[:MAX_SEARCH_CARDS * 2] if isinstance(items, list) else []:
                 if not isinstance(item, dict) or item.get("resultType") not in kinds.values():
                     continue
@@ -1366,11 +1420,13 @@ def run(client, request):
                 section = clean(item.get("category")) or result.title() + "s"
                 for card in browse_cards([item], result, section):
                     card["shelf"] = section
-                    if all((card["kind"], card["id"]) != (seen["kind"], seen["id"]) for seen in cards):
+                    key = (card["kind"], card["id"])
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        order_map.setdefault(section, len(order_map))
                         cards.append(card)
             # Keep each section together, in the order YouTube Music ranks them.
-            order = list(dict.fromkeys(card["shelf"] for card in cards))
-            cards.sort(key=lambda card: order.index(card["shelf"]))
+            cards.sort(key=lambda card: order_map[card["shelf"]])
             return {"type": "search", "kind": kind, "cards": cards[:MAX_SEARCH_CARDS]}
         items = client.search(query.strip(), filter=kind, limit=MAX_SEARCH_CARDS)
         normalized = []
@@ -1403,7 +1459,7 @@ def run(client, request):
                 "truncated": isinstance(items, list) and len(items) > MAX_LIBRARY_CARDS}
     if action == "album":
         album = identifier(request.get("id"))
-        if not re.fullmatch(r"MPRE[A-Za-z0-9_-]{4,156}", album):
+        if not _ALBUM_ID_RE.fullmatch(album):
             return {"type": "error", "code": "album_unavailable"}
         data = client.get_album(album)
         if not isinstance(data, dict) or not clean(data.get("title")):
@@ -1434,7 +1490,7 @@ def run(client, request):
         return {"type": "artists", "artists": []}
     if action == "artist":
         artist = request.get("id")
-        if not isinstance(artist, str) or not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", artist):
+        if not isinstance(artist, str) or not _ARTIST_ID_RE.fullmatch(artist):
             return {"type": "error", "code": "artist_unavailable"}
         data = client.get_artist(artist)
         if not isinstance(data, dict) or not clean(data.get("name")):
@@ -1471,8 +1527,12 @@ def run(client, request):
                 "truncated": len(items) > 50, "artwork_url": artwork_url(data, side=320),
                 "releases": releases}
     if action == "library":
-        info = client.get_account_info()
-        playlists = client.get_library_playlists(limit=MAX_LIBRARY_CARDS + 1)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            info_future = pool.submit(client.get_account_info)
+            playlists_future = pool.submit(client.get_library_playlists, limit=MAX_LIBRARY_CARDS + 1)
+            info = info_future.result()
+            playlists = playlists_future.result()
         return {"type": "library", "account": clean(info.get("accountName") or info.get("name") or "YouTube Music"),
                 "playlists": [{"id": identifier(p.get("playlistId")), "title": clean(p.get("title")),
                                "subtitle": playlist_count_label(p.get("count")),
@@ -1606,46 +1666,87 @@ def home_cards(client, listening):
     return {"type": "home", "cards": cards}
 
 
+def dispatch_request(request, reusable_session=None):
+    if request.get("action") == "verify_import":
+        headers = session_headers(request.get("headers", {}))
+        return verify_candidate(headers)
+    if request.get("action") == "switchaccount":
+        return switch_account(request.get("headers"), request.get("index"))
+    if request.get("action") == "connect_existing":
+        return connect_existing(request["database"], request.get("index", 0))
+    if request.get("action") == "connect":
+        return connect(request["directory"])
+    client, session = create_client(request.pop("headers"), reusable_session=reusable_session)
+    if request.get("action") == "suggestions":
+        session._tide_request_timeout = 3
+    elif request.get("action") == "lyrics":
+        # Both reads can time out and still return refreshed cookies before
+        # the owning provider's 25-second overall deadline.
+        session._tide_request_timeout = 5
+    else:
+        session._tide_request_timeout = 20
+    try:
+        try:
+            result = run(client, request)
+        except Exception as error:
+            result = verified_request_failure(error, client)
+        updated = getattr(session, "_tide_refreshed_headers", None)
+        if updated and (result.get("type") != "error" or request.get("action") in ("feedback", "lyrics")):
+            result["refreshed_headers"] = updated
+        return result
+    finally:
+        if reusable_session is None:
+            session.close()
+        else:
+            session.cookies.clear()
+            session.hooks["response"].clear()
+            session._tide_refreshed_headers = None
+
+
+def serve():
+    """Persistent worker, one JSON request per line: keeps imports and TLS warm.
+
+    Account headers arrive with each request and are dropped after it.
+    """
+    try:
+        import requests
+        import ytmusicapi  # noqa: F401  (imported now, so a prewarmed worker is ready)
+    except ImportError:
+        if sys.stdin.buffer.readline(MAX_INPUT + 2):
+            sys.stdout.write('{"type":"error","code":"runtime"}\n')
+            sys.stdout.flush()
+        return
+    session = requests.Session()
+    try:
+        while True:
+            raw = sys.stdin.buffer.readline(MAX_INPUT + 2)
+            if not raw:
+                break
+            try:
+                if len(raw) > MAX_INPUT + 1:
+                    raise ValueError("input limit")
+                request = json.loads(raw)
+                result = dispatch_request(request, reusable_session=session)
+            except ImportError:
+                result = {"type": "error", "code": "runtime"}
+            except Exception as error:
+                result = request_failure(error)
+            sys.stdout.write(json.dumps(result, ensure_ascii=True) + "\n")
+            sys.stdout.flush()
+    finally:
+        session.close()
+
+
 def main():
+    if "--serve" in sys.argv[1:]:
+        serve()
+        return
     try:
         raw = sys.stdin.buffer.read(MAX_INPUT + 1)
         if len(raw) > MAX_INPUT:
             raise ValueError("input limit")
         request = json.loads(raw)
-        if request.get("action") == "verify_import":
-            headers = session_headers(request.get("headers", {}))
-            result = verify_candidate(headers)
-            print(json.dumps(result, ensure_ascii=True))
-            return
-        if request.get("action") == "switchaccount":
-            result = switch_account(request.get("headers"), request.get("index"))
-            print(json.dumps(result, ensure_ascii=True))
-            return
-        if request.get("action") == "connect_existing":
-            result = connect_existing(request["database"], request.get("index", 0))
-            print(json.dumps(result, ensure_ascii=True))
-            return
-        if request.get("action") == "connect":
-            result = connect(request["directory"])
-            print(json.dumps(result, ensure_ascii=True))
-            return
-        client, session = create_client(request.pop("headers"))
-        if request.get("action") == "suggestions":
-            session._tide_request_timeout = 3
-        if request.get("action") == "lyrics":
-            # Both reads can time out and still return refreshed cookies before
-            # the owning provider's 25-second overall deadline.
-            session._tide_request_timeout = 5
-        try:
-            try:
-                result = run(client, request)
-            except Exception as error:
-                result = verified_request_failure(error, client)
-            updated = getattr(session, "_tide_refreshed_headers", None)
-            if updated and (result.get("type") != "error" or request.get("action") in ("feedback", "lyrics")):
-                result["refreshed_headers"] = updated
-        finally:
-            session.close()
+        result = dispatch_request(request)
         print(json.dumps(result, ensure_ascii=True))
     except ImportError:
         print('{"type":"error","code":"runtime"}')

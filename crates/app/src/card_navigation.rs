@@ -23,15 +23,7 @@ pub(super) fn action(card: &Card) -> Option<Action> {
         "song" if id.len() == 11 => Some(Action::Song),
         "playlist" => Some(Action::Playlist),
         "album" if id.starts_with("MPRE") && id.len() >= 8 => Some(Action::Album),
-        "artist"
-            if (tide_core::Artist {
-                id: id.clone(),
-                name: card.title.clone(),
-            })
-            .is_valid() =>
-        {
-            Some(Action::Artist)
-        }
+        "artist" if tide_core::Artist::is_valid_parts(id, &card.title) => Some(Action::Artist),
         _ => None,
     }
 }

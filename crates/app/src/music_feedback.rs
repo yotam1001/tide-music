@@ -829,6 +829,9 @@ pub fn tick(s: &mut State, u: &AppWindow) {
                 _ => None,
             };
             let confirmed = result.is_some();
+            if !matches!(work.request, FeedbackRequest::Rating { .. }) {
+                library_browse::forget_cached(s);
+            }
             if let Some(result) = result.filter(|r| {
                 matches!(
                     r.operation,

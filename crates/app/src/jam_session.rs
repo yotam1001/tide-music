@@ -70,6 +70,7 @@ struct Frame {
 }
 struct Shared {
     stop: AtomicBool,
+    dirty: AtomicBool,
     frame: Mutex<Option<Frame>>,
     event: Mutex<Option<Event>>,
     admin: Mutex<VecDeque<Admin>>,
@@ -91,7 +92,9 @@ impl Shared {
         if let Ok(frame) = self.frame.lock() {
             let _ = self
                 .wake
-                .wait_timeout_while(frame, Duration::from_secs(1), |_| !self.stopped());
+                .wait_timeout_while(frame, Duration::from_secs(1), |_| {
+                    !self.stopped() && !self.dirty.swap(false, Ordering::AcqRel)
+                });
         }
     }
 }
@@ -103,6 +106,7 @@ impl Session {
     pub fn start(start: Start) -> Result<Self, &'static str> {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
+            dirty: AtomicBool::new(false),
             frame: Mutex::new(None),
             event: Mutex::new(None),
             admin: Mutex::new(VecDeque::new()),
@@ -181,6 +185,7 @@ impl Session {
             return false;
         }
         commands.push_back(command);
+        self.shared.dirty.store(true, Ordering::Release);
         self.shared.wake.notify_all();
         true
     }
@@ -195,6 +200,8 @@ impl Session {
             return false;
         }
         queue.push_back(video);
+        self.shared.dirty.store(true, Ordering::Release);
+        self.shared.wake.notify_all();
         true
     }
     pub fn request_skip(&self, skip: Skip) -> bool {
@@ -208,6 +215,8 @@ impl Session {
             return false;
         }
         *pending = Some(skip);
+        self.shared.dirty.store(true, Ordering::Release);
+        self.shared.wake.notify_all();
         true
     }
     pub fn take_notice(&self) -> Option<&'static str> {

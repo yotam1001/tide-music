@@ -133,6 +133,7 @@ pub struct MediaSession {
     metadata_cache: Option<Metadata>,
     status_cache: Option<MediaPlaybackStatus>,
     timeline_cache: Option<Timeline>,
+    timeline_published: Option<(std::time::Instant, i64, bool)>,
     taskbar: Option<crate::taskbar::Taskbar>,
     // Last: release COM objects before uninitializing the apartment.
     _apartment: Apartment,
@@ -181,6 +182,7 @@ pub(super) fn start(
         metadata_cache: None,
         status_cache: None,
         timeline_cache: None,
+        timeline_published: None,
         taskbar: None,
         _apartment: apartment,
     };
@@ -362,7 +364,30 @@ impl MediaSession {
                 .map_err(media_error)?;
             self.status_cache = Some(status);
         }
-        if self.timeline_cache != Some(timeline_values) || metadata_changed || status_changed {
+        let timeline_due = match self.timeline_published {
+            Some((at, last_pos, was_playing))
+                if !metadata_changed
+                    && !status_changed
+                    && self
+                        .timeline_cache
+                        .is_some_and(|old| old.duration == timeline_values.duration) =>
+            {
+                let elapsed = at.elapsed();
+                let expected = if was_playing {
+                    last_pos.saturating_add((elapsed.as_secs_f64() * 10_000_000.0) as i64)
+                } else {
+                    last_pos
+                };
+                // Windows SMTC extrapolates elapsed time while playing; only push
+                // on seeks/drift (>1.5s) or periodic 5s resync instead of 2 Hz COM IPC.
+                (timeline_values.position - expected).abs() > 15_000_000
+                    || (playing && elapsed >= std::time::Duration::from_secs(5))
+            }
+            _ => true,
+        };
+        if timeline_due
+            && (self.timeline_cache != Some(timeline_values) || metadata_changed || status_changed)
+        {
             if let Some(timeline) = &self.timeline {
                 timeline
                     .SetStartTime(TimeSpan { Duration: 0 })
@@ -390,6 +415,8 @@ impl MediaSession {
                     .map_err(media_error)?;
             }
             self.timeline_cache = Some(timeline_values);
+            self.timeline_published =
+                Some((std::time::Instant::now(), timeline_values.position, playing));
         }
         Ok(())
     }

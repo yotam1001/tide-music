@@ -27,9 +27,20 @@ impl RadioRequests {
         *self = Self::default();
     }
 
+    #[cfg(test)]
     pub(crate) fn ready(&self, generation: u64, now: Instant) -> bool {
         self.generation != Some(generation)
             || matches!(self.phase, Phase::Waiting { retry_at, .. } if now >= retry_at)
+    }
+
+    pub(crate) fn ready_now(&self, generation: u64) -> bool {
+        if self.generation != Some(generation) {
+            return true;
+        }
+        match self.phase {
+            Phase::Waiting { retry_at, .. } => Instant::now() >= retry_at,
+            _ => false,
+        }
     }
 
     pub(crate) fn started(&mut self, generation: u64) {

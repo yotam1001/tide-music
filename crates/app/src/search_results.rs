@@ -1,9 +1,73 @@
 //! Typed, bounded search; results never replace the queue until explicitly selected.
 use super::*;
+use std::collections::VecDeque;
 use tide_provider::{Card, Request, Response, SearchKind};
+
+const SEARCH_CACHE_CAPACITY: usize = 16;
+const SEARCH_CACHE_TTL: Duration = Duration::from_secs(180);
+const SUGGESTION_CACHE_CAPACITY: usize = 32;
+const SUGGESTION_CACHE_TTL: Duration = Duration::from_secs(180);
+
+#[derive(Clone)]
 pub(super) enum Results {
     Songs(Vec<Track>),
     Collections(Vec<Card>),
+}
+
+type SearchCacheKey = (Option<tide_provider::SavedConnection>, String, SearchKind);
+type SearchCacheEntry = (SearchCacheKey, Results, Instant);
+
+type SuggestionCacheEntry = (
+    tide_provider::SavedConnection,
+    String,
+    Vec<slint::SharedString>,
+    Instant,
+);
+
+thread_local! {
+    static SEARCH_CACHE: RefCell<VecDeque<SearchCacheEntry>> = const { RefCell::new(VecDeque::new()) };
+    static SUGGESTION_CACHE: RefCell<VecDeque<SuggestionCacheEntry>> = const { RefCell::new(VecDeque::new()) };
+}
+
+pub(super) fn cache_store(
+    connection: Option<tide_provider::SavedConnection>,
+    query: &str,
+    index: i32,
+    results: &Results,
+) {
+    let Some(kind) = kind(index) else {
+        return;
+    };
+    let key = (connection, query.to_owned(), kind);
+    SEARCH_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.retain(|(k, _, _)| k != &key);
+        if cache.len() >= SEARCH_CACHE_CAPACITY {
+            cache.pop_front();
+        }
+        cache.push_back((key, results.clone(), Instant::now()));
+    });
+}
+
+fn cache_lookup(
+    connection: &Option<tide_provider::SavedConnection>,
+    query: &str,
+    kind: SearchKind,
+) -> Option<Results> {
+    SEARCH_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let pos = cache
+            .iter()
+            .position(|((c, q, k), _, _)| c == connection && q == query && *k == kind)?;
+        let entry = cache.remove(pos)?;
+        if entry.2.elapsed() < SEARCH_CACHE_TTL {
+            let result = entry.1.clone();
+            cache.push_back(entry);
+            Some(result)
+        } else {
+            None
+        }
+    })
 }
 pub(super) enum Failure {
     Session,
@@ -97,7 +161,7 @@ pub(super) fn start(s: &mut State, ui: &AppWindow, tx: &Sender, query: String, i
     let Some(kind) = kind(index) else {
         return;
     };
-    if s.search_worker.is_some() || !ui.get_account_connected() {
+    if !ui.get_account_connected() {
         return;
     }
     ui.set_forward_collection(false);
@@ -108,10 +172,49 @@ pub(super) fn start(s: &mut State, ui: &AppWindow, tx: &Sender, query: String, i
         ui.set_search_note("Enter a shorter song, album, artist or playlist name.".into());
         return;
     }
+    // Cancel any in-flight search so switching filter chips or refining a query
+    // responds immediately instead of dropping the user's click.
+    s.search_cancel.store(true, Ordering::Release);
+    s.search_worker = None;
     s.search_generation += 1;
     let generation = s.search_generation;
     let same_search = s.search_query == query && ui.get_search_kind() == index;
     s.search_query = query.clone();
+    if let Some(cached) = cache_lookup(&s.saved_connection, &query, kind) {
+        s.search_tracks.clear();
+        s.search_cards.clear();
+        ui.set_search_artwork_y(0.0);
+        ui.set_search_kind(index);
+        ui.set_search_open(true);
+        ui.set_detail_open(false);
+        ui.set_search_busy(false);
+        match cached {
+            Results::Songs(tracks) => {
+                ui.set_search_note(
+                    if tracks.is_empty() {
+                        "No songs found."
+                    } else {
+                        ""
+                    }
+                    .into(),
+                );
+                s.search_tracks = tracks;
+            }
+            Results::Collections(cards) => {
+                ui.set_search_note(
+                    if cards.is_empty() {
+                        "No matches found."
+                    } else {
+                        ""
+                    }
+                    .into(),
+                );
+                s.search_cards = cards;
+            }
+        }
+        refresh_content_models(s, ui);
+        return;
+    }
     if !same_search {
         s.search_tracks.clear();
         s.search_cards.clear();
@@ -135,6 +238,8 @@ pub(super) fn start(s: &mut State, ui: &AppWindow, tx: &Sender, query: String, i
     }));
 }
 pub(super) fn invalidate(s: &mut State, ui: &AppWindow) {
+    SEARCH_CACHE.with(|c| c.borrow_mut().clear());
+    SUGGESTION_CACHE.with(|c| c.borrow_mut().clear());
     s.search_cancel.store(true, Ordering::Release);
     s.search_generation += 1;
     s.search_tracks.clear();
@@ -147,6 +252,9 @@ pub(super) fn invalidate(s: &mut State, ui: &AppWindow) {
     ui.set_search_cards(ModelRc::new(VecModel::default()));
 }
 pub(super) fn refresh(s: &State, ui: &AppWindow) {
+    if !ui.get_search_open() || ui.get_detail_open() {
+        return;
+    }
     let mut cache = s.artwork.borrow_mut();
     // The All view starts each section with a header; other kinds have none.
     let sectioned = ui.get_search_kind() == ALL;
@@ -205,21 +313,38 @@ pub(super) fn refresh(s: &State, ui: &AppWindow) {
         .collect();
     ui.set_search_cards(update_model(ui.get_search_cards(), rows));
 }
-struct SuggestionWork {
-    query: String,
-    connection: tide_provider::SavedConnection,
-    receiver: mpsc::Receiver<Result<Response, String>>,
+struct SuggestionState {
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Default for SuggestionState {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
 }
 
 fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
     let timer = Rc::new(slint::Timer::default());
-    let work = Rc::new(RefCell::new(None::<SuggestionWork>));
+    let suggest_state = Rc::new(RefCell::new(SuggestionState::default()));
     let weak = ui.as_weak();
     ui.on_suggest_search(move |input| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        ui.set_search_suggestions(ModelRc::default());
+        // Cancel any stale in-flight suggestion request immediately.
+        {
+            let mut st = suggest_state.borrow_mut();
+            st.cancel.store(true, Ordering::Release);
+            st.generation = st.generation.wrapping_add(1);
+        }
+        timer.stop();
+        if !input.trim().is_empty() && state.borrow().account_verified {
+            tide_provider::prewarm();
+        }
         // Songs already played from search show at once, without a network round trip.
         ui.set_suggested_picks(ModelRc::new(VecModel::from(
             super::matching_picks(&state.borrow().settings, &input)
@@ -232,88 +357,141 @@ fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
             && !query.contains(['/', '\\', ':'])
             && !query.chars().any(char::is_control)
             && !Path::new(&query).is_file();
-        let weak = weak.clone();
-        let state = state.clone();
-        let owner = Rc::downgrade(&timer);
-        let work = work.clone();
-        timer.start(
-            slint::TimerMode::Repeated,
-            Duration::from_millis(350),
-            move || {
-                let (Some(ui), Some(timer)) = (weak.upgrade(), owner.upgrade()) else {
-                    return;
-                };
-                let state = state.borrow();
-                let mut work = work.borrow_mut();
-                let show = eligible
-                    && ui.get_suggestions_open()
-                    && state.account_verified
-                    && ui.get_source_input().trim() == query
-                    && !ui.get_account_open()
-                    && !ui.get_settings_open()
-                    && !ui.get_collapsed()
-                    && !ui.get_lyrics_open()
-                    && !ui.get_jam_open();
-                if let Some(active) = work.as_ref() {
-                    let result = match active.receiver.try_recv() {
-                        Ok(result) => result.ok(),
-                        Err(mpsc::TryRecvError::Empty) => return,
-                        Err(mpsc::TryRecvError::Disconnected) => None,
-                    };
-                    let matches = show
-                        && active.query == query
-                        && state.saved_connection.as_ref() == Some(&active.connection);
-                    *work = None;
-                    if matches {
-                        if let Some(Response::Suggestions { items }) = result {
-                            ui.set_search_suggestions(ModelRc::new(VecModel::from(
-                                items
-                                    .into_iter()
-                                    .take(5)
-                                    .filter(|value| {
-                                        !value.is_empty()
-                                            && value.len() <= 480
-                                            && !value.contains(['/', '\\', ':'])
-                                            && !value.chars().any(char::is_control)
-                                    })
-                                    .map(slint::SharedString::from)
-                                    .collect::<Vec<_>>(),
-                            )));
+        if !eligible {
+            ui.set_search_suggestions(ModelRc::default());
+            return;
+        }
+        // Serve cached suggestions instantaneously on backspace/retype.
+        {
+            let s = state.borrow();
+            if s.account_verified {
+                if let Some(conn) = s.saved_connection.as_ref() {
+                    let cached = SUGGESTION_CACHE.with(|cache| {
+                        let mut cache = cache.borrow_mut();
+                        let pos = cache
+                            .iter()
+                            .position(|(c, q, _, _)| c == conn && q == &query)?;
+                        let entry = cache.remove(pos)?;
+                        if entry.3.elapsed() < SUGGESTION_CACHE_TTL {
+                            let items = entry.2.clone();
+                            cache.push_back(entry);
+                            Some(items)
+                        } else {
+                            None
                         }
-                        timer.stop();
+                    });
+                    if let Some(items) = cached {
+                        ui.set_search_suggestions(ModelRc::new(VecModel::from(items)));
                         return;
                     }
                 }
-                if !show {
-                    timer.stop();
-                    return;
-                }
-                let (Some(provider), Some(connection)) =
-                    (state.provider.clone(), state.saved_connection.clone())
-                else {
-                    timer.stop();
+            }
+        }
+        ui.set_search_suggestions(ModelRc::default());
+        let generation = suggest_state.borrow().generation;
+        let weak = weak.clone();
+        let state = state.clone();
+        let suggest_state = suggest_state.clone();
+        timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(220),
+            move || {
+                let Some(ui) = weak.upgrade() else {
                     return;
                 };
-                let (sender, receiver) = mpsc::sync_channel(1);
+                let (provider, connection) = {
+                    let state = state.borrow();
+                    let show = ui.get_suggestions_open()
+                        && state.account_verified
+                        && ui.get_source_input().trim() == query
+                        && !ui.get_account_open()
+                        && !ui.get_settings_open()
+                        && !ui.get_collapsed()
+                        && !ui.get_lyrics_open()
+                        && !ui.get_jam_open();
+                    if !show {
+                        return;
+                    }
+                    let (Some(provider), Some(connection)) =
+                        (state.provider.clone(), state.saved_connection.clone())
+                    else {
+                        return;
+                    };
+                    (provider, connection)
+                };
+                let cancel = Arc::new(AtomicBool::new(false));
+                {
+                    let mut st = suggest_state.borrow_mut();
+                    if st.generation != generation {
+                        return;
+                    }
+                    st.cancel = cancel.clone();
+                }
                 let request = Request::Suggestions {
                     query: query.clone(),
                 };
-                if std::thread::Builder::new()
+                let ui_weak = weak.clone();
+                let query_for_ui = query.clone();
+                let conn_for_ui = connection.clone();
+                let cancel_for_ui = cancel.clone();
+                let _ = std::thread::Builder::new()
                     .name("tide-suggestions".into())
                     .spawn(move || {
-                        let _ = sender
-                            .send(provider.execute(request, Arc::new(AtomicBool::new(false))));
-                    })
-                    .is_ok()
-                {
-                    *work = Some(SuggestionWork {
-                        query: query.clone(),
-                        connection,
-                        receiver,
+                        let result = provider.execute(request, cancel).ok();
+                        if cancel_for_ui.load(Ordering::Acquire) {
+                            return;
+                        }
+                        let Some(Response::Suggestions { items }) = result else {
+                            return;
+                        };
+                        let filtered: Vec<String> = items
+                            .into_iter()
+                            .take(5)
+                            .filter(|value| {
+                                !value.is_empty()
+                                    && value.len() <= 480
+                                    && !value.contains(['/', '\\', ':'])
+                                    && !value.chars().any(char::is_control)
+                            })
+                            .collect();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            let shared: Vec<slint::SharedString> = filtered
+                                .into_iter()
+                                .map(slint::SharedString::from)
+                                .collect();
+                            SUGGESTION_CACHE.with(|cache| {
+                                let mut cache = cache.borrow_mut();
+                                cache.retain(|(c, q, _, _)| {
+                                    !(c == &conn_for_ui && q == &query_for_ui)
+                                });
+                                if cache.len() >= SUGGESTION_CACHE_CAPACITY {
+                                    cache.pop_front();
+                                }
+                                cache.push_back((
+                                    conn_for_ui,
+                                    query_for_ui.clone(),
+                                    shared.clone(),
+                                    Instant::now(),
+                                ));
+                            });
+                            let Some(ui) = ui_weak.upgrade() else {
+                                return;
+                            };
+                            if cancel_for_ui.load(Ordering::Acquire) {
+                                return;
+                            }
+                            let show = ui.get_suggestions_open()
+                                && ui.get_source_input().trim() == query_for_ui
+                                && !ui.get_account_open()
+                                && !ui.get_settings_open()
+                                && !ui.get_collapsed()
+                                && !ui.get_lyrics_open()
+                                && !ui.get_jam_open();
+                            if show {
+                                ui.set_search_suggestions(ModelRc::new(VecModel::from(shared)));
+                            }
+                        });
                     });
-                } else {
-                    timer.stop();
-                }
             },
         );
     });

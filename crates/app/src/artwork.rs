@@ -1,9 +1,9 @@
 //! Memory-only thumbnails. The UI thread owns Slint images; one worker handles
 //! public CDN requests and decoding, with bounded queues and allocation limits.
 use image::{imageops::FilterType, ImageFormat, ImageReader, Limits};
-use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
+use slint::{Color, Image, Rgb8Pixel, SharedPixelBuffer};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::Cursor,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -15,10 +15,8 @@ use std::{
 
 // Covers on screen together: sidebar playlists (40), a track list or grid
 // (up to 40), the queue panel (up to 40), plus the current song and header.
-// A cache smaller than that evicts visible covers, and each refresh re-requests
-// them, so artwork flickers and downloads never settle. 128 thumbnails at
-// 160x160 RGB stay under 10 MB.
-const CACHE_CAPACITY: usize = 128;
+// 192 thumbnails at 160x160 RGB stay under 15 MB and prevent scroll-back thrashing.
+const CACHE_CAPACITY: usize = 192;
 const PENDING_CAPACITY: usize = 32;
 // Fits the artwork-led shelves without retaining full-resolution source images.
 const SIDE: u32 = 160;
@@ -34,7 +32,7 @@ const MAX_URL_BYTES: usize = 4096;
 const NEGATIVE_TTL: Duration = Duration::from_secs(60);
 /// Small parallelism hides per-image latency on artwork-led pages while
 /// staying a few idle threads and connections.
-const FETCHERS: usize = 3;
+const FETCHERS: usize = 4;
 
 struct Request {
     url: String,
@@ -93,14 +91,34 @@ struct Completion {
     url: String,
     side: u32,
     generation: u64,
-    pixels: Option<Vec<u8>>,
+    buffer: Option<SharedPixelBuffer<Rgb8Pixel>>,
+    tint: Option<[u8; 3]>,
 }
 
 struct Entry {
-    url: String,
-    side: u32,
     image: Option<Image>,
+    tint: Option<[u8; 3]>,
     stored: Instant,
+    last_used: u64,
+}
+
+fn compute_tint_rgb(pixels: &[u8]) -> Option<[u8; 3]> {
+    let (mut red, mut green, mut blue, mut weight) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for rgb in pixels.as_chunks::<3>().0.iter().step_by(7) {
+        let (r, g, b) = (f32::from(rgb[0]), f32::from(rgb[1]), f32::from(rgb[2]));
+        let w = 0.1 + (r.max(g).max(b) - r.min(g).min(b)) / 255.0;
+        red += r * w;
+        green += g * w;
+        blue += b * w;
+        weight += w;
+    }
+    if weight <= 0.0 {
+        return None;
+    }
+    let (r, g, b) = (red / weight, green / weight, blue / weight);
+    let scale = 210.0 / r.max(g).max(b).max(24.0);
+    let channel = |value: f32| (value * scale).clamp(0.0, 255.0) as u8;
+    Some([channel(r), channel(g), channel(b)])
 }
 
 /// Delivers synthetic thumbnails to a cache made by `new_synthetic`.
@@ -109,12 +127,16 @@ pub struct SyntheticFeed(SyncSender<Completion>);
 impl SyntheticFeed {
     /// Queue a solid-colour thumbnail; false when the bounded queue is full.
     pub fn push(&self, url: &str, shade: u8) -> bool {
+        let pixels = vec![shade; (SIDE * SIDE * 3) as usize];
+        let tint = compute_tint_rgb(&pixels);
+        let buffer = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&pixels, SIDE, SIDE);
         self.0
             .try_send(Completion {
                 url: url.to_owned(),
                 side: SIDE,
                 generation: 0,
-                pixels: Some(vec![shade; (SIDE * SIDE * 3) as usize]),
+                buffer: Some(buffer),
+                tint,
             })
             .is_ok()
     }
@@ -125,7 +147,8 @@ impl SyntheticFeed {
 /// available request slots. Clones handed to models share
 /// their pixel storage; model rows should also be bounded by the caller.
 pub struct ArtworkCache {
-    entries: VecDeque<Entry>,
+    entries: HashMap<(String, u32), Entry>,
+    lru_clock: u64,
     pending: HashSet<(String, u32)>,
     requests: Option<Arc<RequestQueue>>,
     results: Receiver<Completion>,
@@ -138,7 +161,8 @@ impl ArtworkCache {
     pub fn new_disabled() -> Self {
         let (_, results) = mpsc::sync_channel(PENDING_CAPACITY);
         Self {
-            entries: VecDeque::with_capacity(CACHE_CAPACITY),
+            entries: HashMap::with_capacity(CACHE_CAPACITY),
+            lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: None,
             results,
@@ -152,7 +176,8 @@ impl ArtworkCache {
     pub fn new_synthetic() -> (Self, SyntheticFeed) {
         let (sender, results) = mpsc::sync_channel(PENDING_CAPACITY);
         let cache = Self {
-            entries: VecDeque::with_capacity(CACHE_CAPACITY),
+            entries: HashMap::with_capacity(CACHE_CAPACITY),
+            lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: None,
             results,
@@ -191,13 +216,25 @@ impl ArtworkCache {
                 .is_ok();
         }
         Self {
-            entries: VecDeque::with_capacity(CACHE_CAPACITY),
+            entries: HashMap::with_capacity(CACHE_CAPACITY),
+            lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: spawned.then_some(requests),
             results,
             generation,
             stopped,
         }
+    }
+
+    /// Cached representative tint colour for a URL (computed off the UI thread).
+    pub fn tint_for(&self, url: &str) -> Option<Color> {
+        let lookup = |side: u32| {
+            self.entries
+                .get(&(url.to_owned(), side))
+                .and_then(|entry| entry.tint)
+        };
+        let rgb = lookup(SIDE).or_else(|| lookup(FEATURE_SIDE))?;
+        Some(Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]))
     }
 
     /// Return a shared thumbnail or an empty image (the UI draws its placeholder).
@@ -219,24 +256,28 @@ impl ArtworkCache {
         self.request(url, FEATURE_SIDE, false)
     }
 
+    fn next_stamp(&mut self) -> u64 {
+        self.lru_clock = self.lru_clock.wrapping_add(1);
+        self.lru_clock
+    }
+
     fn request(&mut self, url: &str, side: u32, priority: bool) -> Image {
         // Check the cache before reparsing already validated URLs on every refresh.
-        if let Some(index) = self
-            .entries
-            .iter()
-            .position(|entry| entry.url == url && entry.side == side)
-        {
-            let entry = self.entries.remove(index).unwrap();
+        let key = (url.to_owned(), side);
+        let expired = if let Some(entry) = self.entries.get_mut(&key) {
             if entry.image.is_some() || entry.stored.elapsed() < NEGATIVE_TTL {
-                let image = entry.image.clone().unwrap_or_default();
-                self.entries.push_back(entry);
-                return image;
+                self.lru_clock = self.lru_clock.wrapping_add(1);
+                entry.last_used = self.lru_clock;
+                return entry.image.clone().unwrap_or_default();
             }
+            true
+        } else {
+            false
+        };
+        if expired {
+            self.entries.remove(&key);
         }
-        let pending = self
-            .pending
-            .iter()
-            .any(|(key, size)| key == url && *size == side);
+        let pending = self.pending.contains(&key);
         if priority && pending {
             if let Some(requests) = &self.requests {
                 let mut items = requests.items.lock().unwrap();
@@ -267,7 +308,7 @@ impl ArtworkCache {
             return Image::default();
         }
         let request = Request {
-            url: url.to_owned(),
+            url: key.0.clone(),
             side,
             generation: self.generation.load(Ordering::Acquire),
         };
@@ -276,29 +317,29 @@ impl ArtworkCache {
             .as_ref()
             .is_some_and(|sender| sender.enqueue(request, priority))
         {
-            self.pending.insert((url.to_owned(), side));
+            self.pending.insert(key);
         }
         Image::default()
     }
 
     pub fn poll(&mut self) -> bool {
-        let mut changed = false;
+        !self.poll_completed().is_empty()
+    }
+
+    /// Drain completed artwork thumbnails (already packed into SharedPixelBuffers
+    /// on worker threads) and return the completed URLs for targeted row updates.
+    pub fn poll_completed(&mut self) -> Vec<String> {
+        let mut completed = Vec::new();
         while let Ok(result) = self.results.try_recv() {
             if result.generation != self.generation.load(Ordering::Acquire) {
                 continue;
             }
             self.pending.remove(&(result.url.clone(), result.side));
-            let image = result.pixels.map(|pixels| {
-                Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
-                    &pixels,
-                    result.side,
-                    result.side,
-                ))
-            });
-            changed = true;
-            self.insert(result.url, result.side, image);
+            let image = result.buffer.map(Image::from_rgb8);
+            completed.push(result.url.clone());
+            self.insert_with_tint(result.url, result.side, image, result.tint);
         }
-        changed
+        completed
     }
 
     /// Clear account-related artwork and invalidate queued/in-progress completions.
@@ -312,39 +353,58 @@ impl ArtworkCache {
         while self.results.try_recv().is_ok() {}
     }
 
+    #[cfg(test)]
     fn insert(&mut self, url: String, side: u32, image: Option<Image>) {
-        if let Some(index) = self
-            .entries
-            .iter()
-            .position(|entry| entry.url == url && entry.side == side)
-        {
-            self.entries.remove(index);
-        }
-        if side == FEATURE_SIDE
-            && self
+        self.insert_with_tint(url, side, image, None);
+    }
+
+    fn insert_with_tint(
+        &mut self,
+        url: String,
+        side: u32,
+        image: Option<Image>,
+        tint: Option<[u8; 3]>,
+    ) {
+        let key = (url, side);
+        self.entries.remove(&key);
+        if side == FEATURE_SIDE {
+            let feature_count = self
                 .entries
-                .iter()
-                .filter(|entry| entry.side == FEATURE_SIDE)
-                .count()
-                >= FEATURE_CAPACITY
-        {
-            if let Some(index) = self
-                .entries
-                .iter()
-                .position(|entry| entry.side == FEATURE_SIDE)
-            {
-                self.entries.remove(index);
+                .keys()
+                .filter(|(_, s)| *s == FEATURE_SIDE)
+                .count();
+            if feature_count >= FEATURE_CAPACITY {
+                if let Some(oldest_key) = self
+                    .entries
+                    .iter()
+                    .filter(|((_, s), _)| *s == FEATURE_SIDE)
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(k, _)| k.clone())
+                {
+                    self.entries.remove(&oldest_key);
+                }
             }
         }
         if self.entries.len() == CACHE_CAPACITY {
-            self.entries.pop_front();
+            if let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&oldest_key);
+            }
         }
-        self.entries.push_back(Entry {
-            url,
-            side,
-            image,
-            stored: Instant::now(),
-        });
+        let stamp = self.next_stamp();
+        self.entries.insert(
+            key,
+            Entry {
+                image,
+                tint,
+                stored: Instant::now(),
+                last_used: stamp,
+            },
+        );
     }
 }
 
@@ -379,7 +439,12 @@ fn allowed_url(value: &str) -> bool {
     url.host_str().is_some_and(|host| {
         ["ytimg.com", "ggpht.com", "googleusercontent.com"]
             .iter()
-            .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+            .any(|suffix| {
+                host == *suffix
+                    || host
+                        .strip_suffix(suffix)
+                        .is_some_and(|prefix| prefix.ends_with('.'))
+            })
     })
 }
 
@@ -388,7 +453,7 @@ fn agent() -> ureq::Agent {
         .https_only(true)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(5)))
-        .max_idle_connections(FETCHERS)
+        .max_idle_connections(FETCHERS * 3)
         .max_idle_connections_per_host(FETCHERS)
         .input_buffer_size(16 * 1024)
         .output_buffer_size(4096)
@@ -411,7 +476,18 @@ fn worker(
         if request.generation != generation.load(Ordering::Acquire) {
             continue;
         }
-        let pixels = fetch(&agent, &request.url, request.side);
+        let (buffer, tint) = match fetch(&agent, &request.url, request.side) {
+            Some(pixels) => {
+                let tint = compute_tint_rgb(&pixels);
+                let buffer = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+                    &pixels,
+                    request.side,
+                    request.side,
+                );
+                (Some(buffer), tint)
+            }
+            None => (None, None),
+        };
         if stopped.load(Ordering::Acquire) {
             break;
         }
@@ -423,7 +499,8 @@ fn worker(
                 url: request.url,
                 side: request.side,
                 generation: request.generation,
-                pixels,
+                buffer,
+                tint,
             })
             .is_err()
         {
@@ -696,8 +773,8 @@ mod tests {
         cache.get_or_request("https://i.ytimg.com/0");
         cache.insert("https://i.ytimg.com/new".into(), SIDE, None);
         assert_eq!(cache.entries.len(), CACHE_CAPACITY);
-        assert!(cache.entries.iter().any(|entry| entry.url.ends_with("/0")));
-        assert!(!cache.entries.iter().any(|entry| entry.url.ends_with("/1")));
+        assert!(cache.entries.keys().any(|(url, _)| url.ends_with("/0")));
+        assert!(!cache.entries.keys().any(|(url, _)| url.ends_with("/1")));
         cache.clear();
         assert!(cache.entries.is_empty());
         assert!(cache.pending.is_empty());
@@ -802,8 +879,8 @@ mod tests {
         assert_eq!(
             cache
                 .entries
-                .iter()
-                .filter(|entry| entry.side == FEATURE_SIDE)
+                .keys()
+                .filter(|(_, side)| *side == FEATURE_SIDE)
                 .count(),
             FEATURE_CAPACITY
         );
@@ -830,7 +907,8 @@ mod tests {
                 url: "https://i.ytimg.com/old".into(),
                 side: SIDE,
                 generation: 0,
-                pixels: Some(vec![0; (SIDE * SIDE * 3) as usize]),
+                buffer: Some(SharedPixelBuffer::<Rgb8Pixel>::new(SIDE, SIDE)),
+                tint: None,
             })
             .unwrap();
         assert!(!cache.poll());

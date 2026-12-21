@@ -10,6 +10,14 @@
   installers as a virus by mistake.
 - The privacy policy explains in more detail what Tide stores and which
   services it connects to.
+- Songs you are likely to play next start much sooner. As well as the
+  next song in the queue, Tide now gets the top search result and the first song
+  of an open playlist, album or artist ready before you press play. Other songs
+  take as long as before.
+- Going back to a recent song no longer looks it up again.
+- The gap between songs in the queue and the wait after a skip are shorter.
+- Search, Home and library pages load faster. Tide keeps its YouTube Music
+  helper ready for up to three minutes instead of starting it for every request.
 
 ## 0.4.41 - 2026-12-18
 
