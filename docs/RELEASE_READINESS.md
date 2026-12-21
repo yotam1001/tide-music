@@ -6,8 +6,8 @@ Use [the release script](../scripts/release_tide.py) on the signing PC after
 the owner approves the version and the shipping changes are on `main`. See
 the [release signing guide](RELEASE_SIGNING.md) for invocation and resume steps.
 
-The release PR checks cover Windows, the Jam lab, Mac Rust tests and Mac
-playback. The script also requires a green Windows run on the current `main`
+The release PR checks cover Windows and the Jam lab. Mac Rust and playback
+checks run on the feature PRs instead; confirm they passed there. The script also requires a green Windows run on the current `main`
 commit before it merges. Both Mac bundles are built once, from the release tag.
 See [CI](CI.md) for what runs at each stage.
 Keep the bundled mpv pin in `packaging/macos/runtime.lock.json` aligned with
