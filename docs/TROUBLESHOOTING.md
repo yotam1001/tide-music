@@ -17,6 +17,20 @@ The current public installers (`TideSetup.exe` for Windows, `Tide.dmg` / `Tide-I
 | Setup says Tide is still running | Close its windows and finish or cancel companion imports. Setup deliberately does not kill running processes. |
 | Browser helper registration conflicts | Use matching app/extension packages and the actual extension ID. Report the conflict; do not edit the registry to force it. |
 
+### Setup is flagged by Microsoft Defender
+
+New, unsigned releases have no download history yet, so Defender's automatic
+checks sometimes flag `TideSetup.exe` even when it is the genuine file. Do not
+turn off Defender or add exclusions. Instead:
+
+1. Download only from the [latest release](https://github.com/yotam1001/tide-music/releases/latest)
+   and compare the file's SHA-256 (`Get-FileHash TideSetup.exe` in PowerShell)
+   with `SHA256SUMS.txt` in the same release.
+2. Note the threat name under **Windows Security → Virus & threat protection →
+   Protection history**, then [open an issue](https://github.com/yotam1001/tide-music/issues)
+   with that name, the release version and the hash. Maintainers submit the file
+   to Microsoft for review; detections are usually cleared within a few days.
+
 ## Connecting your account
 
 Follow the [Chrome connection guide](BROWSER_COMPANION_BETA.md) in order. Loading

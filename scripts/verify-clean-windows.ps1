@@ -5,8 +5,8 @@ Opt-in real installation probe for a disposable GitHub-hosted Windows runner.
 .DESCRIPTION
 Installs, updates, launches and uninstalls the supplied verified preview package.
 Uses real current-user Windows integration with a synthetic Chrome extension ID;
-it never opens a browser or imports an account. This does not test GUI clicks,
-Chrome extension installation or authenticated session transfer. Evidence remains
+it never opens a browser or imports an account. This does not test Chrome
+extension installation or authenticated session transfer. Evidence remains
 in RUNNER_TEMP even after a failure. Never run this on a personal Windows machine.
 #>
 [CmdletBinding()]
@@ -152,9 +152,10 @@ function Assert-CleanSentinel {
         }
     }
 }
-function Assert-CleanInstallation([string]$Version) {
+function Assert-CleanInstallation([string]$Version, [string]$Browser = 'Chrome') {
     $state = Get-TideInstallState $taskInstallRoot
-    if (!$state -or $state.AppVersion -ne $Version -or $state.Browser -ne 'Chrome' -or $state.ExtensionId -ne $taskExtensionId) {
+    if (!$state -or $state.AppVersion -ne $Version -or $state.Browser -ne $Browser -or
+        [string]$state.ExtensionId -ne $(if ($Browser -eq 'Chrome') { $taskExtensionId } else { '' })) {
         throw 'Installed ownership record differs from the requested probe installation.'
     }
     $release = Get-TideChild $taskInstallRoot ('releases/' + $state.Release)
@@ -171,6 +172,13 @@ function Assert-CleanInstallation([string]$Version) {
         if (!(Test-TideShortcutMatch (Get-TideShortcut (Join-Path $taskShortcutRoot $name)) $expectedLinks[$name])) {
             throw 'Real Start-menu shortcut does not match the installed release.'
         }
+    }
+    if ($Browser -eq 'None') {
+        foreach ($subkey in $taskHostSuffixes) {
+            if (Test-CleanRegistryKey CurrentUser Registry64 $subkey) { throw 'Setup registered a browser nobody chose.' }
+        }
+        Assert-CleanSentinel
+        return $release
     }
     $chromeKey = Get-Item -LiteralPath ('HKCU:\' + $taskHostSuffixes[1])
     try { $manifestPath = $chromeKey.GetValue('') } finally { $chromeKey.Dispose() }
@@ -191,6 +199,66 @@ function Assert-CleanInstallation([string]$Version) {
     }
     Assert-CleanSentinel
     return $release
+}
+
+function Invoke-CleanUninstall([string]$Label) {
+    $taskUninstallCommand = (Get-TideUninstallEntry).UninstallString
+    if ($taskUninstallCommand -notmatch '^"([^"]+)" (.+)$') { throw 'Registered uninstall command cannot be parsed.' }
+    $taskUninstallExecutable = $Matches[1]; $taskUninstallArguments = $Matches[2]
+    if ($taskUninstallExecutable -ne $taskPowerShell) { throw 'Registered uninstaller is not the expected Windows PowerShell.' }
+    Invoke-CleanChild -Executable $taskUninstallExecutable -Arguments @() -RawArguments $taskUninstallArguments `
+        -WorkingDirectory $taskInstallRoot -Label $Label -TimeoutSeconds 120 | Out-Null
+    foreach ($path in @($taskInstallRoot, $taskShortcutRoot)) {
+        if (Test-Path -LiteralPath $path) { throw 'Uninstall left owned installation or Start-menu files.' }
+    }
+    foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryHive]::LocalMachine)) {
+        foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
+            foreach ($subkey in @($taskUninstallSuffix) + $taskHostSuffixes) {
+                if (Test-CleanRegistryKey $hive $view $subkey) { throw 'Uninstall left a Tide registry integration entry.' }
+            }
+        }
+    }
+}
+# Click the real setup window's buttons through window messages, as a first-time
+# user would, then return the release directory of the player it opened.
+function Invoke-CleanSetupWindow {
+    Add-Type -Namespace TideProbe -Name Window -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string text);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr first, IntPtr second);
+'@
+    $previousAppdata = $env:APPDATA
+    try {
+        $env:APPDATA = $taskIsolatedProfile
+        $setup = Start-Process -FilePath $taskSetup -WorkingDirectory $env:RUNNER_TEMP -PassThru
+    } finally { $env:APPDATA = $previousAppdata }
+    foreach ($step in @(@('Install Tide', 60), @('Open Tide', 600))) {
+        $button = [IntPtr]::Zero
+        $deadline = [DateTime]::UtcNow.AddSeconds($step[1])
+        while ($button -eq [IntPtr]::Zero) {
+            if ($setup.HasExited) { throw 'Setup window closed early.' }
+            if ([DateTime]::UtcNow -gt $deadline) { throw ('Setup window never offered: ' + $step[0]) }
+            Start-Sleep -Milliseconds 250
+            $setup.Refresh()
+            if ($setup.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+            if ([TideProbe.Window]::FindWindowEx($setup.MainWindowHandle, [IntPtr]::Zero, [NullString]::Value, 'Try again') -ne [IntPtr]::Zero) {
+                throw 'Setup window reported a failed installation.'
+            }
+            $button = [TideProbe.Window]::FindWindowEx($setup.MainWindowHandle, [IntPtr]::Zero, [NullString]::Value, $step[0])
+        }
+        if (![TideProbe.Window]::PostMessage($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Setup button could not be clicked.' }
+    }
+    if (!$setup.WaitForExit(60000) -or $setup.ExitCode -ne 0) { throw 'Setup did not close after opening Tide.' }
+    $players = @(Get-Process -Name tide-music -ErrorAction SilentlyContinue)
+    if ($players.Count -ne 1) { throw 'Setup did not open exactly one player.' }
+    $path = $players[0].Path
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (!$players[0].HasExited -and $players[0].MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 200; $players[0].Refresh()
+    }
+    if ($players[0].HasExited -or !$players[0].CloseMainWindow() -or !$players[0].WaitForExit(15000)) {
+        throw 'The newly installed player did not show and close normally.'
+    }
+    return [IO.Path]::GetDirectoryName($path)
 }
 
 try {
@@ -402,25 +470,59 @@ try {
 
     # Exercise the actual registered command, including the harder legacy case
     # where the invoking process starts inside the installation being removed.
-    $taskUninstallCommand = (Get-TideUninstallEntry).UninstallString
-    if ($taskUninstallCommand -notmatch '^"([^"]+)" (.+)$') { throw 'Registered uninstall command cannot be parsed.' }
-    $taskUninstallExecutable = $Matches[1]; $taskUninstallArguments = $Matches[2]
-    if ($taskUninstallExecutable -ne $taskPowerShell) { throw 'Registered uninstaller is not the expected Windows PowerShell.' }
-    Invoke-CleanChild -Executable $taskUninstallExecutable -Arguments @() -RawArguments $taskUninstallArguments `
-        -WorkingDirectory $taskInstallRoot -Label 'registered-uninstall' -TimeoutSeconds 120 | Out-Null
-    foreach ($path in @($taskInstallRoot, $taskShortcutRoot)) {
-        if (Test-Path -LiteralPath $path) { throw 'Uninstall left owned installation or Start-menu files.' }
+    Invoke-CleanUninstall 'registered-uninstall'
+    Assert-CleanSentinel
+
+    # Everything above installed the baseline with its own PowerShell scripts.
+    # From here the packaged setup makes the first installation itself.
+    $taskNativeLink = Join-Path $taskShortcutRoot 'Tide.lnk'
+    [IO.Directory]::CreateDirectory($taskShortcutRoot) | Out-Null
+    $taskForeign = (New-Object -ComObject WScript.Shell).CreateShortcut($taskNativeLink)
+    $taskForeign.TargetPath = Join-Path $env:SystemRoot 'System32/notepad.exe'
+    $taskForeign.Save()
+    $taskForeignHash = (Get-FileHash -LiteralPath $taskNativeLink).Hash
+    Invoke-CleanChild $taskSetup @('--silent') 'native-foreign-shortcut' 600 -ExpectedExitCode 1 | Out-Null
+    if ((Get-FileHash -LiteralPath $taskNativeLink).Hash -ne $taskForeignHash -or (Test-Path -LiteralPath $taskInstallRoot) -or (Get-TideUninstallEntry)) {
+        throw 'Refused setup changed a shortcut, folder or registration it did not own.'
     }
-    foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryHive]::LocalMachine)) {
-        foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
-            foreach ($subkey in @($taskUninstallSuffix) + $taskHostSuffixes) {
-                if (Test-CleanRegistryKey $hive $view $subkey) { throw 'Uninstall left a Tide registry integration entry.' }
-            }
-        }
+    # Only the fixture file goes; setup accepts the empty Start-menu folder.
+    [IO.File]::Delete($taskNativeLink)
+    Write-Host 'PASS native setup refused a foreign shortcut without changing anything'
+
+    $taskNativeRelease = Invoke-CleanSetupWindow
+    if ($taskNativeRelease -ne (Assert-CleanInstallation $taskUpdatedVersion 'None')) { throw 'Setup opened a player other than the installed one.' }
+    Invoke-CleanChild (Join-Path $taskNativeRelease 'tools/mpv.exe') @('--version') 'native-mpv-version' 30 | Out-Null
+    Invoke-CleanChild (Join-Path $taskNativeRelease 'tools/yt-dlp.exe') @('--version') 'native-yt-dlp-version' 30 | Out-Null
+    Invoke-CleanChild (Join-Path $taskNativeRelease 'tools/deno.exe') @('--version') 'native-deno-version' 30 | Out-Null
+    Invoke-CleanChild (Join-Path $taskNativeRelease '.tools/provider-venv/Scripts/python.exe') $taskPythonArgs 'native-private-python' 30 | Out-Null
+    Invoke-CleanChild (Join-Path $taskNativeRelease 'tide-music.exe') @('--verify-installed-updater') 'native-update-eligibility' 60 | Out-Null
+    Write-Host 'PASS setup window made a first installation and opened Tide'
+
+    # A leftover pending record is only found after shortcuts and the uninstall
+    # entry were switched, so this failure exercises the late rollback.
+    $taskPending = Join-Path $taskInstallRoot '.tide-install.pending.json'
+    [IO.File]::WriteAllText($taskPending, '{}')
+    Invoke-CleanChild $taskSetup @('--silent') 'native-rollback' 600 -ExpectedExitCode 1 | Out-Null
+    if ([IO.File]::ReadAllText((Join-Path $taskEvidence 'native-rollback.stderr.log')) -notmatch 'interrupted installation record') {
+        throw 'Setup failed for a reason other than the rollback fixture.'
     }
+    if ((Assert-CleanInstallation $taskUpdatedVersion 'None') -ne $taskNativeRelease -or [IO.File]::ReadAllText($taskPending) -cne '{}' -or
+        @(Get-ChildItem -LiteralPath (Join-Path $taskInstallRoot 'releases') -Force).Count -ne 1) {
+        throw 'Failed setup did not restore the previous installation exactly.'
+    }
+    [IO.File]::Delete($taskPending)
+    Write-Host 'PASS late setup failure rolled back to the working installation'
+
+    $taskSilentOutput = Invoke-CleanChild $taskSetup @('--silent') 'native-silent-reinstall' 600
+    $taskSilentRelease = Assert-CleanInstallation $taskUpdatedVersion 'None'
+    if ($taskSilentRelease -eq $taskNativeRelease -or (Test-Path -LiteralPath $taskNativeRelease) -or
+        !$taskSilentOutput.Contains('TIDE_RESULT|' + (Join-Path $taskSilentRelease 'tide-music.exe'))) {
+        throw 'Silent setup did not replace the previous owned release.'
+    }
+    Invoke-CleanUninstall 'native-registered-uninstall'
     Assert-CleanSentinel
     [IO.File]::WriteAllText((Join-Path $taskEvidence 'result.txt'), 'PASS real clean Windows installation, background automatic update/restart, runtimes, synthetic Chrome registration and account handoff, installed local-audio UI and removal. No live Google sign-in tested.')
-    Write-Host 'PASS clean Windows integration; this does not validate GUI clicks or authenticated Chrome import.'
+    Write-Host 'PASS clean Windows integration; this does not validate authenticated Chrome import.'
 } catch {
     [IO.File]::WriteAllText((Join-Path $taskEvidence 'result.txt'), 'FAIL clean Windows integration. Owned failure evidence retained; no automatic cleanup was attempted.')
     Write-Warning 'Clean Windows probe failed. Evidence and any partial owned installation remain on the disposable runner.'

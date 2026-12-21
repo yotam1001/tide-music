@@ -52,12 +52,11 @@ For manual publication or recovery, use these steps.
    browser packages and fresh-clone privacy scan. Download the tested artifacts.
 2. Independently inspect the installer payload, version and source correspondence.
    Do not automatically sign whatever the latest CI job supplies.
-   When a trusted Windows code-signing certificate is available, sign the
-   final setup EXE with [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
-   using SHA-256 and an RFC 3161 timestamp. Verify it with `signtool verify /pa`
-   before signing the Tide update manifest, which covers the exact installer bytes.
-   For an antivirus detection, submit the exact affected file through the
-   [Microsoft software developer submission portal](https://www.microsoft.com/en-us/wdsi/filesubmission/?persona=SoftwareDeveloper).
+   Once [Authenticode signing](#windows-authenticode-signing) is configured, the
+   CI artifact is already signed; confirm `Get-AuthenticodeSignature` reports
+   `Valid` before signing the Tide update manifest, which covers the exact
+   (signed) installer bytes. Never re-sign or modify setup after the manifest.
+   For an antivirus detection, follow [Antivirus detections](#antivirus-detections).
 3. On the signing PC, install `cryptography` for this maintainer tool if necessary,
    then run:
 
@@ -90,3 +89,58 @@ The first upgrade from clients through 0.4.0 still uses their previous trust
 model; code in a future release cannot retroactively protect an older executable.
 Manual installer downloads still use Windows' existing publisher/SmartScreen
 checks: the update signature does not provide Authenticode signing.
+
+## Windows Authenticode signing
+
+Tide applies to [SignPath Foundation](https://signpath.org/), which provides free
+code signing for open-source projects (certificate issued to SignPath Foundation,
+signing run by SignPath.io). No paid certificate or hosting is used. Until the
+project is approved and configured, CI builds unsigned setups and every signing
+step in `.github/workflows/ci.yml` is skipped.
+
+The `preview` job signs only when both of these exist in the repository settings:
+
+| Setting | Kind | Value |
+| --- | --- | --- |
+| `SIGNPATH_API_TOKEN` | Actions secret | API token of the SignPath CI user that submits requests |
+| `SIGNPATH_ORGANIZATION_ID` | Actions variable | SignPath organization ID |
+| `SIGNPATH_PROJECT_SLUG` | Actions variable, optional | Defaults to `tide-music` |
+| `SIGNPATH_SIGNING_POLICY_SLUG` | Actions variable, optional | Defaults to `release-signing` |
+
+With them, the job uploads an unsigned copy, submits it with SignPath's GitHub
+Action (pinned to a commit), waits up to an hour for the owner's manual approval in
+SignPath, checks the returned file has a valid timestamped signature, the same
+product name and version, and a valid embedded payload, then replaces
+`dist/TideSetup.exe` before the release artifact is uploaded. The clean-install
+job and `release_tide.py` therefore test and publish the signed bytes. Fork pull
+requests never receive the secret and stay unsigned.
+
+SignPath's artifact configuration must enforce file metadata: product name
+`Tide Music` and the release's product version (both set by
+`scripts/build-installer.ps1`). Only `TideSetup.exe` is signed. The executables
+inside its payload are covered by the payload checksums, not by Authenticode;
+signing them would need signing before `scripts/package-preview.ps1` builds the
+checksum list.
+
+SignPath Foundation also requires a **Code signing policy** section on the
+project home page and release pages. Add it only after approval, with this text:
+
+> **Code signing policy.** Free code signing provided by [SignPath.io](https://about.signpath.io/),
+> certificate by [SignPath Foundation](https://signpath.org/).
+> Committers, reviewers and approvers: [repository owner](https://github.com/yotam1001).
+> Privacy: this program will not transfer any information to other networked
+> systems unless specifically requested by the user or the person installing or
+> operating it. Tide connects to YouTube Music, GitHub release downloads and the
+> playback tools' upstream hosts only for features the user starts.
+
+## Antivirus detections
+
+Unsigned, newly released setups can be flagged by Microsoft Defender's cloud
+heuristics. Ask the reporter for the exact threat name from Windows Security →
+Protection history. Then, signed in with the maintainer's Microsoft account,
+submit the exact affected `TideSetup.exe` through the
+[Microsoft software developer submission portal](https://www.microsoft.com/en-us/wdsi/filesubmission/?persona=SoftwareDeveloper)
+as **Incorrect detection (false positive)**, with the release URL, the SHA-256
+from `SHA256SUMS.txt` and the threat name. Record the submission ID in the issue.
+Never ask users to disable Defender or add exclusions.
+
