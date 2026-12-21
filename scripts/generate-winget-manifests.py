@@ -62,6 +62,7 @@ ManifestVersion: {SCHEMA}
 Publisher: Tide contributors
 PublisherUrl: {REPOSITORY}
 PublisherSupportUrl: {REPOSITORY}/issues
+PrivacyUrl: {REPOSITORY}/blob/main/PRIVACY.md
 PackageName: Tide
 PackageUrl: https://tide-music-links.netlify.app/
 License: MIT

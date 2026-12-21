@@ -44,6 +44,10 @@ python scripts/generate-winget-manifests.py --installer dist/winget/TideSetup-wi
 winget validate --manifest .local/winget-prep/manifests/t/TideMusic/Tide/0.4.5 --disable-interactivity
 ```
 
+The default-locale manifest must keep `PrivacyUrl`, which WinGet policy 1.5.1
+requires. It points to [PRIVACY.md](../PRIVACY.md) on `main`. Update that notice in
+the same change whenever Tide contacts a new service or stores new data.
+
 The generator hashes the installer supplied to it. Its URL is a proposed asset
 location until publication; schema validation alone does not establish that the
 asset exists, can be downloaded, or installs successfully.
