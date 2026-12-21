@@ -8,7 +8,8 @@
 - The Windows installer now installs directly instead of running a hidden
   PowerShell script, a pattern that made Microsoft Defender flag some
   installers as a virus by mistake.
-- The privacy policy now covers everything Tide stores and connects to.
+- The privacy policy explains in more detail what Tide stores and which
+  services it connects to.
 
 ## 0.4.41 - 2026-12-18
 
