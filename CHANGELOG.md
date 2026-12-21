@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Updates are easier to spot. When a new version is out, an **Update** button
+  appears at the top of the window, next to Settings. It shows the download
+  progress, then offers to restart Tide.
 - The Mac version is back in step with Windows. It includes the 0.4.41 changes:
   other apps keep their sound while bit-perfect output is paused, and Tide uses
   less CPU in the background.
