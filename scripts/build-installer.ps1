@@ -48,10 +48,10 @@ try {
     & $taskCompiler /nologo /target:winexe /platform:x64 /optimize+ /debug- /warnaserror+ `
         "/out:$taskOutput" "/win32icon:$(Join-Path $taskRoot 'ui/assets/tide.ico')" `
         "/win32manifest:$(Join-Path $taskRoot 'installer/app.manifest')" `
-        /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
+        /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Web.Extensions.dll `
         "/resource:$taskPackage,Tide.Payload" "/resource:$taskDigest,Tide.Payload.sha256" `
         "/resource:$taskVersionFile,Tide.Version" `
-        (Join-Path $taskRoot 'installer/TideSetup.cs') $taskAssemblyInfo
+        (Join-Path $taskRoot 'installer/TideSetup.cs') (Join-Path $taskRoot 'installer/InstallEngine.cs') $taskAssemblyInfo
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
     $taskFileInfo = (Get-Item -LiteralPath $taskOutput).VersionInfo
     if ($taskFileInfo.FileVersion -ne $taskWindowsVersion -or $taskFileInfo.ProductVersion -ne $taskVersion) { throw 'Setup file properties do not match the release version.' }

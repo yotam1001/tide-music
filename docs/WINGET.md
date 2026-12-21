@@ -31,6 +31,11 @@ installs per user, downloads checksum-pinned private playback dependencies,
 registers `Tide` / `Tide contributors` / `0.4.5` in Windows Apps, and supports
 `--silent`. Its existing uninstall command is noninteractive. Neither operation
 requires elevation. The original release asset must not be overwritten. Revision r2 also isolates the Windows PowerShell module path so setup works when launched from PowerShell 7.
+Setups built after 0.4.41 install in-process without starting PowerShell, so the
+module-path isolation no longer applies to installation. `--silent` keeps the same
+exit codes (0 installed, 1 failed, 2 invalid arguments) and stdout lines
+(`TIDE_PROGRESS|…`, `TIDE_RESULT|…`), and the registered uninstall command is
+unchanged, so existing manifests need no switch changes.
 
 ## Manifests
 
@@ -38,6 +43,10 @@ requires elevation. The original release asset must not be overwritten. Revision
 python scripts/generate-winget-manifests.py --installer dist/winget/TideSetup-winget-r2.exe --version 0.4.5 --installer-url https://github.com/yotam1001/tide-music/releases/download/v0.4.5/TideSetup-winget-r2.exe --output .local/winget-prep/manifests/t/TideMusic/Tide/0.4.5
 winget validate --manifest .local/winget-prep/manifests/t/TideMusic/Tide/0.4.5 --disable-interactivity
 ```
+
+The default-locale manifest must keep `PrivacyUrl`, which WinGet policy 1.5.1
+requires. It points to [PRIVACY.md](../PRIVACY.md) on `main`. Update that notice in
+the same change whenever Tide contacts a new service or stores new data.
 
 The generator hashes the installer supplied to it. Its URL is a proposed asset
 location until publication; schema validation alone does not establish that the

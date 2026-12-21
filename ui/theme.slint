@@ -4,6 +4,9 @@ import { Button, CheckBox, Slider } from "std-widgets.slint";
 // Short, event-driven feedback. No animation runs while the UI is idle.
 export global ControlMotion {
     in property <bool> enabled: false;
+    // Tide's window is unfocused, minimized or in the tray. Ambient motion
+    // that only decorates (level bars) rests meanwhile.
+    in property <bool> backgrounded: false;
     out property <duration> feedback: self.enabled ? 100ms : 0ms;
     out property <duration> selection: self.enabled ? 150ms : 0ms;
 }
@@ -596,13 +599,14 @@ export component NavigationButton inherits Rectangle {
     }
 }
 
-// Level bars for the song that is playing. They rest when paused, and only
-// tick while motion is enabled; their timer exists only while shown.
+// Level bars for the song that is playing. They rest when paused or while the
+// window is in the background, and only tick while motion is enabled; their
+// timer exists only while shown.
 export component EqualizerBars inherits Rectangle {
     in property <bool> active: true;
     in property <color> ink: Theme.accent;
     private property <int> tick: 0;
-    private property <bool> moving: root.active && ControlMotion.enabled;
+    private property <bool> moving: root.active && ControlMotion.enabled && !ControlMotion.backgrounded;
     width: 16px;
     height: 14px;
     Timer { interval: 300ms; running: root.moving; triggered => { root.tick += 1; } }

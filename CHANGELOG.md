@@ -9,6 +9,16 @@
   - Sign-in keys are stored in your desktop keyring. **Sign in with Google** uses WebKitGTK, and the browser companion works with Chrome, Edge, Brave, Chromium and Firefox.
   - **Check for updates** downloads the new AppImage, checks its publisher signature and replaces this copy, then restarts Tide.
 
+## 0.4.41 - 2026-12-18
+
+- Bit-perfect output no longer blocks other apps while Tide is paused. Tide
+  gives the speakers back as soon as you pause, so YouTube, Instagram and
+  games in Chrome play sound again, and takes them back when you press play.
+- Tide uses less than half as much CPU while music plays in the background.
+  It checks the song's progress less often, stops redrawing the player while
+  minimized or in the tray, and rests the playing-song level bars when another
+  app is in front. Jams keep their precise timing.
+
 ## 0.4.40 - 2026-12-06
 
 - In bit-perfect mode the full player's mute button is now greyed out, as in

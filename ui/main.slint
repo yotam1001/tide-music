@@ -220,7 +220,7 @@ export component AppWindow inherits Window {
     in property <bool> update-available: false;
     // The last update check found nothing newer.
     in property <bool> update-current: false;
-    // The version on offer, for the dialog's "0.1.1 → 0.4.40" line.
+    // The version on offer, for the dialog's "0.1.1 → 0.4.41" line.
     in property <string> update-version;
     callback open-update-notes();
     in property <bool> update-installable: false;
@@ -2638,7 +2638,7 @@ export component AppWindow inherits Window {
                                         detail: root.audio-status;
                                         ComboBox { height: 36px; model: root.audio-device-names; current-index: root.audio-device-index; accessible-label: "Output device"; selected(value) => { root.choose-audio-device(self.current-index); } }
                                     }
-                                    SettingToggle { title: "Bit-perfect output"; detail: root.bit-perfect ? "Tide plays at full volume and turns off Even volume, crossfade, fades and the equalizer. Other apps can't play sound on this device meanwhile. YouTube Music streams are compressed, so this keeps the decoded audio unchanged rather than making it lossless." : "Exclusive device access with no processing. Set loudness on your device or DAC."; checked: root.bit-perfect; toggled => { root.toggle-bit-perfect(); } }
+                                    SettingToggle { title: "Bit-perfect output"; detail: root.bit-perfect ? "Tide plays at full volume and turns off Even volume, crossfade, fades and the equalizer. Other apps can't play sound on this device while Tide is playing; pausing hands it back. YouTube Music streams are compressed, so this keeps the decoded audio unchanged rather than making it lossless." : "Exclusive device access with no processing. Set loudness on your device or DAC."; checked: root.bit-perfect; toggled => { root.toggle-bit-perfect(); } }
                                     SettingRow {
                                         title: "Volume step"; detail: "For the mouse wheel and arrow keys.";
                                         SegmentedControl { width: 216px; options: ["1%", "2%", "5%", "10%"]; label: "Volume adjustment step"; selected: root.volume-step-index; select(index) => { root.set-volume-step(index); } }

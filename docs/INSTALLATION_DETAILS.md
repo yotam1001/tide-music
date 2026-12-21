@@ -25,9 +25,13 @@ validation rejects them. Installed Tide does not compile Rust or create a Cargo
 build cache while listening.
 
 The single executable embeds the preview ZIP and its SHA-256 digest. It validates
-the embedded digest, exact file allowlist and individual checksums before staging
-any files in a private temporary folder. The temporary payload is removed after
-setup. It does not contain credentials, a browser profile or an embedded browser.
+the embedded digest, exact file allowlist and individual checksums, then installs
+straight from the verified package: it does not unpack to a temporary folder or
+start PowerShell or another script host. The installation transaction, ownership
+records and Windows registration are the same as the ZIP's PowerShell installer,
+so either one can update or remove the other's installation. The installed
+**Uninstall Tide** entry still runs the release's own PowerShell uninstaller.
+The setup does not contain credentials, a browser profile or an embedded browser.
 
 Setup validates the packaged SHA-256 manifest before copying its explicit payload.
 Playback downloads use exact upstream release URLs and must match the SHA-256
@@ -118,8 +122,11 @@ does not inspect or delete saved preferences or encrypted sessions. To remove
 a saved session, use **Disconnect** in Tide before uninstalling. Remove the browser
 companion extension through the browser's extension manager separately.
 
-This is a graphical, unsigned installer. Windows may display an unsigned-download warning.
-Enterprise PowerShell policy may prevent the launcher from running. Real clean
+This is a graphical installer. Until Authenticode signing is approved it is
+unsigned, so Windows may display an unsigned-download warning, and some antivirus
+products may flag a new, rarely downloaded release. Setup itself does not depend
+on PowerShell policy; enterprise PowerShell policy can still block the ZIP's
+**Install Tide.cmd** launcher and the installed uninstaller. Real clean
 Windows install/update/removal and graphical update/restart have passed CI.
 Fresh-user interactive Chrome onboarding, public companion distribution and
 longer playback/session reliability remain release validation requirements.
@@ -132,8 +139,11 @@ On Windows, build and validate the preview ZIP first, then run:
 pwsh -File scripts/build-installer.ps1 -Package dist/tide-windows-preview.zip
 ```
 
-The wrapper uses the Windows .NET Framework compiler, WinForms, and the existing
-installer core. No additional installer framework or player runtime is introduced.
+The setup uses the Windows .NET Framework compiler and WinForms. Its native
+install engine (`installer/InstallEngine.cs`) mirrors `scripts/install-common.ps1`;
+`scripts/test_installer_bootstrap.py` checks that their download pins, uninstall
+registration and shortcuts stay identical. No additional installer framework or
+player runtime is introduced.
 CI builds **TideSetup.exe** alongside the advanced ZIP and verifies its embedded
 payload without installing it. `--preview` exercises only the setup screens;
-`--verify-payload` checks and removes the temporary payload without installing.
+`--verify-payload` checks the embedded payload without installing or unpacking it.

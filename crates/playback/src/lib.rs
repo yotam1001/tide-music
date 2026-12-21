@@ -19,6 +19,7 @@ use tokio::sync::{mpsc, watch};
 use url::Url;
 
 mod audio_options;
+use audio_options::FADE_IN_SECONDS;
 pub use audio_options::{fade_gain, AudioOptions, EQUALIZER_PRESETS, SILENT_GAIN_DB};
 mod cookie_updates;
 mod prefetch;
@@ -62,6 +63,7 @@ pub struct PlaybackHandle {
     yt_dlp_available: bool,
     preparation: Arc<Preparation>,
     cookie_updates: Arc<CookieUpdates>,
+    precise_position: Arc<AtomicBool>,
 }
 
 /// Start the native playback worker. mpv is located at runtime but is not
@@ -154,6 +156,7 @@ fn start_runtime(runtimes: RuntimePaths) -> Result<PlaybackHandle, String> {
     let send_gate = Arc::new(Mutex::new(()));
     let (preparation, preparation_rx) = Preparation::new();
     let cookie_updates = Arc::new(CookieUpdates::default());
+    let precise_position = Arc::new(AtomicBool::new(false));
 
     let worker_snapshot = Arc::clone(&snapshot);
     let worker_generation = Arc::clone(&desired_generation);
@@ -164,6 +167,7 @@ fn start_runtime(runtimes: RuntimePaths) -> Result<PlaybackHandle, String> {
     let worker_intent = Arc::clone(&intent);
     let worker_preparation = Arc::clone(&preparation);
     let worker_cookie_updates = Arc::clone(&cookie_updates);
+    let worker_precise_position = Arc::clone(&precise_position);
     let worker = thread::Builder::new()
         .name("tide-playback".into())
         .spawn(move || {
@@ -182,6 +186,7 @@ fn start_runtime(runtimes: RuntimePaths) -> Result<PlaybackHandle, String> {
                     preparation: worker_preparation,
                     preparation_rx,
                     cookie_updates: worker_cookie_updates,
+                    precise_position: worker_precise_position,
                 },
             ));
         })
@@ -202,6 +207,7 @@ fn start_runtime(runtimes: RuntimePaths) -> Result<PlaybackHandle, String> {
         yt_dlp_available,
         preparation,
         cookie_updates,
+        precise_position,
     })
 }
 
@@ -448,6 +454,13 @@ impl PlaybackHandle {
         validate_source(source).is_ok_and(|source| self.preparation.is_ready(&source.source))
     }
 
+    /// Report the playing position at mpv's full rate, as Jams need to keep
+    /// listeners within a few hundred milliseconds. Otherwise the position is
+    /// sampled only as often as the timeline needs, which saves CPU.
+    pub fn set_precise_position(&self, precise: bool) {
+        self.precise_position.store(precise, Ordering::Release);
+    }
+
     /// Drain at most four owned updates. Credential buffers zeroize on drop.
     pub fn take_cookie_updates(&self) -> Vec<CookieUpdate> {
         self.cookie_updates.take()
@@ -540,6 +553,7 @@ struct WorkerControls {
     preparation: Arc<Preparation>,
     preparation_rx: watch::Receiver<prefetch::Request>,
     cookie_updates: Arc<CookieUpdates>,
+    precise_position: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug)]
@@ -735,6 +749,23 @@ struct PlayerAudio {
     options: Option<AudioOptions>,
     /// Level last sent to the fade filter.
     fade_gain: f64,
+    /// Exclusive mode last sent to mpv.
+    exclusive: Option<bool>,
+    /// Whether the listener wants playback paused. A new player starts
+    /// paused until its first song is ready.
+    paused: bool,
+}
+
+#[cfg(any(windows, unix))]
+impl Default for PlayerAudio {
+    fn default() -> Self {
+        Self {
+            options: None,
+            fade_gain: 1.0,
+            exclusive: None,
+            paused: true,
+        }
+    }
 }
 
 #[cfg(any(windows, unix))]
@@ -920,6 +951,7 @@ async fn run_worker(
         preparation,
         preparation_rx,
         cookie_updates,
+        precise_position,
     } = controls;
     let (ipc_event_tx, mut ipc_event_rx) = mpsc::channel(IPC_EVENT_CAPACITY);
     let mut player: Option<RunningPlayer> = None;
@@ -933,6 +965,11 @@ async fn run_worker(
     let mut pending_promise: Option<(u64, Instant)> = None;
     let mut promise_poll = tokio::time::interval(Duration::from_millis(20));
     promise_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // mpv reports time-pos ~17 times a second when observed. Ask for it at the
+    // rate playback actually needs instead (see `position_poll_interval`).
+    let mut position_due = tokio::time::Instant::now();
+    let mut position_once = false;
+    let mut position_polls = 0_u32;
     let preparation_task = tokio::spawn(prefetch::run(
         runtimes.clone(),
         Arc::clone(&preparation),
@@ -994,8 +1031,12 @@ async fn run_worker(
                             intent.lock().unwrap_or_else(|p| p.into_inner()).clone()
                         };
                         let ready = accepted.epoch == epoch && track.as_ref().is_some_and(|track| track.loaded);
+                        if matches!(command, ActionCommand::SetPaused) {
+                            if let (true, Some(running)) = (ready, player.as_mut()) {
+                                fault = running.audio.set_paused(&mut running.writer, accepted.paused).await.is_err();
+                            }
+                        }
                         let command = match command {
-                            ActionCommand::SetPaused if ready => Some(json!(["set_property", "pause", accepted.paused])),
                             ActionCommand::Seek if ready => track.as_mut().and_then(|track|
                                 track.apply_seek(&accepted, Instant::now()))
                                 .map(|seconds| json!(["seek", seconds, "absolute+exact"])),
@@ -1006,6 +1047,9 @@ async fn run_worker(
                         if let (Some(command), Some(running)) = (command, player.as_mut()) {
                             fault = send_ipc_command(&mut running.writer, command, None).await.is_err();
                         }
+                        // Report where a seek or pause landed, even while paused.
+                        position_once = true;
+                        position_due = tokio::time::Instant::now();
                     }
                     #[cfg(test)]
                     WorkerCommand::ProbeTerminate(done) => {
@@ -1021,6 +1065,7 @@ async fn run_worker(
                     Some(IpcEvent::Line { session_id, line })
                         if player.as_ref().is_some_and(|running| running.session_id == session_id) => {
                         if let Ok(message) = serde_json::from_str::<Value>(&line) {
+                            let Some(message) = polled_property(message) else { continue; };
                             if matches!(message.get("request_id").and_then(Value::as_i64), Some(-103..=-101))
                                 && message.get("error").and_then(Value::as_str).is_some_and(|e| e != "success") {
                                 if let Some(running) = player.as_mut() { running.audio.options = None; }
@@ -1124,10 +1169,11 @@ async fn run_worker(
                                         fault = send_ipc_command(&mut running.writer, json!(["seek", seconds, "absolute+exact"]), None).await.is_err();
                                     }
                                     if !fault {
-                                        fault = send_ipc_command(&mut running.writer,
-                                            json!(["set_property", "pause", accepted.paused]), None).await.is_err();
+                                        fault = running.audio.set_paused(&mut running.writer, accepted.paused).await.is_err();
                                     }
                                 }
+                                position_once = true;
+                                position_due = tokio::time::Instant::now();
                             }
                         }
                     }
@@ -1168,6 +1214,22 @@ async fn run_worker(
                             fault = begin_load_at(running, &mut state, &mut load, current.position).await.is_err();
                         }
                     }
+                }
+            }
+            _ = tokio::time::sleep_until(position_due), if position_polling(player.as_ref(), track.as_ref(), position_once) => {
+                position_once = false;
+                position_due = tokio::time::Instant::now()
+                    + position_poll_interval(track.as_ref().map_or((0.0, 0.0), |t| (t.position, t.duration)),
+                        precise_position.load(Ordering::Acquire));
+                if let Some(running) = player.as_mut() {
+                    fault = send_ipc_command(&mut running.writer,
+                        json!(["get_property", "time-pos"]), Some(POSITION_REQUEST)).await.is_err();
+                    // The bitrate label only needs an occasional refresh.
+                    if !fault && position_polls.is_multiple_of(BITRATE_POLL_EVERY) {
+                        fault = send_ipc_command(&mut running.writer,
+                            json!(["get_property", "audio-bitrate"]), Some(BITRATE_REQUEST)).await.is_err();
+                    }
+                    position_polls = position_polls.wrapping_add(1);
                 }
             }
             _ = watchdog.tick() => {
@@ -1486,10 +1548,7 @@ async fn launch_player(
         writer,
         reader_task,
         session_id,
-        audio: PlayerAudio {
-            options: None,
-            fade_gain: 1.0,
-        },
+        audio: PlayerAudio::default(),
     };
     if let Err(error) = send_ipc_command(
         &mut running.writer,
@@ -1601,17 +1660,64 @@ fn child_path(runtimes: &RuntimePaths) -> Result<OsString, String> {
         .map_err(|error| format!("Could not prepare the mpv runtime PATH: {error}"))
 }
 
+/// Request ids for polled properties; see [`polled_property`].
+const POSITION_REQUEST: i64 = -104;
+const BITRATE_REQUEST: i64 = -105;
+/// Refresh the bitrate on every Nth position poll (about every 2 s).
+const BITRATE_POLL_EVERY: u32 = 8;
+
+/// Turns a reply to a polled `get_property` into the property-change event
+/// mpv would have sent had the property been observed, so every consumer
+/// keeps a single code path. Failed polls (nothing loaded yet) are dropped.
+fn polled_property(message: Value) -> Option<Value> {
+    let name = match message.get("request_id").and_then(Value::as_i64) {
+        Some(POSITION_REQUEST) => "time-pos",
+        Some(BITRATE_REQUEST) => "audio-bitrate",
+        _ => return Some(message),
+    };
+    if message.get("error").and_then(Value::as_str) != Some("success") {
+        return None;
+    }
+    let data = message.get("data")?.clone();
+    Some(json!({"event": "property-change", "name": name, "data": data}))
+}
+
+/// Poll a loaded song while it plays, plus once after a seek or pause.
+#[cfg(any(windows, unix))]
+fn position_polling(
+    player: Option<&RunningPlayer>,
+    track: Option<&recovery::Track>,
+    once: bool,
+) -> bool {
+    player.is_some_and(|running| once || !running.audio.paused)
+        && track.is_some_and(|track| track.loaded)
+}
+
+/// How often to ask mpv for the position. Four times a second keeps the
+/// timeline, stall detection and crossfade scheduling (which the app samples
+/// every 250 ms) current. Song edges poll faster so fades step smoothly and
+/// the crossfade hand-off near the end stays precise.
+fn position_poll_interval((position, duration): (f64, f64), precise: bool) -> Duration {
+    let near_start = position < FADE_IN_SECONDS + 0.5;
+    let near_end = duration > 0.0 && duration - position < 15.0;
+    Duration::from_millis(if precise {
+        50
+    } else if near_start || near_end {
+        100
+    } else {
+        250
+    })
+}
+
 #[cfg(any(windows, unix))]
 async fn observe_properties(player: &mut RunningPlayer) -> io::Result<()> {
     for (id, property) in [
-        (1, "time-pos"),
         (2, "duration"),
         (3, "pause"),
         (4, "volume"),
         (5, "media-title"),
         (6, "paused-for-cache"),
         (7, "audio-codec-name"),
-        (8, "audio-bitrate"),
         (9, "audio-params/samplerate"),
         (10, "audio-device-list"),
         (11, "af"),
@@ -1653,19 +1759,7 @@ impl PlayerAudio {
             )
             .await?;
         }
-        if self
-            .options
-            .as_ref()
-            .is_none_or(|old| old.bit_perfect != options.bit_perfect)
-        {
-            // Exclusive mode bypasses the Windows mixer and its resampling.
-            send_ipc_command(
-                writer,
-                json!(["set_property", "audio-exclusive", options.bit_perfect]),
-                Some(-101),
-            )
-            .await?;
-        }
+        self.sync_exclusive(writer, options.bit_perfect).await?;
         let gain_db = if options.bit_perfect {
             0.0
         } else {
@@ -1693,6 +1787,47 @@ impl PlayerAudio {
             send_ipc_command(writer, json!(["af", "set", options.filter()]), Some(-102)).await?;
         }
         self.options = Some(options.clone());
+        Ok(())
+    }
+
+    /// Exclusive mode bypasses the Windows mixer and its resampling, but it
+    /// also locks every other app out of the device. Hold it only while a
+    /// song is actually playing, so a paused or idle Tide never silences a
+    /// browser or game.
+    async fn sync_exclusive(
+        &mut self,
+        writer: &mut (impl AsyncWrite + Unpin),
+        bit_perfect: bool,
+    ) -> io::Result<()> {
+        let exclusive = bit_perfect && !self.paused;
+        if self.exclusive != Some(exclusive) {
+            send_ipc_command(
+                writer,
+                json!(["set_property", "audio-exclusive", exclusive]),
+                Some(-101),
+            )
+            .await?;
+            self.exclusive = Some(exclusive);
+        }
+        Ok(())
+    }
+
+    /// Applies the listener's pause state. Resuming claims the device before
+    /// audio starts; pausing releases it once audio has stopped.
+    async fn set_paused(
+        &mut self,
+        writer: &mut (impl AsyncWrite + Unpin),
+        paused: bool,
+    ) -> io::Result<()> {
+        self.paused = paused;
+        let bit_perfect = self.options.as_ref().is_some_and(|o| o.bit_perfect);
+        if !paused {
+            self.sync_exclusive(writer, bit_perfect).await?;
+        }
+        send_ipc_command(writer, json!(["set_property", "pause", paused]), None).await?;
+        if paused {
+            self.sync_exclusive(writer, bit_perfect).await?;
+        }
         Ok(())
     }
 
@@ -2156,12 +2291,51 @@ mod tests {
 
     #[cfg(any(windows, unix))]
     #[tokio::test]
+    async fn bit_perfect_holds_the_device_only_while_playing() {
+        let (mut writer, reader) = tokio::io::duplex(4096);
+        let mut audio = PlayerAudio::default();
+        let options = AudioOptions {
+            bit_perfect: true,
+            ..Default::default()
+        };
+        // A new player waits paused for its song: other apps keep the device.
+        audio.configure(&mut writer, &options).await.unwrap();
+        audio.set_paused(&mut writer, false).await.unwrap();
+        audio.set_paused(&mut writer, false).await.unwrap();
+        audio.set_paused(&mut writer, true).await.unwrap();
+        drop(writer);
+
+        let mut reader = BufReader::new(reader);
+        let mut messages = Vec::new();
+        while let Some(line) = read_ipc_line(&mut reader).await.unwrap() {
+            let message = serde_json::from_str::<Value>(&line).unwrap();
+            if message["command"][1] == "audio-exclusive" || message["command"][1] == "pause" {
+                messages.push(message["command"].clone());
+            }
+        }
+        assert_eq!(
+            messages,
+            [
+                json!(["set_property", "audio-exclusive", false]),
+                // Claim the device before audio starts...
+                json!(["set_property", "audio-exclusive", true]),
+                json!(["set_property", "pause", false]),
+                json!(["set_property", "pause", false]),
+                // ...and give it back once audio has stopped.
+                json!(["set_property", "pause", true]),
+                json!(["set_property", "audio-exclusive", false]),
+            ]
+        );
+    }
+
+    #[cfg(any(windows, unix))]
+    #[tokio::test]
     async fn worker_suppresses_fade_commands_during_bit_perfect_and_resumes_afterward() {
         // Capture the worker's real IPC writes without launching mpv.
         let (mut writer, reader) = tokio::io::duplex(4096);
         let mut audio = PlayerAudio {
-            options: None,
-            fade_gain: 1.0,
+            paused: false,
+            ..Default::default()
         };
         let mut options = AudioOptions {
             fade: true,

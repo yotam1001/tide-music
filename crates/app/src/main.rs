@@ -4912,6 +4912,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let weak = ui.as_weak();
         ui.window().on_winit_window_event(move |_, event| {
+            // Decorative motion stops while another app has focus or Tide is
+            // minimized or in the tray; the software renderer would otherwise
+            // keep drawing frames nobody is looking at.
+            if let WindowEvent::Focused(focused) = event {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<ControlMotion>().set_backgrounded(!*focused);
+                }
+                return EventResult::Propagate;
+            }
             let WindowEvent::MouseInput {
                 state: ElementState::Released,
                 button,
@@ -5736,10 +5745,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if duration_changed {
                         refresh(&u, &s);
                     }
-                    u.set_audio_quality(playback_feedback::quality(&p).into());
-                    u.set_playback_hint(playback_feedback::hint(&p).into());
-                    u.set_position(p.position as f32);
-                    u.set_duration(p.duration as f32);
+                    // Each change repaints the player bar. Nobody sees it while
+                    // Tide is minimized or in the tray; the next tick after the
+                    // window returns brings it up to date.
+                    // While another app has focus, move the timeline once a second
+                    // (when its label changes) instead of four times.
+                    let window = u.window();
+                    if window.is_visible() && !window.is_minimized() {
+                        u.set_audio_quality(playback_feedback::quality(&p).into());
+                        u.set_playback_hint(playback_feedback::hint(&p).into());
+                        let position = p.position as f32;
+                        if !u.global::<ControlMotion>().get_backgrounded()
+                            || position.floor() != u.get_position().floor()
+                        {
+                            u.set_position(position);
+                        }
+                        u.set_duration(p.duration as f32);
+                    }
                     u.set_paused(p.paused);
                     let failed = p.error.is_some();
                     if let Some(e) = &p.error {

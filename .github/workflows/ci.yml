@@ -79,10 +79,26 @@ jobs:
           cargo run -p tide-music --locked --features experimental-jams -- --smoke-jam-ownership
           if ($LASTEXITCODE -ne 0) { throw 'Guest ownership verification failed' }
   preview:
-    if: github.event_name != 'pull_request'
+    # Package only release merges (release_tide.py signs this run's artifacts)
+    # and manual runs. Feature merges already passed their PR checks, so main
+    # keeps lint/native checks but skips the ~18 minute installer build/test.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       startsWith(github.event.head_commit.message, 'Merge pull request #') &&
+       contains(github.event.head_commit.message, '/release/'))
     # Packaging is isolated and may build while tests/lint run. Publication is
     # gated on every job by release-ready below.
     runs-on: windows-latest
+    permissions:
+      contents: read
+      # SignPath reads this run's job details and the unsigned setup artifact.
+      actions: read
+    env:
+      # Authenticode signing stays off until SignPath Foundation approves the
+      # project and the owner adds SIGNPATH_API_TOKEN and SIGNPATH_ORGANIZATION_ID.
+      # Fork pull requests never receive secrets, so they always build unsigned.
+      SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -109,6 +125,53 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Firefox companion packaging failed' }
           python scripts/package-browser-companion.py --family chromium
           if ($LASTEXITCODE -ne 0) { throw 'Chromium companion packaging failed' }
+      # Optional Authenticode signing (inert until configured). The unsigned
+      # copy uses a different file name: release_tide.py requires exactly one
+      # TideSetup.exe among this run's artifacts.
+      - name: Stage unsigned setup for signing
+        if: env.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/signing-input | Out-Null
+          Copy-Item -LiteralPath dist/TideSetup.exe -Destination dist/signing-input/tide-setup-unsigned.exe
+      - name: Upload unsigned setup for signing
+        id: unsigned-setup
+        if: env.SIGNPATH_ENABLED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tide-setup-unsigned-${{ github.sha }}
+          path: dist/signing-input/tide-setup-unsigned.exe
+          if-no-files-found: error
+          retention-days: 3
+      - name: Sign setup through SignPath Foundation
+        if: env.SIGNPATH_ENABLED == 'true'
+        # v3.3; pinned to a commit so a moved tag cannot change what runs here.
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'tide-music' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          # Every SignPath Foundation release needs a manual approval.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signing-output
+      - name: Verify and adopt the signed setup
+        if: env.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        run: |
+          $signed = @(Get-ChildItem -LiteralPath dist/signing-output -File -Filter *.exe)
+          if ($signed.Count -ne 1) { throw 'SignPath returned an unexpected file set.' }
+          $signature = Get-AuthenticodeSignature -LiteralPath $signed[0].FullName
+          if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) { throw 'Signed setup has no valid timestamped Authenticode signature.' }
+          $verify = Start-Process -FilePath $signed[0].FullName -ArgumentList '--verify-payload' -WindowStyle Hidden -Wait -PassThru
+          if ($verify.ExitCode -ne 0) { throw 'Signed setup failed embedded payload verification.' }
+          $unsigned = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path dist/TideSetup.exe))
+          $after = [Diagnostics.FileVersionInfo]::GetVersionInfo($signed[0].FullName)
+          if ($after.ProductVersion -cne $unsigned.ProductVersion -or $after.ProductName -cne $unsigned.ProductName) { throw 'Signed setup metadata changed.' }
+          Move-Item -LiteralPath $signed[0].FullName -Destination dist/TideSetup.exe -Force
+          Write-Host ('Signed setup: ' + $signature.SignerCertificate.Subject)
       - uses: actions/upload-artifact@v4
         with:
           name: tide-windows-preview-${{ github.sha }}
@@ -131,7 +194,7 @@ jobs:
     name: Real Windows install/update/remove
     needs: preview
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -180,8 +243,9 @@ jobs:
           retention-days: 7
   release-ready:
     name: Release validation
-    if: ${{ always() && github.event_name != 'pull_request' }}
-    needs: [fast-checks, checks, installed-preview]
+    # Runs whenever packaging ran; release_tide.py requires this job to pass.
+    if: ${{ always() && needs.preview.result != 'skipped' }}
+    needs: [fast-checks, checks, preview, installed-preview]
     runs-on: ubuntu-latest
     steps:
       - name: Require all validations

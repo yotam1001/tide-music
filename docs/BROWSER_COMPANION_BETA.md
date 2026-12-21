@@ -18,6 +18,8 @@ From [the latest release](https://github.com/yotam1001/tide-music/releases/lates
 
 Contributors testing later source changes can use matching successful
 [Windows build artifacts](https://github.com/yotam1001/tide-music/actions/workflows/ci.yml).
+They are built for release merges; for any other commit, run the workflow
+manually from that page.
 GitHub may require sign-in for those downloads. The app artifact is named
 `tide-windows-preview-<commit>` and the companion artifact
 `tide-browser-companion-prototypes-<commit>`. Use the same commit for both.
