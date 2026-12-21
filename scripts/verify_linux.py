@@ -1,5 +1,7 @@
-"""Verify an assembled Tide AppDir without a user session, network or window."""
+"""Verify an assembled Tide AppDir, or an installed Debian package with
+--installed, without a user session, network or window."""
 import argparse
+import ctypes
 import json
 from pathlib import Path
 import struct
@@ -31,13 +33,18 @@ def verify_session_host(host: Path):
     print('PASS: browser companion host offline check_host probe')
 
 
-def verify_portable(binary: Path, allow_webkit=False):
+def verify_portable(binary: Path, allow_webkit=False, installed=False):
     """Fail on libraries the target system may lack; dlopen'd X11/Wayland
     libraries are found at runtime and are not listed here."""
     output = run('ldd', binary, capture_output=True, text=True).stdout
     missing = [line for line in output.splitlines() if 'not found' in line]
     if missing:
         raise RuntimeError(f'{binary.name} has unresolved libraries: {missing}')
+    if installed:
+        # The build already checked what Tide links; the distribution decides
+        # what those libraries link in turn.
+        print(f'PASS: {binary.name} finds every library it links')
+        return
     allowed = ('linux-vdso', 'libc.so', 'libm.so', 'libgcc_s', 'ld-linux', 'libpthread',
                'libdl.so', 'librt.so',
                # Desktop font stack: present on every graphical Linux system and
@@ -58,26 +65,41 @@ def verify_portable(binary: Path, allow_webkit=False):
     print(f'PASS: {binary.name} links only base desktop libraries')
 
 
+def verify_loadable():
+    """The X11 stack is opened by name at runtime, so ldd cannot see it."""
+    for name in ('libX11.so.6', 'libX11-xcb.so.1', 'libXcursor.so.1', 'libXi.so.6',
+                 'libxkbcommon.so.0', 'libxkbcommon-x11.so.0'):
+        ctypes.CDLL(name)
+    print('PASS: the X11 libraries Tide opens at runtime are installed')
+
+
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument('appdir', type=Path)
     parser.add_argument('--no-runtime', action='store_true')
+    parser.add_argument('--installed', action='store_true',
+                        help='appdir is / with the Debian package installed')
     args = parser.parse_args()
     appdir = args.appdir.resolve()
     bin_dir = appdir / 'usr/bin'
-    for name in ('AppRun', 'tide-music.desktop', 'tide-music.png', '.DirIcon'):
-        if not (appdir / name).exists():
-            raise RuntimeError(f'AppImage entry {name} is missing')
-    desktop = (appdir / 'tide-music.desktop').read_text()
+    if args.installed:
+        verify_loadable()
+    else:
+        for name in ('AppRun', 'tide-music.desktop', 'tide-music.png', '.DirIcon'):
+            if not (appdir / name).exists():
+                raise RuntimeError(f'AppImage entry {name} is missing')
+    if not (appdir / 'usr/share/icons/hicolor/256x256/apps/tide-music.png').is_file():
+        raise RuntimeError('The app icon is missing')
+    desktop = (appdir / 'usr/share/applications/tide-music.desktop').read_text()
     for line in ('Exec=tide-music', 'Icon=tide-music', 'StartupWMClass=tide-music'):
         if line not in desktop.splitlines():
             raise RuntimeError(f'Desktop entry lacks {line}')
     for name in ('tide-music', 'tide-login', 'tide-session-host'):
         if not (bin_dir / name).is_file():
             raise RuntimeError(f'{name} is missing')
-    verify_portable(bin_dir / 'tide-music')
-    verify_portable(bin_dir / 'tide-session-host')
-    verify_portable(bin_dir / 'tide-login', allow_webkit=True)
+    verify_portable(bin_dir / 'tide-music', installed=args.installed)
+    verify_portable(bin_dir / 'tide-session-host', installed=args.installed)
+    verify_portable(bin_dir / 'tide-login', allow_webkit=True, installed=args.installed)
     verify_session_host(bin_dir / 'tide-session-host')
     share = appdir / 'usr/share/tide-music'
     for family in ('chromium', 'firefox'):
@@ -109,7 +131,7 @@ def main():
     jam = subprocess.run([player, '--smoke-jam-ownership'],
                          capture_output=True, text=True, timeout=30)
     if jam.returncode != 0 or 'PASS offline Jam ownership:' not in jam.stdout + jam.stderr:
-        raise RuntimeError(f'Stable Linux AppImage is missing Jams: {jam.returncode}: {jam.stderr}')
+        raise RuntimeError(f'Stable Linux package is missing Jams: {jam.returncode}: {jam.stderr}')
     probe = subprocess.run([player, '--verify-update-files'],
                            capture_output=True, text=True, timeout=30)
     if probe.returncode != 1 or 'Expected signed manifest and installer paths' not in probe.stderr:

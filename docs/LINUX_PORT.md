@@ -3,7 +3,7 @@
 Goal: the same Tide as on Windows (same Slint UI, playback engine, provider,
 Library, lyrics, Mini player, Jams, Discord, in-app updates), behaving as
 much like the Windows app as Linux desktops allow. Jams are a stable feature
-and are included in the AppImage.
+and are included in both Linux packages.
 
 ## Architecture
 
@@ -26,8 +26,8 @@ and are included in the AppImage.
 | Discord | `\\.\pipe\discord-ipc-N` | `$XDG_RUNTIME_DIR/discord-ipc-N`, plus Flatpak and Snap paths |
 | Sign-in | WebView2 helper `tide-login.exe` | ephemeral WebKitGTK helper `tide-login` (needs system libwebkit2gtk-4.1) |
 | Browser companion | installer-registered | in-app registration; host copied to `~/.local/share/TideMusic/bin` |
-| Updates | verified installer download and restart | signed `TideUpdate-linux.json`, verified AppImage replaced atomically, then restart |
-| Installer | `TideSetup.exe` | `Tide-x86_64.AppImage`, adds an app-menu entry on first launch |
+| Updates | verified installer download and restart | signed `TideUpdate-linux.json`, verified AppImage replaced atomically, then restart; the Debian package opens the new `.deb` in the browser |
+| Installer | `TideSetup.exe` | `Tide-amd64.deb`, or `Tide-x86_64.AppImage`, which adds an app-menu entry on first launch |
 
 ## `tide-linux` public API (mirrors `tide-windows`)
 
@@ -68,13 +68,24 @@ pinned runtime; downloaded tools run only after their pinned checksum matches
 (mpv's own runtime unpacks its DwarFS payload). Build on Ubuntu 22.04 so
 the binaries need only glibc 2.35.
 
+The same run writes `dist/tide-music_<version>_amd64.deb` plus the stable
+`Tide-amd64.deb`. It installs the AppDir's `usr` tree under `/usr`, so every
+runtime path is the same in both packages. `packaging/linux/debian/control`
+lists the libraries Tide links or opens by name; mpv, yt-dlp and Python stay
+bundled. There are no maintainer scripts: dpkg triggers refresh the menu and
+icons. A copy at `/usr/bin/tide-music` with a dpkg record never replaces its
+own files. `scripts/smoke-deb.sh` installs the package with required
+dependencies only, upgrades it from an older version, opens the window under
+Xvfb and removes it.
+
 ## Validation
 
 `.github/workflows/linux.yml` runs formatting, workspace checks, Clippy,
 tests, the offline sign-in probe and a headless smoke under Xvfb with a D-Bus
-session, the playback probes against the pinned mpv, and the full AppImage
-build. `linux-release.yml` builds the AppImage for tags and attaches it to the
-draft release. The release script verifies those artifacts, signs
+session, the playback probes against the pinned mpv, and the full package
+build, then runs `smoke-deb.sh` on clean Ubuntu 22.04, 24.04 and 26.04 and
+Debian 12 and 13. `linux-release.yml` builds both packages for tags and attaches
+them to the draft release. The release script verifies those artifacts, signs
 `TideUpdate-linux.json` locally and includes everything in `SHA256SUMS.txt`.
 
 Still needing real-hardware checks: live Google sign-in in WebKitGTK and the

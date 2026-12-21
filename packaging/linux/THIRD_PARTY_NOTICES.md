@@ -2,7 +2,7 @@
 
 Tide is MIT licensed. Runtime components are separate programs launched by
 Tide. Exact binary URLs, SHA-256 digests, versions and license selections are
-recorded in `runtime.lock.json`, also copied into the AppImage under
+recorded in `runtime.lock.json`, also copied into the AppImage and Debian package under
 `usr/lib/tide-music`.
 
 * mpv 0.41.0, the portable "anylinux" build from

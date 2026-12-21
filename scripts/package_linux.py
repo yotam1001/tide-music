@@ -1,10 +1,13 @@
-"""Build the stable Tide AppImage on Linux (x86_64). No system runtime dependencies.
+"""Build the stable Tide AppImage and Debian package on Linux (x86_64).
 
 The AppImage carries Tide, its sign-in helpers, pinned mpv, yt-dlp and a
 standalone Python for the account helper, exactly like the Windows install and
 the macOS bundle. Output: dist/Tide-<version>-x86_64.AppImage plus the stable
 alias dist/Tide-x86_64.AppImage used by releases/latest/download links and
 in-app updates.
+
+The Debian package installs the same verified files under /usr:
+dist/tide-music_<version>_amd64.deb plus the stable alias dist/Tide-amd64.deb.
 """
 import argparse
 import hashlib
@@ -22,6 +25,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parent.parent
 PACK = ROOT / 'packaging/linux'
 STABLE_NAME = 'Tide-x86_64.AppImage'
+STABLE_DEB = 'Tide-amd64.deb'
 
 
 def run(*args, **kwargs):
@@ -180,6 +184,44 @@ def make_appimage(appdir, output, work):
     output.chmod(0o755)
 
 
+def normalize_modes(root):
+    """Package files are 0644/0755 whatever the build's umask or upstream archive."""
+    for folder, _, files in os.walk(root):
+        os.chmod(folder, 0o755)
+        for name in files:
+            path = Path(folder) / name
+            if not path.is_symlink():
+                path.chmod(0o755 if path.stat().st_mode & 0o111 else 0o644)
+
+
+def make_deb(appdir, output, version, work):
+    """Package the AppDir's usr tree. dpkg triggers refresh menus and icons,
+    so the package needs no maintainer scripts."""
+    root = work / 'deb'
+    shutil.copytree(appdir / 'usr', root / 'usr', symlinks=True)
+    launcher = root / 'usr/share/applications/tide-music.desktop'
+    launcher.write_text(''.join(line for line in launcher.read_text().splitlines(keepends=True)
+                                if not line.startswith('X-AppImage-')))
+    doc = root / 'usr/share/doc/tide-music'
+    doc.mkdir(parents=True)
+    shutil.copy2(PACK / 'debian/copyright', doc / 'copyright')
+    normalize_modes(root)
+    files = sorted(path for path in (root / 'usr').rglob('*')
+                   if path.is_file() and not path.is_symlink())
+    size = sum(-(-path.stat().st_size // 1024) for path in files)
+    control = (PACK / 'debian/control').read_text()
+    control = control.replace('@VERSION@', version).replace('@INSTALLED_SIZE@', str(size))
+    debian = root / 'DEBIAN'
+    debian.mkdir()
+    (debian / 'control').write_text(control)
+    (debian / 'md5sums').write_text(''.join(
+        f'{hashlib.md5(path.read_bytes()).hexdigest()}  {path.relative_to(root)}\n'
+        for path in files))
+    normalize_modes(debian)
+    # xz, because Debian 12's tools predate the zstd default.
+    run('dpkg-deb', '--root-owner-group', '-Zxz', '--build', root, output)
+
+
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument('--no-runtime', action='store_true',
@@ -189,7 +231,7 @@ def main():
     parser.add_argument('--out', type=Path, default=Path('dist'))
     args = parser.parse_args()
     if platform.system() != 'Linux' or platform.machine() != 'x86_64':
-        parser.error('Packaging requires x86_64 Linux (mksquashfs, unsquashfs).')
+        parser.error('Packaging requires x86_64 Linux (mksquashfs, dpkg-deb).')
     os.chdir(ROOT)
     version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['workspace']['package']['version']
     out = args.out.resolve()
@@ -215,8 +257,11 @@ def main():
             *(['--no-runtime'] if args.no_runtime else []))
         image = out / f'Tide-{version}-x86_64.AppImage'
         make_appimage(appdir, image, work)
-    shutil.copy2(image, out / STABLE_NAME)
-    print(f'{image.name}: {image.stat().st_size} bytes', flush=True)
+        package = out / f'tide-music_{version}_amd64.deb'
+        make_deb(appdir, package, version, work)
+    for built, stable in ((image, STABLE_NAME), (package, STABLE_DEB)):
+        shutil.copy2(built, out / stable)
+        print(f'{built.name}: {built.stat().st_size} bytes', flush=True)
 
 
 if __name__ == '__main__':

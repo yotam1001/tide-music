@@ -16,6 +16,38 @@ fn appimage_replaceable() -> bool {
     false
 }
 
+/// The Debian package and the files that show dpkg installed this copy.
+#[cfg(any(test, target_os = "linux"))]
+const LINUX_DEB: &str = "Tide-amd64.deb";
+#[cfg(any(test, target_os = "linux"))]
+const DEB_PLAYER: &str = "/usr/bin/tide-music";
+#[cfg(target_os = "linux")]
+const DEB_RECORD: &str = "/var/lib/dpkg/info/tide-music.list";
+
+/// Whether the system package manager owns this copy. Tide then never
+/// replaces its own files; the user installs the newer package instead.
+#[cfg(any(test, target_os = "linux"))]
+fn deb_owned(executable: Option<&Path>, record: &Path) -> bool {
+    executable == Some(Path::new(DEB_PLAYER)) && record.is_file()
+}
+#[cfg(target_os = "linux")]
+fn deb_installed() -> bool {
+    deb_owned(
+        std::env::current_exe().ok().as_deref(),
+        Path::new(DEB_RECORD),
+    )
+}
+#[cfg(not(target_os = "linux"))]
+fn deb_installed() -> bool {
+    false
+}
+
+/// Copies updated by downloading a package in the browser: the Mac disk
+/// image and the Debian package.
+fn updates_in_browser() -> bool {
+    cfg!(target_os = "macos") || deb_installed()
+}
+
 use semver::Version;
 use sha2::{Digest, Sha256};
 use slint::ComponentHandle;
@@ -118,14 +150,14 @@ fn release_notes_url(version: Option<&Version>) -> String {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
-fn mac_download_url(version: &Version, filename: &str) -> String {
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+fn package_download_url(version: &Version, filename: &str) -> String {
     format!("https://github.com/yotam1001/tide-music/releases/download/v{version}/{filename}")
 }
 
 #[cfg(target_os = "macos")]
 fn mac_download_available(version: &Version) -> Result<bool, String> {
-    let url = mac_download_url(version, MAC_DMG);
+    let url = package_download_url(version, MAC_DMG);
     let response = agent(10)
         .head(&url)
         .header("User-Agent", "Tide-Updater")
@@ -859,6 +891,7 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
                 .is_some_and(|(base, exe)| installed_player(base, exe))
     };
     ui.set_update_installable(installable);
+    ui.set_update_in_browser(updates_in_browser());
     let owner = Rc::new(RefCell::new(Updater {
         timer: slint::Timer::default(),
         available: None,
@@ -903,7 +936,7 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
                     let Some(release) = updater.available.as_ref() else {
                         return;
                     };
-                    let url = mac_download_url(&release.version, MAC_DMG);
+                    let url = package_download_url(&release.version, MAC_DMG);
                     let status = match crate::platform::open_web_page(&url) {
                         Ok(()) => "Downloading the Mac disk image in your browser. Quit Tide, then open it and drag Tide to Applications.".into(),
                         Err(_) => format!("Could not open your browser. Download {MAC_DMG} from the Tide {} release on GitHub.", release.version),
@@ -913,6 +946,18 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
                 }
                 #[cfg(target_os = "linux")]
                 {
+                    if deb_installed() {
+                        let Some(release) = updater.available.as_ref() else {
+                            return;
+                        };
+                        let url = package_download_url(&release.version, LINUX_DEB);
+                        let status = match crate::platform::open_web_page(&url) {
+                            Ok(()) => format!("Downloading {LINUX_DEB} in your browser. Open it to install the update, then restart Tide."),
+                            Err(_) => format!("Could not open your browser. Download {LINUX_DEB} from the Tide {} release on GitHub.", release.version),
+                        };
+                        ui.set_update_status(status.into());
+                        return;
+                    }
                     ui.set_update_status("Automatic update works for the Tide AppImage in a folder you can write to. Download Tide-x86_64.AppImage from the latest release.".into());
                     return;
                 }
@@ -1001,7 +1046,7 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
             if let (Some(state), Some(ui)) = (state.upgrade(), weak.upgrade()) {
                 let updater = state.borrow();
                 let due = ui.get_auto_update_checks()
-                    && (cfg!(target_os = "macos") || updater.installable())
+                    && (updates_in_browser() || updater.installable())
                     && automatic_check_due(updater.base.as_deref(), unix_time().unwrap_or(0));
                 drop(updater);
                 if due {
@@ -1075,13 +1120,33 @@ mod tests {
     fn mac_update_download_targets_the_offered_version_and_architecture() {
         let version = Version::parse("0.5.0").unwrap();
         assert_eq!(
-            mac_download_url(&version, "Tide.dmg"),
+            package_download_url(&version, "Tide.dmg"),
             "https://github.com/yotam1001/tide-music/releases/download/v0.5.0/Tide.dmg"
         );
         assert_eq!(
-            mac_download_url(&version, "Tide-Intel.dmg"),
+            package_download_url(&version, "Tide-Intel.dmg"),
             "https://github.com/yotam1001/tide-music/releases/download/v0.5.0/Tide-Intel.dmg"
         );
+        assert_eq!(
+            package_download_url(&version, LINUX_DEB),
+            "https://github.com/yotam1001/tide-music/releases/download/v0.5.0/Tide-amd64.deb"
+        );
+    }
+
+    #[test]
+    fn only_the_packaged_player_with_a_dpkg_record_is_deb_owned() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = dir.path().join("tide-music.list");
+        let player = Some(Path::new(DEB_PLAYER));
+        // Another package manager's /usr/bin/tide-music has no dpkg record.
+        assert!(!deb_owned(player, &record));
+        fs::write(&record, "/usr/bin/tide-music\n").unwrap();
+        assert!(deb_owned(player, &record));
+        assert!(!deb_owned(
+            Some(Path::new("/tmp/.mount_Tide/usr/bin/tide-music")),
+            &record
+        ));
+        assert!(!deb_owned(None, &record));
     }
 
     fn parse(version: &str) -> Release {

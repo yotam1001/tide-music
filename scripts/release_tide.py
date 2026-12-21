@@ -31,6 +31,7 @@ SUMS = "SHA256SUMS.txt"
 COMPANIONS = ("tide-browser-chromium.zip", "tide-browser-firefox.zip")
 MACS = {"arm64": "Tide.dmg", "x86_64": "Tide-Intel.dmg"}
 LINUX = "Tide-x86_64.AppImage"
+LINUX_DEB = "Tide-amd64.deb"
 LINUX_MANIFEST = "TideUpdate-linux.json"
 WINDOWS_FILES = (SETUP, PREVIEW, *COMPANIONS)
 PR_JOBS = {
@@ -39,6 +40,8 @@ PR_JOBS = {
     "bundle (arm64)", "jam-lab", "private-proxy-config",
     "render-container", "shared-relay-linux",
     "Linux Rust checks", "Linux playback smoke", "AppImage (x86_64)",
+    "Install .deb (ubuntu:22.04)", "Install .deb (ubuntu:24.04)", "Install .deb (ubuntu:26.04)",
+    "Install .deb (debian:12)", "Install .deb (debian:13)",
 }
 DEVELOPER_JOB = "macOS developer build with Homebrew runtimes"
 STAGES = ("prepare", "merge", "windows", "sign", "draft", "tag", "macos", "publish", "verify")
@@ -177,8 +180,10 @@ class Release:
         self.mac_pairs = {stable: f"Tide-{self.version}-{arch}.dmg" for arch, stable in MACS.items()}
         self.mac_images = tuple(self.mac_pairs) + tuple(self.mac_pairs.values())
         self.mac_files = self.mac_images + tuple(f"{name}.sha256" for name in self.mac_images)
-        self.linux_pair = (LINUX, f"Tide-{self.version}-x86_64.AppImage")
-        self.linux_files = self.linux_pair + tuple(f"{name}.sha256" for name in self.linux_pair)
+        self.linux_pairs = {LINUX: f"Tide-{self.version}-x86_64.AppImage",
+                            LINUX_DEB: f"tide-music_{self.version}_amd64.deb"}
+        self.linux_packages = tuple(self.linux_pairs) + tuple(self.linux_pairs.values())
+        self.linux_files = self.linux_packages + tuple(f"{name}.sha256" for name in self.linux_packages)
         # Platform assets CI attaches after the tag, plus the locally signed Linux manifest.
         self.platform_files = (*self.mac_files, *self.linux_files, LINUX_MANIFEST)
 
@@ -451,7 +456,7 @@ try {
         command("git", "push", "origin", f"{sha}:refs/tags/{self.tag_name}")
 
     def linux(self, path, release):
-        """Verify the tagged Linux CI AppImage and sign its update manifest locally."""
+        """Verify the tagged Linux CI packages and sign the AppImage update manifest locally."""
         sha = self.merge_sha()
         run = matching_ci_run("linux-release.yml", sha, self.tag_name)
         details = api(f"actions/runs/{run['databaseId']}/jobs?per_page=100")
@@ -462,8 +467,8 @@ try {
                 "Missing successful Linux AppImage packaging gate.")
         print(f"AppImage packaging gate passed. {jobs[0]['html_url']}")
         digests = self.remote_digests(release, self.linux_files)
-        require(digests[self.linux_pair[0]] == digests[self.linux_pair[1]],
-                "Stable and versioned AppImages differ.")
+        require(all(digests[stable] == digests[versioned] for stable, versioned in self.linux_pairs.items()),
+                "Stable and versioned Linux packages differ.")
         manifest = path / LINUX_MANIFEST
         with tempfile.TemporaryDirectory(dir=path) as temp:
             temp = Path(temp)
@@ -473,10 +478,10 @@ try {
                 matches = list(temp.rglob(name))
                 require(len(matches) == 1 and sha256(matches[0]) == digests[name],
                         f"GitHub release asset differs from the Linux CI artifact: {name}.")
-            for name in self.linux_pair:
+            for name in self.linux_packages:
                 checksum = next(temp.rglob(f"{name}.sha256"))
                 require(checksum.read_text("ascii").split() == [digests[name], name],
-                        f"AppImage checksum mismatch for {name}.")
+                        f"Linux package checksum mismatch for {name}.")
             image = next(temp.rglob(LINUX))
             if not manifest.exists():
                 output = temp / LINUX_MANIFEST
@@ -573,7 +578,7 @@ try {
             require(json.load(reply)["tag_name"] == self.tag_name, f"GitHub Latest is not {self.tag_name}.")
         with tempfile.TemporaryDirectory(dir=self.work) as temp:
             temp = Path(temp)
-            for name in (MANIFEST, SETUP, *MACS.values(), LINUX, LINUX_MANIFEST):
+            for name in (MANIFEST, SETUP, *MACS.values(), LINUX, LINUX_DEB, LINUX_MANIFEST):
                 request = urllib.request.Request(f"{GITHUB}/releases/latest/download/{name}",
                                                  headers={"User-Agent": "Tide release verification"})
                 with urllib.request.urlopen(request, timeout=60) as reply, (temp / name).open("wb") as stream:

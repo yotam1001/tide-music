@@ -129,9 +129,43 @@ jobs:
         run: |
           APPIMAGE_EXTRACT_AND_RUN=1 dist/Tide-x86_64.AppImage --verify-update-files 2>&1 | tee probe.txt || true
           grep -q 'Expected signed manifest and installer paths' probe.txt
+          test -s dist/Tide-amd64.deb
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:
           name: Tide-linux-x86_64
           path: dist/*.AppImage
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tide-linux-deb
+          path: dist/Tide-amd64.deb
+          if-no-files-found: error
+
+  deb-install:
+    name: Install .deb (${{ matrix.image }})
+    needs: appimage
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'debian:13']
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tide-linux-deb
+          path: dist
+      - name: Install, upgrade, open and remove Tide on a clean system
+        run: bash scripts/smoke-deb.sh dist/Tide-amd64.deb smoke
+      - name: Name the screenshot after the distribution
+        if: always()
+        id: name
+        run: echo "image=$(echo '${{ matrix.image }}' | tr ':' '-')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deb-smoke-${{ steps.name.outputs.image }}
+          path: smoke
+          if-no-files-found: warn

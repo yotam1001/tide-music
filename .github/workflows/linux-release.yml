@@ -37,10 +37,13 @@ jobs:
           xvfb-run -a scripts/package-linux.sh
           # xvfb-run can mask a failing exit status; require the output too.
           test -s dist/Tide-x86_64.AppImage
+          test -s dist/Tide-amd64.deb
+      - name: Install, open and remove the finished Debian package
+        run: sudo bash scripts/smoke-deb.sh dist/Tide-amd64.deb "$RUNNER_TEMP/smoke"
       - name: Hash release assets
         working-directory: dist
         run: |
-          for image in *.AppImage; do sha256sum "$image" > "$image.sha256"; done
+          for package in *.AppImage *.deb; do sha256sum "$package" > "$package.sha256"; done
           ls -l
       - uses: actions/upload-artifact@v4
         with:
@@ -71,7 +74,7 @@ jobs:
           path: dist
       # Uploads only to a draft. A rerun against a published release verifies
       # its assets and leaves them alone, so SHA256SUMS.txt stays valid.
-      - name: Attach AppImages and checksums
+      - name: Attach Linux packages and checksums
         run: python3 scripts/attach_macos_assets.py "$RELEASE_TAG" dist
       # Never import the update signing key into CI. The maintainer signs
       # TideUpdate-linux.json locally per docs/RELEASE_SIGNING.md.

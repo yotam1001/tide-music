@@ -1,15 +1,26 @@
 # Tide on Linux (preview)
 
-Tide for Linux is a single AppImage for 64-bit Intel/AMD PCs. It carries its
-own playback tools (mpv and yt-dlp) and account helper, so you don't need Rust,
-Python or any extra packages. See [LINUX_PORT.md](LINUX_PORT.md) for platform
+Tide for Linux comes as a `.deb` package and as an AppImage, both for 64-bit
+Intel/AMD PCs. Each carries its own playback tools (mpv and yt-dlp) and account
+helper, so you don't need Rust or Python. See [LINUX_PORT.md](LINUX_PORT.md) for platform
 details.
 
 It runs on current desktop distributions with glibc 2.35 or later: Ubuntu
 22.04+, Debian 12+, Fedora 36+, Linux Mint 21+, openSUSE Tumbleweed, Arch and
 others, on GNOME, KDE Plasma, Cinnamon, Xfce and most other desktops.
 
-## Install and open
+## Install the .deb (Ubuntu, Debian, Linux Mint, Pop!_OS)
+
+1. Download [Tide-amd64.deb](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-amd64.deb).
+2. Double-click it and choose **Install**, or run
+   `sudo apt install ./Tide-amd64.deb` in the download folder.
+3. Open **Tide Music** from your app menu.
+
+It needs Ubuntu 22.04+, Debian 12+, Linux Mint 21+ or another distribution
+based on them. `apt` installs the few system libraries Tide uses, including
+WebKitGTK for the sign-in window.
+
+## Or use the AppImage (any distribution)
 
 1. Download [Tide-x86_64.AppImage](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-x86_64.AppImage).
 2. Move it somewhere permanent, for example `~/Applications`.
@@ -68,7 +79,13 @@ are then unavailable.
 
 ## Updates
 
-Open **Settings → Check for updates**. Music keeps playing while the new
+Open **Settings → Check for updates**.
+
+**The .deb version:** choose **Download update**, open the downloaded
+`Tide-amd64.deb` to install it, then restart Tide. Tide is not in an apt
+repository, so `apt upgrade` does not update it.
+
+**The AppImage:** music keeps playing while the new
 AppImage downloads. Tide checks its publisher signature and checksum, replaces
 your copy in place and restarts when you click **Restart to update**. Your
 accounts and preferences carry over. This needs write access to the folder that
@@ -83,10 +100,10 @@ replace the old one.
 | Settings, queue and history | `~/.config/TideMusic` |
 | Encrypted account session | `~/.local/share/TideMusic/account` |
 | Update downloads | `~/.cache/TideMusic/updates` |
-| App menu entry and icon | `~/.local/share/applications/tide-music.desktop`, `~/.local/share/icons/hicolor/256x256/apps/tide-music.png` |
+| App menu entry and icon (AppImage only) | `~/.local/share/applications/tide-music.desktop`, `~/.local/share/icons/hicolor/256x256/apps/tide-music.png` |
 
 ## Remove Tide
 
 1. In Tide, sign out from the profile menu so the keyring entry is removed.
-2. Quit Tide and delete the AppImage.
+2. Quit Tide. Run `sudo apt remove tide-music`, or delete the AppImage.
 3. Delete the folders and files in the table above.

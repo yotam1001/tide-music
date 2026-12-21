@@ -224,6 +224,7 @@ export component AppWindow inherits Window {
     in property <string> update-version;
     callback open-update-notes();
     in property <bool> update-installable: false;
+    in property <bool> update-in-browser: false;
     in property <bool> auto-update-checks: true;
     callback check-updates();
     callback install-update();
@@ -2924,11 +2925,11 @@ export component AppWindow inherits Window {
                         // While Later or Hide is offered, it is the one way out.
                         if !root.update-available && root.update-phase == 0 : LibraryButton { width: 32px; height: 32px; round: true; light-mode: root.light-mode; show-tooltip: true; icon-path: "M 6 6 L 18 18 M 18 6 L 6 18"; label: "Close updates and keep listening"; clicked => { root.update-panel-open = false; } }
                     }
-                    Text { min-height: 36px; text: root.update-available && !root.update-installable && !root.mac-os ? root.update-status + (root.linux ? ". Download the new Tide AppImage from GitHub to update this copy." : ". Use TideSetup.exe from GitHub to update this copy.") : root.update-status; color: root.secondary; font-size: 13px; wrap: word-wrap; accessible-live-region: polite; }
+                    Text { min-height: 36px; text: root.update-available && !root.update-installable && !root.update-in-browser ? root.update-status + (root.linux ? ". Download the new Tide AppImage from GitHub to update this copy." : ". Use TideSetup.exe from GitHub to update this copy.") : root.update-status; color: root.secondary; font-size: 13px; wrap: word-wrap; accessible-live-region: polite; }
                     HorizontalLayout {
                         height: 44px; spacing: 8px; cross-axis-alignment: center;
                         if root.update-installable && (root.update-available || root.update-phase > 0) : UpdateAction { horizontal-stretch: 1; height: 44px; light-mode: root.light-mode; busy: root.update-busy; phase: root.update-phase; progress: root.update-progress; activate => { root.install-update(); } cancel => { root.cancel-update(); } }
-                        if root.mac-os && root.update-available && !root.update-installable : LibraryButton { horizontal-stretch: 1; height: 44px; quiet: false; active: true; caption: "Download Mac update"; label: "Download the Tide disk image for your Mac in your browser"; light-mode: root.light-mode; clicked => { root.install-update(); } }
+                        if root.update-in-browser && root.update-available && !root.update-installable : LibraryButton { horizontal-stretch: 1; height: 44px; quiet: false; active: true; caption: root.linux ? "Download update" : "Download Mac update"; label: root.linux ? "Download the Tide package for Debian and Ubuntu in your browser" : "Download the Tide disk image for your Mac in your browser"; light-mode: root.light-mode; clicked => { root.install-update(); } }
                         if !root.update-installable || (!root.update-available && root.update-phase == 0) : LibraryButton { horizontal-stretch: 1; height: 44px; quiet: false; active: true; caption: root.update-busy ? "Checking…" : "Check for updates"; label: "Check GitHub for a newer stable Tide release"; light-mode: root.light-mode; enabled: !root.update-busy; clicked => { root.check-updates(); } }
                     }
                     HorizontalLayout {

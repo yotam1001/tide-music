@@ -50,6 +50,27 @@ class LinuxPackagingTests(unittest.TestCase):
         self.assertEqual(desktop['X-AppImage-Version'], '@VERSION@')
         self.assertIn('AudioVideo', desktop['Categories'])
 
+    def test_debian_control(self):
+        control = (PACK / 'debian/control').read_text()
+        fields = dict(line.split(': ', 1) for line in control.splitlines()
+                      if not line.startswith(' '))
+        self.assertEqual(fields['Package'], 'tide-music')
+        self.assertEqual(fields['Architecture'], 'amd64')
+        self.assertEqual(fields['Version'], '@VERSION@')
+        depends = fields['Depends'].split(', ')
+        lock = json.loads((PACK / 'runtime.lock.json').read_text())
+        self.assertIn(f"libc6 (>= {lock['minimum_glibc']})", depends)
+        # The sign-in window needs the system's WebKitGTK.
+        self.assertIn('libwebkit2gtk-4.1-0', depends)
+        # mpv, yt-dlp and Python are bundled and must stay the pinned builds.
+        for name in ('mpv', 'yt-dlp', 'python3'):
+            self.assertFalse(any(item.split()[0] == name for item in depends), name)
+
+    def test_deb_name_matches_the_player_and_release_script(self):
+        for path in ('scripts/package_linux.py', 'crates/app/src/updater.rs',
+                     'scripts/release_tide.py'):
+            self.assertIn('Tide-amd64.deb', (ROOT / path).read_text(encoding='utf-8'), path)
+
     def test_apprun_starts_the_player_and_keeps_host_paths(self):
         apprun = (PACK / 'AppRun').read_text()
         self.assertTrue(apprun.startswith('#!/bin/sh\n'))

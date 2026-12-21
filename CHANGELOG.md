@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-- Tide now runs on Linux (x86_64) as a preview AppImage with the same player, Library, Mini player, lyrics, Jams, Discord status and in-app updates as Windows:
+- Tide now runs on Linux (x86_64) as a preview, with the same player, Library, Mini player, lyrics, Jams, Discord status and in-app updates as Windows:
+  - On Debian, Ubuntu, Linux Mint and similar, install the **.deb** package. On other distributions, use the **AppImage**, which needs no installation.
   - Media keys and your desktop's media controls (MPRIS) show the song and artwork and control playback.
   - The tray icon has the same menu as on Windows, and **Keep playing when I close Tide** hides Tide to it.
   - The Mini player stays on top with adjustable opacity, and global shortcuts work on X11 and through the desktop's shortcut portal on Wayland.
   - Sign-in keys are stored in your desktop keyring. **Sign in with Google** uses WebKitGTK, and the browser companion works with Chrome, Edge, Brave, Chromium and Firefox.
-  - **Check for updates** downloads the new AppImage, checks its publisher signature and replaces this copy, then restarts Tide.
+  - In the AppImage, **Check for updates** downloads the new version, checks its publisher signature, replaces this copy and restarts Tide. In the .deb version it downloads the new package in your browser for you to install.
 
 ## 0.4.41 - 2026-12-18
 

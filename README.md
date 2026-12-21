@@ -10,6 +10,7 @@ A fast, native player that stays light on RAM, even while you game.
 [![Download for Windows](https://img.shields.io/badge/Download-Windows-c2185b?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/yotam1001/tide-music/releases/latest/download/TideSetup.exe)
 [![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-8e2449?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/yotam1001/tide-music/releases/latest/download/Tide.dmg)
 [![macOS Intel](https://img.shields.io/badge/macOS-Intel-8e2449?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-Intel.dmg)
+[![Linux .deb](https://img.shields.io/badge/Linux-.deb-8e2449?style=for-the-badge&logo=debian&logoColor=white)](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-amd64.deb)
 [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-8e2449?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-x86_64.AppImage)
 
 [![Website](https://img.shields.io/badge/website-tide--music--links.netlify.app-1a1a2e?style=flat)](https://tide-music-links.netlify.app)
@@ -87,9 +88,11 @@ or [Intel](https://github.com/yotam1001/tide-music/releases/latest/download/Tide
 
 **Linux (x86_64, preview)**
 
-Download **[Tide-x86_64.AppImage](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-x86_64.AppImage)**,
-make it executable and open it. It carries its own playback tools and updates
-itself like the Windows app. See the [Linux install guide](docs/INSTALLATION_LINUX.md).
+On Ubuntu, Debian, Linux Mint and similar, download
+**[Tide-amd64.deb](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-amd64.deb)**
+and open it to install. On other distributions, download
+**[Tide-x86_64.AppImage](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-x86_64.AppImage)**,
+make it executable and open it. Both carry their own playback tools. See the [Linux install guide](docs/INSTALLATION_LINUX.md).
 
 📖 [Account setup](docs/ACCOUNT_SETUP.md) · [Installation](docs/INSTALLATION.md) · [Using Tide](docs/USING_TIDE.md)
 
@@ -117,7 +120,8 @@ shared relay by default, and **Advanced setup** lets you
 
 On Windows, open **Settings → Check for updates**. Music keeps playing while the
 update downloads, and you click **Restart to update** when you're ready. Your
-accounts and preferences carry over. The Linux AppImage updates the same way.
+accounts and preferences carry over. The Linux AppImage updates the same way;
+the .deb version downloads the new package for you to install.
 On Mac, replace Tide in Applications with the new disk image
 ([details](docs/INSTALLATION_MACOS.md#updates)).
 
