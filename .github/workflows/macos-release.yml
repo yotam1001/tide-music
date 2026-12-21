@@ -30,10 +30,8 @@ jobs:
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: macos-bundle-${{ matrix.arch }}
-          cache-on-failure: true
+      # No Rust cache: a new tag cannot read one saved by another tag or PR, and
+      # uploading it held up publishing by up to four minutes.
       - run: python3 scripts/test_package_macos.py
       - name: Build, sign, verify and package stable Tide
         run: scripts/package-macos.sh --arch '${{ matrix.arch }}'

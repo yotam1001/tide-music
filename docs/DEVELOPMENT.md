@@ -81,7 +81,7 @@ The [Windows workflow](../.github/workflows/ci.yml) builds the app and native ho
 creates dependency notices, packages the exact allowlist, checks privacy and
 checksums, builds the EXE installer, and runs a real Windows lifecycle test.
 Packaging runs for release merges and manual runs only; other pushes to main
-get the Rust, Clippy and native checks. Its synthetic screenshots and integration logs are the review evidence.
+get Clippy and the native checks. Tests run on the PR. Its synthetic screenshots and integration logs are the review evidence.
 
 `scripts/verify-clean-windows.ps1` performs real Windows registrations and
 installation. It is guarded for a disposable GitHub-hosted runner. **Do not run
