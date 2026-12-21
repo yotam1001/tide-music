@@ -31,7 +31,6 @@ jobs:
           shared-key: linux-validation
           cache-on-failure: true
       - run: cargo fmt --all -- --check
-      - run: cargo check --workspace --all-targets --locked
       - run: cargo clippy --workspace --lib --bins --locked -- -D warnings
       - run: cargo clippy -p tide-provider -p tide-linux --features tide-provider/native-login,tide-linux/native-login --lib --bins --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast
@@ -46,7 +45,7 @@ jobs:
         run: |
           # MPRIS driven by a D-Bus client, Mini pin/opacity on a real X
           # window, and global chords pressed through XTEST. (The Jam smoke
-          # needs mpv and runs against the bundled runtime in the AppImage job.)
+          # needs mpv and runs against the bundled runtime when packaging.)
           xvfb-run -a dbus-run-session -- cargo test -p tide-linux --test desktop --locked -- --ignored --test-threads=1
       - name: Session key storage without a keyring (0600 key-file fallback)
         run: |
@@ -104,68 +103,3 @@ jobs:
       - run: cargo test -p tide-playback --locked native_recovery_fault_probe -- --ignored
       - name: Validate Jam protocol on Linux
         run: cargo test --manifest-path experiments/jam/Cargo.toml --locked --test protocol_sync --test network --test invite_codes
-
-  appimage:
-    name: AppImage (x86_64)
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y $LINUX_BUILD_DEPS
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: linux-appimage
-          cache-on-failure: true
-      - run: python3 scripts/test_package_linux.py
-      - name: Build, verify and package stable Tide
-        run: |
-          xvfb-run -a scripts/package-linux.sh
-          # xvfb-run can mask a failing exit status; require the output too.
-          test -s dist/Tide-x86_64.AppImage
-      - name: Run the finished AppImage headlessly
-        run: |
-          APPIMAGE_EXTRACT_AND_RUN=1 dist/Tide-x86_64.AppImage --verify-update-files 2>&1 | tee probe.txt || true
-          grep -q 'Expected signed manifest and installer paths' probe.txt
-          test -s dist/Tide-amd64.deb
-          ls -l dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Tide-linux-x86_64
-          path: dist/*.AppImage
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Tide-linux-deb
-          path: dist/Tide-amd64.deb
-          if-no-files-found: error
-
-  deb-install:
-    name: Install .deb (${{ matrix.image }})
-    needs: appimage
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'debian:13']
-    container: ${{ matrix.image }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: Tide-linux-deb
-          path: dist
-      - name: Install, upgrade, open and remove Tide on a clean system
-        run: bash scripts/smoke-deb.sh dist/Tide-amd64.deb smoke
-      - name: Name the screenshot after the distribution
-        if: always()
-        id: name
-        run: echo "image=$(echo '${{ matrix.image }}' | tr ':' '-')" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: deb-smoke-${{ steps.name.outputs.image }}
-          path: smoke
-          if-no-files-found: warn

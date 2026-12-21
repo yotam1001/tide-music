@@ -80,11 +80,11 @@ Xvfb and removes it.
 
 ## Validation
 
-`.github/workflows/linux.yml` runs formatting, workspace checks, Clippy,
-tests, the offline sign-in probe and a headless smoke under Xvfb with a D-Bus
-session, the playback probes against the pinned mpv, and the full package
-build, then runs `smoke-deb.sh` on clean Ubuntu 22.04, 24.04 and 26.04 and
-Debian 12 and 13. `linux-release.yml` builds both packages for tags and attaches
+`.github/workflows/linux.yml` runs formatting, Clippy, tests, the
+offline sign-in probe, a headless smoke under Xvfb with a D-Bus session, and
+the playback probes against the pinned mpv. When packaging files change,
+`linux-package.yml` builds both packages and runs `smoke-deb.sh` on clean
+Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13. `linux-release.yml` builds both packages for tags and attaches
 them to the draft release. The release script verifies those artifacts, signs
 `TideUpdate-linux.json` locally and includes everything in `SHA256SUMS.txt`.
 

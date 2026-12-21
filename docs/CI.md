@@ -12,15 +12,19 @@ The generated native interface was also included separately by the player and ni
 
 ```mermaid
 flowchart LR
-  A[Scripts, privacy, browser checks] --> G[Release validation]
-  B[Workspace tests, Clippy, native Jam probes] --> G
-  C[Build and verify installer] --> D[Real install, update, reopen, playback, removal]
-  D --> G
+  A[Every PR: scripts, tests, Clippy, Mac and Linux Rust and playback] --> B[Merge to main: native Jam probes]
+  B --> R[Release PR merge: build installer]
+  R --> D[Real install, update, reopen, playback, removal]
+  D --> G[Release validation]
+  G --> M[Release tag: build and verify both Mac DMGs and the Linux packages]
 ```
 
 - Scripts, provider tests, privacy scanning and browser tests run separately from Rust. A failure can be retried without rebuilding Rust.
-- The full workspace suite and Clippy run once with native Jams enabled. This includes the settings, header, playlist, queue, progress, volume and Jam UI tests. Private-input cancellation, dependency isolation and callback ownership probes reuse the same compiled output.
-- Packaging and the real installed-app test run alongside code checks on isolated hosted runners. Passing packaging alone does not make a release ready.
+- Each check runs at one stage. The full workspace suite and Clippy run on the PR with native Jams enabled and are not repeated after merge. Private-input cancellation, dependency isolation and callback ownership probes run after feature merges to `main`.
+- A release merge only builds the installer and runs the real installed-app test. `release_tide.py` refuses to merge the release PR until the Windows run on the current `main` commit is green.
+- PRs build a Mac bundle only when Mac packaging files change (`macos-bundle.yml`). The release tag always builds and verifies both DMGs, so a Mac release-build failure can first appear there, while the release is still a draft.
+- PRs build the Linux packages, and install the `.deb` on clean Ubuntu and Debian systems, only when Linux packaging files change (`linux-package.yml`). The release tag always builds both packages and installs the `.deb` once.
+- The Homebrew developer build and the audit of published Mac downloads run only when **macOS checks** is started manually.
 - The standalone relay/container/native-clock jobs remain in the Jam workflow.
 - PR commits run once through `pull_request`; branch pushes and tags do not trigger duplicate checks. Main pushes and explicit manual dispatch remain supported.
 - New commits cancel obsolete runs of the same workflow/PR.

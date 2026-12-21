@@ -36,14 +36,10 @@ LINUX_MANIFEST = "TideUpdate-linux.json"
 WINDOWS_FILES = (SETUP, PREVIEW, *COMPANIONS)
 PR_JOBS = {
     "Scripts, privacy and browser checks", "Pull request compile and formatting",
-    "Audit currently published Mac downloads", "macOS Rust checks", "playback-smoke",
-    "bundle (arm64)", "jam-lab", "private-proxy-config",
-    "render-container", "shared-relay-linux",
-    "Linux Rust checks", "Linux playback smoke", "AppImage (x86_64)",
-    "Install .deb (ubuntu:22.04)", "Install .deb (ubuntu:24.04)", "Install .deb (ubuntu:26.04)",
-    "Install .deb (debian:12)", "Install .deb (debian:13)",
+    "macOS Rust checks", "playback-smoke",
+    "jam-lab", "private-proxy-config", "render-container", "shared-relay-linux",
+    "Linux Rust checks", "Linux playback smoke",
 }
-DEVELOPER_JOB = "macOS developer build with Homebrew runtimes"
 STAGES = ("prepare", "merge", "windows", "sign", "draft", "tag", "macos", "publish", "verify")
 LOCKS = ("Cargo.lock", "experiments/jam/Cargo.lock")
 
@@ -265,22 +261,19 @@ class Release:
             return
         checks = {check["name"]: check for check in pr["statusCheckRollup"] if "name" in check}
         pending = []
-        for name in sorted(PR_JOBS | {DEVELOPER_JOB} | set(checks)):
+        for name in sorted(PR_JOBS | set(checks)):
             check = checks.get(name)
             if not check or check["status"] != "COMPLETED":
                 pending.append(name)
                 continue
             result = check["conclusion"]
-            if name == DEVELOPER_JOB and result == "CANCELLED" and self.args.allow_queued_developer_cancel:
-                job = check["detailsUrl"].split("/")[-1]
-                require(job.isdecimal(), "Cannot identify the cancelled developer job.")
-                require(not api(f"actions/jobs/{job}")["runner_id"], "Developer job was assigned a runner before cancellation.")
-                print(f"Accepted developer job cancellation without a runner. {check['detailsUrl']}")
-                continue
-            require(result == "SUCCESS" or (result == "SKIPPED" and name not in PR_JOBS | {DEVELOPER_JOB}),
+            require(result == "SUCCESS" or (result == "SKIPPED" and name not in PR_JOBS),
                     f"{name}: {result}. {check['detailsUrl']}")
         if pending:
             raise Pending(f"Waiting for {', '.join(pending)}. {pr['url']}")
+        # The release merge skips the native checks, so main must already be green.
+        command("git", "fetch", "--quiet", "origin", "main")
+        matching_ci_run("ci.yml", git("rev-parse", "origin/main"), "main")
         print(gh("pr", "merge", str(pr["number"]), "--merge", "--match-head-commit", pr["headRefOid"]))
         self.merge_sha()
 
@@ -601,8 +594,6 @@ def main():
     parser.add_argument("--through-stage", choices=STAGES, default=STAGES[-1])
     parser.add_argument("--dry-run", action="store_true", help="Print the stage plan without changing local or remote state")
     parser.add_argument("--wait", action="store_true", help="Wait for CI; otherwise exit with status 2 when CI is pending")
-    parser.add_argument("--allow-queued-developer-cancel", action="store_true",
-                        help="Accept cancellation of the optional developer job if it never had a runner")
     args = parser.parse_args()
     if not re.fullmatch(VERSION, args.version):
         parser.error("Use a numeric major.minor.patch version.")
