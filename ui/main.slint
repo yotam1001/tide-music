@@ -444,7 +444,11 @@ export component AppWindow inherits Window {
     in property <color> now-tint;
     in property <bool> has-now-tint: false;
     private property <color> hero-color: root.has-now-tint ? root.now-tint
-        : root.detail-open && root.has-detail-tint ? root.detail-tint : Theme.accent;
+        : root.detail-open && root.has-detail-tint ? root.detail-tint
+        // A song without a cover is grey: Tide's own colour would flash between songs.
+        : root.track-title != "" ? #757578 : Theme.accent;
+    // Everything tinted follows this one value, so the window changes as one.
+    animate hero-color { duration: ControlMotion.enabled ? 700ms : 0ms; easing: ease-in-out; }
     // Tint every surface, not only the player and headers. The app keeps the choice.
     in property <bool> tint-window: true;
     callback toggle-tint-window();
@@ -2285,7 +2289,7 @@ export component AppWindow inherits Window {
                 volume-locked: root.bit-perfect;
                 expand => { root.now-playing-open = !root.now-playing-open; }
                 now-playing-open: root.now-playing-open;
-                tint: root.now-tint;
+                tint: root.hero-color;
                 tinted: root.has-now-tint;
                 window-minimized: root.minimized;
                 transport-enabled: !root.jam-guest;

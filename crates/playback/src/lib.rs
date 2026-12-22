@@ -584,6 +584,15 @@ impl PlaybackHandle {
         self.precise_position.store(precise, Ordering::Release);
     }
 
+    /// Stop the worker and return the cookie changes it published on the way
+    /// out. Dropping the handle instead would lose them, and with them a
+    /// sign-in renewed during the last song.
+    pub fn finish(self) -> Vec<CookieUpdate> {
+        let updates = Arc::clone(&self.cookie_updates);
+        drop(self);
+        updates.take()
+    }
+
     /// Drain at most four owned updates. Credential buffers zeroize on drop.
     pub fn take_cookie_updates(&self) -> Vec<CookieUpdate> {
         self.cookie_updates.take()

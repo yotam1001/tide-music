@@ -36,6 +36,13 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_SOURCE_PIXELS: u64 = 1_000_000;
 const MAX_URL_BYTES: usize = 4096;
 const NEGATIVE_TTL: Duration = Duration::from_secs(60);
+/// Waits before a failed cover is tried again; a slow network often recovers
+/// at once. After these it counts as missing and waits `NEGATIVE_TTL`.
+const RETRY_AFTER: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(6),
+    Duration::from_secs(15),
+];
 /// Small parallelism hides per-image latency on artwork-led pages while
 /// staying a few idle threads and connections.
 const FETCHERS: usize = 6;
@@ -106,6 +113,28 @@ struct Entry {
     tint: Option<[u8; 3]>,
     stored: Instant,
     last_used: u64,
+    /// Downloads of this cover that failed in a row.
+    failures: usize,
+    /// The interface was told to ask for this failed cover again.
+    recalled: bool,
+}
+
+impl Entry {
+    fn retry_after(&self) -> Duration {
+        RETRY_AFTER
+            .get(self.failures.saturating_sub(1))
+            .copied()
+            .unwrap_or(NEGATIVE_TTL)
+    }
+
+    /// Failed, but another attempt is coming soon.
+    fn retrying(&self) -> bool {
+        self.image.is_none() && self.failures <= RETRY_AFTER.len()
+    }
+
+    fn retry_due(&self) -> bool {
+        self.image.is_none() && self.stored.elapsed() >= self.retry_after()
+    }
 }
 
 /// The colour Tide wears for a cover: the hue that fills most of it, as strong
@@ -389,10 +418,10 @@ impl ArtworkCache {
             .unwrap_or_default()
     }
 
-    /// What to show for a cover that is not here: nothing once it failed.
+    /// What to show for a cover that is not here: nothing once it keeps failing.
     fn awaited(&self, url: &str, side: u32) -> Image {
         match self.entries.get(&(url.to_owned(), side)) {
-            Some(entry) if entry.image.is_none() => Image::default(),
+            Some(entry) if entry.image.is_none() && !entry.retrying() => Image::default(),
             _ => self.loading.clone(),
         }
     }
@@ -434,6 +463,12 @@ impl ArtworkCache {
         self.sharp_or_stand_in(url, self.scaled(PLAYER_SIDE), true)
     }
 
+    /// Fetch an upcoming song's player cover, so its picture and colour are
+    /// there the moment it starts.
+    pub fn prepare_current(&mut self, url: &str) {
+        self.request(url, self.scaled(PLAYER_SIDE), false);
+    }
+
     fn sharp_or_stand_in(&mut self, url: &str, side: u32, priority: bool) -> Image {
         let image = self.request(url, side, priority);
         if image.size().width > 0 {
@@ -468,18 +503,12 @@ impl ArtworkCache {
     fn request(&mut self, url: &str, side: u32, priority: bool) -> Image {
         // Check the cache before reparsing already validated URLs on every refresh.
         let key = (url.to_owned(), side);
-        let expired = if let Some(entry) = self.entries.get_mut(&key) {
-            if entry.image.is_some() || entry.stored.elapsed() < NEGATIVE_TTL {
+        if let Some(entry) = self.entries.get_mut(&key) {
+            if !entry.retry_due() {
                 self.lru_clock = self.lru_clock.wrapping_add(1);
                 entry.last_used = self.lru_clock;
                 return entry.image.clone().unwrap_or_default();
             }
-            true
-        } else {
-            false
-        };
-        if expired {
-            self.entries.remove(&key);
         }
         let pending = self.pending.contains(&key);
         if priority && pending {
@@ -527,7 +556,21 @@ impl ArtworkCache {
     }
 
     pub fn poll(&mut self) -> bool {
-        !self.poll_completed().is_empty()
+        let completed = !self.poll_completed().is_empty();
+        self.recall_failed() || completed
+    }
+
+    /// Whether a failed cover is due another attempt. Pages request covers as
+    /// they redraw, so without this a failure would stay until the next scroll.
+    fn recall_failed(&mut self) -> bool {
+        let mut due = false;
+        for entry in self.entries.values_mut() {
+            if !entry.recalled && entry.retrying() && entry.retry_due() {
+                entry.recalled = true;
+                due = true;
+            }
+        }
+        due
     }
 
     /// Drain completed artwork thumbnails (already packed into SharedPixelBuffers
@@ -570,7 +613,8 @@ impl ArtworkCache {
         tint: Option<[u8; 3]>,
     ) {
         let key = (url, side);
-        self.entries.remove(&key);
+        let earlier = self.entries.remove(&key).map_or(0, |entry| entry.failures);
+        let failures = if image.is_some() { 0 } else { earlier + 1 };
         if side == FEATURE_SIDE {
             let feature_count = self
                 .entries
@@ -607,6 +651,8 @@ impl ArtworkCache {
                 tint,
                 stored: Instant::now(),
                 last_used: stamp,
+                failures,
+                recalled: false,
             },
         );
     }
@@ -1060,17 +1106,28 @@ mod tests {
         for index in 0..PENDING_CAPACITY {
             cache.get_or_request(&format!("https://i.ytimg.com/{index}"));
         }
-        cache.get_or_request_current("https://i.ytimg.com/20");
-        assert_eq!(
-            requests.items.lock().unwrap().front().unwrap().url,
-            "https://i.ytimg.com/20"
-        );
-        assert_eq!(requests.items.lock().unwrap().len(), PENDING_CAPACITY);
+        // The player draws its own size, so it is a download of its own.
         cache.get_or_request_current("https://i.ytimg.com/playing");
         assert_eq!(
             requests.items.lock().unwrap().front().unwrap().url,
             "https://i.ytimg.com/playing"
         );
+        assert_eq!(cache.pending.len(), PENDING_CAPACITY + 1);
+        // One queued while the song was still upcoming moves to the front.
+        cache.clear();
+        cache.prepare_current("https://i.ytimg.com/next");
+        cache.get_or_request("https://i.ytimg.com/shelf");
+        requests.items.lock().unwrap().rotate_left(1);
+        cache.get_or_request_current("https://i.ytimg.com/next");
+        assert_eq!(
+            requests.items.lock().unwrap().front().unwrap().url,
+            "https://i.ytimg.com/next"
+        );
+        assert_eq!(cache.pending.len(), 2);
+        for index in 0..=PENDING_CAPACITY {
+            cache.get_or_request(&format!("https://i.ytimg.com/{index}"));
+        }
+        cache.get_or_request_current("https://i.ytimg.com/playing");
         assert_eq!(cache.pending.len(), PENDING_CAPACITY + 1);
         cache.get_or_request_current("https://i.ytimg.com/another");
         assert_eq!(cache.pending.len(), PENDING_CAPACITY + 1);
@@ -1121,6 +1178,53 @@ mod tests {
                 .len(),
             (FEATURE_SIDE * FEATURE_SIDE * 3) as usize
         );
+    }
+
+    #[test]
+    fn a_failed_cover_is_recalled_once_per_attempt_then_counts_as_missing() {
+        let mut cache = offline_cache();
+        let url = "https://i.ytimg.com/slow";
+        let key = (url.to_owned(), SIDE);
+        for (attempt, wait) in RETRY_AFTER.into_iter().enumerate() {
+            cache.insert(url.into(), SIDE, None);
+            assert_eq!(cache.entries[&key].failures, attempt + 1);
+            assert!(!cache.poll(), "too early for another attempt");
+            // Still coming: a plain placeholder rather than a generated cover.
+            assert_eq!(cache.get_or_request(url).size().width, 1);
+            cache.entries.get_mut(&key).unwrap().stored = Instant::now() - wait;
+            assert!(cache.poll());
+            assert!(!cache.poll(), "one recall per failure");
+        }
+        cache.insert(url.into(), SIDE, None);
+        assert_eq!(cache.get_or_request(url).size().width, 0);
+        let image = Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(SIDE, SIDE));
+        cache.insert(url.into(), SIDE, Some(image));
+        assert_eq!(cache.entries[&key].failures, 0);
+        assert_eq!(cache.get_or_request(url).size().width, SIDE);
+    }
+
+    #[test]
+    fn a_covers_tint_is_its_own_main_colour() {
+        let cover = |areas: &[(usize, [u8; 3])]| -> Vec<u8> {
+            areas
+                .iter()
+                .flat_map(|&(count, rgb)| std::iter::repeat_n(rgb, count))
+                .flatten()
+                .collect()
+        };
+        let tint = |areas: &[(usize, [u8; 3])]| compute_tint_rgb(&cover(areas)).unwrap();
+        let spread = |[r, g, b]: [u8; 3]| r.max(g).max(b) - r.min(g).min(b);
+
+        // Yellow and orange stay warm and golden instead of turning red.
+        let [r, g, b] = tint(&[(900, [246, 217, 24]), (100, [200, 60, 40])]);
+        assert!(r > g && g > b && r - g < 80, "{r} {g} {b}");
+        let [r, g, b] = tint(&[(500, [0, 0, 0]), (500, [30, 70, 200])]);
+        assert!(b > g && g > r, "{r} {g} {b}");
+        // A black border does not hide the picture; a sticker is not its colour.
+        assert!(spread(tint(&[(700, [5, 5, 5]), (300, [180, 150, 110])])) > 20);
+        assert!(spread(tint(&[(970, [128, 128, 128]), (30, [250, 230, 20])])) < 8);
+        assert!(spread(tint(&[(1000, [230, 230, 230])])) < 8);
+        assert_eq!(compute_tint_rgb(&[]), None);
     }
 
     #[test]

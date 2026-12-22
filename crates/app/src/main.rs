@@ -1114,6 +1114,26 @@ fn content_retry_request(request: &tide_provider::Request) -> Option<tide_provid
     }
 }
 
+/// Keep a sign-in that was renewed while the last song played. Nothing runs
+/// after this, so a busy session file gets a few quick retries.
+fn save_final_cookies(s: &State, updates: impl IntoIterator<Item = tide_playback::CookieUpdate>) {
+    let Some(provider) = &s.provider else { return };
+    if s.saved_connection.is_none() || s.pending_saved_connection.is_some() {
+        return;
+    }
+    for update in updates {
+        for _ in 0..3 {
+            if provider
+                .merge_playback_cookies(update.account_index, update.baseline(), update.updated())
+                .is_ok()
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 fn sync_playback_cookies(s: &mut State) -> bool {
     if s.library_worker.is_some()
         || s.pending_saved_connection.is_some()
@@ -2511,6 +2531,12 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
 
 /// The playing song and the two after it at full size, for the Jam and Settings pages.
 fn update_next_covers(ui: &AppWindow, state: &State, artwork: &mut artwork::ArtworkCache) {
+    let after = state.settings.queue.current.map_or(0, |index| index + 1);
+    for track in state.settings.queue.tracks.iter().skip(after).take(2) {
+        if let Some(url) = &track.artwork_url {
+            artwork.prepare_current(url);
+        }
+    }
     let covers: Vec<slint::Image> = if ui.get_jam_open() || ui.get_settings_open() {
         let queue = &state.settings.queue;
         queue
@@ -2557,6 +2583,9 @@ fn set_tint_for(
             set(tint);
             present(true);
         }
+        // Its cover is still on the way: hold the last colour, so a skip fades
+        // straight from one song's colour to the next.
+        None if image.size().width == 1 => {}
         None => present(false),
     }
 }
@@ -7458,7 +7487,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     s.music_feedback.shutdown();
     drop(std::mem::take(&mut s.crossfade));
     if let Some(engine) = s.engine.take() {
-        drop(engine);
+        let mut updates = std::mem::take(&mut s.pending_cookie_updates);
+        updates.extend(engine.take_cookie_updates());
+        updates.extend(engine.finish());
+        save_final_cookies(&s, updates);
     }
     result?;
     if performance

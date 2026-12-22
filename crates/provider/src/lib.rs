@@ -2016,7 +2016,9 @@ fn remove_stale_leases(directory: &Path) {
         let Some((pid, counter)) = body.split_once('-') else {
             continue;
         };
-        let (Ok(pid), Ok(_counter)) = (pid.parse::<u32>(), counter.parse::<u64>()) else {
+        // Playback copies carry a time and a counter: `playback-<pid>-<time>-<n>`.
+        let numbered = counter.split('-').all(|part| part.parse::<u64>().is_ok());
+        let (Ok(pid), true) = (pid.parse::<u32>(), numbered) else {
             continue;
         };
         if pid == 0 {
@@ -2073,7 +2075,9 @@ fn remove_stale_leases(directory: &Path) {
         let Some((pid, counter)) = body.split_once('-') else {
             continue;
         };
-        let (Ok(pid), Ok(_counter)) = (pid.parse::<u32>(), counter.parse::<u64>()) else {
+        // Playback copies carry a time and a counter: `playback-<pid>-<time>-<n>`.
+        let numbered = counter.split('-').all(|part| part.parse::<u64>().is_ok());
+        let (Ok(pid), true) = (pid.parse::<u32>(), numbered) else {
             continue;
         };
         if pid == 0 {
@@ -4585,10 +4589,13 @@ else:
         assert!(!provider.is_connected());
         let stale = directory.join("playback-4294967295-1.txt");
         fs::write(&stale, b"public fixture").unwrap();
+        let stale_copy = directory.join("playback-4294967295-1797944494921761700-28.txt");
+        fs::write(&stale_copy, b"public fixture").unwrap();
         let active = directory.join(format!("playback-{}-999.txt", std::process::id()));
         fs::write(&active, b"public fixture").unwrap();
         remove_stale_leases(&directory);
         assert!(!stale.exists());
+        assert!(!stale_copy.exists());
         assert!(active.exists());
         let stale_profile = directory.join("login-4294967295-1");
         fs::create_dir(&stale_profile).unwrap();
@@ -4861,6 +4868,7 @@ else:
         fs::write(&active, b"active").unwrap();
         remove_stale_leases(&directory);
         assert!(!stale.exists());
+        assert!(!stale_copy.exists());
         assert!(active.exists());
 
         provider.disconnect().unwrap();

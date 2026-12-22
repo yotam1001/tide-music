@@ -192,13 +192,13 @@ mod tests {
         let groups = crate::browse_layout::home_groups(&vec!["Mixes".into(); 200], 6);
         assert_eq!(
             group_image_range(&groups, 0..1, |_| 0),
-            (0..20).collect::<Vec<_>>()
+            (0..PER_GROUP_IMAGES).collect::<Vec<_>>()
         );
         assert!(group_image_range(&groups, 0..0, |_| 0).is_empty());
         // Paged to card 50: covers follow the cards on screen.
         assert_eq!(
             group_image_range(&groups, 0..1, |_| 50),
-            (50..70).collect::<Vec<_>>()
+            (50..50 + PER_GROUP_IMAGES).collect::<Vec<_>>()
         );
         assert_eq!(group_image_range(&groups, 0..1, |_| 999), vec![199]);
         // Several shelves share the fixed bound, each starting at its first card.
@@ -208,6 +208,9 @@ mod tests {
         let groups = crate::browse_layout::home_groups(&labels, 6);
         let images = group_image_range(&groups, 0..10, |_| 0);
         assert_eq!(images.len(), MAX_VISIBLE_IMAGES);
-        assert_eq!(&images[20..22], &[20, 21]);
+        assert_eq!(
+            &images[PER_GROUP_IMAGES..PER_GROUP_IMAGES + 2],
+            &[20, 21]
+        );
     }
 }
