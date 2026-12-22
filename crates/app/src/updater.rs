@@ -1666,6 +1666,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_start_failure_is_retryable_without_discarding_verified_download() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetErrorMode(mode: u32) -> u32;
+        }
+        // Fail without the "Unsupported 16-Bit Application" dialog, which would
+        // appear on the desktop of whoever runs this test.
+        const SEM_FAILCRITICALERRORS: u32 = 1;
+        // SAFETY: no pointers are passed; this only changes this test process.
+        unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("TideSetup.exe");
         let bytes = b"signed fixture that is not a Windows executable";
