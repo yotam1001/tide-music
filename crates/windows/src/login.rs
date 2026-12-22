@@ -216,13 +216,22 @@ fn run_window(profile: &Path, probe: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Chromium on Windows offers Google device-bound sessions. A sign-in made with
+/// them needs a key that only this temporary browser holds, renewed every ten
+/// minutes, so the session Tide keeps after closing it was rejected within
+/// hours. Without them Google signs in as it does in Firefox and the session
+/// lasts. Tide stores it encrypted for this Windows user, as before.
+const BROWSER_ARGUMENTS: &str =
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials";
+
 fn create_webview(hwnd: HWND, profile: &Path, probe: bool) -> Result<(), String> {
     let folder = HSTRING::from(profile.as_os_str());
     let (tx, rx) = std::sync::mpsc::channel();
     CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
         Box::new(move |handler| unsafe {
-            let options: ICoreWebView2EnvironmentOptions =
-                CoreWebView2EnvironmentOptions::default().into();
+            let options = CoreWebView2EnvironmentOptions::default();
+            options.set_additional_browser_arguments(BROWSER_ARGUMENTS.into());
+            let options: ICoreWebView2EnvironmentOptions = options.into();
             CreateCoreWebView2EnvironmentWithOptions(
                 PCWSTR::null(),
                 PCWSTR(folder.as_ptr()),
