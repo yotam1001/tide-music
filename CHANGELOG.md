@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.42 - 2026-12-22
+
 - Updates are easier to spot. When a new version is out, an **Update** button
   appears at the top of the window, next to Settings. It shows the download
   progress, then offers to restart Tide.
