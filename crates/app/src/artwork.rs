@@ -382,6 +382,19 @@ impl ArtworkCache {
             if self.tile_sides.len() > 3 {
                 self.tile_sides.pop_front();
             }
+            // Shelf covers still queued at an earlier size would only delay
+            // the ones being drawn now.
+            let stale: Vec<u32> = self.tile_sides.iter().copied().collect();
+            let stale = &stale[..stale.len() - 1];
+            if let Some(requests) = &self.requests {
+                requests.items.lock().unwrap().retain(|item| {
+                    let keep = !stale.contains(&item.side);
+                    if !keep {
+                        self.pending.remove(&(item.url.clone(), item.side));
+                    }
+                    keep
+                });
+            }
         }
     }
 

@@ -6,11 +6,9 @@ import { Cover, ArtistLink, RatingButton } from "components.slint";
 export component PlayerBar inherits Rectangle {
     // Colour sampled from the current cover; it glows behind the now-playing area.
     in property <color> tint;
-    in property <bool> tinted: false;
     in property <bool> now-playing-open: false;
     callback expand();
-    private property <color> glow: root.tinted ? root.tint : Theme.accent;
-    animate glow { duration: ControlMotion.enabled ? 420ms : 0ms; easing: ease-in-out; }
+    private property <color> glow: root.tint;
     in property <bool> transport-enabled: true;
     in property <bool> shuffle-enabled;
     in property <bool> skip-enabled: root.transport-enabled;

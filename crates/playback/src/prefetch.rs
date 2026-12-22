@@ -766,6 +766,32 @@ mod tests {
         parse_stream(br#"{"url":"https://r1.googlevideo.com/videoplayback?secret=hidden","acodec":"opus","title":"Song","http_headers":{"User-Agent":"agent","Referer":"https://www.youtube.com/"}}"#).unwrap()
     }
 
+    #[test]
+    fn skipping_to_a_ready_song_keeps_preparing_the_one_after_it() {
+        let (preparation, requests) = Preparation::new();
+        preparation.set(Some("next".into()));
+        let next = requests.borrow().token;
+        preparation.complete(next, Some(stream()), Instant::now());
+        preparation.set(Some("second".into()));
+        assert!(preparation.is_ready("next"));
+        let second = requests.borrow().token;
+
+        assert!(matches!(preparation.take_for("next"), Taken::Ready(_)));
+        assert!(preparation.current(second), "the extraction was cancelled");
+        // The second skip waits for that same extraction instead of a new one.
+        assert!(
+            matches!(preparation.take_for("second"), Taken::InFlight(token) if token == second)
+        );
+        preparation.complete(second, Some(stream()), Instant::now());
+        assert!(preparation.promoted_result(second).flatten().is_some());
+
+        // A song that is not ready still takes the only resolver.
+        preparation.set(Some("later".into()));
+        let later = requests.borrow().token;
+        assert!(preparation.take_for("elsewhere").is_none());
+        assert!(!preparation.current(later));
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn transient_failure_retries_once_after_backoff_without_timer_hammering() {
         let (preparation, requests) = Preparation::new();

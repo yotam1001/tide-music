@@ -61,7 +61,7 @@ fn appearance_targets(ui: &AppWindow, width: u32) -> ((f32, f32), (f32, f32)) {
     // The group's title column folds away on narrow windows.
     let cards = left + if width >= 1040.0 { 248.0 } else { 32.0 };
     let folded = if width >= 1040.0 { 0.0 } else { 38.0 };
-    let y = 64.0 + 28.0 + metrics.get_cover_side() + 48.0 + 16.0 + 80.0 + folded;
+    let y = 64.0 + 52.0 + metrics.get_cover_side() + 48.0 + 16.0 + 80.0 + folded;
     ((100.0, 318.0), (cards + (right - 24.0 - cards) * 0.75, y))
 }
 fn click(ui: &AppWindow, x: f32, y: f32) {
@@ -116,6 +116,18 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    // With nothing playing the window keeps Tide's own colours, tint or not.
+    ui.set_current_index(-1);
+    ui.set_track_title("Nothing playing".into());
+    ui.show().unwrap();
+    let idle = draw(&window, 1140, 800);
+    ui.set_tint_window(false);
+    assert_eq!(
+        idle,
+        draw(&window, 1140, 800),
+        "an empty queue tinted the window"
+    );
+    // From here on, compare that palette rather than one tinted by a song.
     ui.set_rows(tracks());
     ui.set_current_index(0);
     ui.set_track_title("A Quiet Sun".into());
@@ -618,7 +630,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     ui.on_cancel_native_sign_in(move || n.set(true));
     export("account-native-login", 1140, 800, &draw(&window, 1140, 800));
     // The sign-in action sits at the right of the account card.
-    click(&ui, 970.0, 215.0);
+    click(&ui, 970.0, 239.0);
     assert_eq!(
         login_calls.get(),
         1,
@@ -626,9 +638,9 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     );
     ui.set_native_login_busy(true);
     draw(&window, 1140, 800);
-    click(&ui, 970.0, 200.0);
+    click(&ui, 970.0, 224.0);
     assert_eq!(login_calls.get(), 1, "Do not launch a second login helper");
-    click(&ui, 970.0, 236.0);
+    click(&ui, 970.0, 260.0);
     assert!(
         cancelled.get(),
         "Temporary native sign-in must have a cancel action"

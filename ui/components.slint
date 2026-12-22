@@ -330,7 +330,7 @@ export component EmptyState inherits Rectangle {
         Text { text: root.detail; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
         if root.welcome-actions : HorizontalLayout {
             height: 40px; spacing: 10px; alignment: center;
-            LibraryButton { width: 162px; height: 40px; light-mode: root.light-mode; quiet: false; caption: "Connect YouTube Music"; label: "Open account sign-in for your library and recommendations"; clicked => { root.connect-account(); } }
+            LibraryButton { width: 162px; height: 40px; light-mode: root.light-mode; quiet: false; active: true; caption: "Connect YouTube Music"; label: "Open account sign-in for your library and recommendations"; clicked => { root.connect-account(); } }
         }
     }
 }
@@ -805,6 +805,8 @@ export component HomeCard inherits Rectangle {
 }
 
 export component RatingButton inherits Rectangle {
+    // On a strongly tinted page the accent can vanish into the background.
+    in property <bool> on-tint: false;
     in property <bool> negative: false;
     in property <bool> enabled: true;
     in property <bool> light-mode: false;
@@ -816,9 +818,9 @@ export component RatingButton inherits Rectangle {
         x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
         width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
         // Like fills with the accent; an active dislike stays neutral so it doesn't read as an error.
-        fill: root.active ? (root.negative ? Theme.text : Theme.accent) : Colors.transparent;
+        fill: root.active ? (root.negative ? Theme.text : root.on-tint ? Theme.text : Theme.accent) : Colors.transparent;
         // Clearly visible at rest (the like state should read at a glance).
-        stroke: root.active ? (root.negative ? Theme.text : Theme.accent) : Theme.text.with-alpha(0.82); stroke-width: 1.6px;
+        stroke: root.active ? (root.negative ? Theme.text : root.on-tint ? Theme.text : Theme.accent) : Theme.text.with-alpha(0.82); stroke-width: 1.6px;
         commands: root.negative ? "M 17 14 L 13 21 Q 10 21 11 16 L 11 15 L 5 15 Q 3 15 3.5 13 L 5.5 5 Q 6 3 8 3 L 17 3 Z M 21 14 L 18 14 L 18 3 L 21 3 Z"
             : "M 7 10 L 11 3 Q 14 3 13 8 L 13 9 L 19 9 Q 21 9 20.5 11 L 18.5 19 Q 18 21 16 21 L 7 21 Z M 3 10 L 6 10 L 6 21 L 3 21 Z";
         opacity: root.enabled ? 1 : 0.45;
@@ -993,11 +995,15 @@ export component QuickTile inherits Rectangle {
         enabled: root.enabled; mouse-cursor: pointer;
         control := Button { width: parent.width; height: parent.height; opacity: 0; text: ""; enabled: root.enabled; accessible-label: "Open " + root.title; clicked => { root.open(); } }
     }
-    CollectionArt { x: 8px; y: 8px; width: root.height - 16px; height: self.width; kind: root.kind; variant: root.variant; artwork: root.artwork; light-mode: root.light-mode; seed: root.title; ground: root.fill; }
-    VerticalLayout {
-        x: root.height + 5px; width: root.width - self.x - (touch.has-hover ? 50px : 12px); height: root.height; alignment: center; spacing: 1px;
-        Text { text: root.title; color: Theme.text; font-size: 14px; font-weight: 650; overflow: elide; }
-        if root.subtitle != "" : Text { text: root.subtitle; color: Theme.muted; font-size: 12px; overflow: elide; }
+    CollectionArt { x: 8px; y: (root.height - self.height) / 2; width: 44px; height: 44px; kind: root.kind; variant: root.variant; artwork: root.artwork; light-mode: root.light-mode; seed: root.title; ground: root.fill; }
+    // Clipped: right-to-left titles can paint outside an elided Text.
+    Rectangle {
+        x: 65px; width: root.width - self.x - (touch.has-hover ? 50px : 12px); height: root.height; clip: true;
+        VerticalLayout {
+            alignment: center; spacing: 1px;
+            Text { text: root.title; color: Theme.text; font-size: 14px; font-weight: 650; overflow: elide; }
+            if root.subtitle != "" : Text { text: root.subtitle; color: Theme.muted; font-size: 12px; overflow: elide; }
+        }
     }
     if (touch.has-hover || control.has-focus) && root.enabled : Rectangle {
         x: root.width - 44px; width: 34px; height: 34px; border-radius: 17px; background: Theme.accent;

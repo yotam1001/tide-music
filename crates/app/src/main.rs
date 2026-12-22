@@ -1115,19 +1115,21 @@ fn content_retry_request(request: &tide_provider::Request) -> Option<tide_provid
 }
 
 /// Keep a sign-in that was renewed while the last song played. Nothing runs
-/// after this, so a busy session file gets a few quick retries.
+/// after this, so a busy session file gets quick retries.
 fn save_final_cookies(s: &State, updates: impl IntoIterator<Item = tide_playback::CookieUpdate>) {
     let Some(provider) = &s.provider else { return };
     if s.saved_connection.is_none() || s.pending_saved_connection.is_some() {
         return;
     }
+    // Another Tide may hold the session file. Quitting must stay quick.
+    let deadline = Instant::now() + Duration::from_millis(1500);
     for update in updates {
-        for _ in 0..3 {
-            if provider
-                .merge_playback_cookies(update.account_index, update.baseline(), update.updated())
-                .is_ok()
-            {
-                break;
+        while provider
+            .merge_playback_cookies(update.account_index, update.baseline(), update.updated())
+            .is_err()
+        {
+            if Instant::now() >= deadline {
+                return;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -5486,7 +5488,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let source = |index: usize| s.settings.queue.tracks[index].source.as_str();
                 let next = next_index.map(source);
+                // Not while paused: nobody is about to skip twice.
                 let second = next_index
+                    .filter(|_| !p.paused)
                     .and_then(|index| second_queue_index(&s, index))
                     .map(source);
                 // Extraction takes seconds, so start it for the song most
@@ -5504,7 +5508,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(|(source, _)| source.as_str());
                 // While a skipped-to song loads, leave the preparation of the
                 // one after it running: the next press may want it.
-                if s.active_playback && allowed && p.loading && guess.is_none() {
+                if s.active_playback
+                    && allowed
+                    && p.loading
+                    && guess.is_none_or(|guess| engine.next_is_prepared(guess))
+                {
                     return;
                 }
                 // The queue comes first, then the likely click, then the song
@@ -6120,7 +6128,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 let artwork_changed = s.artwork.borrow_mut().poll();
+                // Every view that draws full covers follows their size.
+                let cover_size = (
+                    u.global::<LayoutMetrics>().get_cover_side(),
+                    u.window().scale_factor(),
+                );
+                s.artwork.borrow_mut().set_sizes(cover_size.0, cover_size.1);
                 let queue_view = (
+                    cover_size,
                     u.get_queue_open(),
                     u.get_jam_queue_visible(),
                     u.get_jam_open() || u.get_settings_open(),
@@ -6132,7 +6147,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.get_jam_queue_height(),
                 );
                 let library_view = (
-                    u.get_library_columns(),
+                    (cover_size, u.get_library_columns()),
                     u.get_home_columns(),
                     u.get_library_grid(),
                     u.get_library_open(),
@@ -6146,6 +6161,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.get_home_artwork_height(),
                 );
                 let detail_view = (
+                    cover_size,
                     u.get_detail_open(),
                     u.get_detail_is_artist(),
                     u.get_detail_artwork_y(),

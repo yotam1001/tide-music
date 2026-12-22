@@ -158,7 +158,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     draw(&window, 1140, 1400, "history-settings-off");
     assert!(!ui.get_history_feedback_enabled());
     // Row heights follow the platform font, so scan the switch column.
-    for y in (580..650).step_by(4) {
+    for y in (604..674).step_by(4) {
         click(&ui, 1054.0, y as f32);
         if *consent.borrow() {
             break;

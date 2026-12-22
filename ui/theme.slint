@@ -36,7 +36,7 @@ export global Theme {
     out property <color> outline: self.surface-of(self.outline-for(self.light), #2e2e31, #dcd7d2, 0.88, 0.90);
     out property <color> divider: self.surface-of(self.divider-for(self.light), #272729, #dfdbd7, 0.90, 0.91);
     out property <color> text: self.text-for(self.light);
-    out property <color> muted: self.washed ? self.muted-for(self.light).mix(self.text-for(self.light), 0.72) : self.muted-for(self.light);
+    out property <color> muted: self.washed ? self.muted-for(self.light).mix(self.text-for(self.light), self.light ? 0.42 : 0.55) : self.muted-for(self.light);
     out property <color> accent: self.accent-for(self.light);
     out property <color> accent-hover: self.light ? #a44a3f : #d24f77;
     out property <color> accent-ink: self.light ? #985955 : #ec9ab4;
@@ -58,7 +58,7 @@ export global Theme {
     pure public function outline-for(light: bool) -> color { return light ? #ded0c4 : #2a2f38; }
     pure public function divider-for(light: bool) -> color { return light ? #e1d7ce : #22262e; }
     pure public function text-for(light: bool) -> color { return light ? #392e33 : #f2f0f1; }
-    pure public function muted-for(light: bool) -> color { return light ? #716773 : #a3a7b0; }
+    pure public function muted-for(light: bool) -> color { return light ? #645b66 : #a3a7b0; }
     pure public function accent-for(light: bool) -> color { return light ? #b45448 : #c43f68; }
     pure public function selected-for(light: bool) -> color { return light ? #e8d5cb : #2e2029; }
     pure public function selected-ink-for(light: bool) -> color { return light ? #88463e : #f2b7c8; }

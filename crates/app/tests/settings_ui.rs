@@ -189,7 +189,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         // Row heights follow the platform font (macOS differs from Windows),
         // so locate the Listening history switch by its effect first.
         let mut history_y = None;
-        for y in (580..650).step_by(4) {
+        for y in (604..674).step_by(4) {
             let before = *switches.borrow();
             click(&ui, SWITCH_X, y as f32);
             if *switches.borrow() > before {
@@ -221,7 +221,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         click(&ui, RAIL_X, rail_y(SettingsPage::Controls));
         // Find the first keycap field by its effect, then aim at its centre
         // (the field is 38px tall).
-        let top = (350..440)
+        let top = (374..464)
             .step_by(2)
             .find(|&y| {
                 click(&ui, KEYS_X, y as f32);
@@ -306,7 +306,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         // Closing cancels too.
         click(&ui, RAIL_X, rail_y(SettingsPage::Controls));
         click(&ui, KEYS_X, shortcut_y[2]);
-        click(&ui, 1075.0, 100.0);
+        click(&ui, 1075.0, 90.0);
         assert!(!ui.get_settings_open(), "Close button");
         assert_eq!(ui.get_shortcut_recording_index(), -1);
         draw(&window, 1140, 800, &format!("settings-closed-{theme}"));
@@ -316,14 +316,14 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     ui.set_settings_page(SettingsPage::Appearance);
     ui.set_settings_open(true);
     draw(&window, 1140, 800, "settings-theme-before");
-    click(&ui, 608.0, 430.0);
+    click(&ui, 608.0, 454.0);
     assert!(
         !ui.get_light_mode() && !ui.get_follow_windows_theme(),
         "Dark card"
     );
-    click(&ui, 988.0, 430.0);
+    click(&ui, 988.0, 454.0);
     assert!(ui.get_follow_windows_theme(), "System card");
-    click(&ui, 798.0, 430.0);
+    click(&ui, 798.0, 454.0);
     assert!(
         ui.get_light_mode() && !ui.get_follow_windows_theme(),
         "Light card"
@@ -333,10 +333,10 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     // About: each link row opens its own page; the crash log has its own action.
     ui.set_settings_page(SettingsPage::About);
     draw(&window, 1140, 800, "settings-about-links");
-    for scroll in [0.0, -240.0] {
+    for scroll in [0.0, -260.0] {
         ui.set_settings_scroll_y(scroll);
         draw(&window, 1140, 800, "settings-about-scrolled");
-        for y in (470..690).step_by(6) {
+        for y in (494..690).step_by(6) {
             click(&ui, 700.0, y as f32);
         }
     }
@@ -447,7 +447,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     // Rows above it leave Settings, so scan only where the last row can be.
     // Scan bottom-up: below that row there is nothing to click at this x.
     let mut opened = false;
-    for y in (440..560).step_by(4).rev() {
+    for y in (464..590).step_by(4).rev() {
         click(&ui, 700.0, y as f32);
         if ui.get_settings_open() {
             opened = true;
@@ -459,7 +459,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     // Your playlists closes the sheet and opens the library behind it.
     ui.set_account_open(true);
     draw(&window, 1140, 800, "settings-account-connected-again");
-    for y in (260..380).step_by(4) {
+    for y in (330..420).step_by(4) {
         click(&ui, 700.0, y as f32);
         if !ui.get_account_open() {
             break;

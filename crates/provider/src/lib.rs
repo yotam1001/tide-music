@@ -4864,6 +4864,8 @@ else:
         // Stale PID (including u32::MAX which must not signal -1) is reaped; current PID is kept.
         let stale = directory.join("playback-4294967295-1.txt");
         fs::write(&stale, b"stale").unwrap();
+        let stale_copy = directory.join("playback-4294967295-1797944494921761700-28.txt");
+        fs::write(&stale_copy, b"stale").unwrap();
         let active = directory.join(format!("playback-{}-999.txt", std::process::id()));
         fs::write(&active, b"active").unwrap();
         remove_stale_leases(&directory);

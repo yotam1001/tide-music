@@ -71,12 +71,12 @@ fn equalizer_chips_choose_each_preset() {
     // Two rows of three presets: Off, Bass boost, Bass reducer / Treble boost,
     // Vocal, Loudness.
     for (index, (x, y)) in [
-        (1, (798.0, 778.0)),
-        (2, (987.0, 778.0)),
-        (3, (609.0, 864.0)),
-        (4, (798.0, 864.0)),
-        (5, (987.0, 864.0)),
-        (0, (609.0, 778.0)),
+        (1, (798.0, 802.0)),
+        (2, (987.0, 802.0)),
+        (3, (609.0, 888.0)),
+        (4, (798.0, 888.0)),
+        (5, (987.0, 888.0)),
+        (0, (609.0, 802.0)),
     ] {
         click(&ui, x, y);
         draw(&window, 1140, 1000, &format!("equalizer-{index}"));
@@ -107,7 +107,7 @@ fn equalizer_chips_choose_each_preset() {
     // Crossfade and fades live on the Playback page.
     ui.set_settings_page(SettingsPage::Playback);
     for (seconds, x) in [(3, 688.0), (6, 798.0), (9, 908.0), (12, 1018.0), (0, 578.0)] {
-        click(&ui, x, 444.0);
+        click(&ui, x, 468.0);
         draw(&window, 1140, 1000, &format!("crossfade-{seconds}"));
         assert_eq!(
             ui.get_crossfade_seconds(),
@@ -116,7 +116,7 @@ fn equalizer_chips_choose_each_preset() {
         );
     }
     assert_eq!(*lengths.borrow(), [3, 6, 9, 12, 0]);
-    click(&ui, 1054.0, 509.0);
+    click(&ui, 1054.0, 533.0);
     draw(&window, 1140, 1000, "fade-on");
     assert_eq!(*fades.borrow(), 1, "Fade between songs switch");
     assert!(ui.get_fade_transitions());
@@ -131,14 +131,14 @@ fn equalizer_chips_choose_each_preset() {
         ui.set_bit_perfect(!ui.get_bit_perfect());
     });
     ui.set_settings_page(SettingsPage::Audio);
-    click(&ui, 1054.0, 509.0);
+    click(&ui, 1054.0, 533.0);
     draw(&window, 1140, 1000, "bit-perfect-on");
     assert_eq!(*toggles.borrow(), 1, "Bit-perfect switch");
     assert!(ui.get_bit_perfect());
     ui.set_settings_page(SettingsPage::Playback);
     draw(&window, 1140, 1000, "bit-perfect-playback");
     let before = lengths.borrow().len();
-    click(&ui, 688.0, 444.0);
+    click(&ui, 688.0, 468.0);
     assert_eq!(
         lengths.borrow().len(),
         before,
