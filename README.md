@@ -69,7 +69,14 @@ Needs 64-bit Windows. If native sign-in isn't available, choose **Use browser co
 
 ### Mac
 
-Download for [Apple chip](https://github.com/yotam1001/tide-music/releases/latest/download/Tide.dmg)
+Paste this into Terminal. It installs the right build for your Mac, checks it
+and opens Tide without a Gatekeeper block:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/yotam1001/tide-music/main/scripts/install-tide-macos.sh | sh
+```
+
+Or download for [Apple chip](https://github.com/yotam1001/tide-music/releases/latest/download/Tide.dmg)
 or [Intel](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-Intel.dmg), then follow the
 [Mac install guide](docs/INSTALLATION_MACOS.md). Needs macOS 14 or later. This is a preview.
 

@@ -900,6 +900,8 @@ struct PlayerAudio {
     options: Option<AudioOptions>,
     /// Level last sent to the fade filter.
     fade_gain: f64,
+    /// Fade steps in a row that mpv could not take.
+    fade_misses: u8,
     /// Exclusive mode last sent to mpv.
     exclusive: Option<bool>,
     /// Whether the listener wants playback paused. A new player starts
@@ -913,6 +915,7 @@ impl Default for PlayerAudio {
         Self {
             options: None,
             fade_gain: 1.0,
+            fade_misses: 0,
             exclusive: None,
             paused: true,
         }
@@ -1365,6 +1368,12 @@ async fn run_worker(
                         if player.as_ref().is_some_and(|running| running.session_id == session_id) => {
                         if let Ok(message) = serde_json::from_str::<Value>(&line) {
                             let Some(message) = polled_property(message) else { continue; };
+                            if message.get("request_id").and_then(Value::as_i64) == Some(-103) {
+                                let accepted = message.get("error").and_then(Value::as_str) == Some("success");
+                                if player.as_mut().is_some_and(|running| running.audio.fade_step_done(accepted)) {
+                                    continue;
+                                }
+                            }
                             if matches!(message.get("request_id").and_then(Value::as_i64), Some(-103..=-101))
                                 && message.get("error").and_then(Value::as_str).is_some_and(|e| e != "success") {
                                 if let Some(running) = player.as_mut() { running.audio.options = None; }
@@ -1749,7 +1758,14 @@ async fn launch_player(
             default_audio_output()
         })
         .arg("--audio-device=auto")
-        .arg("--audio-exclusive=no")
+        .arg("--audio-exclusive=no");
+    // mpv's CoreAudio output rejects planar float (what the Opus decoder
+    // produces) on current macOS: "unable to set the input channel layout",
+    // so no song plays. Interleaved float carries the same samples, so this
+    // is lossless and keeps bit-perfect output intact.
+    #[cfg(target_os = "macos")]
+    command.arg("--audio-format=float");
+    command
         .arg("--osc=no")
         .arg("--osd-level=0")
         .arg("--ytdl=yes")
@@ -2209,6 +2225,20 @@ impl PlayerAudio {
             self.sync_exclusive(writer, bit_perfect).await?;
         }
         Ok(())
+    }
+
+    /// Note mpv's answer to a fade step; false once fading itself is broken.
+    /// While mpv rebuilds its filters it cannot take a step, which the next
+    /// one corrects, so only a run of failures means the filter is rejected.
+    fn fade_step_done(&mut self, accepted: bool) -> bool {
+        const MAX_MISSES: u8 = 12;
+        if accepted {
+            self.fade_misses = 0;
+            return true;
+        }
+        self.fade_gain = f64::NAN; // differs from every level: send it again
+        self.fade_misses = self.fade_misses.saturating_add(1);
+        self.fade_misses < MAX_MISSES
     }
 
     async fn update_fade(&mut self, writer: &mut (impl AsyncWrite + Unpin), level: f64) {
@@ -2759,6 +2789,33 @@ mod tests {
                 json!({"command": ["af-command", "tide-fade", "volume", "0.25", "volume"], "request_id": -103}),
             ]
         );
+    }
+
+    #[cfg(any(windows, unix))]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_missed_fade_step_is_sent_again_and_only_a_run_of_them_is_an_error() {
+        let mut audio = PlayerAudio {
+            options: Some(AudioOptions {
+                fade: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut sent = Vec::new();
+        audio.update_fade(&mut sent, 0.5).await;
+        let once = sent.len();
+        audio.update_fade(&mut sent, 0.5).await;
+        assert_eq!(sent.len(), once, "an unchanged level was sent again");
+        assert!(audio.fade_step_done(false));
+        audio.update_fade(&mut sent, 0.5).await;
+        assert_eq!(sent.len(), once * 2, "a missed level was not sent again");
+        assert!((0..10).all(|_| audio.fade_step_done(false)));
+        assert!(
+            !audio.fade_step_done(false),
+            "a broken filter went unnoticed"
+        );
+        assert!(audio.fade_step_done(true));
+        assert!(audio.fade_step_done(false), "success must reset the count");
     }
 
     #[cfg(any(windows, unix))]
