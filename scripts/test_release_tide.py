@@ -174,5 +174,60 @@ class LatestOrderTests(unittest.TestCase):
                 release.verify()
 
 
+class LinuxReleaseRunTests(unittest.TestCase):
+    """A manual rebuild counts only if it built the release tag's own commit."""
+
+    SHA, OTHER = "a" * 40, "b" * 40
+
+    def push(self, conclusion="failure", status="completed"):
+        return {"databaseId": 1, "url": "push", "headSha": self.SHA, "headBranch": "v0.4.43",
+                "event": "push", "status": status, "conclusion": conclusion}
+
+    def rebuild(self, **changes):
+        return {"databaseId": 2, "url": "rebuild", "displayTitle": "Linux release v0.4.43",
+                "headBranch": "main", "event": "workflow_dispatch", "status": "completed",
+                "conclusion": "success", **changes}
+
+    def find(self, push, rebuilds, built=SHA):
+        def gh(*command):
+            if command[:2] == ("run", "view"):
+                return ("build\tConfirm\techo \"Tagged source: $head\"\n"
+                        f"build\tConfirm\t2026-12-22T00:00:00Z Tagged source: {built}\n")
+            return json.dumps(rebuilds if "workflow_dispatch" in command else [push])
+
+        with mock.patch.object(release_tide, "gh", side_effect=gh):
+            return release_tide.linux_release_run(self.SHA, "v0.4.43")["databaseId"]
+
+    def refuses(self, message, *args, **kwargs):
+        with self.assertRaisesRegex(release_tide.ReleaseError, message):
+            self.find(*args, **kwargs)
+
+    def test_successful_tag_run_is_preferred(self):
+        self.assertEqual(self.find(self.push("success"), [self.rebuild()]), 1)
+
+    def test_rebuild_of_the_same_commit_is_accepted(self):
+        self.assertEqual(self.find(self.push(), [self.rebuild()]), 2)
+
+    def test_rebuild_of_another_commit_is_refused(self):
+        self.refuses("did not build", self.push(), [self.rebuild()], built=self.OTHER)
+
+    def test_rebuild_without_a_recorded_commit_is_refused(self):
+        self.refuses("did not build", self.push(), [self.rebuild()], built="")
+
+    def test_other_titles_and_branches_are_ignored(self):
+        for changes in ({"displayTitle": "Linux release v0.4.4"}, {"headBranch": "feature"}):
+            self.refuses("linux-release.yml failed", self.push(), [self.rebuild(**changes)])
+
+    def test_newest_rebuild_must_have_passed(self):
+        self.refuses("rebuild of v0.4.43 failed", self.push(),
+                     [self.rebuild(conclusion="failure"), self.rebuild(databaseId=3)])
+
+    def test_running_builds_are_pending(self):
+        with self.assertRaises(release_tide.Pending):
+            self.find(self.push(status="in_progress"), [self.rebuild()])
+        with self.assertRaises(release_tide.Pending):
+            self.find(self.push(), [self.rebuild(status="in_progress")])
+
+
 if __name__ == "__main__":
     unittest.main()

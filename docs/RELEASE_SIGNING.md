@@ -46,6 +46,8 @@ in a different local app data directory. The script keeps CI artifacts and
 verification results in the ignored `.local/tide-release/` directory. It
 never initializes a key or builds an installer locally.
 
+Once the release is public, [update WinGet](WINGET.md#update-winget-after-a-release).
+
 For manual publication or recovery, use these steps.
 
 1. Review the exact source revision, successful hosted tests, installer checks,

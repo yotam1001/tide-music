@@ -19,7 +19,8 @@ tag's macOS release workflow. It checks the DMG signature gate on both
 architectures, compares the uploaded assets to the CI artifacts and verifies
 the signed Windows installer. It then checks the public Latest downloads
 anonymously. Check the website's Mac buttons separately. They should use
-`releases/latest/download/Tide.dmg` and `Tide-Intel.dmg`.
+`releases/latest/download/Tide.dmg` and `Tide-Intel.dmg`. Then
+[update WinGet](WINGET.md#update-winget-after-a-release).
 
 ## Stable 0.1.3 update (2026-10-19)
 
