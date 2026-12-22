@@ -1,3 +1,4 @@
+import importlib.util
 import io
 import os
 from contextlib import closing
@@ -1083,6 +1084,46 @@ class LoginTests(unittest.TestCase):
                 main()
             self.assertEqual(json.loads(stdout.getvalue()), {"type": "error", "code": code})
             self.assertNotIn("fixture", stdout.getvalue())
+
+@unittest.skipUnless(all(importlib.util.find_spec(name) for name in ("requests", "ytmusicapi")),
+                     "needs the packaged helper runtime")
+class WarmWorkerTests(unittest.TestCase):
+    def test_serves_many_requests_without_keeping_account_data(self):
+        import youtube_music
+        seen = []
+
+        def answer(client, request):
+            seen.append((client.base_headers["cookie"], request["action"]))
+            if request["action"] == "history":
+                raise ValueError("fixture")
+            return {"type": "home", "cards": []}
+
+        def line(cookie, action):
+            return json.dumps({"action": action, "headers": {
+                "cookie": "__Secure-3PAPISID=" + cookie, "x-goog-authuser": "0"}}).encode() + b"\n"
+
+        sessions = []
+        original = youtube_music.create_client
+
+        def create(auth, reusable_session=None):
+            client, session = original(auth, reusable_session)
+            sessions.append(session)
+            return client, session
+
+        stdin = SimpleNamespace(buffer=io.BytesIO(
+            line("first", "home") + b"not json\n" + line("second", "history") + line("third", "home")))
+        out = io.StringIO()
+        with patch("youtube_music.run", side_effect=answer), patch("youtube_music.create_client", side_effect=create), \
+                patch("sys.stdin", stdin), patch("sys.stdout", out):
+            youtube_music.serve()
+        replies = [json.loads(reply) for reply in out.getvalue().splitlines()]
+        # One bad request neither stops the worker nor shifts later replies.
+        self.assertEqual([reply["type"] for reply in replies], ["home", "error", "error", "home"])
+        self.assertEqual([cookie.split("=")[1] for cookie, _ in seen], ["first", "second", "third"])
+        self.assertIs(sessions[0], sessions[-1])
+        self.assertEqual(len(sessions[0].cookies), 0)
+        self.assertEqual(sessions[0].hooks["response"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

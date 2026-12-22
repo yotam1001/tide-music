@@ -54,35 +54,61 @@ impl Drop for Lyrics {
 }
 
 fn valid(lines: &[LyricLine], synced: bool, source: &str) -> bool {
-    lines.len() <= 1000
-        && source.len() <= 512
-        && !source.chars().any(char::is_control)
-        && lines.iter().map(|l| l.text.len()).sum::<usize>() <= 128_000
-        && lines.iter().all(|l| {
-            l.text.chars().count() <= 500
-                && !l.text.chars().any(char::is_control)
-                && l.words.len() <= 100
-                && l.words.iter().all(|word| {
-                    l.start_ms.is_some_and(|start| {
-                        (start..=l.end_ms.unwrap_or(86_400_000)).contains(&word.start_ms)
-                    }) && word.end_byte > 0
-                        && l.text.is_char_boundary(word.end_byte)
-                })
-                && l.words.windows(2).all(|pair| {
-                    pair[0].start_ms <= pair[1].start_ms && pair[0].end_byte < pair[1].end_byte
-                })
-                && l.words
-                    .last()
-                    .is_none_or(|word| word.end_byte == l.text.len())
-                && if synced {
-                    l.start_ms.is_some_and(|t| {
-                        t <= 86_400_000 && l.end_ms.is_none_or(|end| end >= t && end <= 86_400_000)
-                    })
-                } else {
-                    l.start_ms.is_none() && l.end_ms.is_none()
+    if lines.len() > 1000 || source.len() > 512 || source.chars().any(char::is_control) {
+        return false;
+    }
+    let mut total_bytes = 0_usize;
+    let mut prev_start: Option<u64> = None;
+    for l in lines {
+        total_bytes = total_bytes.saturating_add(l.text.len());
+        if total_bytes > 128_000 || l.words.len() > 100 {
+            return false;
+        }
+        let mut char_count = 0_usize;
+        for c in l.text.chars() {
+            char_count += 1;
+            if char_count > 500 || c.is_control() {
+                return false;
+            }
+        }
+        if synced {
+            let Some(start) = l.start_ms else {
+                return false;
+            };
+            if start > 86_400_000 || l.end_ms.is_some_and(|end| end < start || end > 86_400_000) {
+                return false;
+            }
+            if prev_start.is_some_and(|p| p > start) {
+                return false;
+            }
+            prev_start = Some(start);
+        } else if l.start_ms.is_some() || l.end_ms.is_some() {
+            return false;
+        }
+        let mut prev_word: Option<(u64, usize)> = None;
+        for word in &l.words {
+            if !l.start_ms.is_some_and(|start| {
+                (start..=l.end_ms.unwrap_or(86_400_000)).contains(&word.start_ms)
+            }) || word.end_byte == 0
+                || !l.text.is_char_boundary(word.end_byte)
+            {
+                return false;
+            }
+            if let Some((ps, pe)) = prev_word {
+                if ps > word.start_ms || pe >= word.end_byte {
+                    return false;
                 }
-        })
-        && (!synced || lines.windows(2).all(|p| p[0].start_ms <= p[1].start_ms))
+            }
+            prev_word = Some((word.start_ms, word.end_byte));
+        }
+        if l.words
+            .last()
+            .is_some_and(|word| word.end_byte != l.text.len())
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn active_line(lines: &[LyricLine], position: f64) -> i32 {
@@ -140,18 +166,16 @@ fn karaoke(line: &LyricLine, position: f64) -> (&str, &str, f32) {
 
 /// During an instrumental gap of synced lyrics, the line that comes next.
 fn upcoming_line(lines: &[LyricLine], position: f64) -> i32 {
-    if !position.is_finite() || position < 0.0 {
+    if !position.is_finite() || position < 0.0 || lines.first().is_none_or(|l| l.start_ms.is_none())
+    {
         return -1;
     }
-    lines
+    let now_ms = position * 1000.0;
+    let start = lines.partition_point(|line| line.start_ms.unwrap_or(0) as f64 <= now_ms);
+    lines[start..]
         .iter()
-        .position(|line| {
-            !line.text.is_empty()
-                && line
-                    .start_ms
-                    .is_some_and(|ms| ms as f64 > position * 1000.0)
-        })
-        .map_or(-1, |index| index as i32)
+        .position(|line| !line.text.is_empty() && line.start_ms.is_some())
+        .map_or(-1, |offset| (start + offset) as i32)
 }
 
 fn clear(ui: &AppWindow) {
@@ -230,30 +254,58 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
                 let Some(ui) = weak.upgrade() else {
                     return;
                 };
+                let wanted = ui.get_lyrics_wanted();
+                if !wanted {
+                    // Fast exit when lyrics & Now Playing are both closed: avoid
+                    // borrowing State, parsing URLs, or allocating unless cleanup is needed.
+                    let mut r = runtime.borrow_mut();
+                    if r.key.is_some() {
+                        r.release_view();
+                        clear(&ui);
+                    }
+                    if r.worker.as_ref().is_some_and(|w| w.handle.is_finished()) {
+                        let work = r.worker.take().unwrap();
+                        let _ = work.handle.join();
+                    }
+                    return;
+                }
                 let s = state.borrow();
-                let key = if ui.get_lyrics_wanted() && ui.window().is_visible() && s.active_playback
-                {
-                    current_video_id(&s).zip(s.saved_connection.clone()).map(
-                        |(video, connection)| Key {
-                            generation: s.generation,
-                            video,
-                            connection,
-                        },
-                    )
+                let active_key_parts = if ui.window().is_visible() && s.active_playback {
+                    let video = s
+                        .settings
+                        .queue
+                        .current
+                        .and_then(|i| s.settings.queue.tracks.get(i))
+                        .and_then(|t| artists::video_id_cow(&t.source));
+                    video.zip(s.saved_connection.as_ref())
                 } else {
                     None
                 };
                 // Visibility can dispatch its release callback. Evaluate it
                 // before borrowing the controller for this polling pass.
                 let mut r = runtime.borrow_mut();
-                if key != r.key {
+                let key_matches = match (&r.key, &active_key_parts) {
+                    (None, None) => true,
+                    (Some(existing), Some((video, connection))) => {
+                        existing.generation == s.generation
+                            && existing.video == video.as_ref()
+                            && &existing.connection == *connection
+                    }
+                    _ => false,
+                };
+                if !key_matches {
+                    let next_key = active_key_parts.map(|(video, connection)| Key {
+                        generation: s.generation,
+                        video: video.into_owned(),
+                        connection: connection.clone(),
+                    });
                     // Cancellation is nonblocking. Keep at most this one worker
                     // until it exits; its stale/cancelled result is rejected.
                     r.release_view();
-                    r.key = key.clone();
+                    r.key = next_key;
                     clear(&ui);
                     ui.set_lyrics_status(
-                        if key.is_some() {
+                        if r.key.is_some() {
                             "Loading lyrics…"
                         } else {
                             "Play a YouTube Music song to see its lyrics."
@@ -261,10 +313,18 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
                         .into(),
                     );
                 }
-                if key.is_some() {
-                    ui.set_lyrics_backdrop(r.backdrop.update(ui.get_track_artwork()));
-                    ui.set_lyrics_effects_active(true);
+                // Only build and publish the blurred backdrop when LyricsPage is
+                // actually presented; Now Playing renders its own gradient and
+                // never displays lyrics-backdrop.
+                if r.key.is_some() && ui.get_lyrics_presented() {
+                    if let Some(image) = r.backdrop.update_if_changed(ui.get_track_artwork()) {
+                        ui.set_lyrics_backdrop(image);
+                    }
+                    if !ui.get_lyrics_effects_active() {
+                        ui.set_lyrics_effects_active(true);
+                    }
                 }
+                let key = r.key.clone();
                 if r.worker.as_ref().is_some_and(|w| w.handle.is_finished()) {
                     let work = r.worker.take().unwrap();
                     let _ = work.handle.join();

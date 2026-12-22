@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import tomllib
 import zipfile
 
@@ -186,6 +187,20 @@ def notarize(dmg):
     run('xcrun', 'stapler', 'validate', dmg)
 
 
+def create_dmg(stage, dmg, attempts=5):
+    # Hosted runners intermittently report "Resource busy"; without a retry
+    # that discards a finished 40-minute build.
+    for attempt in range(1, attempts + 1):
+        try:
+            run('hdiutil', 'create', '-ov', '-volname', 'Tide', '-srcfolder', stage,
+                '-format', 'UDZO', dmg)
+            return
+        except subprocess.CalledProcessError:
+            if attempt == attempts:
+                raise
+            time.sleep(10 * attempt)
+
+
 def stage_browser_companion(resources):
     """Copy allowlist-validated browser companion extensions into Resources."""
     import importlib.util
@@ -268,8 +283,7 @@ def main():
                 *(['--no-runtime'] if args.no_runtime else []))
             (stage / 'Applications').symlink_to('/Applications')
             dmg = out / f'Tide-{version}-{arch}.dmg'
-            run('hdiutil', 'create', '-ov', '-volname', 'Tide', '-srcfolder', stage,
-                '-format', 'UDZO', dmg)
+            create_dmg(stage, dmg)
             if (identity := os.environ.get('MACOS_SIGNING_IDENTITY', '-')) != '-':
                 run('codesign', '--force', '--sign', identity, '--timestamp', dmg)
             notarize(dmg)

@@ -4,9 +4,16 @@ You need **Windows x64** and internet access. The installer sets up the playback
 tools for you. No Rust, Python, terminal commands or API key are needed.
 Installation is for your Windows user and does not require administrator access.
 
-WinGet packaging is under review. See [the packaging guide](WINGET.md) for its
-status and build instructions. Newly built installers support `--silent` for
-unattended installation, with the same payload validation as the graphical setup.
+Prefer a terminal? Tide is in the Windows Package Manager catalog:
+
+```powershell
+winget install --id TideMusic.Tide -e
+```
+
+Use the full ID, because an unrelated app is also called Tide. A new version can
+reach WinGet a little after its GitHub release; **Settings → Check for updates**
+in Tide gets it sooner. For unattended installation, `TideSetup.exe` also supports
+`--silent`, with the same payload validation as the graphical setup.
 
 Download [TideSetup.exe](https://github.com/yotam1001/tide-music/releases/latest/download/TideSetup.exe)
 from the [Windows release](https://github.com/yotam1001/tide-music/releases/latest).
@@ -25,7 +32,8 @@ You do not need an extension for native sign-in. The
 4. Choose **Open Tide**, or search for **Tide** in the Windows Start menu.
 
 The current installer is unsigned, so Windows may show an unknown-publisher or
-download warning. Verify that it came from this repository before deciding to
+download warning. A new release can also be flagged by Microsoft Defender until
+Microsoft reviews it; see [troubleshooting](TROUBLESHOOTING.md#setup-is-flagged-by-microsoft-defender). Verify that it came from this repository before deciding to
 continue. If a device policy blocks it, follow your administrator's rules and
 report the exact message rather than disabling protections.
 

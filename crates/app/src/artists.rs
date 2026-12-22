@@ -38,8 +38,12 @@ pub(super) struct AlbumBack {
 
 pub(super) fn refresh_page(s: &State, u: &AppWindow) {
     if !u.get_detail_open() || !u.get_detail_is_artist() {
-        u.set_artist_portrait(Default::default());
-        u.set_artist_releases(update_model(u.get_artist_releases(), Vec::new()));
+        if u.get_artist_portrait().size().width > 0 {
+            u.set_artist_portrait(Default::default());
+        }
+        if u.get_artist_releases().row_count() > 0 {
+            u.set_artist_releases(update_model(u.get_artist_releases(), Vec::new()));
+        }
         return;
     }
     let mut artwork = s.artwork.borrow_mut();
@@ -131,7 +135,29 @@ pub(super) fn back_from_release(s: &mut State, u: &AppWindow) -> bool {
     true
 }
 
-pub(super) fn video_id(source: &str) -> Option<String> {
+fn is_valid_video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
+/// Zero-allocation fast path for canonical YouTube watch/short URLs, falling
+/// back to full URL parsing only for unusual query/host shapes.
+pub(super) fn video_id_cow(source: &str) -> Option<std::borrow::Cow<'_, str>> {
+    for prefix in [
+        "https://www.youtube.com/watch?v=",
+        "https://music.youtube.com/watch?v=",
+        "https://youtube.com/watch?v=",
+        "https://youtu.be/",
+    ] {
+        if let Some(rest) = source.strip_prefix(prefix) {
+            let candidate = rest.split(['&', '?', '#', '/']).next().unwrap_or(rest);
+            if is_valid_video_id(candidate) {
+                return Some(std::borrow::Cow::Borrowed(candidate));
+            }
+        }
+    }
     if !is_youtube_source(source) {
         return None;
     }
@@ -144,16 +170,16 @@ pub(super) fn video_id(source: &str) -> Option<String> {
             .1
             .into_owned()
     };
-    (id.len() == 11
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
-    .then_some(id)
+    is_valid_video_id(&id).then_some(std::borrow::Cow::Owned(id))
+}
+
+pub(super) fn video_id(source: &str) -> Option<String> {
+    video_id_cow(source).map(std::borrow::Cow::into_owned)
 }
 
 pub(super) fn can_open(track: &Track) -> bool {
     track.artists.iter().any(Artist::is_valid)
-        || (!track.artist.trim().is_empty() && video_id(&track.source).is_some())
+        || (!track.artist.trim().is_empty() && video_id_cow(&track.source).is_some())
 }
 
 pub(super) fn open(

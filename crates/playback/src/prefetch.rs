@@ -1,4 +1,5 @@
-//! One bounded, memory-only next-song extraction. Never log signed stream URLs.
+//! Bounded, memory-only song stream extraction. Never log signed stream URLs.
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -6,13 +7,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(any(windows, unix))]
 use super::cookie_updates::{CookieUpdate, CookieUpdates, MAX_COOKIE_BYTES};
 use serde_json::{json, Value};
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 #[cfg(any(windows, unix))]
 use zeroize::Zeroizing;
 
 const FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 const RETRY_DELAY: Duration = Duration::from_secs(20);
+const RECENT_CAPACITY: usize = 6;
 #[cfg(any(windows, unix))]
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(45);
 #[cfg(any(windows, unix))]
@@ -25,7 +27,7 @@ pub(super) struct Request {
 }
 
 #[derive(Clone)]
-pub(super) struct PreparedStream {
+pub struct PreparedStream {
     url: String,
     options: Value,
     prepared_at: Instant,
@@ -36,12 +38,37 @@ pub(super) struct PreparedStream {
 struct State {
     source: Option<String>,
     ready: Option<PreparedStream>,
+    recent: VecDeque<(String, PreparedStream)>,
     retry_after: Option<Instant>,
     /// An extraction a load is now waiting for. While it runs, requests for
     /// another upcoming song wait in `deferred`: only one resolver ever exists.
     promoted: Option<u64>,
     promoted_result: Option<(u64, Option<PreparedStream>)>,
     deferred: Option<Option<String>>,
+}
+
+impl State {
+    fn stash_ready(&mut self) {
+        if let (Some(source), Some(stream)) = (self.source.take(), self.ready.take()) {
+            self.remember(source, stream);
+        }
+    }
+
+    fn remember(&mut self, source: String, stream: PreparedStream) {
+        self.recent.retain(|(k, s)| k != &source && s.is_fresh());
+        if stream.is_fresh() {
+            if self.recent.len() >= RECENT_CAPACITY {
+                self.recent.pop_front();
+            }
+            self.recent.push_back((source, stream));
+        }
+    }
+
+    fn take_recent(&mut self, source: &str) -> Option<PreparedStream> {
+        let pos = self.recent.iter().position(|(k, _)| k == source)?;
+        let (_, stream) = self.recent.remove(pos)?;
+        stream.is_fresh().then_some(stream)
+    }
 }
 
 /// What a load takes from the preparation slot.
@@ -57,6 +84,7 @@ pub(super) struct Preparation {
     token: AtomicU64,
     closed: AtomicBool,
     requests: watch::Sender<Request>,
+    promoted_notify: Notify,
 }
 
 impl Preparation {
@@ -67,6 +95,7 @@ impl Preparation {
                 state: Mutex::new(State {
                     source: None,
                     ready: None,
+                    recent: VecDeque::with_capacity(RECENT_CAPACITY),
                     retry_after: None,
                     promoted: None,
                     promoted_result: None,
@@ -75,9 +104,14 @@ impl Preparation {
                 token: AtomicU64::new(0),
                 closed: AtomicBool::new(false),
                 requests,
+                promoted_notify: Notify::new(),
             }),
             receiver,
         )
+    }
+
+    pub(super) fn promoted_notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.promoted_notify.notified()
     }
 
     pub(super) fn set(&self, source: Option<String>) {
@@ -109,6 +143,20 @@ impl Preparation {
         if state.source == source && !expired && !retry_due {
             return;
         }
+        state.stash_ready();
+        if let Some(ref target) = source {
+            if let Some(cached) = state.take_recent(target) {
+                state.source = source;
+                state.ready = Some(cached);
+                state.retry_after = None;
+                let token = token.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+                requests.send_replace(Request {
+                    source: None,
+                    token,
+                });
+                return;
+            }
+        }
         state.source = source.clone();
         state.ready = None;
         state.retry_after = None;
@@ -125,6 +173,8 @@ impl Preparation {
         let waiting = state.promoted.take().is_some();
         state.promoted_result = None;
         state.deferred = None;
+        state.ready = None;
+        state.recent.clear();
         if waiting {
             state.source = Some(String::new());
         }
@@ -135,6 +185,7 @@ impl Preparation {
             None,
             Instant::now(),
         );
+        self.promoted_notify.notify_waiters();
     }
 
     pub(super) fn close(&self) {
@@ -143,11 +194,35 @@ impl Preparation {
         self.token.fetch_add(1, Ordering::AcqRel);
         state.source = None;
         state.ready = None;
+        state.recent.clear();
         state.retry_after = None;
         state.promoted = None;
         state.promoted_result = None;
         state.deferred = None;
         self.requests.send_replace(Request::default());
+        self.promoted_notify.notify_waiters();
+    }
+
+    /// Drop a stream mpv could not open, so the next load extracts a new one.
+    pub(super) fn forget(&self, source: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.recent.retain(|(key, _)| key != source);
+    }
+
+    /// Take a ready stream without disturbing an unrelated in-flight extraction
+    /// (used to hand a prefetched stream to a crossfade standby engine).
+    pub(super) fn take_cached(&self, source: &str) -> Option<PreparedStream> {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        if state.source.as_deref() == Some(source) {
+            if let Some(stream) = state.ready.take().filter(PreparedStream::is_fresh) {
+                state.source = None;
+                return Some(stream);
+            }
+        }
+        state.take_recent(source)
     }
 
     /// Hand a load the matching prepared stream. A matching extraction that is
@@ -172,8 +247,13 @@ impl Preparation {
         let result = if matching {
             state.ready.take().filter(PreparedStream::is_fresh)
         } else {
-            None
+            state.stash_ready();
+            state.take_recent(source)
         };
+        // Going back to a song just played should not extract it again.
+        if let Some(stream) = &result {
+            state.remember(source.to_owned(), stream.clone());
+        }
         state.source = None;
         state.ready = None;
         state.retry_after = None;
@@ -182,6 +262,7 @@ impl Preparation {
             source: None,
             token,
         });
+        self.promoted_notify.notify_waiters();
         result.map_or(Taken::None, Taken::Ready)
     }
 
@@ -222,12 +303,17 @@ impl Preparation {
             deferred,
             Instant::now(),
         );
+        self.promoted_notify.notify_waiters();
     }
 
     pub(super) fn is_ready(&self, source: &str) -> bool {
         let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        state.source.as_deref() == Some(source)
-            && state.ready.as_ref().is_some_and(PreparedStream::is_fresh)
+        (state.source.as_deref() == Some(source)
+            && state.ready.as_ref().is_some_and(PreparedStream::is_fresh))
+            || state
+                .recent
+                .iter()
+                .any(|(k, s)| k == source && s.is_fresh())
     }
 
     fn current(&self, token: u64) -> bool {
@@ -249,6 +335,7 @@ impl Preparation {
             if let Some(deferred) = deferred.filter(|_| !failed) {
                 Self::request(&self.token, &self.requests, &mut state, deferred, now);
             }
+            self.promoted_notify.notify_waiters();
             return;
         }
         // The timer may retry the same candidate after a bounded delay. Until
@@ -378,7 +465,7 @@ fn resolve(
     };
     let stdout = child.take_stdout()?;
     let output = thread::spawn(move || {
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(64 * 1024);
         stdout
             .take(MAX_OUTPUT_BYTES + 1)
             .read_to_end(&mut bytes)
@@ -389,13 +476,15 @@ fn resolve(
         Some(bytes)
     });
     let started = Instant::now();
+    let mut poll_ms = 5_u64;
     let completed_status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None)
                 if started.elapsed() < RESOLVE_TIMEOUT && preparation.current(request.token) =>
             {
-                thread::sleep(Duration::from_millis(25))
+                thread::sleep(Duration::from_millis(poll_ms));
+                poll_ms = (poll_ms * 2).min(20);
             }
             _ => break None,
         }
@@ -438,11 +527,12 @@ impl CookieCopy {
         let parent = source
             .parent()
             .ok_or_else(|| std::io::Error::other("Missing cookie lease directory"))?;
-        let counter = std::time::SystemTime::now()
+        let tick = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos() as u64;
-        let path = parent.join(format!("playback-{}-{counter}.txt", std::process::id()));
+        let seq = super::PIPE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!("playback-{}-{tick}-{seq}.txt", std::process::id()));
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -475,6 +565,27 @@ impl CookieCopy {
         &self.path
     }
 
+    pub(super) fn refresh_from(&mut self, source: &std::path::Path) -> std::io::Result<bool> {
+        use std::io::{Read, Write};
+        let mut fresh = Zeroizing::new(Vec::new());
+        std::fs::File::open(source)?
+            .take(MAX_COOKIE_BYTES as u64 + 1)
+            .read_to_end(&mut fresh)?;
+        if fresh.len() > MAX_COOKIE_BYTES {
+            return Err(std::io::Error::other("Cookie lease exceeds size limit"));
+        }
+        if fresh.as_slice() == self.baseline.as_slice() {
+            return Ok(false);
+        }
+        let mut destination = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&self.path)?;
+        destination.write_all(&fresh)?;
+        self.baseline = fresh;
+        Ok(true)
+    }
+
     pub(super) fn publish_update(&mut self, account_index: u32, queue: &CookieUpdates) -> bool {
         use std::io::Read;
         let mut updated = Zeroizing::new(Vec::new());
@@ -488,6 +599,9 @@ impl CookieCopy {
             || updated.is_empty()
             || updated.len() > MAX_COOKIE_BYTES
         {
+            return false;
+        }
+        if updated.as_slice() == self.baseline.as_slice() {
             return false;
         }
         let Some(update) =
@@ -686,6 +800,30 @@ mod tests {
     }
 
     #[test]
+    fn finished_streams_survive_a_new_candidate_and_replays_until_forgotten() {
+        let (preparation, _requests) = Preparation::new();
+        preparation.set(Some("next".into()));
+        let token = preparation.token.load(Ordering::Acquire);
+        preparation.complete(token, Some(stream()), Instant::now());
+        // Guessing at another song keeps the upcoming one ready.
+        preparation.set(Some("guess".into()));
+        assert!(preparation.is_ready("next"));
+        assert!(!preparation.is_ready("guess"));
+        // Playing it and going back both skip extraction.
+        assert!(preparation.take_for("next").is_some());
+        assert!(preparation.take_for("next").is_some());
+        // A stream mpv could not open is never handed out again.
+        preparation.forget("next");
+        assert!(preparation.take_for("next").is_none());
+        // Changing account drops everything.
+        preparation.set(Some("next".into()));
+        let token = preparation.token.load(Ordering::Acquire);
+        preparation.complete(token, Some(stream()), Instant::now());
+        preparation.clear();
+        assert!(!preparation.is_ready("next"));
+    }
+
+    #[test]
     fn cancelled_attempt_never_schedules_retry_for_another_candidate() {
         let (preparation, _) = Preparation::new();
         preparation.set(Some("old-song".into()));
@@ -772,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn deduplicates_requests_and_consumes_only_matching_fresh_streams() {
+    fn deduplicates_requests_and_hands_out_only_matching_fresh_streams() {
         let (preparation, _) = Preparation::new();
         preparation.set(Some("song-a".into()));
         let token = preparation.token.load(Ordering::Acquire);
@@ -784,7 +922,7 @@ mod tests {
         preparation.set(Some("song-a".into()));
         preparation.state.lock().unwrap().ready = Some(stream());
         assert!(preparation.take_for("song-a").is_some());
-        assert!(preparation.take_for("song-a").is_none());
+        assert!(preparation.take_for("song-c").is_none());
     }
 
     #[test]

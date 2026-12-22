@@ -1,5 +1,6 @@
 //! Bounded, in-memory credential updates; never format or serialize these.
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use zeroize::Zeroizing;
 
@@ -34,12 +35,15 @@ impl CookieUpdate {
 }
 
 #[derive(Default)]
-pub(crate) struct CookieUpdates(Mutex<VecDeque<CookieUpdate>>);
+pub(crate) struct CookieUpdates {
+    queue: Mutex<VecDeque<CookieUpdate>>,
+    has_updates: AtomicBool,
+}
 
 impl CookieUpdates {
     pub(crate) fn push(&self, update: CookieUpdate) -> bool {
         let mut queue = self
-            .0
+            .queue
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if queue.len() == MAX_UPDATES {
@@ -48,14 +52,19 @@ impl CookieUpdates {
             return false;
         }
         queue.push_back(update);
+        self.has_updates.store(true, Ordering::Release);
         true
     }
     pub(crate) fn take(&self) -> Vec<CookieUpdate> {
-        self.0
+        if !self.has_updates.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        let mut queue = self
+            .queue
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .drain(..)
-            .collect()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.has_updates.store(false, Ordering::Release);
+        queue.drain(..).collect()
     }
 }
 

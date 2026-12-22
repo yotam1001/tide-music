@@ -85,11 +85,7 @@ impl AudioOptions {
     pub fn valid(&self) -> bool {
         (SILENT_GAIN_DB..=0.0).contains(&self.gain_db)
             && usize::from(self.equalizer) < EQUALIZER_PRESETS.len()
-            && (self.device == "auto"
-                || (self.device.starts_with(device_prefix())
-                    && self.device.len() > device_prefix().len()
-                    && self.device.len() <= 512
-                    && !self.device.chars().any(char::is_control)))
+            && (self.device == "auto" || valid_device_name(&self.device))
     }
     /// Whether a change from `old` needs the audio filter chain replaced.
     pub(crate) fn filters_differ(&self, old: &Self) -> bool {
@@ -119,6 +115,14 @@ impl AudioOptions {
         filters.join(",")
     }
 }
+fn valid_device_name(name: &str) -> bool {
+    let prefix = device_prefix();
+    name.starts_with(prefix)
+        && name.len() > prefix.len()
+        && name.len() <= 512
+        && !name.chars().any(char::is_control)
+}
+
 pub(crate) fn devices(value: &Value) -> Vec<AudioDevice> {
     value
         .as_array()
@@ -127,13 +131,7 @@ pub(crate) fn devices(value: &Value) -> Vec<AudioDevice> {
         .take(64)
         .filter_map(|entry| {
             let name = entry.get("name")?.as_str()?;
-            if name == "auto"
-                || !(AudioOptions {
-                    device: name.into(),
-                    ..Default::default()
-                })
-                .valid()
-            {
+            if name == "auto" || !valid_device_name(name) {
                 return None;
             }
             let description = entry.get("description")?.as_str()?;

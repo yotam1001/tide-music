@@ -1,65 +1,73 @@
-# WinGet packaging
+# WinGet
 
-Package identifier: `TideMusic.Tide`. The [community submission](https://github.com/microsoft/winget-pkgs/pull/463557)
-has passed Microsoft's installation, metadata, security and CLA checks. It awaits
-moderator approval and is not yet available from the public catalog. Do not
-advertise the catalog install command until publication is verified.
-
-The original v0.4.5 `TideSetup.exe` has no silent mode. Do not submit a manifest
-that passes `--silent` to that file. The app-only preview ZIP also omits managed
-playback dependencies and must not be listed as a self-contained portable app.
-
-## Installer artifact
-
-Future builds read their version from `Cargo.toml`, embedding it in the payload
-metadata and Windows file properties. `-AppVersion` is an explicit override for
-rebuilding a historical released payload. Interactive setup, updater preflight
-and the update-confirmation handshake retain their existing behavior. `--silent`
-runs the same installer core and returns its exit code without opening setup UI.
-
-For an installer-only packaging revision of v0.4.5, build the new wrapper around
-the exact published `tide-windows-preview.zip`, preserving the application bytes:
+Tide is in the Windows Package Manager community catalog as `TideMusic.Tide`
+since 2026-12-22 ([first submission](https://github.com/microsoft/winget-pkgs/pull/463557)):
 
 ```powershell
-pwsh -File scripts/build-installer.ps1 -Package .local/winget-prep/tide-windows-preview.zip -Destination dist/winget/TideSetup-winget-r2.exe -AppVersion 0.4.5
+winget install --id TideMusic.Tide -e
 ```
 
-The ZIP's published SHA-256 is
-`609badd91ae376ef203d126d38c9dff5a728bdc7189a0b6d558df997c282c379`.
-The wrapper validates the ZIP and each embedded file before installation. It
-installs per user, downloads checksum-pinned private playback dependencies,
-registers `Tide` / `Tide contributors` / `0.4.5` in Windows Apps, and supports
-`--silent`. Its existing uninstall command is noninteractive. Neither operation
-requires elevation. The original release asset must not be overwritten. Revision r2 also isolates the Windows PowerShell module path so setup works when launched from PowerShell 7.
+Always give the full ID. An unrelated app, `Tide.Tide`, has the same name.
 
-## Manifests
+WinGet does not pick up GitHub releases by itself. Each version needs a pull
+request to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), which
+Microsoft validates and a moderator may review. Until it merges, WinGet installs
+the previous version, and Tide's own updater can bring it up to date.
+
+## Update WinGet after a release
+
+Run this on Windows once the release is public, so the manifests describe the
+exact installer people download:
 
 ```powershell
-python scripts/generate-winget-manifests.py --installer dist/winget/TideSetup-winget-r2.exe --version 0.4.5 --installer-url https://github.com/yotam1001/tide-music/releases/download/v0.4.5/TideSetup-winget-r2.exe --output .local/winget-prep/manifests/t/TideMusic/Tide/0.4.5
-winget validate --manifest .local/winget-prep/manifests/t/TideMusic/Tide/0.4.5 --disable-interactivity
+python scripts/submit_winget.py x.y.z
 ```
 
-The generator hashes the installer supplied to it. Its URL is a proposed asset
-location until publication; schema validation alone does not establish that the
-asset exists, can be downloaded, or installs successfully.
+It downloads the public `TideSetup.exe`, compares it with the SHA-256 GitHub
+reports, writes the three manifests to `.local/winget/x.y.z` and runs
+`winget validate`. It refuses drafts, prereleases and versions older than the
+newest release. Nothing is submitted.
 
-## Release and submission gates
+After the owner approves the public contribution, submit it:
 
-1. Test on a clean Windows VM: unattended install, playback dependency setup,
-   Apps version detection, repeat install/update, and unattended uninstall.
-   Test ordinary interactive setup too. Preserve saved account data.
-2. Obtain approval to publish the additional `TideSetup-winget-r2.exe` release asset.
-   Publish its SHA-256 alongside it. Download the public asset and compare its hash
-   with `InstallerSha256`; never point these manifests at the old GUI-only EXE.
-3. In the test VM, enable local manifests if needed and run
-   `winget install --manifest <directory> --silent`. Confirm `winget list --id
-   TideMusic.Tide --exact` detects the intended version, then test uninstall.
-4. Check the community repository for an existing package or competing PR.
-   Follow its current contribution instructions and pull request template.
-5. Obtain approval for the public contribution. Submit only the three YAML
-   files under `manifests/t/TideMusic/Tide/0.4.5`. Do not attest that a CLA is
-   signed or end-to-end installation was tested unless it actually was.
+```powershell
+python scripts/submit_winget.py x.y.z --submit
+```
 
-Future releases should use the versioned wrapper as the normal `TideSetup.exe`,
-pass their exact version at build time, and regenerate manifests from the final
-public artifact. Do not reuse an older installer's hash.
+This syncs the `yotam1001/winget-pkgs` fork and opens one pull request with the
+three files. It stops if that version is already listed or another Tide pull
+request is open. Watch the pull request until it merges, and answer any
+validation failure or moderator question there. Then check it:
+
+```powershell
+winget source update --name winget
+winget show --id TideMusic.Tide -e
+```
+
+The pull request leaves the local `winget install --manifest` box unticked. Tick
+it only if that install was actually tested. `scripts/test-winget-release.ps1` is
+the original v0.4.5 smoke test, kept with its manifests in `packaging/winget/0.4.5`.
+
+## Manifest rules
+
+`scripts/generate-winget-manifests.py` holds the manifest text.
+
+- Keep `PrivacyUrl`, which WinGet policy 1.5.1 requires. It points to
+  [PRIVACY.md](../PRIVACY.md) on `main`. Update that notice in the same change
+  whenever Tide contacts a new service or stores new data.
+- Keep the `TideMusic` product code and the `Tide` / `Tide contributors` Apps
+  entry in step with the installer. WinGet uses them to recognise installed copies,
+  including those installed or updated outside WinGet.
+- Do not list the app-only `tide-windows-preview.zip` as a portable app. It omits
+  the managed playback dependencies.
+- Never replace a published `TideSetup.exe`. Its hash is pinned in the catalog,
+  so WinGet installs of that version would fail.
+
+## Installer behaviour WinGet relies on
+
+`TideSetup.exe --silent` runs the same installer core without opening setup UI. It
+exits with 0 (installed), 1 (failed) or 2 (invalid arguments) and prints
+`TIDE_PROGRESS|…` and `TIDE_RESULT|…` lines. It installs per user, downloads
+checksum-pinned playback dependencies and registers a noninteractive uninstall
+command. Neither operation requires elevation. The original v0.4.5 `TideSetup.exe`
+has no silent mode, and the manifest generator rejects it.

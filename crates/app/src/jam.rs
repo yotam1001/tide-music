@@ -811,6 +811,10 @@ fn public_video_title(source: &str) -> Option<String> {
 }
 
 pub fn tick(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<LibraryResult>) {
+    // Listeners compare positions within 350 ms; keep them exact meanwhile.
+    if let Some(engine) = &s.engine {
+        engine.set_precise_position(s.jam.session.is_some());
+    }
     refresh_guest_titles(s, u);
     if let Some(notice) = s.jam.session.as_ref().and_then(Session::take_notice) {
         u.set_jam_queue_notice(notice.into());

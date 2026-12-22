@@ -9,6 +9,48 @@
   - Install with one Terminal command, without the Gatekeeper "Not Opened" block. Tide then updates itself: it downloads, verifies and replaces itself, then reopens, without asking you to approve it again or to re-enter your Mac password for the Keychain.
   - Four-finger swipes between Spaces no longer flash a black strip at the bottom of the window.
 
+## 0.4.43 - 2026-12-22
+
+- Songs you are likely to play next start much sooner. As well as the
+  next song in the queue, Tide now gets the top search result and the first song
+  of an open playlist, album or artist ready before you press play. Other songs
+  take as long as before.
+- Going back to a recent song no longer looks it up again.
+- The gap between songs in the queue and the wait after a skip are shorter.
+- Search, Home and library pages load faster. Tide keeps its YouTube Music
+  helper ready for up to three minutes instead of starting it for every request.
+- Tide now runs on Linux (x86_64) as a preview, with the same player, Library, Mini player, lyrics, Jams, Discord status and in-app updates as Windows:
+  - On Debian, Ubuntu, Linux Mint and similar, install the **.deb** package. On other distributions, use the **AppImage**, which needs no installation.
+  - Media keys and your desktop's media controls (MPRIS) show the song and artwork and control playback.
+  - The tray icon has the same menu as on Windows, and **Keep playing when I close Tide** hides Tide to it.
+  - The Mini player stays on top with adjustable opacity, and global shortcuts work on X11 and through the desktop's shortcut portal on Wayland.
+  - Sign-in keys are stored in your desktop keyring. **Sign in with Google** uses WebKitGTK, and the browser companion works with Chrome, Edge, Brave, Chromium and Firefox.
+  - In the AppImage, **Check for updates** downloads the new version, checks its publisher signature, replaces this copy and restarts Tide. In the .deb version it downloads the new package in your browser for you to install.
+
+## 0.4.42 - 2026-12-22
+
+- Updates are easier to spot. When a new version is out, an **Update** button
+  appears at the top of the window, next to Settings. It shows the download
+  progress, then offers to restart Tide.
+- The Mac version is back in step with Windows. It includes the 0.4.41 changes:
+  other apps keep their sound while bit-perfect output is paused, and Tide uses
+  less CPU in the background.
+- The Windows installer now installs directly instead of running a hidden
+  PowerShell script, a pattern that made Microsoft Defender flag some
+  installers as a virus by mistake.
+- The privacy policy explains in more detail what Tide stores and which
+  services it connects to.
+
+## 0.4.41 - 2026-12-18
+
+- Bit-perfect output no longer blocks other apps while Tide is paused. Tide
+  gives the speakers back as soon as you pause, so YouTube, Instagram and
+  games in Chrome play sound again, and takes them back when you press play.
+- Tide uses less than half as much CPU while music plays in the background.
+  It checks the song's progress less often, stops redrawing the player while
+  minimized or in the tray, and rests the playing-song level bars when another
+  app is in front. Jams keep their precise timing.
+
 ## 0.4.40 - 2026-12-06
 
 - In bit-perfect mode the full player's mute button is now greyed out, as in

@@ -1,6 +1,6 @@
 # Promo video source
 
-The [HyperFrames](https://hyperframes.heygen.com) project for the promo video in [`docs/media/`](../docs/media/). [`index.html`](index.html) is the whole composition: 48.6 s, 1920×1080, rendered at 60 fps. Animation uses GSAP on one paused timeline, cut to the music's beat grid.
+The [HyperFrames](https://hyperframes.heygen.com) project for the October 2026 promo video. The current film in [`docs/media/`](../docs/media/) replaced it; its music is Lust by Michael Ramir C. (Mixkit Stock Music Free License). [`index.html`](index.html) is the whole composition: 48.6 s, 1920×1080, rendered at 60 fps. Animation uses GSAP on one paused timeline, cut to the music's beat grid.
 
 ## Assets not in the repo
 
@@ -32,6 +32,6 @@ npx --yes hyperframes@0.8.157 check
 npx --yes hyperframes@0.8.157 render -q delivery -f 60 -o renders/tide-promo.mp4
 ```
 
-The published MP4 normalizes the render to about −14 LUFS with `-af "volume=-3.1dB,alimiter=limit=0.89:level=false"`, then re-encodes it for the web with x264 at CRF 24.
+That MP4 normalized the render to about −14 LUFS with `-af "volume=-3.1dB,alimiter=limit=0.89:level=false"`, then re-encoded it for the web with x264 at CRF 24.
 
 Music: Lensko – Let's Go! [NCS Release], provided by NoCopyrightSounds.

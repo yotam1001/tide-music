@@ -1,14 +1,8 @@
 name: Jam feasibility lab
+# PR-only: release_tide.py checks these jobs on the PR, and rerunning them on
+# the merge commit repeated the same work. Use workflow_dispatch for main.
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.dockerignore'
-      - 'experiments/jam/**'
-      - 'crates/core/**'
-      - 'crates/playback/**'
-      - 'Cargo.toml'
-      - '.github/workflows/jam-lab.yml'
+  workflow_dispatch:
   pull_request:
     paths:
       - '.dockerignore'

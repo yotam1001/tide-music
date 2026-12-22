@@ -29,11 +29,17 @@ pub struct Backdrop {
 }
 impl Backdrop {
     pub fn update(&mut self, source: Image) -> Image {
+        let _ = self.update_if_changed(source);
+        self.image.clone()
+    }
+
+    pub fn update_if_changed(&mut self, source: Image) -> Option<Image> {
         if self.source.as_ref() != Some(&source) {
             self.image = make_backdrop(&source);
             self.source = Some(source);
+            return Some(self.image.clone());
         }
-        self.image.clone()
+        None
     }
 
     pub fn clear(&mut self) {
@@ -62,13 +68,21 @@ fn make_backdrop(source: &Image) -> Image {
     else {
         return Image::default();
     };
-    let small = image::imageops::resize(
+    // Downscale to 32x32 and blur with sigma 4.0 (~8x fewer operations than
+    // 64x64 sigma 8.0) then bilinearly upsample to BACKDROP_SIDE (64x64).
+    let tiny = image::imageops::resize(
         &original,
+        BACKDROP_SIDE / 2,
+        BACKDROP_SIDE / 2,
+        image::imageops::FilterType::Triangle,
+    );
+    let blurred_tiny = image::imageops::blur(&tiny, 4.0);
+    let blurred = image::imageops::resize(
+        &blurred_tiny,
         BACKDROP_SIDE,
         BACKDROP_SIDE,
         image::imageops::FilterType::Triangle,
     );
-    let blurred = image::imageops::blur(&small, 8.0);
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
         blurred.as_raw(),
         BACKDROP_SIDE,

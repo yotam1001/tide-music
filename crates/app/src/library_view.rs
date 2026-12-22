@@ -5,6 +5,19 @@
 pub const SORT_RECENT: i32 = 0;
 pub const SORT_TITLE: i32 = 1;
 
+fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| {
+        w.iter()
+            .zip(n.iter())
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+    })
+}
+
 /// Indices of the entries whose title or subtitle contains `filter`
 /// (case-insensitive), in YouTube Music's order or alphabetically by title.
 pub fn order<'a>(
@@ -12,21 +25,44 @@ pub fn order<'a>(
     filter: &str,
     sort: i32,
 ) -> Vec<usize> {
-    let needle = filter.trim().to_lowercase();
+    let trimmed = filter.trim();
+    if trimmed.is_empty() && sort != SORT_TITLE {
+        return (0..entries.into_iter().count()).collect();
+    }
+    let needle = trimmed.to_lowercase();
+    let ascii_needle = needle.is_ascii();
+    if sort != SORT_TITLE {
+        return entries
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, (title, subtitle))| {
+                let matched = if ascii_needle && title.is_ascii() && subtitle.is_ascii() {
+                    contains_ascii_ci(title, &needle) || contains_ascii_ci(subtitle, &needle)
+                } else {
+                    title.to_lowercase().contains(&needle)
+                        || subtitle.to_lowercase().contains(&needle)
+                };
+                matched.then_some(index)
+            })
+            .collect();
+    }
     let mut matches: Vec<(usize, String)> = entries
         .into_iter()
         .enumerate()
-        .filter(|(_, (title, subtitle))| {
-            needle.is_empty()
-                || title.to_lowercase().contains(&needle)
-                || subtitle.to_lowercase().contains(&needle)
+        .filter_map(|(index, (title, subtitle))| {
+            let lower_title = title.to_lowercase();
+            let matched = needle.is_empty()
+                || lower_title.contains(&needle)
+                || if ascii_needle && subtitle.is_ascii() {
+                    contains_ascii_ci(subtitle, &needle)
+                } else {
+                    subtitle.to_lowercase().contains(&needle)
+                };
+            matched.then_some((index, lower_title))
         })
-        .map(|(index, (title, _))| (index, title.to_lowercase()))
         .collect();
-    if sort == SORT_TITLE {
-        // Stable: equal titles keep YouTube Music's order.
-        matches.sort_by(|a, b| a.1.cmp(&b.1));
-    }
+    // Stable: equal titles keep YouTube Music's order.
+    matches.sort_by(|a, b| a.1.cmp(&b.1));
     matches.into_iter().map(|(index, _)| index).collect()
 }
 

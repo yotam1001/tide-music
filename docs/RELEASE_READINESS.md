@@ -6,10 +6,11 @@ Use [the release script](../scripts/release_tide.py) on the signing PC after
 the owner approves the version and the shipping changes are on `main`. See
 the [release signing guide](RELEASE_SIGNING.md) for invocation and resume steps.
 
-The release PR checks must cover Windows, the Jam lab and both macOS bundle
-architectures. The Homebrew developer job can be cancelled for runner
-unavailability if it never received a runner. Pass
-`--allow-queued-developer-cancel` only after confirming that cancellation.
+The release PR checks cover Windows and the Jam lab. Mac and Linux Rust and
+playback checks run on the feature PRs instead; confirm they passed there. The
+script also requires a green Windows run on the current `main` commit before it
+merges. Both Mac bundles and the Linux packages are built once, from the release tag.
+See [CI](CI.md) for what runs at each stage.
 Keep the bundled mpv pin in `packaging/macos/runtime.lock.json` aligned with
 the playback smoke job. Stable Windows and Mac packages include Jams.
 
@@ -18,7 +19,8 @@ tag's macOS release workflow. It checks the DMG signature gate on both
 architectures, compares the uploaded assets to the CI artifacts and verifies
 the signed Windows installer. It then checks the public Latest downloads
 anonymously. Check the website's Mac buttons separately. They should use
-`releases/latest/download/Tide.dmg` and `Tide-Intel.dmg`.
+`releases/latest/download/Tide.dmg` and `Tide-Intel.dmg`. Then
+[update WinGet](WINGET.md#update-winget-after-a-release).
 
 ## Stable 0.1.3 update (2026-10-19)
 

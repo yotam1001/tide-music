@@ -6,6 +6,44 @@ const OVERSCAN: usize = 2;
 const MAX_VISIBLE_IMAGES: usize = 40;
 const PER_GROUP_IMAGES: usize = 20;
 
+pub fn uniform_visible_range(
+    scroll_y: f32,
+    viewport_height: f32,
+    count: usize,
+    row_height: f32,
+) -> Range<usize> {
+    if count == 0 {
+        return 0..0;
+    }
+    let top = if scroll_y.is_finite() {
+        (-scroll_y).max(0.0)
+    } else {
+        0.0
+    };
+    let height = if viewport_height.is_finite() && viewport_height > 0.0 {
+        viewport_height
+    } else {
+        720.0
+    };
+    let step = row_height.max(1.0);
+    let first = (top / step).floor() as usize;
+    if first >= count {
+        return 0..0;
+    }
+    let bottom = top + height;
+    let last = if bottom.is_finite() {
+        ((bottom / step).ceil() as usize).clamp(first + 1, count)
+    } else {
+        count
+    };
+    let start = first.saturating_sub(OVERSCAN);
+    start
+        ..last
+            .saturating_add(OVERSCAN)
+            .min(count)
+            .min(start + MAX_VISIBLE_IMAGES)
+}
+
 pub fn grid_visible_range(
     scroll_y: f32,
     height: f32,
@@ -14,11 +52,7 @@ pub fn grid_visible_range(
     row_height: f32,
 ) -> Range<usize> {
     let columns = columns.clamp(1, 8);
-    let rows = visible_range(
-        scroll_y,
-        height,
-        (0..count.div_ceil(columns)).map(|_| row_height),
-    );
+    let rows = uniform_visible_range(scroll_y, height, count.div_ceil(columns), row_height);
     let start = (rows.start * columns).min(count);
     start
         ..(rows.end * columns)

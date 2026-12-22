@@ -62,6 +62,7 @@ ManifestVersion: {SCHEMA}
 Publisher: Tide contributors
 PublisherUrl: {REPOSITORY}
 PublisherSupportUrl: {REPOSITORY}/issues
+PrivacyUrl: {REPOSITORY}/blob/main/PRIVACY.md
 PackageName: Tide
 PackageUrl: https://tide-music-links.netlify.app/
 License: MIT
@@ -71,8 +72,7 @@ Description: |-
   Tide is a free, open-source Windows music player with a native Rust interface
   and native audio playback. Listen to YouTube Music, manage playlists and the
   queue, use a mini player, or play local audio files without keeping a browser
-  window open. YouTube Music integration is unofficial. Account connection
-  requires a manually loaded browser companion extension.
+  window open. YouTube Music integration is unofficial.
 Moniker: tide-music
 Tags:
 - audio

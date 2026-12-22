@@ -56,11 +56,18 @@ pub fn valid_identifier(value: &str, maximum: usize) -> bool {
 }
 
 fn valid_playlist_title(title: &str) -> bool {
-    !title.trim().is_empty()
-        && title.chars().count() <= 100
-        && !title
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '<' | '>'))
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut count = 0_usize;
+    for c in title.chars() {
+        count += 1;
+        if count > 100 || c.is_control() || matches!(c, '<' | '>') {
+            return false;
+        }
+    }
+    true
 }
 
 /// Playlists and albums that can be saved to a library: playlist ids
@@ -203,16 +210,18 @@ pub struct PlaylistDetails {
 }
 impl PlaylistDetails {
     pub fn valid_for(&self, id: &str, tracks: usize) -> bool {
-        let mut seen = std::collections::HashSet::new();
-        self.id == id
-            && valid_identifier(id, 160)
-            && tracks <= tide_core::MAX_QUEUE_TRACKS
-            && self.entries.len() == tracks
-            && self
-                .entries
-                .iter()
-                .flatten()
-                .all(|entry| valid_identifier(entry, 256) && seen.insert(entry))
+        if self.id != id
+            || !valid_identifier(id, 160)
+            || tracks > tide_core::MAX_QUEUE_TRACKS
+            || self.entries.len() != tracks
+        {
+            return false;
+        }
+        let mut seen = std::collections::HashSet::with_capacity(self.entries.len());
+        self.entries
+            .iter()
+            .flatten()
+            .all(|entry| valid_identifier(entry, 256) && seen.insert(entry))
     }
 }
 

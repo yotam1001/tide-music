@@ -7,6 +7,9 @@ pub(crate) struct OutputRecovery {
     pending: Option<(u64, Instant)>,
 }
 impl OutputRecovery {
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
     pub fn changed(&mut self, available: bool, generation: u64, now: Instant) {
         self.pending = available.then_some((generation, now));
     }

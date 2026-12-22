@@ -378,13 +378,14 @@ export component SongRow inherits Rectangle {
     callback queue(bool);
     callback radio();
     callback artist();
+    private property <bool> menu-active: false;
     height: root.featured ? LayoutMetrics.home-spotlight-height : root.tile-mode ? LayoutMetrics.library-tile-height : root.ranked ? LayoutMetrics.artist-track-height : root.removable ? LayoutMetrics.queue-row-height : root.collection-row ? LayoutMetrics.collection-row-height : LayoutMetrics.browse-row-height;
     opacity: root.dragging ? 0.55 : 1;
-    changed drag-in-progress => { if root.drag-in-progress { song-menu.close(); } }
-    changed enabled => { if !root.enabled { song-menu.close(); } }
-    changed track-key => { song-menu.close(); }
-    changed index => { song-menu.close(); }
-    changed current => { song-menu.close(); }
+    changed drag-in-progress => { if root.drag-in-progress && root.menu-active { root.menu-active = false; song-menu.close(); } }
+    changed enabled => { if !root.enabled && root.menu-active { root.menu-active = false; song-menu.close(); } }
+    changed track-key => { if root.menu-active { root.menu-active = false; song-menu.close(); } }
+    changed index => { if root.menu-active { root.menu-active = false; song-menu.close(); } }
+    changed current => { if root.menu-active { root.menu-active = false; song-menu.close(); } }
     border-radius: 7px;
     background: root.current ? (Theme.selected)
         : action.pressed || row-hover.has-hover ? (Theme.hover) : Colors.transparent;
@@ -396,6 +397,7 @@ export component SongRow inherits Rectangle {
         // Right-click opens the same actions as the "..." button.
         pointer-event(event) => {
             if event.button == PointerEventButton.right && event.kind == PointerEventKind.up && root.show-menu {
+                root.menu-active = true;
                 song-menu.show();
             }
         }
@@ -427,7 +429,7 @@ export component SongRow inherits Rectangle {
         ArtistLink { height: 18px; artist: root.track.artist; enabled: root.enabled && root.track.artist-enabled; light-mode: root.light-mode; label-size: 12px; activated => { root.artist(); } }
         if root.featured : Rectangle { height: 30px; min-width: 0px; LibraryButton { x: 0px; y: 0px; width: 88px; height: 30px; active: true; caption: root.shared-queue ? "Add" : "Play"; leading-icon: root.shared-queue ? "M 12 5 L 12 19 M 5 12 L 19 12" : "M 7 4 L 20 12 L 7 20 Z"; label: root.shared-queue ? "Add " + root.track.title + " to the shared queue" : "Play " + root.track.title; light-mode: root.light-mode; enabled: root.enabled; clicked => { root.select(); } } }
     }
-    if root.tile-mode : LibraryButton { x: parent.width - 42px; y: 14px; width: 30px; height: 30px; quiet: true; show-tooltip: true; icon-kind: root.shared-queue ? "add" : "more"; label: root.shared-queue ? "Add to shared queue: " + root.track.title : "Actions for " + root.track.title; light-mode: root.light-mode; enabled: root.enabled; clicked => { if root.shared-queue { root.queue(false); } else { song-menu.show(); } } }
+    if root.tile-mode : LibraryButton { x: parent.width - 42px; y: 14px; width: 30px; height: 30px; quiet: true; show-tooltip: true; icon-kind: root.shared-queue ? "add" : "more"; label: root.shared-queue ? "Add to shared queue: " + root.track.title : "Actions for " + root.track.title; light-mode: root.light-mode; enabled: root.enabled; clicked => { if root.shared-queue { root.queue(false); } else { root.menu-active = true; song-menu.show(); } } }
     if !root.tile-mode : VerticalLayout {
         padding-left: 10px;
         padding-right: 10px;
@@ -494,7 +496,7 @@ export component SongRow inherits Rectangle {
             if root.collection-row && root.width >= 700px : Text { width: root.width * 0.3; text: root.track.album; color: Theme.muted; font-size: 14px; overflow: elide; }
             if root.show-duration && (root.collection-row || (root.track.duration != "" && root.track.duration != "—")) : Text { width: root.collection-row ? 52px : 42px; text: root.track.duration == "—" ? "" : root.track.duration; color: Theme.muted; font-size: root.collection-row ? 13px : 11px; horizontal-alignment: right; }
             if root.show-menu && root.shared-queue : LibraryButton { width: 30px; height: 30px; show-tooltip: true; caption: "＋"; label: "Add to shared queue: " + root.track.title; light-mode: root.light-mode; enabled: root.enabled && !root.drag-in-progress; clicked => { root.queue(false); } }
-            if root.show-menu : LibraryButton { width: 30px; height: 30px; show-tooltip: true; caption: "..."; label: "Actions for " + root.track.title; light-mode: root.light-mode; enabled: root.enabled && !root.drag-in-progress; clicked => { song-menu.show(); } }
+            if root.show-menu : LibraryButton { width: 30px; height: 30px; show-tooltip: true; caption: "..."; label: "Actions for " + root.track.title; light-mode: root.light-mode; enabled: root.enabled && !root.drag-in-progress; clicked => { root.menu-active = true; song-menu.show(); } }
         }
     }
     song-menu := ActionMenu {
@@ -502,11 +504,11 @@ export component SongRow inherits Rectangle {
         // so actions on the last column stay inside the player window.
         x: root.tile-mode ? root.width - self.width - 10px : max(0px, root.width - self.width - 10px);
         // Open upward when the menu would run under the player bar.
-        // Never past the header (64px) when it opens upward.
-        y: root.absolute-position.y + 52px + self.height > SongActions.menu-bottom ? max(72px - root.absolute-position.y, 8px - self.height) : 52px;
+        // Guarded by menu-active so scrolling/resizing doesn't dirty every row.
+        y: !root.menu-active ? 52px : (root.absolute-position.y + 52px + self.height > SongActions.menu-bottom ? max(72px - root.absolute-position.y, 8px - self.height) : 52px);
         light-mode: root.light-mode;
         separator-after: root.shared-queue ? 0 : root.removable && !root.current ? (root.draggable ? 1 : -1) : 1;
-        items: root.shared-queue && root.playlist-removable && root.track.artist-enabled ? [
+        items: !root.menu-active ? [] : root.shared-queue && root.playlist-removable && root.track.artist-enabled ? [
             { title: "Add to shared queue", code: 1, enabled: root.enabled },
             { title: "Add to playlist…", code: 6, enabled: root.enabled },
             { title: "Go to artist", code: 10, enabled: root.enabled },
@@ -576,6 +578,7 @@ export component SongRow inherits Rectangle {
             { title: "Copy song link", code: 11, enabled: root.enabled },
         ];
         chosen(code) => {
+            root.menu-active = false;
             if root.enabled && !root.drag-in-progress {
                 if code == 0 { root.queue(true); }
                 if code == 1 { root.queue(false); }

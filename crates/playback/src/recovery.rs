@@ -122,13 +122,20 @@ impl Track {
         now.duration_since(self.progress_since) >= STALL_TIMEOUT
     }
 
+    #[cfg(test)]
     pub fn schedule_retry(&mut self, now: Instant) -> bool {
+        self.schedule_retry_with(now, false)
+    }
+
+    pub fn schedule_retry_with(&mut self, now: Instant, keep_prepared: bool) -> bool {
         let Some(delay) = RETRY_DELAYS.get(self.attempts) else {
             return false;
         };
         self.attempts += 1;
         self.stable_progress = 0.0;
-        self.load.prepared = None; // refresh expired addresses through the original source
+        if !keep_prepared {
+            self.load.prepared = None; // refresh expired addresses through the original source
+        }
         self.retry_at = Some(now + *delay);
         true
     }

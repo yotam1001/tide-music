@@ -30,14 +30,14 @@ MANIFEST = "TideUpdate.json"
 SUMS = "SHA256SUMS.txt"
 COMPANIONS = ("tide-browser-chromium.zip", "tide-browser-firefox.zip")
 MACS = {"arm64": "Tide.dmg", "x86_64": "Tide-Intel.dmg"}
+LINUX = "Tide-x86_64.AppImage"
+LINUX_DEB = "Tide-amd64.deb"
+LINUX_MANIFEST = "TideUpdate-linux.json"
 WINDOWS_FILES = (SETUP, PREVIEW, *COMPANIONS)
 PR_JOBS = {
     "Scripts, privacy and browser checks", "Pull request compile and formatting",
-    "Audit currently published Mac downloads", "macOS Rust checks", "playback-smoke",
-    "bundle (arm64)", "jam-lab", "private-proxy-config",
-    "render-container", "shared-relay-linux",
+    "jam-lab", "private-proxy-config", "render-container", "shared-relay-linux",
 }
-DEVELOPER_JOB = "macOS developer build with Homebrew runtimes"
 STAGES = ("prepare", "merge", "windows", "sign", "draft", "tag", "macos", "publish", "verify")
 LOCKS = ("Cargo.lock", "experiments/jam/Cargo.lock")
 
@@ -124,6 +124,35 @@ def matching_ci_run(workflow, sha, branch):
     return run
 
 
+def linux_release_run(sha, tag):
+    """Return the tag's own Linux run, or a manual rebuild of that same tag if it failed.
+
+    A tag push always runs the workflow file stored in the tag, so a fault in that
+    file can only be repaired by dispatching the fixed workflow from main.
+    """
+    try:
+        return matching_ci_run("linux-release.yml", sha, tag)
+    except Pending:
+        raise
+    except ReleaseError as failure:
+        runs = json.loads(gh("run", "list", "--workflow", "linux-release.yml", "--branch", "main",
+                             "--event", "workflow_dispatch", "--limit", "20", "--json",
+                             "databaseId,url,displayTitle,headBranch,event,status,conclusion"))
+        runs = [run for run in runs if run["displayTitle"] == f"Linux release {tag}"
+                and run["headBranch"] == "main" and run["event"] == "workflow_dispatch"]
+        if not runs:
+            raise failure
+    run = runs[0]
+    if run["status"] != "completed":
+        raise Pending(f"Linux rebuild of {tag} is {run['status']}. {run['url']}")
+    require(run["conclusion"] == "success", f"Linux rebuild of {tag} failed. {run['url']}")
+    logs = gh("run", "view", str(run["databaseId"]), "--log")
+    built = set(re.findall(r"Tagged source: ([0-9a-f]{40})\s*$", logs, re.M))
+    require(built == {sha}, f"Linux rebuild did not build {tag} at {sha}. {run['url']}")
+    print(f"Accepted the manual rebuild of {tag}. {run['url']}", flush=True)
+    return run
+
+
 def update_source(root, previous, version, release_date, extra_pins):
     pins = ("Cargo.toml", *LOCKS, *extra_pins)
     hits = git("grep", "-l", "-F", "-e", previous, "--", ":!CHANGELOG.md", cwd=root).splitlines()
@@ -174,6 +203,12 @@ class Release:
         self.mac_pairs = {stable: f"Tide-{self.version}-{arch}.dmg" for arch, stable in MACS.items()}
         self.mac_images = tuple(self.mac_pairs) + tuple(self.mac_pairs.values())
         self.mac_files = self.mac_images + tuple(f"{name}.sha256" for name in self.mac_images)
+        self.linux_pairs = {LINUX: f"Tide-{self.version}-x86_64.AppImage",
+                            LINUX_DEB: f"tide-music_{self.version}_amd64.deb"}
+        self.linux_packages = tuple(self.linux_pairs) + tuple(self.linux_pairs.values())
+        self.linux_files = self.linux_packages + tuple(f"{name}.sha256" for name in self.linux_packages)
+        # Platform assets CI attaches after the tag, plus the locally signed Linux manifest.
+        self.platform_files = (*self.mac_files, *self.linux_files, LINUX_MANIFEST)
 
     def check_origin(self):
         origin = git("remote", "get-url", "origin").removesuffix(".git")
@@ -253,22 +288,19 @@ class Release:
             return
         checks = {check["name"]: check for check in pr["statusCheckRollup"] if "name" in check}
         pending = []
-        for name in sorted(PR_JOBS | {DEVELOPER_JOB} | set(checks)):
+        for name in sorted(PR_JOBS | set(checks)):
             check = checks.get(name)
             if not check or check["status"] != "COMPLETED":
                 pending.append(name)
                 continue
             result = check["conclusion"]
-            if name == DEVELOPER_JOB and result == "CANCELLED" and self.args.allow_queued_developer_cancel:
-                job = check["detailsUrl"].split("/")[-1]
-                require(job.isdecimal(), "Cannot identify the cancelled developer job.")
-                require(not api(f"actions/jobs/{job}")["runner_id"], "Developer job was assigned a runner before cancellation.")
-                print(f"Accepted developer job cancellation without a runner. {check['detailsUrl']}")
-                continue
-            require(result == "SUCCESS" or (result == "SKIPPED" and name not in PR_JOBS | {DEVELOPER_JOB}),
+            require(result == "SUCCESS" or (result == "SKIPPED" and name not in PR_JOBS),
                     f"{name}: {result}. {check['detailsUrl']}")
         if pending:
             raise Pending(f"Waiting for {', '.join(pending)}. {pr['url']}")
+        # The release merge skips the native checks, so main must already be green.
+        command("git", "fetch", "--quiet", "origin", "main")
+        matching_ci_run("ci.yml", git("rev-parse", "origin/main"), "main")
         print(gh("pr", "merge", str(pr["number"]), "--merge", "--match-head-commit", pr["headRefOid"]))
         self.merge_sha()
 
@@ -421,7 +453,7 @@ try {
             print(gh("release", "upload", self.tag_name, *(path / name for name in sorted(missing))))
         release = self.release()
         require(self.remote_digests(release, names) == digests, "Windows upload digests differ.")
-        if not set(self.mac_files) & {asset["name"] for asset in release["assets"]}:
+        if not set(self.platform_files) & {asset["name"] for asset in release["assets"]}:
             require(self.remote_digests(release, (SUMS,))[SUMS] == sha256(path / SUMS),
                     "Draft checksum file differs.")
 
@@ -443,7 +475,52 @@ try {
         python("check_public_files.py")
         command("git", "push", "origin", f"{sha}:refs/tags/{self.tag_name}")
 
+    def linux(self, path, release):
+        """Verify the tagged Linux CI packages and sign the AppImage update manifest locally."""
+        sha = self.merge_sha()
+        run = linux_release_run(sha, self.tag_name)
+        details = api(f"actions/runs/{run['databaseId']}/jobs?per_page=100")
+        jobs = [job for job in details["jobs"] if job["name"] == "AppImage (x86_64)"]
+        require(len(jobs) == 1 and jobs[0]["conclusion"] == "success"
+                and any(step["name"] == "Build, verify and package stable Tide"
+                        and step["conclusion"] == "success" for step in jobs[0]["steps"]),
+                "Missing successful Linux AppImage packaging gate.")
+        installs = [job for job in details["jobs"] if job["name"] == "Install .deb (ubuntu:22.04)"]
+        require(len(installs) == 1 and installs[0]["conclusion"] == "success"
+                and any(step["name"] == "Install, upgrade, open and remove the finished Debian package"
+                        and step["conclusion"] == "success" for step in installs[0]["steps"]),
+                "Missing successful Debian package install gate.")
+        print(f"AppImage packaging gate passed. {jobs[0]['html_url']}")
+        digests = self.remote_digests(release, self.linux_files)
+        require(all(digests[stable] == digests[versioned] for stable, versioned in self.linux_pairs.items()),
+                "Stable and versioned Linux packages differ.")
+        manifest = path / LINUX_MANIFEST
+        with tempfile.TemporaryDirectory(dir=path) as temp:
+            temp = Path(temp)
+            print(gh("run", "download", str(run["databaseId"]), "--dir", temp,
+                     "--name", "linux-release-x86_64"))
+            for name in self.linux_files:
+                matches = list(temp.rglob(name))
+                require(len(matches) == 1 and sha256(matches[0]) == digests[name],
+                        f"GitHub release asset differs from the Linux CI artifact: {name}.")
+            for name in self.linux_packages:
+                checksum = next(temp.rglob(f"{name}.sha256"))
+                require(checksum.read_text("ascii").split() == [digests[name], name],
+                        f"Linux package checksum mismatch for {name}.")
+            image = next(temp.rglob(LINUX))
+            if not manifest.exists():
+                output = temp / LINUX_MANIFEST
+                python("sign-update.py", "--installer", image, "--version", self.version, "--output", output)
+                python("sign-update.py", "--installer", image, "--version", self.version, "--verify", output)
+                output.rename(manifest)
+            python("sign-update.py", "--installer", image, "--version", self.version, "--verify", manifest)
+        uploaded = {asset["name"]: asset["digest"] for asset in release["assets"]}
+        if uploaded.get(LINUX_MANIFEST) != f"sha256:{sha256(manifest)}":
+            require(release["isDraft"], "Cannot replace the Linux update manifest on a published release.")
+            print(gh("release", "upload", self.tag_name, manifest, "--clobber"))
+
     def macos(self):
+        """macOS and Linux: verify CI platform assets, sign the Linux manifest, sum everything."""
         sha = self.merge_sha()
         run = matching_ci_run("macos-release.yml", sha, self.tag_name)
         packaging = git("show", f"{sha}:scripts/package_macos.py")
@@ -462,8 +539,9 @@ try {
             print(f"DMG signature gate passed for {arch}. {jobs[0]['html_url']}")
 
         path = self.windows_dir()
+        self.linux(path, self.release())
         release = self.release()
-        digests = self.remote_digests(release, (*WINDOWS_FILES, MANIFEST, *self.mac_files))
+        digests = self.remote_digests(release, (*WINDOWS_FILES, MANIFEST, *self.platform_files))
         for name in (*WINDOWS_FILES, MANIFEST):
             require(digests[name] == sha256(path / name), f"Remote Windows digest differs for {name}.")
         require(all(digests[stable] == digests[versioned] for stable, versioned in self.mac_pairs.items()),
@@ -493,7 +571,7 @@ try {
 
     def verify_release_assets(self):
         path = self.windows_dir()
-        names = (*WINDOWS_FILES, MANIFEST, *self.mac_files, SUMS)
+        names = (*WINDOWS_FILES, MANIFEST, *self.platform_files, SUMS)
         release = self.release()
         digests = self.remote_digests(release, names, exact=True)
         expected = checksum_lines({name: digests[name] for name in names if name != SUMS})
@@ -509,7 +587,7 @@ try {
         path = self.windows_dir()
         evidence = path / "verified-release-digests.json"
         require(evidence.is_file() and json.loads(evidence.read_text("ascii")) == digests,
-                "Missing macOS CI digest verification. Resume from macos.")
+                "Missing macOS and Linux CI digest verification. Resume from macos.")
         remote = git("ls-remote", "--tags", "origin", f"refs/tags/{self.tag_name}", f"refs/tags/{self.tag_name}^{{}}")
         require(remote and remote.splitlines()[-1].split()[0] == self.merge_sha(),
                 "Release tag must already point to the release merge commit.")
@@ -525,7 +603,7 @@ try {
             require(json.load(reply)["tag_name"] == self.tag_name, f"GitHub Latest is not {self.tag_name}.")
         with tempfile.TemporaryDirectory(dir=self.work) as temp:
             temp = Path(temp)
-            for name in (MANIFEST, SETUP, *MACS.values()):
+            for name in (MANIFEST, SETUP, *MACS.values(), LINUX, LINUX_DEB, LINUX_MANIFEST):
                 request = urllib.request.Request(f"{GITHUB}/releases/latest/download/{name}",
                                                  headers={"User-Agent": "Tide release verification"})
                 with urllib.request.urlopen(request, timeout=60) as reply, (temp / name).open("wb") as stream:
@@ -533,7 +611,10 @@ try {
                 require(sha256(temp / name) == digests[name], f"Anonymous Latest download differs for {name}.")
                 print(f"Verified anonymous Latest download: {name}")
             self.verify_windows(self.windows_dir(), temp / MANIFEST, temp / SETUP)
+            python("sign-update.py", "--installer", temp / LINUX, "--version", self.version,
+                   "--verify", temp / LINUX_MANIFEST)
         print(f"Verified public release: {release['url']}")
+        print(f"Next: python scripts/submit_winget.py {self.version} (see docs/WINGET.md)")
 
 
 def main():
@@ -546,8 +627,6 @@ def main():
     parser.add_argument("--through-stage", choices=STAGES, default=STAGES[-1])
     parser.add_argument("--dry-run", action="store_true", help="Print the stage plan without changing local or remote state")
     parser.add_argument("--wait", action="store_true", help="Wait for CI; otherwise exit with status 2 when CI is pending")
-    parser.add_argument("--allow-queued-developer-cancel", action="store_true",
-                        help="Accept cancellation of the optional developer job if it never had a runner")
     args = parser.parse_args()
     if not re.fullmatch(VERSION, args.version):
         parser.error("Use a numeric major.minor.patch version.")

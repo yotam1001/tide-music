@@ -1,7 +1,6 @@
 # Tide privacy notice
 
-Last updated: 2026-11-19
-
+Last updated: 2026-12-22
 
 This notice covers the Tide desktop player (Windows and macOS), its optional
 session companion extension, and its local native helpers in this repository.
@@ -16,6 +15,54 @@ advertising SDK, analytics service or automatic crash-report uploader in this
 version. Tide does not send your session to the project maintainers or a Tide
 server, sell it, or use it for advertisements, profiling or unrelated purposes.
 Google/YouTube and download providers have their own data practices.
+
+## Summary
+
+### Who receives data, and why
+
+Tide runs on your computer and connects directly to the services below. Each one
+also receives your IP address and ordinary connection details.
+
+| Service | What Tide sends | When | Your control |
+|---|---|---|---|
+| Google / YouTube / YouTube Music ([privacy](https://policies.google.com/privacy)) | Your session cookies and account identifiers, searches, requested songs, playlists and artwork, ratings and playlist edits. Artwork requests carry no account data. | Sign-in, browsing and playback | Do not connect an account, or use **Disconnect**. Sending listening history is off by default. |
+| LRCLIB ([website](https://lrclib.net)), a public lyrics database | Song title, artist and duration, and a Tide app identifier. No account data or cookies. | When Lyrics or Now Playing is open during a YouTube Music song while an account is connected | Keep Lyrics and Now Playing closed. There is no separate off switch. |
+| GitHub ([privacy](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | Tide's version in update requests. No account data. | Setup, update checks and update downloads | Turn off **Check for updates on startup** in Settings |
+| Python.org ([privacy](https://policies.python.org/python.org/Privacy-Notice/)) and PyPI ([privacy](https://policies.python.org/pypi.org/Privacy-Notice/)) | Requests for public files. No account data. | Setup and updates that need these files | Only contacted for installation |
+| Default Jam relay, run by the Tide maintainer on Render ([privacy](https://render.com/privacy)) | YouTube video IDs, queue order, playback position and state, room credentials. No account data or audio. | Only when you host or join a Jam that uses it | Do not use Jams, or host your own relay |
+| Discord ([privacy](https://discord.com/privacy)) | Playing song title and artist, passed to the Discord app on your computer, which shows them on your profile | Only after you turn on **Discord activity**; off by default | Turn off **Discord activity** in Settings |
+
+These services process data under their own policies. Apart from the default Jam
+relay, Tide's maintainers do not operate them and do not receive your data from
+Tide.
+
+### Credentials
+
+Tide never asks for your Google password itself: you type it on Google's own
+page. Tide keeps the resulting session cookies on your computer, encrypted with
+Windows DPAPI or a key in your Mac login Keychain, and sends them only to
+Google/YouTube services. Playback also uses a short-lived unencrypted cookie file
+in Tide's private account folder. See
+[Local storage and security boundaries](#local-storage-and-security-boundaries).
+
+### Retention and deletion
+
+| Data | Kept until | How to delete it |
+|---|---|---|
+| Encrypted session | You disconnect or replace it; uninstalling does not remove it | **Settings > Account > Disconnect** |
+| Preferences and queue details | Replaced or deleted; uninstalling does not remove them | Close Tide and delete `settings.json` and `settings.json.bak` in the `TideMusic` folder |
+| Crash log | The next crash replaces it | Delete `crash.log` in the same folder |
+| Lyrics and decoded artwork | Held in memory only | Close Tide |
+| Jam room on the default relay | Held in the relay's memory; removed after about two minutes without host updates, and after eight hours at most | Leave or end the Jam |
+| Data already sent to another service | That service's own policy | Use that service's controls, for example your Google account's history settings |
+
+Tide's maintainers hold no user accounts or user database, so there is normally
+nothing for them to look up or delete. For privacy questions or requests, see
+[Diagnostics, questions and reports](#diagnostics-questions-and-reports).
+
+The sections below give the details.
+
+## Sign-in and updates
 
 Native sign-in opens Google's pages in a separate helper (`tide-login.exe` using
 WebView2 on Windows, or `tide-login` using a non-persistent `WKWebView` on
@@ -34,7 +81,7 @@ after startup for newer stable versions. Disable startup checks in Settings;
 manual checks are also available. GitHub receives normal network metadata such
 as the IP address and Tide's app version in its User-Agent, without Google
 credentials, account names, listening history or a GitHub token. On Windows,
-installer downloads start only after choosing **Install and restart** and can
+installer downloads start only after you choose to update and can
 contact GitHub's release-asset hosts, keeping one installer and one partial
 download in `TideMusic/updates` (each capped at 96 MiB). On macOS, updates open
 the release disk image in your browser for manual replacement. No telemetry or
@@ -48,6 +95,12 @@ your own relay. The relay and its TLS proxy can see video IDs, queue order, posi
 pause/loading state and room capabilities. They receive no Google cookies,
 account headers or audio from Tide. HTTPS protects transport to that operator;
 room metadata is not end-to-end encrypted against the operator.
+
+The default relay is run by the Tide maintainer on Render. It keeps rooms in
+memory only and has application access and request-body logging turned off. A room
+is removed after about two minutes without host updates, after eight hours at
+most, or when the relay restarts. Render operates the surrounding network and may
+keep its own connection records under its privacy policy.
 
 Invites contact their specified server, so use only trusted invites/operators.
 Operator keys allow room creation and must not be sent to guests. Invite/key files
@@ -115,12 +168,29 @@ native audio extraction/playback. These requests can include account identifiers
 cookies, visitor/browser information and the requested music identifiers. Native
 playback contacts YouTube and its media infrastructure, including Google video
 servers. Those services receive network information such as your IP address.
+To start songs sooner, Tide can also request the audio address of a song you
+have not played yet: the next song in the queue, the top search result, or the
+first song of an open playlist, album or artist.
 
 Public cover art is downloaded from allowed HTTPS hosts under `ytimg.com`,
 `ggpht.com` and `googleusercontent.com`. These artwork requests do not include
 Tide's account cookies, authorization headers or Referer. Artwork URLs still
 identify a requested image, and the remote service receives ordinary network
 metadata. Decoded artwork is cached in bounded application memory.
+
+When Lyrics or Now Playing is open during a YouTube Music song and an account is
+connected, Tide asks YouTube Music for lyrics and also looks the song up on
+[LRCLIB](https://lrclib.net), an independent public lyrics database. LRCLIB
+receives the song title, artist, duration and a Tide app identifier over HTTPS,
+plus your IP address. This separate request carries no Google cookies, account
+identifiers or video ID. Tide keeps the returned lyrics in memory, not on disk.
+There is currently no separate setting to turn off LRCLIB lookups.
+
+Discord activity is off by default. If you turn it on in Settings, Tide passes the
+playing song's title and artist to the Discord app running on your computer, and
+Discord can show them to other people according to your Discord settings. Turning
+it off stops new updates and clears the activity. Tide sends Discord no Google
+account data.
 
 The app stores local preferences and queue metadata, including track titles,
 artists, albums, durations, artwork/source URLs and any selected local audio
@@ -218,6 +288,11 @@ tests, smoke tools or manually captured diagnostic output can produce local logs
 and screenshots. Review those files before sharing: track information, account
 names, local paths, URLs and developer-tools captures can reveal private data.
 No report is uploaded automatically by Tide.
+
+If Tide crashes, it writes the error message, code location and technical trace to
+`crash.log` beside its settings file. Each new crash replaces the previous log. It
+stays on your computer unless you choose to share it; review it first, because it
+can contain local paths.
 
 For a non-sensitive question, open an issue in the
 [official repository](https://github.com/yotam1001/tide-music/issues). For a security
