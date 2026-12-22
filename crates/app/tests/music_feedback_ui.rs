@@ -359,7 +359,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     let captured = removed.clone();
     ui.on_remove_playlist_song(move |index| captured.borrow_mut().push(index));
     draw(&window, 1140, 800, "playlist-editable");
-    click(&ui, 1087.0, 283.0);
+    click(&ui, 1087.0, 261.0);
     draw(&window, 1140, 800, "playlist-menu-owned");
     // Remove is last, in its own group after Copy song link.
     for _ in 0..6 {

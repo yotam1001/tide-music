@@ -140,15 +140,15 @@ fn library_sections_keep_collection_and_history_actions_at_every_size() {
             }
             // Artist/radio use the history source, never the queue or Home's index zero.
             // Rows start below the 48px Library search row.
-            let row_y = if height >= 650 { 244.0 } else { 222.0 };
+            let row_y = if height >= 650 { 238.0 } else { 218.0 };
             *artist.borrow_mut() = None;
-            click(&ui, left + 110.0, row_y + 47.0);
+            click(&ui, left + 110.0, row_y + 42.0);
             assert_eq!(
                 *artist.borrow(),
                 Some((5, 0)),
                 "History artist identity was lost"
             );
-            click(&ui, width as f32 - padding - 25.0, row_y + 36.0);
+            click(&ui, width as f32 - padding - 25.0, row_y + 32.0);
             for _ in 0..3 {
                 key(&ui, Key::DownArrow);
             }

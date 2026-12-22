@@ -1,7 +1,7 @@
 import { AboutSlint, Button, ComboBox, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
 import { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, HomeBrowseRow } from "model.slint";
 import { ControlMotion, Theme, LayoutMetrics, TideSlider, LibraryButton, LibraryTab, NavigationButton, EqualizerBars, PreferenceRow } from "theme.slint";
-import { Cover, PlaylistTile, LoadingTracks, EmptyState, ArtistLink, SongRow, LibraryEntry, HomeCard, UpdateAction, SidebarCollection, QuickTile, BrowseTile, MoodChip, RatingButton, SongActions } from "components.slint";
+import { Cover, PlaylistTile, LoadingTracks, EmptyState, ArtistLink, SongRow, LibraryEntry, HomeCard, UpdateAction, SidebarCollection, QuickTile, MixHero, CollectionArt, BrowseTile, MoodChip, RatingButton, SongActions } from "components.slint";
 import { QueueDrawer } from "queue.slint";
 import { SettingsPage, SettingsIcons, SettingsTheme, SettingsNavItem, SettingsRailFooter, SettingsAccountChip, SettingsPageFade, SettingsGroup, SettingRow, SettingBlock, SettingItem, SettingToggle, SegmentedControl, ThemeCard, MiniPlayerPreview, EqualizerPreset, ShortcutSetting, StatusPill, RowSeparator } from "settings.slint";
 import { PlayerBar } from "player.slint";
@@ -115,7 +115,7 @@ export component AppWindow inherits Window {
     // queue and scrollbar. A deferred ListView width callback can retain the
     // previous screen's column count when navigating after a resize.
     private property <length> browse-width: max(0px, (root.width - (root.compact-mode || root.width < 900px ? LayoutMetrics.navigation-narrow : LayoutMetrics.navigation-wide) - (root.queue-open && root.width >= 1050px ? 340px : 0px)) - (root.compact-mode ? 36px : 56px) - 16px);
-    out property <int> home-columns: max(1, min(8, floor(root.browse-width / 196px)));
+    out property <int> home-columns: max(1, min(8, floor((root.browse-width + 16px) / 184px)));
     in property <bool> account-connected;
     in property <bool> account-verified;
     in property <bool> error-retryable;
@@ -447,6 +447,10 @@ export component AppWindow inherits Window {
     private property <color> hero-color: root.has-now-tint ? root.now-tint
         : root.detail-open && root.has-detail-tint ? root.detail-tint : Theme.accent;
     animate hero-color { duration: ControlMotion.enabled ? 420ms : 0ms; easing: ease-in-out; }
+    // One flat tint for header fields, so covers can sit on it with cut corners.
+    private property <color> page-field: Theme.surface.mix(root.hero-color, Theme.light ? 0.74 : 0.62);
+    private property <length> detail-art: root.browse-width >= 1100px && root.height >= 900px ? 232px : 184px;
+    private property <length> detail-field-height: root.detail-is-artist ? 0px : root.detail-art + 70px;
     in property <bool> collapsed;
     in property <bool> repeat-enabled;
     callback add-source(string);
@@ -507,7 +511,7 @@ export component AppWindow inherits Window {
     private property <bool> detail-scrolled: false;
     // Height the list gains when the hero collapses to the 48px title bar:
     // the hero is its cover plus 12px (168px, or 232px on full-screen windows).
-    private property <length> detail-header-room: (root.browse-width >= 1100px && root.height >= 900px ? 232px : 168px) + 12px - 48px;
+    private property <length> detail-header-room: root.detail-art + 12px - 48px;
     private property <length> detail-list-height: (root.detail-filter == "" ? root.detail-rows.length : root.detail-matches.length) * root.detail-row-height;
     changed detail-artwork-y => {
         if root.detail-scrolled {
@@ -906,12 +910,13 @@ export component AppWindow inherits Window {
                         background: Theme.surface;
                         border-top-left-radius: 14px;
                         clip: true;
-                        Rectangle {
-                            x: 0px;
-                            y: 0px;
-                            width: parent.width;
-                            height: 300px;
-                            background: @linear-gradient(180deg, root.hero-color.with-alpha(Theme.light ? 0.2 : 0.3) 0%, root.hero-color.with-alpha(0) 100%);
+                        if root.detail-open && (root.detail-cover-visible || root.detail-is-artist) && root.error-message == "" : Rectangle {
+                            x: 0px; y: 0px; width: parent.width; height: root.detail-field-height;
+                            background: root.page-field;
+                        }
+                        if root.detail-open && root.detail-cover-visible && !root.detail-is-artist && root.error-message == "" : Rectangle {
+                            x: 0px; y: root.detail-field-height; width: parent.width; height: 90px;
+                            background: @linear-gradient(180deg, root.page-field 0%, Theme.surface 100%);
                         }
                         // Covers the panel for one frame when the page changes, then
                         // fades away so the new page appears smoothly. No input.
@@ -920,7 +925,8 @@ export component AppWindow inherits Window {
                             x: 0px;
                             width: parent.width;
                             height: parent.height;
-                            padding: root.compact-mode || !root.sidebar-profile ? 18px : 28px;
+                            padding-left: root.compact-mode || !root.sidebar-profile ? 18px : 28px; padding-right: self.padding-left;
+                            padding-top: root.detail-open ? 14px : root.compact-mode || !root.sidebar-profile ? 14px : 22px; padding-bottom: 0px;
                             spacing: 12px;
                             if root.error-message != "" : Rectangle {
                                 height: root.narrow-navigation ? 92px : 58px;
@@ -944,7 +950,7 @@ export component AppWindow inherits Window {
                                 }
                             }
                             if root.detail-open : VerticalLayout {
-                                spacing: 12px;
+                                spacing: 10px;
                                 // Back sits where every browser and player puts it: top left.
                                 HorizontalLayout {
                                     height: 36px; alignment: start;
@@ -953,10 +959,10 @@ export component AppWindow inherits Window {
                                 if root.detail-is-artist : Rectangle {
                                     height: root.browse-width >= 1100px && root.height >= 900px ? 240px : root.browse-width >= 650px && root.height >= 680px ? 172px : 118px;
                                     border-radius: 12px;
-                                    background: @linear-gradient(110deg, root.light-mode ? #e9d9d4 : #392936, root.light-mode ? #f5eeea : #12151a);
+                                    background: root.page-field;
                                     HorizontalLayout {
                                         padding: 18px; spacing: 22px; cross-axis-alignment: center;
-                                        Cover { width: parent.height - 36px; height: self.width; border-radius: self.width / 2; artwork: root.artist-portrait; light-mode: root.light-mode; }
+                                        Cover { width: parent.height - 36px; height: self.width; circle: true; ground: root.page-field; artwork: root.artist-portrait; light-mode: root.light-mode; }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 5px; alignment: center;
                                             Text { text: "ARTIST"; color: Theme.selected-ink; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; }
@@ -966,22 +972,12 @@ export component AppWindow inherits Window {
                                 }
                                 if !root.detail-is-artist : HorizontalLayout {
                                     // Full-screen windows get a larger hero, as in Spotify and Apple Music.
-                                    property <length> art: root.detail-cover-visible ? (root.browse-width >= 1100px && root.height >= 900px ? 232px : 168px) : 0px;
+                                    property <length> art: root.detail-cover-visible ? root.detail-art : 0px;
                                     height: root.detail-cover-visible ? self.art + 12px : 48px;
                                     spacing: 24px;
                                     cross-axis-alignment: center;
-                                    if root.detail-cover-visible && root.detail-navigation != "liked" : Cover { width: parent.art; height: parent.art; artwork: root.detail-cover; variant: root.detail-cover-variant; playlist: true; light-mode: root.light-mode; drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: Theme.shadow;  seed: root.detail-title;}
-                                    if root.detail-cover-visible && root.detail-navigation == "liked" : Rectangle {
-                                        width: parent.art; height: parent.art; border-radius: 7px;
-                                        background: @linear-gradient(135deg, #c43f68 0%, #6a3fb5 100%);
-                                        drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: Theme.shadow;
-                                        Path {
-                                            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                                            width: parent.width * 0.38; height: self.width; viewbox-width: 24; viewbox-height: 24;
-                                            fill: #ffffff; stroke: #ffffff;
-                                            commands: "M 12 20 C 4 14 2 10 4 7 C 6 4 10 4 12 8 C 14 4 18 4 20 7 C 22 10 20 14 12 20 Z";
-                                        }
-                                    }
+                                    if root.detail-cover-visible && root.detail-navigation != "liked" : Cover { width: parent.art; height: parent.art; artwork: root.detail-cover; variant: root.detail-cover-variant; ground: root.page-field; playlist: true; light-mode: root.light-mode; drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: Theme.shadow;  seed: root.detail-title;}
+                                    if root.detail-cover-visible && root.detail-navigation == "liked" : CollectionArt { width: parent.art; height: parent.art; kind: "liked"; light-mode: root.light-mode; ground: root.page-field; }
                                     VerticalLayout {
                                         horizontal-stretch: 1; min-width: 0px; spacing: 8px; alignment: end;
                                         if root.detail-cover-visible : Text {
@@ -1037,6 +1033,8 @@ export component AppWindow inherits Window {
                                     }
                                     LineEdit { horizontal-stretch: 1; height: 34px; text <=> root.detail-filter; edited => { root.filter-detail(); } placeholder-text: root.detail-is-artist ? "Find a song" : "Find in this playlist"; accessible-label: "Filter this list by title, artist or album"; }
                                     if root.detail-filter != "" : LibraryButton { width: 30px; height: 30px; caption: "×"; label: "Clear list search"; light-mode: root.light-mode; clicked => { root.detail-filter = ""; root.filter-detail(); } }
+                                    if root.previous-page || root.next-page : LibraryButton { width: 36px; round: true; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 15 5 L 8 12 L 15 19"; label: "Previous playlist page"; enabled: root.previous-page && !root.detail-page-stale && !root.detail-busy && !root.collection-busy && root.browsing-enabled; clicked => { root.change-playlist-page(false); } }
+                                    if root.previous-page || root.next-page : LibraryButton { width: 36px; round: true; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 9 5 L 16 12 L 9 19"; label: "Next playlist page"; enabled: root.next-page && !root.detail-page-stale && !root.detail-busy && !root.collection-busy && root.browsing-enabled; clicked => { root.change-playlist-page(true); } }
                                 }
                                 if root.detail-manageable && root.playlist-manage-mode != 0 : HorizontalLayout {
                                     height: 36px; spacing: 8px;
@@ -1062,11 +1060,6 @@ export component AppWindow inherits Window {
                                         caption: "Cancel"; label: "Cancel playlist change";
                                         clicked => { root.playlist-manage-mode = 0; }
                                     }
-                                }
-                                if !root.detail-is-artist && (root.previous-page || root.next-page) : HorizontalLayout {
-                                    height: 34px; spacing: 8px; alignment: start;
-                                    LibraryButton { width: 110px; light-mode: root.light-mode; caption: "Previous page"; label: "Previous playlist page"; enabled: root.previous-page && !root.detail-page-stale && !root.detail-busy && !root.collection-busy && root.browsing-enabled; clicked => { root.change-playlist-page(false); } }
-                                    LibraryButton { width: 96px; light-mode: root.light-mode; caption: "Next page"; label: "Next playlist page"; enabled: root.next-page && !root.detail-page-stale && !root.detail-busy && !root.collection-busy && root.browsing-enabled; clicked => { root.change-playlist-page(true); } }
                                 }
                                 if root.detail-note != "" && (!root.detail-is-artist || root.detail-rows.length == 0) : Text { text: root.detail-note; color: root.secondary; font-size: 12px; wrap: word-wrap; }
                                 if root.detail-has-cover && !root.detail-is-artist && root.detail-rows.length > 0 : Rectangle {
@@ -1198,7 +1191,7 @@ export component AppWindow inherits Window {
                                     }
                                     HorizontalLayout {
                                         padding: 16px; spacing: 18px;
-                                        Cover { width: 100px; height: 100px; artwork: root.search-rows[0].artwork; light-mode: root.light-mode; seed: root.search-rows[0].title; drop-shadow-blur: 14px; drop-shadow-color: Theme.shadow; }
+                                        Cover { width: 100px; height: 100px; ground: hero-touch.has-hover ? Theme.hover : Theme.raised; artwork: root.search-rows[0].artwork; light-mode: root.light-mode; seed: root.search-rows[0].title; drop-shadow-blur: 14px; drop-shadow-color: Theme.shadow; }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 6px; alignment: center;
                                             Text { text: "TOP RESULT"; color: Theme.accent-ink; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
@@ -1223,7 +1216,6 @@ export component AppWindow inherits Window {
                                     height: 132px;
                                     border-radius: 10px;
                                     background: all-hero-touch.has-hover ? Theme.hover : Theme.raised;
-                                    animate background { duration: ControlMotion.feedback; easing: ease-out; }
                                     property <RecommendationRow> top: root.search-cards[0];
                                     property <string> kind-label: self.top.kind == "album" ? "Album" : self.top.kind == "artist" ? "Artist" : self.top.kind == "playlist" ? "Playlist" : self.top.kind == "song" ? "Song" : "Result";
                                     all-hero-touch := TouchArea {
@@ -1232,7 +1224,7 @@ export component AppWindow inherits Window {
                                     }
                                     HorizontalLayout {
                                         padding: 16px; spacing: 18px;
-                                        Cover { width: 100px; height: 100px; border-radius: all-hero.top.kind == "artist" ? 50px : 7px; artwork: all-hero.top.artwork; variant: all-hero.top.cover-variant; light-mode: root.light-mode; seed: all-hero.top.title; drop-shadow-blur: 14px; drop-shadow-color: Theme.shadow; }
+                                        Cover { width: 100px; height: 100px; circle: all-hero.top.kind == "artist"; ground: all-hero-touch.has-hover ? Theme.hover : Theme.raised; artwork: all-hero.top.artwork; variant: all-hero.top.cover-variant; light-mode: root.light-mode; seed: all-hero.top.title; drop-shadow-blur: 14px; drop-shadow-color: Theme.shadow; }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 6px; alignment: center;
                                             Text { text: "TOP RESULT"; color: Theme.accent-ink; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
@@ -1401,7 +1393,7 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 if root.library-section == 0 : HorizontalLayout {
-                                    height: root.sidebar-profile ? 56px : 34px;
+                                    height: root.sidebar-profile ? 60px : 34px;
                                     spacing: 10px;
                                     // Shortcut tiles keep a card-like width instead of stretching into banners.
                                     alignment: root.sidebar-profile ? start : stretch;
@@ -1558,27 +1550,19 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                             }
-                                            if root.account-connected && root.full-sidebar && !root.jam-guest : VerticalLayout {
-                                                spacing: 10px;
-                                                Text { text: "Jump back in"; color: root.foreground; font-size: 22px; font-weight: 750; }
-                                                HorizontalLayout {
-                                                    height: 56px; spacing: 12px; alignment: start;
-                                                    // At most four across; never wider than a quarter row.
-                                                    property <length> tile: min(420px, (self.width - 36px) / 4);
-                                                    QuickTile { width: parent.tile; title: "Liked Songs"; kind: "liked"; play-visible: true; light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.play-liked(); } }
-                                                    QuickTile { width: parent.tile; title: "My Supermix"; kind: "mix"; play-visible: true; light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.open-supermix(); } }
-                                                    // Only the first two playlists: no hidden tiles for the rest.
-                                                    if root.library-playlists.length > 0 : QuickTile {
-                                                        width: parent.tile;
-                                                        title: root.library-playlists[0].title; kind: "playlist"; variant: root.library-playlists[0].cover-variant; artwork: root.library-playlists[0].artwork; play-visible: true;
+                                            if root.account-connected && root.full-sidebar && !root.jam-guest : HorizontalLayout {
+                                                height: 200px; spacing: 12px;
+                                                MixHero {
+                                                    horizontal-stretch: 1; min-width: 0px; field: root.page-field; picks: root.recommendations;
+                                                    light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.open-supermix(); }
+                                                }
+                                                VerticalLayout {
+                                                    width: max(230px, min(360px, root.browse-width * 0.29)); spacing: 10px;
+                                                    QuickTile { title: "Liked Songs"; subtitle: "Every song you liked"; kind: "liked"; light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.play-liked(); } }
+                                                    for index in min(2, root.sidebar-playlist-count) : QuickTile {
+                                                        title: root.library-playlists[index].title; subtitle: root.library-playlists[index].subtitle; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].artwork;
                                                         light-mode: root.light-mode; enabled: root.browsing-enabled;
-                                                        open => { root.select-library-playlist(0); }
-                                                    }
-                                                    if root.library-playlists.length > 1 : QuickTile {
-                                                        width: parent.tile;
-                                                        title: root.library-playlists[1].title; kind: "playlist"; variant: root.library-playlists[1].cover-variant; artwork: root.library-playlists[1].artwork; play-visible: true;
-                                                        light-mode: root.light-mode; enabled: root.browsing-enabled;
-                                                        open => { root.select-library-playlist(1); }
+                                                        open => { root.select-library-playlist(index); }
                                                     }
                                                 }
                                             }
@@ -1741,30 +1725,23 @@ export component AppWindow inherits Window {
                 }
                 if root.now-playing-presented : np := Rectangle {
                     width: parent.width; height: parent.height;
-                    background: Theme.window;
+                    background: self.field;
                     opacity: ControlMotion.enabled ? 0 : 1;
                     init => { self.opacity = 1; }
                     animate opacity { duration: ControlMotion.selection; easing: ease-out; }
                     TouchArea { }
                     property <length> art: max(140px, min(480px, min(self.height - 160px, (self.width - 160px) * 0.42)));
                     property <int> upcoming: max(0, root.rows.length - root.current-index - 1);
-                    // Backdrop: a static gradient tinted from the cover. The software
-                    // renderer upscales a stretched thumbnail into visible blocks,
-                    // and a drifting image would cost CPU while music plays.
-                    Rectangle {
-                        // Two stops only: the software renderer draws a seam
-                        // line at an intermediate gradient stop.
-                        background: @linear-gradient(180deg, Theme.window.with-alpha(0.4) 0%, Theme.window 100%);
-                    }
-                    Rectangle {
-                        background: @linear-gradient(160deg, root.hero-color.with-alpha(Theme.light ? 0.36 : 0.5) 0%, root.hero-color.with-alpha(0) 100%);
-                    }
+                    // Backdrop: one flat field tinted from the cover, which also lets
+                    // the covers on it have round corners. Nothing here moves, so it
+                    // costs no CPU while music plays.
+                    property <color> field: Theme.window.mix(root.hero-color, Theme.light ? 0.7 : 0.5);
                     HorizontalLayout {
                         padding-left: 56px; padding-right: 56px; padding-top: 56px; padding-bottom: 32px;
                         // Art, details and (on wide screens) the queue read as one centred group.
                         spacing: 48px; alignment: center; cross-axis-alignment: center;
                         Cover {
-                            width: np.art; height: np.art; border-radius: 14px;
+                            width: np.art; height: np.art; rounding: 20px; ground: np.field;
                             artwork: root.track-artwork-large.width > 0 ? root.track-artwork-large : root.track-artwork; seed: root.track-title; light-mode: root.light-mode;
                             drop-shadow-blur: 48px; drop-shadow-offset-y: 18px; drop-shadow-color: Theme.shadow;
                         }
@@ -1824,14 +1801,14 @@ export component AppWindow inherits Window {
                             if root.lyrics-lines.length == 0 : Text { text: "UP NEXT"; color: Theme.muted; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; }
                             for offset in root.lyrics-lines.length > 0 ? 0 : min(4, np.upcoming) : Rectangle {
                                 height: 52px; border-radius: 8px;
-                                background: row-touch.has-hover ? Theme.hover : transparent;
+                                background: row-touch.has-hover ? Theme.hover : np.field;
                                 row-touch := TouchArea {
                                     mouse-cursor: pointer;
                                     Button { width: parent.width; height: parent.height; opacity: 0; text: ""; enabled: !root.jam-guest; accessible-label: "Play " + root.rows[root.current-index + 1 + offset].title + " now"; clicked => { root.select-track(root.current-index + 1 + offset); } }
                                 }
                                 HorizontalLayout {
                                     padding-left: 8px; padding-right: 8px; spacing: 12px; cross-axis-alignment: center;
-                                    Cover { width: 40px; height: 40px; artwork: root.rows[root.current-index + 1 + offset].artwork; seed: root.rows[root.current-index + 1 + offset].title; light-mode: root.light-mode; }
+                                    Cover { width: 40px; height: 40px; ground: row-touch.has-hover ? Theme.hover : np.field; artwork: root.rows[root.current-index + 1 + offset].artwork; seed: root.rows[root.current-index + 1 + offset].title; light-mode: root.light-mode; }
                                     VerticalLayout {
                                         horizontal-stretch: 1; min-width: 0px; spacing: 2px; alignment: center;
                                         Text { text: root.rows[root.current-index + 1 + offset].title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
@@ -1851,14 +1828,14 @@ export component AppWindow inherits Window {
                             Text { text: "UP NEXT"; color: Theme.muted; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; }
                             for offset in min(6, np.upcoming) : Rectangle {
                                 height: 56px; border-radius: 8px;
-                                background: next-touch.has-hover ? Theme.hover.with-alpha(0.7) : transparent;
+                                background: next-touch.has-hover ? Theme.hover : np.field;
                                 next-touch := TouchArea {
                                     mouse-cursor: pointer;
                                     Button { width: parent.width; height: parent.height; opacity: 0; text: ""; enabled: !root.jam-guest; accessible-label: "Play " + root.rows[root.current-index + 1 + offset].title + " now"; clicked => { root.select-track(root.current-index + 1 + offset); } }
                                 }
                                 HorizontalLayout {
                                     padding-left: 8px; padding-right: 8px; spacing: 12px; cross-axis-alignment: center;
-                                    Cover { width: 42px; height: 42px; artwork: root.rows[root.current-index + 1 + offset].artwork; seed: root.rows[root.current-index + 1 + offset].title; light-mode: root.light-mode; }
+                                    Cover { width: 42px; height: 42px; ground: next-touch.has-hover ? Theme.hover : np.field; artwork: root.rows[root.current-index + 1 + offset].artwork; seed: root.rows[root.current-index + 1 + offset].title; light-mode: root.light-mode; }
                                     VerticalLayout {
                                         horizontal-stretch: 1; min-width: 0px; spacing: 2px; alignment: center;
                                         Text { text: root.rows[root.current-index + 1 + offset].title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
@@ -1887,6 +1864,7 @@ export component AppWindow inherits Window {
                         drop-shadow-blur: 24px; drop-shadow-color: Theme.shadow;
                     }
                     QueueDrawer {
+                        ground: Theme.surface;
                         clip: true;
                         live: !root.paused;
                         source-name: root.jam-guest ? "Shared Jam" : root.queue-source;
@@ -2050,7 +2028,7 @@ export component AppWindow inherits Window {
                                         background: index == root.current-index ? Theme.selected : transparent;
                                         HorizontalLayout {
                                             padding-left: 8px; padding-right: 8px; spacing: 10px; cross-axis-alignment: center;
-                                            Cover { width: 40px; height: 40px; artwork: root.rows[index].artwork; light-mode: root.light-mode; seed: root.rows[index].title; }
+                                            Cover { width: 40px; height: 40px; ground: index == root.current-index ? Theme.selected : Theme.surface; artwork: root.rows[index].artwork; light-mode: root.light-mode; seed: root.rows[index].title; }
                                             VerticalLayout {
                                                 horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 2px;
                                                 Text { text: root.rows[index].title; color: root.foreground; font-size: 14px; font-weight: 600; overflow: elide; }
@@ -2148,7 +2126,7 @@ export component AppWindow inherits Window {
                                     background: index == root.current-index ? (Theme.selected) : transparent;
                                     HorizontalLayout {
                                         padding-left: 10px; padding-right: 10px; spacing: 10px; cross-axis-alignment: center;
-                                        Cover { width: 48px; height: 48px; artwork: track.artwork; light-mode: root.light-mode; seed: track.title; }
+                                        Cover { width: 48px; height: 48px; ground: index == root.current-index ? Theme.selected : Theme.surface; artwork: track.artwork; light-mode: root.light-mode; seed: track.title; }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 3px;
                                             Text { text: track.title; color: root.foreground; font-size: 16px; font-weight: 600; overflow: elide; }

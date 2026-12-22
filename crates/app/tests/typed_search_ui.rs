@@ -267,11 +267,11 @@ fn typed_search_tabs_and_collections_keep_actions_at_each_size() {
     let pixels = draw(&window, 1140, 800);
     export("search-all-sections", 1140, 800, &pixels);
     let left = ui.global::<LayoutMetrics>().get_navigation_wide() + 28.0;
-    // Hero card sits around y = 248..380; ListView starts below at ~400.
-    // Row 1: 40px "Songs" header + 72px card (card center ~476).
-    // Row 2: 72px card (card center ~548).
-    // Row 3: 40px "Playlists" header + 72px card (card center ~660).
-    for (expected, y) in [(0, 310.0), (1, 476.0), (2, 548.0), (3, 660.0)] {
+    // Hero card sits around y = 242..374; ListView starts below at ~394.
+    // Row 1: 40px "Songs" header + 64px card (card center ~466).
+    // Row 2: 64px card (card center ~530).
+    // Row 3: 40px "Playlists" header + 64px card (card center ~634).
+    for (expected, y) in [(0, 304.0), (1, 466.0), (2, 530.0), (3, 634.0)] {
         opened.set(-1);
         click(&ui, left + 30.0, y);
         assert_eq!(

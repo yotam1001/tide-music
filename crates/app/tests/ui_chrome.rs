@@ -428,7 +428,13 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         let pixels = draw(&window, width, height);
         export(&format!("library-supermix-{width}"), width, height, &pixels);
         // The Library search row (48px) sits above the Supermix and Liked tiles.
-        click(&ui, content_left(&ui, width, height) + 30.0, 253.0);
+        let before = supermix_opens.get();
+        click(&ui, content_left(&ui, width, height) + 30.0, 240.0);
+        assert_eq!(
+            supermix_opens.get(),
+            before + 1,
+            "My Supermix is out of reach at {width}x{height}"
+        );
     }
     assert_eq!(
         supermix_opens.get(),
@@ -499,7 +505,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         click(
             &ui,
             ui.global::<LayoutMetrics>().get_navigation_wide() + offset,
-            218.0,
+            200.0,
         );
         assert_eq!(
             playlist_action.get(),

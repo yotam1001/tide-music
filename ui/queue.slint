@@ -7,6 +7,7 @@ import { EmptyState, ActionMenu, SongRow, Cover } from "components.slint";
 // Each row tests the captured pointer against its actual bounds, including section
 // headings. Coordinates are window-relative so scrolling does not shift the pointer.
 export component QueueItem inherits Rectangle {
+    in property <color> ground: Theme.window;
     in property <bool> live: false;
     in property <bool> reorder-enabled: true;
     in property <bool> collection-enabled: false;
@@ -71,6 +72,7 @@ export component QueueItem inherits Rectangle {
             vertical-alignment: center;
         }
         song := SongRow {
+            ground: root.ground;
             collection-enabled: root.collection-enabled;
             enabled: root.enabled;
             track: root.track;
@@ -103,6 +105,8 @@ export component QueueItem inherits Rectangle {
 }
 
 export component QueueDrawer inherits Rectangle {
+    // The colour behind the drawer: the window beside the page, or the sheet over it.
+    in property <color> ground: Theme.window;
     in property <bool> live: false;
     private property <bool> autoplay-showing: !root.filtering && root.rows.length > 0
         && root.rows[root.rows.length - 1].recommended && root.rows.length - 1 > root.current-index;
@@ -225,7 +229,7 @@ export component QueueDrawer inherits Rectangle {
             vertical-stretch: 1; accessible-label: "Related songs";
             for track[index] in root.related-rows : HorizontalLayout {
                 height: 56px; spacing: 12px; cross-axis-alignment: center;
-                Cover { width: 40px; height: 40px; artwork: track.artwork; light-mode: root.light-mode; seed: track.title; }
+                Cover { width: 40px; height: 40px; ground: root.ground; artwork: track.artwork; light-mode: root.light-mode; seed: track.title; }
                 VerticalLayout {
                     horizontal-stretch: 1; min-width: 0px; alignment: center;
                     Text { text: track.title; overflow: elide; color: Theme.text; font-size: 14px; }
@@ -272,6 +276,7 @@ export component QueueDrawer inherits Rectangle {
                 mouse-drag-pan-enabled: false;
                 horizontal-scrollbar-policy: always-off;
                 for visible-index in (root.filtering ? root.matches.length : max(0, root.rows.length - max(0, root.current-index))) : QueueItem {
+                    ground: root.ground;
                     collection-enabled: root.collection-enabled;
                     width: queue-list.visible-width;
                     enabled: root.enabled;
