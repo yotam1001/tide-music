@@ -87,6 +87,8 @@ export component LyricsPage inherits Rectangle {
         lyric-list := ListView {
             visible: root.lines.length > 0;
             vertical-stretch: 1; accessible-label: "Song lyrics";
+            // Long lines wrap, so the list never needs to scroll sideways.
+            horizontal-scrollbar-policy: always-off;
             animate content-y { duration: root.motion-enabled ? 420ms : 0ms; easing: ease-out; }
             changed visible-height => { root.follow-current(); }
             for line[index] in root.lines : lyric-row := Rectangle {
