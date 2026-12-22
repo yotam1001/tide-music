@@ -33,7 +33,6 @@ MACS = {"arm64": "Tide.dmg", "x86_64": "Tide-Intel.dmg"}
 WINDOWS_FILES = (SETUP, PREVIEW, *COMPANIONS)
 PR_JOBS = {
     "Scripts, privacy and browser checks", "Pull request compile and formatting",
-    "macOS Rust checks", "playback-smoke",
     "jam-lab", "private-proxy-config", "render-container", "shared-relay-linux",
 }
 STAGES = ("prepare", "merge", "windows", "sign", "draft", "tag", "macos", "publish", "verify")

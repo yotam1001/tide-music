@@ -50,7 +50,7 @@ fn click(ui: &AppWindow, x: f32, y: f32) {
     });
 }
 #[test]
-fn sidebar_updates_remain_reachable_without_interrupting_playback() {
+fn header_updates_remain_reachable_without_interrupting_playback() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Platform(window.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
@@ -94,7 +94,7 @@ fn sidebar_updates_remain_reachable_without_interrupting_playback() {
         ui.set_update_busy(false);
         ui.set_update_progress(0.0);
         ui.set_update_status("About 48 MB to download".into());
-        ui.set_update_version("0.4.41".into());
+        ui.set_update_version("0.4.42".into());
         draw(
             &window,
             1140,
@@ -105,17 +105,17 @@ fn sidebar_updates_remain_reachable_without_interrupting_playback() {
                 "updater-available-dark"
             },
         );
-        click(&ui, 44.0, 666.0);
+        click(&ui, 982.0, 32.0);
         assert!(
             ui.get_update_panel_open(),
-            "Update panel is reachable from the sidebar"
+            "Update panel is reachable from the header"
         );
         draw(
             &window,
             1140,
             800,
             if light {
-                "updater-sidebar-panel"
+                "updater-dialog-light"
             } else {
                 "updater-dialog-dark"
             },
@@ -208,8 +208,8 @@ fn sidebar_updates_remain_reachable_without_interrupting_playback() {
         count.set(count.get() + 1);
         weak.upgrade().unwrap().set_update_installable(true);
     });
-    draw(&window, 650, 420, "updater-narrow-sidebar");
-    click(&ui, 44.0, 286.0);
+    draw(&window, 650, 420, "updater-narrow-header");
+    click(&ui, 492.0, 32.0);
     assert!(ui.get_update_panel_open());
     draw(&window, 650, 420, "updater-narrow-recheck");
     click(&ui, 325.0, 243.0);

@@ -54,27 +54,31 @@ jobs:
 
   rust:
     name: macOS Rust checks
+    # A release PR only bumps the version; its code passed this on earlier PRs.
+    if: ${{ !startsWith(github.head_ref, 'release/') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: macos-validation
           cache-on-failure: true
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --lib --bins --locked -- -D warnings
+      # Windows checks cover formatting, shared-code Clippy and the UI tests;
+      # playback-smoke covers tide-playback. Only Mac-relevant work runs here.
       - run: cargo clippy -p tide-provider -p tide-macos --features tide-provider/native-login,tide-macos/native-login --lib --bins -- -D warnings
       - run: cargo run -p tide-provider --features native-login --bin tide-login -- --probe
-      - run: cargo test --workspace --locked --no-fail-fast
-      - run: cargo test -p tide-macos --features native-login --locked
+      - run: cargo test -p tide-music --bins --locked
+      - run: cargo test -p tide-core -p tide-provider -p tide-macos --features tide-provider/native-login,tide-macos/native-login --locked --no-fail-fast
       - run: python3 -m unittest discover -s scripts -p 'test_setup_browser_companion_macos.py'
       - run: python3 -m unittest discover -s scripts -p 'test_browser_companion_package.py'
       - run: python3 -m unittest discover -s helpers -p 'test_youtube_music.py'
 
   playback-smoke:
+    # A release PR only bumps the version; its code passed this on earlier PRs.
+    if: ${{ !startsWith(github.head_ref, 'release/') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

@@ -220,7 +220,7 @@ export component AppWindow inherits Window {
     in property <bool> update-available: false;
     // The last update check found nothing newer.
     in property <bool> update-current: false;
-    // The version on offer, for the dialog's "0.1.1 → 0.4.41" line.
+    // The version on offer, for the dialog's "0.1.1 → 0.4.42" line.
     in property <string> update-version;
     callback open-update-notes();
     in property <bool> update-installable: false;
@@ -816,6 +816,24 @@ export component AppWindow inherits Window {
                         }
                     }
                     if !root.account-connected : Rectangle { horizontal-stretch: 1; }
+                    // A pending update stays in view on every page; Settings keeps a quiet entry.
+                    if root.update-available || root.update-phase != 0 : LibraryButton {
+                        width: root.update-phase == 2 ? (root.header-branding ? 156px : 96px) : root.update-phase == 0 || root.update-phase == 1 ? 96px : 116px;
+                        height: 36px; round: true; caption-size: 13px; show-tooltip: true;
+                        // Filled while it needs a click, calmer while Tide is working.
+                        quiet: false; active: root.update-phase == 0 || root.update-phase == 2;
+                        enabled: !root.artist-picker-open; light-mode: root.light-mode;
+                        leading-icon: root.update-phase == 0 || root.update-phase == 1 ? "M12 3 V15 M7 10 L12 15 L17 10 M5 17 V21 H19 V17"
+                            : root.update-phase == 2 ? "M 20 7 L 20 3 M 20 7 L 16 7 M 20 7 A 9 9 0 1 0 21 14" : "";
+                        caption: root.update-phase == 1 ? root.update-progress.to-fixed(0) + "%"
+                            : root.update-phase == 2 ? (root.header-branding ? "Restart to update" : "Restart")
+                            : root.update-phase == 3 ? "Canceling…" : root.update-phase == 4 ? "Restarting…" : "Update";
+                        label: root.update-phase == 1 ? "Downloading the Tide update, " + root.update-progress.to-fixed(0) + "%"
+                            : root.update-phase == 2 ? "Tide update ready"
+                            : root.update-phase == 3 ? "Canceling the Tide update download"
+                            : root.update-phase == 4 ? "Preparing to restart Tide" : "Tide update available";
+                        clicked => { root.suggestions-open = false; root.update-panel-open = true; app-focus.focus(); }
+                    }
                     LibraryButton { width: 36px; height: 36px; round: true; show-tooltip: true; quiet: true; enabled: !root.artist-picker-open; light-mode: root.light-mode; icon-path: "M 9 4 L 9.5 2 L 14.5 2 L 15 4 L 17 5 L 19 4.5 L 21.5 9 L 20 10.5 L 20 13.5 L 21.5 15 L 19 19.5 L 17 19 L 15 20 L 14.5 22 L 9.5 22 L 9 20 L 7 19 L 5 19.5 L 2.5 15 L 4 13.5 L 4 10.5 L 2.5 9 L 5 4.5 L 7 5 Z M 12 8 A 4 4 0 1 0 12 16 A 4 4 0 1 0 12 8 Z"; label: "Open settings"; active: root.settings-open; clicked => { root.settings-open = !root.settings-open; } }
                     LibraryButton { width: 36px; height: 36px; round: true; show-tooltip: true; quiet: true; enabled: !root.artist-picker-open && !root.jam-guest; light-mode: root.light-mode; icon-path: "M 12 2 A 10 10 0 1 0 12 22 A 10 10 0 1 0 12 2 Z M 12 6 A 3 3 0 1 0 12 12 A 3 3 0 1 0 12 6 Z M 5 19 C 5 12 19 12 19 19"; label: "Open YouTube Music account"; active: root.account-open; clicked => { root.account-open = !root.account-open; } }
 
@@ -876,26 +894,6 @@ export component AppWindow inherits Window {
                                 }
                             }
                             if !(root.full-sidebar && root.account-connected) : Rectangle { vertical-stretch: 1; }
-                            // Updates surface here only when one is pending; Settings keeps the entry.
-                            if root.update-available || root.update-phase != 0 : HorizontalLayout {
-                                height: 40px; alignment: root.full-sidebar ? stretch : center;
-                                LibraryButton {
-                                    width: root.full-sidebar ? parent.width : 48px; height: 40px;
-                                    caption-start: root.full-sidebar; caption-size: root.full-sidebar ? 14px : 12px;
-                                    show-tooltip: true; quiet: !root.update-available && root.update-phase == 0;
-                                    light-mode: root.light-mode;
-                                    notification: root.update-available && root.update-phase == 0;
-                                    caption: root.update-phase == 1 ? (root.full-sidebar ? "Downloading " : "") + root.update-progress.to-fixed(0) + "%"
-                                        : root.full-sidebar ? (root.update-phase == 2 ? "Restart to update" : root.update-available ? "Update available" : "Updates") : "";
-                                    leading-icon: root.full-sidebar ? (root.update-phase == 2 ? "M5 12 L10 17 L19 7" : "M12 3 V15 M7 10 L12 15 L17 10 M5 17 V21 H19 V17") : "";
-                                    icon-path: root.full-sidebar || root.update-phase == 1 ? "" : root.update-phase == 2 ? "M5 12 L10 17 L19 7" : "M12 3 V15 M7 10 L12 15 L17 10 M5 17 V21 H19 V17";
-                                    label: root.update-phase == 2 ? "Tide update ready" : (root.update-available ? "Tide update available" : "Tide updates");
-                                    clicked => {
-                                        root.suggestions-open = false; root.update-panel-open = true;
-                                        app-focus.focus();
-                                    }
-                                }
-                            }
                             Rectangle { height: 4px; }
                         }
                     }
