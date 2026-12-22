@@ -1,6 +1,8 @@
-# Memory test behind the promo video
+# Memory test behind the October promo video
 
-The promo's "About 11× less memory" comes from one matched run on one PC (2026-10-14). It is a single measurement, not a benchmark suite.
+The current film (`tide-promo.mp4`) uses the later test of Tide 0.4.2 against Chrome: 96 MiB and 1,402 MiB. [See the full test](https://tide-music-links.netlify.app/benchmark).
+
+The October promo's "About 11× less memory" comes from one matched run on one PC (2026-10-14). It is a single measurement, not a benchmark suite.
 
 | | Working set, median | Private bytes, median | Processes |
 |---|---|---|---|

@@ -19,6 +19,10 @@ Tide plays your YouTube Music library in a real desktop app, with no browser
 left running behind it. It stays light on memory, so your music can keep going
 while you game or work.
 
+<a href="docs/media/tide-promo.mp4"><img src="docs/readme/film.webp" alt="Watch the film: a browser takes 1,402 MiB to play a song, Tide takes 96, then covers lift off Tide's home screen." width="100%"></a>
+
+<p align="center"><b><a href="docs/media/tide-promo.mp4">▶ Watch the 20-second film</a></b>, with sound</p>
+
 <img src="docs/readme/app.webp" alt="Tide's home screen, with mixes, quick picks and album art" width="100%">
 
 <a href="https://tide-music-links.netlify.app/benchmark"><img src="docs/readme/ram.webp" alt="93% less RAM. The same song used 96 MiB in Tide and 1,402 MiB in YouTube Music on Chrome." width="100%"></a>
