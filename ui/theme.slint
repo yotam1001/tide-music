@@ -17,26 +17,31 @@ export global ControlMotion {
 // terracotta identity.
 export global Theme {
     in-out property <bool> light: false;
-    out property <color> window: self.window-for(self.light);
-    out property <color> chrome: self.chrome-for(self.light);
-    out property <color> surface: self.surface-for(self.light);
-    out property <color> raised: self.raised-for(self.light);
-    out property <color> hover: self.light ? #e9e0d6 : #232832;
-    out property <color> pressed: self.light ? #dbc9c2 : #2c2730;
-    out property <color> outline: self.outline-for(self.light);
-    out property <color> divider: self.divider-for(self.light);
+    // The playing song's colour, washed over every surface when the listener
+    // wants the whole window tinted. `keep` is how much of the base remains.
+    in-out property <bool> washed: false;
+    in-out property <color> wash: #c43f68;
+    pure public function tinted(base: color, keep: float) -> color { return self.washed ? base.mix(self.wash, keep) : base; }
+    out property <color> window: self.tinted(self.window-for(self.light), self.light ? 0.95 : 0.975);
+    out property <color> chrome: self.tinted(self.chrome-for(self.light), self.light ? 0.94 : 0.965);
+    out property <color> surface: self.tinted(self.surface-for(self.light), self.light ? 0.97 : 0.955);
+    out property <color> raised: self.tinted(self.raised-for(self.light), self.light ? 0.95 : 0.93);
+    out property <color> hover: self.tinted(self.light ? #e9e0d6 : #232832, self.light ? 0.92 : 0.90);
+    out property <color> pressed: self.tinted(self.light ? #dbc9c2 : #2c2730, 0.88);
+    out property <color> outline: self.tinted(self.outline-for(self.light), 0.91);
+    out property <color> divider: self.tinted(self.divider-for(self.light), 0.92);
     out property <color> text: self.text-for(self.light);
-    out property <color> muted: self.muted-for(self.light);
+    out property <color> muted: self.washed ? self.muted-for(self.light).mix(self.text-for(self.light), 0.72) : self.muted-for(self.light);
     out property <color> accent: self.accent-for(self.light);
     out property <color> accent-hover: self.light ? #a44a3f : #d24f77;
     out property <color> accent-ink: self.light ? #985955 : #ec9ab4;
     out property <color> on-accent: #fff8f6;
-    out property <color> selected: self.selected-for(self.light);
-    out property <color> selected-ink: self.selected-ink-for(self.light);
+    out property <color> selected: self.washed ? self.tinted(self.surface-for(self.light), self.light ? 0.86 : 0.84) : self.selected-for(self.light);
+    out property <color> selected-ink: self.washed ? self.text-for(self.light) : self.selected-ink-for(self.light);
     out property <color> focus: self.light ? #68465d : #e88aa6;
     out property <color> cover: self.light ? #e0d1c9 : #262329;
     out property <color> cover-ink: self.light ? #956a61 : #c4879a;
-    out property <color> rail: self.light ? #b7a599 : #3d414a;
+    out property <color> rail: self.tinted(self.light ? #b7a599 : #3d414a, 0.90);
     out property <color> rail-disabled: self.light ? #c1b3aa : #33363e;
     out property <color> shadow: self.light ? #2f252930 : #00000090;
     // Both palettes, so previews (Settings > Appearance) can draw the theme
@@ -75,12 +80,15 @@ export global LayoutMetrics {
     out property <length> search-section-height: 40px;
     out property <length> collection-row-height: 54px;
     out property <length> jam-row-height: 64px;
-    out property <length> library-tile-height: 248px;
+    // One cover size for every shelf and grid, set from the window's width.
+    // Covers are decoded at exactly this size, so they are never rescaled.
+    in-out property <length> cover-side: 176px;
+    out property <length> library-tile-height: self.cover-side + 58px;
     out property <length> home-heading-height: 44px;
     out property <length> home-spotlight-height: 224px;
     out property <length> home-compact-height: 64px;
     // Quick picks: smaller square song cards (art + two caption lines).
-    out property <length> home-pick-height: 214px;
+    out property <length> home-pick-height: self.library-tile-height;
     out property <length> artist-track-height: 58px;
     out property <length> home-row-gap: 8px;
     out property <length> queue-row-height: 66px;

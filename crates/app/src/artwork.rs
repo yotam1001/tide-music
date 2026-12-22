@@ -13,26 +13,32 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Covers on screen together: sidebar playlists (40), a track list or grid
-// (up to 40), the queue panel (up to 40), plus the current song and header.
-// 192 thumbnails at 160x160 RGB stay under 15 MB and prevent scroll-back thrashing.
-const CACHE_CAPACITY: usize = 192;
-const PENDING_CAPACITY: usize = 32;
-// Fits the artwork-led shelves without retaining full-resolution source images.
-const SIDE: u32 = 160;
+// Most entries are row covers of about 6 KB; the rest are shelf covers of
+// about 100 KB. Enough of both stay cached that scrolling back never reloads.
+const CACHE_CAPACITY: usize = 360;
+const PENDING_CAPACITY: usize = 96;
+// The software renderer scales images by dropping pixels, so each cover is
+// decoded at the size it is drawn. These are logical sizes; `set_sizes`
+// applies the window's scale and the current shelf cover size.
+const SIDE: u32 = 176;
+/// Covers in rows, the sidebar and shortcuts.
+const ROW_SIDE: u32 = 44;
+/// The top search result.
+const HERO_SIDE: u32 = 100;
+/// The player bar's cover.
+const PLAYER_SIDE: u32 = 56;
 const FEATURE_SIDE: u32 = 320;
 /// Large covers kept at once. Callers must not show more than this many at a
 /// time, or they evict each other and the cards swap renditions (jitter).
 pub const FEATURE_CAPACITY: usize = 4;
 /// Now Playing's large cover; one at a time, evicted like any other entry.
-const LARGE_SIDE: u32 = 512;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_SOURCE_PIXELS: u64 = 1_000_000;
 const MAX_URL_BYTES: usize = 4096;
 const NEGATIVE_TTL: Duration = Duration::from_secs(60);
 /// Small parallelism hides per-image latency on artwork-led pages while
 /// staying a few idle threads and connections.
-const FETCHERS: usize = 4;
+const FETCHERS: usize = 6;
 
 struct Request {
     url: String,
@@ -102,23 +108,97 @@ struct Entry {
     last_used: u64,
 }
 
-fn compute_tint_rgb(pixels: &[u8]) -> Option<[u8; 3]> {
-    let (mut red, mut green, mut blue, mut weight) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+/// The cover's strongest hue as a clean tint. Averaging every pixel turns most
+/// covers brown, so this picks one hue family and gives it a set brightness.
+/// Covers without real colour stay a neutral grey.
+pub(crate) fn compute_tint_rgb(pixels: &[u8]) -> Option<[u8; 3]> {
+    const FAMILIES: usize = 24;
+    const NEUTRAL: [u8; 3] = [118, 118, 126];
+    let mut families = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); FAMILIES];
+    let (mut chroma, mut count) = (0.0f32, 0.0f32);
     for rgb in pixels.as_chunks::<3>().0.iter().step_by(7) {
-        let (r, g, b) = (f32::from(rgb[0]), f32::from(rgb[1]), f32::from(rgb[2]));
-        let w = 0.1 + (r.max(g).max(b) - r.min(g).min(b)) / 255.0;
-        red += r * w;
-        green += g * w;
-        blue += b * w;
-        weight += w;
+        let (r, g, b) = (
+            f32::from(rgb[0]) / 255.0,
+            f32::from(rgb[1]) / 255.0,
+            f32::from(rgb[2]) / 255.0,
+        );
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let c = max - min;
+        count += 1.0;
+        chroma += c;
+        if c < 0.08 {
+            continue;
+        }
+        let hue = hue_degrees(r, g, b);
+        // Skin, wood and paper are on most covers and rarely their colour.
+        let weight = c
+            * c
+            * if (15.0..50.0).contains(&hue) {
+                0.45
+            } else {
+                1.0
+            };
+        let family = &mut families[(hue / 360.0 * FAMILIES as f32) as usize % FAMILIES];
+        family.0 += r * weight;
+        family.1 += g * weight;
+        family.2 += b * weight;
+        family.3 += weight;
     }
-    if weight <= 0.0 {
+    if count == 0.0 {
         return None;
     }
-    let (r, g, b) = (red / weight, green / weight, blue / weight);
-    let scale = 210.0 / r.max(g).max(b).max(24.0);
-    let channel = |value: f32| (value * scale).clamp(0.0, 255.0) as u8;
+    let best = (0..FAMILIES).max_by(|&a, &b| {
+        let score = |i: usize| {
+            families[i].3
+                + 0.5 * (families[(i + 1) % FAMILIES].3 + families[(i + FAMILIES - 1) % FAMILIES].3)
+        };
+        score(a).total_cmp(&score(b))
+    })?;
+    let (r, g, b, weight) = families[best];
+    if chroma / count < 0.05 || weight <= 0.0 {
+        return Some(NEUTRAL);
+    }
+    let (r, g, b) = (r / weight, g / weight, b / weight);
+    let mut hue = hue_degrees(r, g, b);
+    // Dark orange reads as mud; terracotta keeps the warmth.
+    // Dark yellow reads as olive, so it goes to the nearer clean neighbour:
+    // terracotta, or a true green.
+    if (12.0..64.0).contains(&hue) {
+        hue = 10.0;
+    } else if (64.0..140.0).contains(&hue) {
+        hue = 150.0;
+    }
+    let max = r.max(g).max(b);
+    let saturation = ((max - r.min(g).min(b)) / max.max(0.01)).clamp(0.35, 0.6);
+    let value = 0.8;
+    let c = value * saturation;
+    let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
+    let (r, g, b) = match (hue / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let channel = |v: f32| ((v + value - c) * 255.0).clamp(0.0, 255.0) as u8;
     Some([channel(r), channel(g), channel(b)])
+}
+
+fn hue_degrees(r: f32, g: f32, b: f32) -> f32 {
+    let max = r.max(g).max(b);
+    let c = max - r.min(g).min(b);
+    if c <= 0.0 {
+        return 0.0;
+    }
+    let sector = if max == r {
+        ((g - b) / c).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / c + 2.0
+    } else {
+        (r - g) / c + 4.0
+    };
+    sector * 60.0
 }
 
 /// Delivers synthetic thumbnails to a cache made by `new_synthetic`.
@@ -151,6 +231,10 @@ pub struct ArtworkCache {
     lru_clock: u64,
     pending: HashSet<(String, u32)>,
     requests: Option<Arc<RequestQueue>>,
+    /// Shelf cover size in physical pixels, newest last. Older sizes stay
+    /// usable as stand-ins while a resized window loads sharper covers.
+    tile_sides: VecDeque<u32>,
+    scale: f32,
     results: Receiver<Completion>,
     generation: Arc<AtomicU64>,
     stopped: Arc<AtomicBool>,
@@ -165,6 +249,8 @@ impl ArtworkCache {
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: None,
+            tile_sides: VecDeque::from([SIDE]),
+            scale: 1.0,
             results,
             generation: Arc::new(AtomicU64::new(0)),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -180,6 +266,8 @@ impl ArtworkCache {
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: None,
+            tile_sides: VecDeque::from([SIDE]),
+            scale: 1.0,
             results,
             generation: Arc::new(AtomicU64::new(0)),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -220,6 +308,8 @@ impl ArtworkCache {
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: spawned.then_some(requests),
+            tile_sides: VecDeque::from([SIDE]),
+            scale: 1.0,
             results,
             generation,
             stopped,
@@ -233,27 +323,111 @@ impl ArtworkCache {
                 .get(&(url.to_owned(), side))
                 .and_then(|entry| entry.tint)
         };
-        let rgb = lookup(SIDE).or_else(|| lookup(FEATURE_SIDE))?;
+        let rgb = self.sides().into_iter().find_map(lookup)?;
         Some(Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]))
     }
 
-    /// Return a shared thumbnail or an empty image (the UI draws its placeholder).
-    /// Missing entries enqueue work without blocking, and duplicate requests coalesce.
+    /// Match decoding to the window: its scale and the shelf cover size.
+    pub fn set_sizes(&mut self, tile: f32, scale: f32) {
+        self.scale = scale.clamp(1.0, 3.0);
+        let side = ((tile * self.scale).round() as u32).clamp(64, 480);
+        if self.tile_sides.back() != Some(&side) {
+            self.tile_sides.retain(|known| *known != side);
+            self.tile_sides.push_back(side);
+            if self.tile_sides.len() > 3 {
+                self.tile_sides.pop_front();
+            }
+        }
+    }
+
+    fn tile_side(&self) -> u32 {
+        self.tile_sides.back().copied().unwrap_or(SIDE)
+    }
+
+    fn scaled(&self, side: u32) -> u32 {
+        (side as f32 * self.scale).round() as u32
+    }
+
+    /// Every size a cover may be cached at, best stand-in first.
+    fn sides(&self) -> Vec<u32> {
+        let mut sides: Vec<u32> = self.tile_sides.iter().rev().copied().collect();
+        sides.extend([
+            FEATURE_SIDE,
+            self.scaled(HERO_SIDE),
+            self.scaled(PLAYER_SIDE),
+            self.scaled(ROW_SIDE),
+        ]);
+        sides
+    }
+
+    /// Any cached rendition of this cover, without loading or touching the LRU.
+    fn stand_in(&self, url: &str) -> Image {
+        self.sides()
+            .into_iter()
+            .find_map(|side| {
+                self.entries
+                    .get(&(url.to_owned(), side))
+                    .and_then(|entry| entry.image.clone())
+            })
+            .unwrap_or_default()
+    }
+
+    /// A shelf cover that is off screen: kept if cached, never requested.
+    pub fn cached(&self, url: &str) -> Image {
+        self.stand_in(url)
+    }
+
+    /// A row cover that is off screen: kept if cached, never requested.
+    pub fn cached_row(&self, url: &str) -> Image {
+        self.entries
+            .get(&(url.to_owned(), self.scaled(ROW_SIDE)))
+            .and_then(|entry| entry.image.clone())
+            .unwrap_or_default()
+    }
+
+    /// Return a shelf cover, or a stand-in while it loads (empty when there is
+    /// none; the UI then draws its placeholder). Never blocks.
     pub fn get_or_request(&mut self, url: &str) -> Image {
-        self.request(url, SIDE, false)
+        self.sharp_or_stand_in(url, self.tile_side(), false)
+    }
+
+    /// A cover for rows, the sidebar and shortcuts.
+    pub fn get_or_request_row(&mut self, url: &str) -> Image {
+        self.sharp_or_stand_in(url, self.scaled(ROW_SIDE), false)
+    }
+
+    pub fn get_or_request_hero(&mut self, url: &str) -> Image {
+        self.sharp_or_stand_in(url, self.scaled(HERO_SIDE), false)
     }
 
     pub fn get_or_request_current(&mut self, url: &str) -> Image {
-        self.request(url, SIDE, true)
+        self.sharp_or_stand_in(url, self.scaled(PLAYER_SIDE), true)
+    }
+
+    fn sharp_or_stand_in(&mut self, url: &str, side: u32, priority: bool) -> Image {
+        let image = self.request(url, side, priority);
+        if image.size().width > 0 {
+            image
+        } else {
+            // A list cover stretched over a tile is a mosaic; the placeholder
+            // looks better for the moment the real one takes.
+            let image = self.stand_in(url);
+            if image.size().width * 2 >= side {
+                image
+            } else {
+                Image::default()
+            }
+        }
     }
 
     /// The current song's cover at Now Playing size, from a larger source.
-    pub fn get_or_request_large(&mut self, url: &str) -> Image {
-        self.request(&large_url(url), LARGE_SIDE, true)
+    pub fn get_or_request_large(&mut self, url: &str, side: f32) -> Image {
+        let side = self.scaled(side.clamp(64.0, 480.0) as u32);
+        self.request(&large_url(url), side, true)
     }
 
     pub fn get_or_request_feature(&mut self, url: &str) -> Image {
-        self.request(url, FEATURE_SIDE, false)
+        self.sharp_or_stand_in(url, self.tile_side(), false)
     }
 
     fn next_stamp(&mut self) -> u64 {
@@ -476,7 +650,14 @@ fn worker(
         if request.generation != generation.load(Ordering::Acquire) {
             continue;
         }
-        let (buffer, tint) = match fetch(&agent, &request.url, request.side) {
+        // Ask for the size that will be drawn; some covers only exist as listed.
+        let sized = sized_url(&request.url, request.side);
+        let pixels = fetch(&agent, &sized, request.side).or_else(|| {
+            (sized != request.url)
+                .then(|| fetch(&agent, &request.url, request.side))
+                .flatten()
+        });
+        let (buffer, tint) = match pixels {
             Some(pixels) => {
                 let tint = compute_tint_rgb(&pixels);
                 let buffer = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
@@ -598,6 +779,22 @@ fn decode_thumbnail(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
         ImageRgba32F(pixels) => resized_rgb!(pixels, ImageRgba32F),
         _ => return None,
     })
+}
+
+/// Google-hosted covers take their size from the URL's `=w…-h…` suffix, and
+/// listings often link one smaller than it is drawn.
+fn sized_url(url: &str, side: u32) -> String {
+    let google = url::Url::parse(url).is_ok_and(|parsed| {
+        parsed.host_str().is_some_and(|host| {
+            host.ends_with("googleusercontent.com") || host.ends_with("ggpht.com")
+        })
+    });
+    match url.rsplit_once('=') {
+        Some((base, size)) if google && size.starts_with('w') => {
+            format!("{base}=w{side}-h{side}-l90-rj")
+        }
+        _ => url.to_owned(),
+    }
 }
 
 /// Ask YouTube's image hosts for a larger rendition of the same cover.

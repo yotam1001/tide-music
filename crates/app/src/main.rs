@@ -111,6 +111,8 @@ struct Settings {
     recent_searches: Vec<String>,
     /// Songs last played from search results, newest first, for one-press replay.
     recent_picks: Vec<Track>,
+    /// Tint the whole window with the playing song's cover.
+    tint_window: bool,
     /// Interface animations. On by default; off for reduced motion.
     animations: bool,
     /// How many times Tide has been opened, for the one-time star request.
@@ -159,6 +161,7 @@ impl Default for Settings {
             repeat: false,
             recent_searches: Vec::new(),
             recent_picks: Vec::new(),
+            tint_window: true,
             animations: true,
             launches: 0,
             star_prompt_done: false,
@@ -1482,12 +1485,17 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
     let home_row_gap = metrics.get_home_row_gap();
     let home_heading_height = metrics.get_home_heading_height();
     let compact_mode = u.get_compact_mode();
+    artwork.set_sizes(
+        u.global::<LayoutMetrics>().get_cover_side(),
+        u.window().scale_factor(),
+    );
     let library_open = u.get_library_open();
     let library_section = u.get_library_section();
     let detail_open = u.get_detail_open();
     let search_open = u.get_search_open();
     let home_visible = u.get_home_artwork_visible();
     let columns = u.get_library_columns().max(1) as usize;
+    let library_tiles = u.get_library_tiles();
     let library_filter = u.get_library_filter().to_string();
     let playlist_order = library_view::order(
         s.library_playlists
@@ -1497,7 +1505,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         u.get_library_sort(),
     );
     let playlist_positions = artwork_view::grid_visible_range(
-        u.get_library_artwork_y(),
+        u.get_library_artwork_y() + u.get_library_artwork_lead(),
         u.get_library_artwork_height(),
         playlist_order.len(),
         columns,
@@ -1540,6 +1548,11 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         s.home_shelf_first.get(&start).copied().unwrap_or(0)
     });
     let home_image_set: std::collections::HashSet<usize> = home_images.iter().copied().collect();
+    let home_rows: std::collections::HashSet<usize> = home_groups
+        .iter()
+        .filter(|g| matches!(g.layout, browse_layout::Layout::Compact))
+        .flat_map(|g| g.start..g.start + g.count)
+        .collect();
     u.set_home_browse_rows(update_model(
         u.get_home_browse_rows(),
         home_groups
@@ -1580,14 +1593,32 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
             cover_variant: artwork::fallback_variant(&p.id),
             title: p.title.clone().into(),
             subtitle: p.subtitle.clone().into(),
+            thumb: p
+                .artwork_url
+                .as_deref()
+                .map(|url| {
+                    if (index < sidebar_limit && !compact_mode)
+                        || (show_library_playlists
+                            && !library_tiles
+                            && playlist_images.contains(&index))
+                        || (home_visible && index < 12)
+                    {
+                        artwork.get_or_request_row(url)
+                    } else {
+                        artwork.cached_row(url)
+                    }
+                })
+                .unwrap_or_default(),
             artwork: p
                 .artwork_url
                 .as_deref()
-                .filter(|_| {
-                    (index < sidebar_limit && !compact_mode)
-                        || (show_library_playlists && playlist_images.contains(&index))
+                .map(|url| {
+                    if show_library_playlists && library_tiles && playlist_images.contains(&index) {
+                        artwork.get_or_request(url)
+                    } else {
+                        artwork.cached(url)
+                    }
                 })
-                .map(|url| artwork.get_or_request(url))
                 .unwrap_or_default(),
         })
         .collect();
@@ -1628,11 +1659,26 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
                 } else {
                     p.artwork_url
                         .as_deref()
-                        .map(|url| artwork.get_or_request(url))
+                        .map(|url| {
+                            if home_rows.contains(&index) {
+                                artwork.get_or_request_row(url)
+                            } else {
+                                artwork.get_or_request(url)
+                            }
+                        })
                         .unwrap_or_default()
                 }
             } else {
-                slint::Image::default()
+                p.artwork_url
+                    .as_deref()
+                    .map(|url| {
+                        if home_rows.contains(&index) {
+                            artwork.cached_row(url)
+                        } else {
+                            artwork.cached(url)
+                        }
+                    })
+                    .unwrap_or_default()
             },
         })
         .collect();
@@ -1652,7 +1698,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         },
     );
     let card_positions = artwork_view::grid_visible_range(
-        u.get_library_artwork_y(),
+        u.get_library_artwork_y() + u.get_library_artwork_lead(),
         u.get_library_artwork_height(),
         card_order.len(),
         columns,
@@ -1685,8 +1731,16 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
             artwork: card
                 .artwork_url
                 .as_deref()
-                .filter(|_| show_library_cards && images.contains(&index))
-                .map(|url| artwork.get_or_request(url))
+                .filter(|_| show_library_cards)
+                .map(|url| {
+                    let rows = !library_tiles || library_section == 3;
+                    match (images.contains(&index), rows) {
+                        (true, true) => artwork.get_or_request_row(url),
+                        (true, false) => artwork.get_or_request(url),
+                        (false, true) => artwork.cached_row(url),
+                        (false, false) => artwork.cached(url),
+                    }
+                })
                 .unwrap_or_default(),
         })
         .collect();
@@ -1733,6 +1787,7 @@ fn restore_settings(value: serde_json::Value) -> Settings {
         light_mode,
         follow_windows_theme,
         library_grid,
+        tint_window,
         autoplay,
         skip_disliked,
         saved_dislikes,
@@ -1873,8 +1928,14 @@ fn content_rows(
             artwork: t
                 .artwork_url
                 .as_deref()
-                .filter(|_| visible && images.contains(&index))
-                .map(|url| artwork.get_or_request(url))
+                .filter(|_| visible)
+                .map(|url| {
+                    if images.contains(&index) {
+                        artwork.get_or_request_row(url)
+                    } else {
+                        artwork.cached_row(url)
+                    }
+                })
                 .unwrap_or_default(),
         })
         .collect()
@@ -1901,6 +1962,18 @@ fn update_detail_cover(s: &State, u: &AppWindow) {
     }
 }
 
+/// The part of the open list on screen, past the header that scrolls with it.
+/// An artist's few songs sit in columns, so they all load.
+fn detail_viewport(u: &AppWindow) -> (f32, f32) {
+    if u.get_detail_is_artist() {
+        return (0.0, f32::MAX);
+    }
+    (
+        u.get_detail_artwork_y() + u.get_detail_artwork_lead(),
+        u.get_detail_artwork_height(),
+    )
+}
+
 fn patch_detail_artwork(s: &State, u: &AppWindow) {
     artists::refresh_page(s, u);
     update_detail_cover(s, u);
@@ -1919,10 +1992,11 @@ fn patch_detail_artwork(s: &State, u: &AppWindow) {
     }
     let visible = u.get_detail_open();
     let mut visible_indices = std::collections::HashSet::new();
+    let (detail_scroll_y, detail_scroll_height) = detail_viewport(u);
     if visible {
         let range = artwork_view::uniform_visible_range(
-            u.get_detail_artwork_y(),
-            u.get_detail_artwork_height(),
+            detail_scroll_y,
+            detail_scroll_height,
             matches.row_count(),
             u.get_detail_row_height(),
         );
@@ -1936,21 +2010,13 @@ fn patch_detail_artwork(s: &State, u: &AppWindow) {
     }
     let mut artwork = s.artwork.borrow_mut();
     let mut prev = s.detail_art_indices.borrow_mut();
-    for &idx in prev.iter() {
-        if !visible_indices.contains(&idx) {
-            if let Some(mut row) = rows.row_data(idx) {
-                if row.artwork.size().width > 0 {
-                    row.artwork = slint::Image::default();
-                    rows.set_row_data(idx, row);
-                }
-            }
-        }
-    }
+    // Rows that scrolled out keep their small covers, so scrolling back never
+    // flashes placeholders.
     for &idx in &visible_indices {
         let next_art = s.detail_tracks[idx]
             .artwork_url
             .as_deref()
-            .map(|url| artwork.get_or_request(url))
+            .map(|url| artwork.get_or_request_row(url))
             .unwrap_or_default();
         if let Some(mut row) = rows.row_data(idx) {
             if row.artwork != next_art {
@@ -1974,7 +2040,7 @@ fn refresh_search_models(s: &State, u: &AppWindow) {
             s,
             visible,
             (
-                u.get_search_artwork_y(),
+                u.get_search_artwork_y() + u.get_search_artwork_lead(),
                 u.get_search_artwork_height(),
                 u.global::<LayoutMetrics>().get_browse_row_height(),
             ),
@@ -1994,13 +2060,14 @@ fn refresh_content_models(s: &State, u: &AppWindow) {
         selected.iter().map(|i| *i as i32).collect(),
     ));
     let mut loaded = s.detail_art_indices.borrow_mut();
+    let (detail_scroll_y, detail_scroll_height) = detail_viewport(u);
     let detail_rows = content_rows(
         &s.detail_tracks,
         s,
         u.get_detail_open(),
         (
-            u.get_detail_artwork_y(),
-            u.get_detail_artwork_height(),
+            detail_scroll_y,
+            detail_scroll_height,
             u.get_detail_row_height(),
         ),
         &selected,
@@ -2020,7 +2087,7 @@ fn refresh_content_models(s: &State, u: &AppWindow) {
             s,
             u.get_search_open() && !u.get_detail_open(),
             (
-                u.get_search_artwork_y(),
+                u.get_search_artwork_y() + u.get_search_artwork_lead(),
                 u.get_search_artwork_height(),
                 u.global::<LayoutMetrics>().get_browse_row_height(),
             ),
@@ -2276,8 +2343,13 @@ fn refresh(ui: &AppWindow, state: &State) {
                 artwork: t
                     .artwork_url
                     .as_deref()
-                    .filter(|_| show_art)
-                    .map(|url| artwork.get_or_request(url))
+                    .map(|url| {
+                        if show_art {
+                            artwork.get_or_request_row(url)
+                        } else {
+                            artwork.cached_row(url)
+                        }
+                    })
                     .unwrap_or_default(),
             }
         })
@@ -2310,7 +2382,7 @@ fn refresh(ui: &AppWindow, state: &State) {
             .artwork_url
             .as_deref()
             .filter(|_| ui.get_now_playing_open())
-            .map(|url| artwork.get_or_request_large(url))
+            .map(|url| artwork.get_or_request_large(url, ui.get_now_playing_art()))
             .unwrap_or_default();
         ui.set_track_artwork_large(large);
     } else {
@@ -2324,6 +2396,7 @@ fn refresh(ui: &AppWindow, state: &State) {
         ui.set_track_artwork(slint::Image::default());
         ui.set_track_artwork_large(slint::Image::default());
     }
+    update_jam_covers(ui, state, &mut artwork);
 }
 
 fn patch_queue_artwork(ui: &AppWindow, state: &State) {
@@ -2389,21 +2462,11 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
     }
     let mut artwork = state.artwork.borrow_mut();
     let mut prev = state.queue_art_indices.borrow_mut();
-    for &idx in prev.iter() {
-        if !visible_indices.contains(&idx) {
-            if let Some(mut row) = rows.row_data(idx) {
-                if row.artwork.size().width > 0 {
-                    row.artwork = slint::Image::default();
-                    rows.set_row_data(idx, row);
-                }
-            }
-        }
-    }
     for &idx in &visible_indices {
         let next_art = tracks[idx]
             .artwork_url
             .as_deref()
-            .map(|url| artwork.get_or_request(url))
+            .map(|url| artwork.get_or_request_row(url))
             .unwrap_or_default();
         if let Some(mut row) = rows.row_data(idx) {
             if row.artwork != next_art {
@@ -2434,37 +2497,44 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
             .artwork_url
             .as_deref()
             .filter(|_| ui.get_now_playing_open())
-            .map(|url| artwork.get_or_request_large(url))
+            .map(|url| artwork.get_or_request_large(url, ui.get_now_playing_art()))
             .unwrap_or_default();
         if ui.get_track_artwork_large() != large {
             ui.set_track_artwork_large(large);
         }
     }
+    update_jam_covers(ui, state, &mut artwork);
 }
-/// A representative colour for a cover, favouring its colourful pixels and
-/// normalised in brightness so it reads as a tint in both themes.
+
+/// The Jam page's covers: the playing song and the two after it, at full size.
+fn update_jam_covers(ui: &AppWindow, state: &State, artwork: &mut ArtworkCache) {
+    let covers: Vec<slint::Image> = if ui.get_jam_open() {
+        let queue = &state.settings.queue;
+        queue
+            .tracks
+            .iter()
+            .skip(queue.current.unwrap_or(0))
+            .take(3)
+            .map(|track| {
+                track
+                    .artwork_url
+                    .as_deref()
+                    .map(|url| artwork.get_or_request(url))
+                    .unwrap_or_default()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let shown = ui.get_jam_covers();
+    if shown.row_count() != covers.len() || shown.iter().zip(&covers).any(|(a, b)| a != *b) {
+        ui.set_jam_covers(ModelRc::new(VecModel::from(covers)));
+    }
+}
+/// A cover's tint when the cache has not computed one yet.
 fn artwork_tint(image: &slint::Image) -> Option<slint::Color> {
-    let pixels = image.to_rgb8()?;
-    let (mut red, mut green, mut blue, mut weight) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-    for pixel in pixels.as_slice().iter().step_by(7) {
-        let (r, g, b) = (f32::from(pixel.r), f32::from(pixel.g), f32::from(pixel.b));
-        let w = 0.1 + (r.max(g).max(b) - r.min(g).min(b)) / 255.0;
-        red += r * w;
-        green += g * w;
-        blue += b * w;
-        weight += w;
-    }
-    if weight <= 0.0 {
-        return None;
-    }
-    let (r, g, b) = (red / weight, green / weight, blue / weight);
-    let scale = 210.0 / r.max(g).max(b).max(24.0);
-    let channel = |value: f32| (value * scale).clamp(0.0, 255.0) as u8;
-    Some(slint::Color::from_rgb_u8(
-        channel(r),
-        channel(g),
-        channel(b),
-    ))
+    let [r, g, b] = artwork::compute_tint_rgb(image.to_rgb8()?.as_bytes())?;
+    Some(slint::Color::from_rgb_u8(r, g, b))
 }
 
 fn set_tint_for(
@@ -3525,6 +3595,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let animations = state.borrow().settings.animations && !state.borrow().settings.transient;
         ui.global::<ControlMotion>().set_enabled(animations);
         ui.set_animations_enabled(state.borrow().settings.animations);
+        ui.set_tint_window(state.borrow().settings.tint_window);
         ui.set_search_kind(search_results::ALL);
     }
     ui.set_greeting(greeting(platform::local_hour()).into());
@@ -4676,6 +4747,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }};
     }
+    bind!(on_toggle_tint_window, |s, u| {
+        s.settings.tint_window = !s.settings.tint_window;
+        u.set_tint_window(s.settings.tint_window);
+        save(&s.settings);
+    });
     bind!(on_toggle_animations, |s, u| {
         s.settings.animations = !s.settings.animations;
         u.set_animations_enabled(s.settings.animations);
@@ -5991,7 +6067,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let queue_view = (
                     u.get_queue_open(),
                     u.get_jam_queue_visible(),
+                    u.get_jam_open(),
                     u.get_now_playing_open(),
+                    u.get_now_playing_art(),
                     u.get_queue_artwork_y(),
                     u.get_queue_artwork_height(),
                     u.get_jam_queue_y(),

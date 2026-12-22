@@ -656,12 +656,13 @@ pub fn update_choices(s: &State, u: &AppWindow) {
             cover_variant: artwork::fallback_variant(&p.id),
             title: p.title.clone().into(),
             subtitle: p.subtitle.clone().into(),
+            thumb: Default::default(),
             artwork: p
                 .artwork_url
                 .as_deref()
                 // A closed picker keeps its rows; it must not compete for covers.
                 .filter(|_| u.get_playlist_picker_open() && visible.contains(&index))
-                .map(|url| artwork.get_or_request(url))
+                .map(|url| artwork.get_or_request_row(url))
                 .unwrap_or_default(),
         })
         .collect();

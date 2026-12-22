@@ -200,7 +200,7 @@ export component QueueDrawer inherits Rectangle {
             spacing: 7px;
             cross-axis-alignment: center;
             VerticalLayout {
-                horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 3px;
+                horizontal-stretch: 0; min-width: 0px; alignment: center; spacing: 3px;
                 Rectangle {
                     width: 156px; height: 32px; border-radius: 16px; background: Theme.raised;
                     border-width: 1px; border-color: Theme.outline;
@@ -213,6 +213,8 @@ export component QueueDrawer inherits Rectangle {
                     text: "From " + root.source-name; color: Theme.muted; font-size: 11px; overflow: elide;
                 }
             }
+            // Takes the slack, so the buttons sit against the drawer's right edge.
+            Rectangle { horizontal-stretch: 1; min-width: 0px; }
             if !root.related-open : LibraryButton { width: 30px; height: 30px; show-tooltip: true; light-mode: root.light-mode; active: root.filter-open || root.filtering; icon-path: "M 16 10 A 6 6 0 1 0 4 10 A 6 6 0 1 0 16 10 M 14 14 L 21 21"; label: "Search queue"; clicked => { root.filter-open = !(root.filter-open || root.filtering); if !root.filter-open { root.query = ""; root.filter-changed(); } } }
             if !root.related-open : LibraryButton { width: 30px; height: 30px; enabled: root.enabled; caption: "..."; label: "More queue actions"; light-mode: root.light-mode; clicked => { queue-menu.show(); } }
             LibraryButton { width: 30px; height: 30px; enabled: root.navigation-enabled; caption: "×"; label: "Close queue drawer"; light-mode: root.light-mode; clicked => { root.cancel-drag(); root.close(); } }
@@ -229,7 +231,7 @@ export component QueueDrawer inherits Rectangle {
             vertical-stretch: 1; accessible-label: "Related songs";
             for track[index] in root.related-rows : HorizontalLayout {
                 height: 56px; spacing: 12px; cross-axis-alignment: center;
-                Cover { width: 40px; height: 40px; ground: root.ground; artwork: track.artwork; light-mode: root.light-mode; seed: track.title; }
+                Cover { width: 44px; height: 44px; ground: root.ground; artwork: track.artwork; light-mode: root.light-mode; seed: track.title; }
                 VerticalLayout {
                     horizontal-stretch: 1; min-width: 0px; alignment: center;
                     Text { text: track.title; overflow: elide; color: Theme.text; font-size: 14px; }
