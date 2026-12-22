@@ -24,7 +24,7 @@ See [advanced account setup](ACCOUNT_SETUP_ADVANCED.md).
 Use `scripts/cargo-local.ps1` for local compilation, tests and Clippy. It checks
 the output drive for 5 GiB of free space before and after a build. Clear the
 current checkout's generated Cargo output after validation when no longer needed.
-Dev/test profiles disable incremental snapshots and limit debug symbols. Prefer hosted
+Dev/test profiles disable incremental snapshots and limit debug symbols. Prefer
 CI for full workspace and installer builds.
 
 ### macOS
