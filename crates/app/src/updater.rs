@@ -1231,8 +1231,8 @@ mod tests {
     #[test]
     fn release_notes_open_the_offered_version() {
         assert_eq!(
-            release_notes_url(Some(&Version::parse("0.4.43").unwrap())),
-            "https://github.com/yotam1001/tide-music/releases/tag/v0.4.43"
+            release_notes_url(Some(&Version::parse("1.0.0").unwrap())),
+            "https://github.com/yotam1001/tide-music/releases/tag/v1.0.0"
         );
         assert_eq!(
             release_notes_url(None),
