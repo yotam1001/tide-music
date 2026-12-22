@@ -39,8 +39,8 @@ For local compilation use `./scripts/cargo-local.ps1 -CargoArgs @('test',
 '--workspace','--locked')` (substitute `build` or `clippy` as needed). The wrapper
 checks the output drive for 5 GiB of free space before and after compilation and
 disables incremental snapshots. Clear the current checkout's generated Cargo
-output after local validation if it is no longer needed. CI runs on disposable
-hosted runners so they do not accumulate on a contributor's PC.
+output after local validation if it is no longer needed. CI for forked pull
+requests runs on disposable hosted runners.
 
 Do not commit credentials, local toolchains, runtime binaries, personal music, logs or machine-specific paths. Explain resource impact when changing buffering, rendering or background work.
 

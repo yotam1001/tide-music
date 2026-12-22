@@ -21,7 +21,7 @@ jobs:
     name: Linux Rust checks
     # A release PR only bumps the version; its code passed this on earlier PRs.
     if: ${{ !startsWith(github.head_ref, 'release/') }}
-    runs-on: ubuntu-22.04
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.TIDE_LINUX_RUNNER || 'ubuntu-22.04' }}
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y $LINUX_BUILD_DEPS
@@ -29,6 +29,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           shared-key: linux-validation
           cache-on-failure: true
@@ -64,12 +65,13 @@ jobs:
     name: Linux playback smoke
     # A release PR only bumps the version; its code passed this on earlier PRs.
     if: ${{ !startsWith(github.head_ref, 'release/') }}
-    runs-on: ubuntu-22.04
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.TIDE_LINUX_RUNNER || 'ubuntu-22.04' }}
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y $LINUX_BUILD_DEPS
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           shared-key: linux-playback
       # Probe the exact mpv and yt-dlp the AppImage ships (runtime.lock.json):

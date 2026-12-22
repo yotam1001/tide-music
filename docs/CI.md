@@ -33,9 +33,16 @@ flowchart LR
 
 Publication requires successful **Release validation**, successful applicable Jam workflow jobs, exact source/artifact matching, package/privacy checks and publisher-signature verification. Signing remains local to the maintainer; no publisher private key is placed in Actions. Published installers and tags are not overwritten by CI artifact replacement.
 
+## Where jobs run
+
+Windows and Linux jobs run on the maintainer's PC when the repository variables
+`TIDE_WINDOWS_RUNNER` and `TIDE_LINUX_RUNNER` are set. Mac jobs, the real
+installer test and forked pull requests always use GitHub-hosted machines. See
+[the runner guide](../scripts/local-runner/README.md).
+
 ## Caching and disk use
 
-Rust dependency caching stays on GitHub-hosted runners. Incremental builds remain disabled, and this change does not create a local `target` directory or turn on caching of workspace debug binaries. Rust dependency caches may be saved on failure so retries can reuse dependencies; every validation still runs.
+Rust dependency caching stays on GitHub-hosted runners. The local runners keep downloaded crates, and each checkout clears the previous build output. Incremental builds remain disabled, and this change does not create a local `target` directory or turn on caching of workspace debug binaries. Rust dependency caches may be saved on failure so retries can reuse dependencies; every validation still runs.
 
 ## Measuring improvement
 

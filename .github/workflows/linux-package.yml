@@ -31,7 +31,7 @@ env:
 jobs:
   appimage:
     name: AppImage (x86_64)
-    runs-on: ubuntu-22.04
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.TIDE_LINUX_RUNNER || 'ubuntu-22.04' }}
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y $LINUX_BUILD_DEPS
@@ -40,6 +40,7 @@ jobs:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           shared-key: linux-appimage
           cache-on-failure: true
@@ -69,7 +70,7 @@ jobs:
   deb-install:
     name: Install .deb (${{ matrix.image }})
     needs: appimage
-    runs-on: ubuntu-latest
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.TIDE_LINUX_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:

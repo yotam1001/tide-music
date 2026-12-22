@@ -14,7 +14,7 @@ jobs:
     name: Scripts, privacy and browser checks
     # Main pushes come from PRs that already passed this job.
     if: github.event_name != 'push'
-    runs-on: windows-latest
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.TIDE_WINDOWS_RUNNER || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,13 +28,14 @@ jobs:
   pull-request-check:
     name: Pull request compile and formatting
     if: github.event_name == 'pull_request'
-    runs-on: windows-latest
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.TIDE_WINDOWS_RUNNER || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           shared-key: windows-validation
       - run: cargo fmt --all -- --check
@@ -49,13 +50,14 @@ jobs:
       (github.event_name == 'push' &&
        !(startsWith(github.event.head_commit.message, 'Merge pull request #') &&
          contains(github.event.head_commit.message, '/release/')))
-    runs-on: windows-latest
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.TIDE_WINDOWS_RUNNER || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           shared-key: windows-validation
           cache-on-failure: true
@@ -93,7 +95,7 @@ jobs:
       (github.event_name == 'push' &&
        startsWith(github.event.head_commit.message, 'Merge pull request #') &&
        contains(github.event.head_commit.message, '/release/'))
-    runs-on: windows-latest
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.TIDE_WINDOWS_RUNNER || 'windows-latest' }}
     permissions:
       contents: read
       # SignPath reads this run's job details and the unsigned setup artifact.
@@ -107,6 +109,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - name: Build preview with remapped development paths
         shell: pwsh
         run: ./scripts/build-preview.ps1 -StaticMsvcRuntime -IncludeBrowserHost -IncludeNativeLogin
@@ -197,6 +200,7 @@ jobs:
   installed-preview:
     name: Real Windows install/update/remove
     needs: preview
+    # Installs and removes the real app, so never on a personal PC.
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -250,7 +254,7 @@ jobs:
     # Runs whenever packaging ran; release_tide.py requires this job to pass.
     if: ${{ always() && needs.preview.result != 'skipped' }}
     needs: [fast-checks, checks, preview, installed-preview]
-    runs-on: ubuntu-latest
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.TIDE_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Require all validations
         env:
