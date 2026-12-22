@@ -1,7 +1,7 @@
 # In-app updates
 
 The installed Windows app checks stable GitHub releases. When an update is
-available, the update icon at the bottom of the sidebar shows a badge. Open it
+available, an **Update** button appears at the top of the window. Open it
 to check manually, see progress, or restart for a verified update. Tide 0.4.14
 and older use Settings → Check for updates.
 
