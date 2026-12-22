@@ -14,6 +14,9 @@ recorded in `runtime.lock.json`, also copied into the AppImage and Debian packag
   Unlicense; the PyInstaller executable contains GPLv3+ components. See
   `licenses/yt-dlp-LICENSE.txt` and
   https://github.com/yt-dlp/yt-dlp/tree/2026.11.23#license.
+* Deno 2.9.7, the official `deno-x86_64-unknown-linux-gnu` build (MIT), which
+  yt-dlp runs to decode YouTube stream links. See `licenses/Deno-LICENSE.md`
+  and https://github.com/denoland/deno/tree/v2.9.7.
 * CPython 3.14.10 from python-build-standalone 20261026 (PSF-2.0) with the
   same pinned pure-Python wheels the Windows and macOS account helper uses.
 * The AppImage type2 runtime 20251108 (MIT),

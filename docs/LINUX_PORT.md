@@ -11,7 +11,7 @@ and are included in both Linux packages.
 | --- | --- | --- |
 | UI | Slint + winit, software renderer | unchanged; X11/XWayland by default (`TIDE_WAYLAND=1` for native Wayland) |
 | Playback | mpv JSON IPC over a named pipe, yt-dlp | mpv JSON IPC over a Unix domain socket, yt-dlp |
-| Runtime binaries | `mpv.exe`, `yt-dlp.exe` beside the app | `usr/lib/tide-music/bin/{mpv,yt-dlp}` inside the AppImage (dev fallback: `PATH`) |
+| Runtime binaries | `mpv.exe`, `yt-dlp.exe` beside the app | `usr/lib/tide-music/bin/{mpv,yt-dlp,deno}` inside the AppImage (dev fallback: `PATH`) |
 | Account helper | embeddable Python beside the app | standalone CPython in `usr/lib/tide-music/python` |
 | Session storage | DPAPI file in `%APPDATA%\TideMusic\account` | AES-GCM file in `~/.local/share/TideMusic/account`, key in the Secret Service keyring (0600 key file without a keyring) |
 | Settings | `%APPDATA%\TideMusic` | `~/.config/TideMusic` |
@@ -62,7 +62,8 @@ verifies it with `scripts/verify_linux.py`, and writes
 Every downloaded component is pinned with a SHA-256 in
 `packaging/linux/runtime.lock.json`: the AppImage type2 runtime, mpv 0.41.0
 (the portable pkgforge "anylinux" build, matching the macOS pin; 0.42 rejects
-one of Tide's audio filters), yt-dlp and CPython with the same helper wheels
+one of Tide's audio filters), yt-dlp, Deno (yt-dlp needs it to play songs for
+a connected account) and CPython with the same helper wheels
 as Windows and macOS. The AppImage is assembled with `mksquashfs` and the
 pinned runtime; downloaded tools run only after their pinned checksum matches
 (mpv's own runtime unpacks its DwarFS payload). Build on Ubuntu 22.04 so
@@ -71,7 +72,7 @@ the binaries need only glibc 2.35.
 The same run writes `dist/tide-music_<version>_amd64.deb` plus the stable
 `Tide-amd64.deb`. It installs the AppDir's `usr` tree under `/usr`, so every
 runtime path is the same in both packages. `packaging/linux/debian/control`
-lists the libraries Tide links or opens by name; mpv, yt-dlp and Python stay
+lists the libraries Tide links or opens by name; mpv, yt-dlp, Deno and Python stay
 bundled. There are no maintainer scripts: dpkg triggers refresh the menu and
 icons. A copy at `/usr/bin/tide-music` with a dpkg record never replaces its
 own files. `scripts/smoke-deb.sh` installs the package with required

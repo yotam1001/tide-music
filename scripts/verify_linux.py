@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -127,6 +128,15 @@ def main():
             if not any(line.split()[:1] == [option] for line in options.splitlines()):
                 raise RuntimeError(f'Bundled mpv lacks {option}')
         run(lib / 'bin/yt-dlp', '--version')
+        # Signed-in songs need yt-dlp to find Deno the way Tide starts it: on
+        # PATH in the same folder. Given no address, yt-dlp only reports itself.
+        report = subprocess.run([lib / 'bin/yt-dlp', '--ignore-config', '--verbose'],
+                                env={**os.environ, 'PATH': f'{lib / "bin"}:/usr/bin:/bin'},
+                                capture_output=True, text=True, timeout=60)
+        deno = json.loads((lib / 'runtime.lock.json').read_text())['deno']['version']
+        if f'JS runtimes: deno-{deno}' not in report.stdout + report.stderr:
+            raise RuntimeError('yt-dlp cannot use the bundled Deno: ' + report.stderr[-2000:])
+        print('PASS: yt-dlp finds the bundled Deno', flush=True)
         run(lib / 'python/bin/python3', '-I', '-B', '-c',
             'import ytmusicapi, requests, certifi, ruamel.yaml; print("helper imports ok")')
         if not (lib / 'helpers/youtube_music.py').is_file():

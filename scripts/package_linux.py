@@ -1,6 +1,6 @@
 """Build the stable Tide AppImage and Debian package on Linux (x86_64).
 
-The AppImage carries Tide, its sign-in helpers, pinned mpv, yt-dlp and a
+The AppImage carries Tide, its sign-in helpers, pinned mpv, yt-dlp, Deno and a
 standalone Python for the account helper, exactly like the Windows install and
 the macOS bundle. Output: dist/Tide-<version>-x86_64.AppImage plus the stable
 alias dist/Tide-x86_64.AppImage used by releases/latest/download links and
@@ -21,6 +21,7 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 PACK = ROOT / 'packaging/linux'
@@ -93,6 +94,13 @@ def runtime(lib, work):
     if f'{ytdlp["sha256"]}  yt-dlp_linux' not in sums.read_text().splitlines():
         raise RuntimeError('yt-dlp digest not found in official SHA2-256SUMS')
     (lib / 'bin/yt-dlp').chmod(0o755)
+    # Deno sits beside yt-dlp, which runs it to decode YouTube's stream links.
+    # Without it songs play signed out but fail for every connected account.
+    archive = work / 'deno.zip'
+    download(lock['deno'], archive)
+    with zipfile.ZipFile(archive) as bundle:
+        (lib / 'bin/deno').write_bytes(bundle.read('deno'))
+    (lib / 'bin/deno').chmod(0o755)
     account_helper(lock, lib, work)
     shutil.copy(PACK / 'runtime.lock.json', lib)
 
@@ -162,6 +170,7 @@ def build_appdir(appdir, binaries, version, with_runtime, work):
     share = appdir / 'usr/share/tide-music'
     share.mkdir(parents=True)
     shutil.copytree(ROOT / 'packaging/macos/licenses', share / 'licenses')
+    shutil.copytree(PACK / 'licenses', share / 'licenses', dirs_exist_ok=True)
     shutil.copy2(PACK / 'THIRD_PARTY_NOTICES.md', share)
     shutil.copy2(ROOT / 'LICENSE', share / 'LICENSE')
     stage_browser_companion(share)
@@ -225,7 +234,7 @@ def make_deb(appdir, output, version, work):
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument('--no-runtime', action='store_true',
-                        help='development build without mpv, yt-dlp and Python')
+                        help='development build without mpv, yt-dlp, Deno and Python')
     parser.add_argument('--skip-build', action='store_true',
                         help='package existing release binaries')
     parser.add_argument('--out', type=Path, default=Path('dist'))

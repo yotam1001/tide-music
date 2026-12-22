@@ -14,7 +14,7 @@ class LinuxPackagingTests(unittest.TestCase):
         self.assertEqual(lock['schema_version'], 1)
         self.assertEqual(set(lock['mpv']), {'x86_64'})
         entries = [lock['appimage_runtime']['x86_64'], lock['mpv']['x86_64'], lock['yt-dlp'],
-                   lock['yt-dlp']['checksums'], lock['python']['x86_64']]
+                   lock['yt-dlp']['checksums'], lock['deno'], lock['python']['x86_64']]
         for entry in entries:
             with self.subTest(url=entry['url']):
                 self.assertTrue(entry['url'].startswith('https://github.com/'))
@@ -26,6 +26,9 @@ class LinuxPackagingTests(unittest.TestCase):
         self.assertEqual(lock['mpv']['x86_64']['format'], 'appimage')
         self.assertEqual(lock['yt-dlp']['version'], mac['yt-dlp']['version'])
         self.assertEqual(lock['yt-dlp']['checksums'], mac['yt-dlp']['checksums'])
+        # Same Deno as Windows: yt-dlp needs it for signed-in songs.
+        windows = (ROOT / 'scripts/setup-runtime.ps1').read_text(encoding='utf-8')
+        self.assertIn(f"'v{lock['deno']['version']}'", windows)
         self.assertEqual(lock['python']['x86_64']['version'], mac['python']['arm64']['version'])
 
     def test_packaging_scripts(self):

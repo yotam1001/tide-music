@@ -14,5 +14,5 @@ Description: Lightweight YouTube Music player
  small native window, with a Mini player, lyrics, Jams and desktop media
  controls.
  .
- The package carries its own mpv, yt-dlp and Python in /usr/lib/tide-music, so
- it does not change or depend on the system's versions.
+ The package carries its own mpv, yt-dlp, Deno and Python in
+ /usr/lib/tide-music, so it does not change or depend on the system's versions.

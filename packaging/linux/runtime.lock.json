@@ -32,6 +32,13 @@
       "license": "Unlicense"
     }
   },
+  "deno": {
+    "url": "https://github.com/denoland/deno/releases/download/v2.9.7/deno-x86_64-unknown-linux-gnu.zip",
+    "sha256": "c6527f24f4b16031d3ae4fa9f658d5f11534c8d84ce7dc8502420280919c3490",
+    "version": "2.9.7",
+    "source": "official Deno release; the JavaScript runtime yt-dlp needs for signed-in YouTube Music streams, same version as Windows",
+    "license": "MIT"
+  },
   "python": {
     "x86_64": {
       "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.14.10%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
