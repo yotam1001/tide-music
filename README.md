@@ -59,7 +59,8 @@ no Tide account, no analytics and no crash uploader.
 
 ### Windows
 
-1. Download **[TideSetup.exe](https://github.com/yotam1001/tide-music/releases/latest/download/TideSetup.exe)** and install it.
+1. Download **[TideSetup.exe](https://github.com/yotam1001/tide-music/releases/latest/download/TideSetup.exe)** and install it,
+   or run `winget install --id TideMusic.Tide -e` in a terminal.
 2. Click the profile icon, then **Sign in with Google**. Pick your Music profile, open Library and click **Connect this profile**.
 3. Press play.
 

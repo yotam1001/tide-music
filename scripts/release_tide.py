@@ -580,6 +580,7 @@ try {
             python("sign-update.py", "--installer", temp / LINUX, "--version", self.version,
                    "--verify", temp / LINUX_MANIFEST)
         print(f"Verified public release: {release['url']}")
+        print(f"Next: python scripts/submit_winget.py {self.version} (see docs/WINGET.md)")
 
 
 def main():
