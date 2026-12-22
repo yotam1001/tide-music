@@ -244,6 +244,22 @@ impl Preparation {
             state.promoted = Some(token);
             return Taken::InFlight(token);
         }
+        // Skipping onto a ready song while the one after it is being extracted:
+        // keep that work, since a second skip will want it.
+        if !matching
+            && state
+                .source
+                .as_deref()
+                .is_some_and(|source| !source.is_empty())
+            && state.ready.is_none()
+            && state.retry_after.is_none()
+            && !self.closed.load(Ordering::Acquire)
+        {
+            if let Some(stream) = state.take_recent(source) {
+                state.remember(source.to_owned(), stream.clone());
+                return Taken::Ready(stream);
+            }
+        }
         let result = if matching {
             state.ready.take().filter(PreparedStream::is_fresh)
         } else {

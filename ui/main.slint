@@ -3,7 +3,7 @@ import { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, Lyri
 import { ControlMotion, Theme, LayoutMetrics, TideSlider, LibraryButton, LibraryTab, NavigationButton, EqualizerBars, PreferenceRow } from "theme.slint";
 import { Cover, PlaylistTile, LoadingTracks, EmptyState, ArtistLink, SongRow, LibraryEntry, HomeCard, UpdateAction, SidebarCollection, QuickTile, MixHero, TideField, PinnedTile, CollectionArt, BrowseTile, MoodChip, RatingButton, SongActions } from "components.slint";
 import { QueueDrawer } from "queue.slint";
-import { SettingsPage, SettingsIcons, SettingsTheme, SettingsNavItem, SettingsRailFooter, SettingsAccountChip, SettingsPageFade, SettingsGroup, SettingRow, SettingBlock, SettingItem, SettingToggle, SegmentedControl, ThemeCard, MiniPlayerPreview, EqualizerPreset, ShortcutSetting, StatusPill, RowSeparator } from "settings.slint";
+import { SettingsPage, SettingsIcons, SettingsTheme, SettingsNavItem, SettingsRailFooter, SettingsAccountChip, SettingsPageFade, SettingsGroup, SettingsHero, SoundPicture, KeyPicture, SettingRow, SettingBlock, SettingItem, SettingToggle, SegmentedControl, ThemeCard, MiniPlayerPreview, EqualizerPreset, ShortcutSetting, StatusPill, RowSeparator } from "settings.slint";
 import { PlayerBar } from "player.slint";
 import { LyricsPage } from "lyrics.slint";
 
@@ -405,8 +405,9 @@ export component AppWindow inherits Window {
     in property <image> track-artwork-large;
     // The size Now Playing draws the cover at; it is decoded at exactly this.
     out property <length> now-playing-art: 480px;
-    // The playing song and the two after it, at cover size, for the Jam page.
-    in property <[image]> jam-covers;
+    // The playing song and the two after it, at cover size,
+    // for the Jam and Settings pages.
+    in property <[image]> next-covers;
     callback now-playing-toggled();
     changed now-playing-open => { root.now-playing-toggled(); }
     in property <float> position;
@@ -442,6 +443,8 @@ export component AppWindow inherits Window {
     in property <bool> has-detail-tint: false;
     in property <color> now-tint;
     in property <bool> has-now-tint: false;
+    // The playing cover's own main colour, for Now Playing.
+    in property <color> now-cover-colour: #96969a;
     private property <color> hero-color: root.has-now-tint ? root.now-tint
         : root.detail-open && root.has-detail-tint ? root.detail-tint : Theme.accent;
     // Tint every surface, not only the player and headers. The app keeps the choice.
@@ -1612,7 +1615,11 @@ export component AppWindow inherits Window {
                                             }
                                             if root.account-connected && root.full-sidebar && !root.jam-guest : HorizontalLayout {
                                                 height: 200px; spacing: 16px;
-                                                // Your playlists, leading, with the mix to their right: three rows, as many columns as fit.
+                                                MixHero {
+                                                    horizontal-stretch: 1; min-width: 0px; field: root.page-field; picks: root.recommendations;
+                                                    light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.open-supermix(); }
+                                                }
+                                                // Your playlists, right beside the mix: three rows, as many columns as fit.
                                                 home-side := Rectangle {
                                                     property <int> columns: root.browse-width >= 1300px ? 3 : root.browse-width >= 860px ? 2 : 1;
                                                     property <length> tile-width: (self.width - 10px * (self.columns - 1)) / self.columns;
@@ -1628,10 +1635,6 @@ export component AppWindow inherits Window {
                                                         light-mode: root.light-mode; enabled: root.browsing-enabled;
                                                         open => { if index == 0 { root.play-liked(); } else { root.select-library-playlist(self.playlist); } }
                                                     }
-                                                }
-                                                MixHero {
-                                                    horizontal-stretch: 1; min-width: 0px; field: root.page-field; picks: root.recommendations;
-                                                    light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.open-supermix(); }
                                                 }
                                             }
                                             if root.account-connected && root.height >= 620px && !root.full-sidebar : home-quick := Rectangle {
@@ -1806,7 +1809,7 @@ export component AppWindow inherits Window {
                     // Backdrop: one flat field tinted from the cover, which also lets
                     // the covers on it have round corners. Nothing here moves, so it
                     // costs no CPU while music plays.
-                    property <color> field: Theme.window.mix(root.hero-color, Theme.light ? 0.82 : 0.74);
+                    property <color> field: Theme.window.mix(root.now-cover-colour, Theme.light ? 0.66 : 0.56);
                     HorizontalLayout {
                         padding-left: 56px; padding-right: 56px; padding-top: 56px; padding-bottom: 32px;
                         // Art, details and (on wide screens) the queue read as one centred group.
@@ -2035,7 +2038,7 @@ export component AppWindow inherits Window {
                                     Cover {
                                         ground: root.page-field;
                                         width: root.jam-queue-visible ? LayoutMetrics.cover-side : 56px; height: self.width;
-                                        artwork: root.jam-queue-visible ? root.jam-covers[0] : root.current-artwork; light-mode: root.light-mode; seed: root.track-title;
+                                        artwork: root.jam-queue-visible ? root.next-covers[0] : root.current-artwork; light-mode: root.light-mode; seed: root.track-title;
                                     }
                                     VerticalLayout {
                                         min-width: 0px; horizontal-stretch: 1; alignment: center; spacing: 6px;
@@ -2127,7 +2130,7 @@ export component AppWindow inherits Window {
                                         Rectangle { x: 0px; y: -1px; width: parent.width + 6px; height: parent.height + 2px; border-radius: 10px; background: root.page-field; }
                                         Cover {
                                             width: parent.width; height: parent.height; ground: root.page-field; light-mode: root.light-mode; seed: root.rows[max(0, root.current-index) + parent.place].title;
-                                            artwork: root.jam-covers[parent.place];
+                                            artwork: root.next-covers[parent.place];
                                         }
                                     }
                                     VerticalLayout {
@@ -2522,9 +2525,9 @@ export component AppWindow inherits Window {
                         property <length> gutter: settings-sheet.split ? 40px : 18px;
                         // Wide windows centre the page; the title lines up with it.
                         property <length> inset: max(0px, (self.width - 1040px) / 2);
-                        property <length> header-height: settings-sheet.split ? 96px : 58px;
+                        property <length> header-height: settings-sheet.split ? 28px : 58px;
                         property <length> overflow: max(0px, settings-flick.content-height - settings-flick.height);
-                        property <bool> scrolled: settings-flick.content-y < -1px;
+                        property <bool> scrolled: !settings-sheet.split && settings-flick.content-y < -1px;
                         property <bool> more-below: self.overflow > 1px && -settings-flick.content-y < self.overflow - 1px;
                         settings-flick := Flickable {
                             y: settings-content.header-height; width: parent.width; height: parent.height - self.y - 1px;
@@ -2534,16 +2537,16 @@ export component AppWindow inherits Window {
                             settings-pages := VerticalLayout {
                                 x: settings-content.inset; width: min(settings-flick.width, 1040px);
                                 padding-left: settings-content.gutter; padding-right: settings-content.gutter;
-                                padding-top: 4px; padding-bottom: 32px; spacing: 24px; alignment: start;
+                                padding-top: 0px; padding-bottom: 32px; spacing: 16px; alignment: start;
 
                             // ── Account ──
                             if root.settings-shown-page == SettingsPage.account : SettingsPageFade {
                                 Rectangle {
-                                    border-radius: 14px;
-                                    background: Theme.light ? #f3e3da : #2a1e27;
-                                    border-width: 1px; border-color: Theme.light ? #e6cfc3 : #3a2934;
+                                    border-radius: 10px;
+                                    min-height: settings-sheet.split ? LayoutMetrics.cover-side + 48px : 0px;
+                                    background: root.page-field;
                                     HorizontalLayout {
-                                        padding: 18px; spacing: 16px; cross-axis-alignment: center;
+                                        padding: settings-sheet.split ? 32px : 18px; spacing: settings-sheet.split ? 24px : 16px; cross-axis-alignment: center;
                                         Rectangle {
                                             width: 60px; height: 60px; border-radius: 30px;
                                             background: root.account-verified ? Theme.accent : Theme.selected;
@@ -2551,7 +2554,7 @@ export component AppWindow inherits Window {
                                         }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 6px; alignment: center;
-                                            Text { text: root.account-name != "" ? root.account-name : "YouTube Music"; color: root.foreground; font-size: 19px; font-weight: 800; overflow: elide; }
+                                            Text { text: root.account-name != "" ? root.account-name : "YouTube Music"; color: root.foreground; font-size: settings-sheet.split ? 44px : 19px; font-weight: 800; overflow: elide; }
                                             HorizontalLayout {
                                                 alignment: start;
                                                 StatusPill {
@@ -2679,6 +2682,21 @@ export component AppWindow inherits Window {
 
                             // ── Playback ──
                             if root.settings-shown-page == SettingsPage.playback : SettingsPageFade {
+                                if settings-sheet.split : SettingsHero {
+                                    title: "Playback"; detail: "How songs start, end and follow each other."; field: root.page-field;
+                                    note: root.crossfade-seconds > 0 && !root.bit-perfect ? root.crossfade-seconds + " seconds of overlap between songs" : "";
+                                    art-width: LayoutMetrics.cover-side * 2 + 12px;
+                                    // This song and the next, overlapping as far as crossfade does.
+                                    Rectangle {
+                                        x: LayoutMetrics.cover-side + 12px - (root.bit-perfect ? 0 : root.crossfade-seconds) * 9px; width: LayoutMetrics.cover-side; height: self.width;
+                                        animate x { duration: ControlMotion.enabled ? 300ms : 0ms; easing: ease-out; }
+                                        Cover { width: parent.width; height: parent.height; ground: root.page-field; light-mode: root.light-mode; artwork: root.next-covers[1]; seed: root.rows[root.current-index + 1].title; }
+                                    }
+                                    Rectangle {
+                                        x: 0px; y: -1px; width: LayoutMetrics.cover-side + (root.crossfade-seconds > 0 && !root.bit-perfect ? 5px : 0px); height: LayoutMetrics.cover-side + 2px; border-radius: 10px; background: root.page-field;
+                                    }
+                                    Cover { x: 0px; y: 0px; width: LayoutMetrics.cover-side; height: self.width; ground: root.page-field; light-mode: root.light-mode; artwork: root.next-covers[0]; seed: root.track-title; }
+                                }
                                 SettingsGroup {
                                     title: "Transitions";
                                     note: root.bit-perfect ? "Off while Bit-perfect output is on (Audio)." : "";
@@ -2710,6 +2728,12 @@ export component AppWindow inherits Window {
 
                             // ── Audio ──
                             if root.settings-shown-page == SettingsPage.audio : SettingsPageFade {
+                                if settings-sheet.split : SettingsHero {
+                                    title: "Audio"; field: root.page-field; art-width: 396px;
+                                    detail: root.audio-device-index >= 0 && root.audio-device-index < root.audio-device-names.length ? root.audio-device-names[root.audio-device-index] : "Output device, volume and sound.";
+                                    note: root.audio-quality;
+                                    SoundPicture { width: 396px; height: LayoutMetrics.cover-side; preset: root.equalizer; flat: root.bit-perfect; }
+                                }
                                 SettingsGroup {
                                     title: "Output";
                                     SettingBlock {
@@ -2745,6 +2769,15 @@ export component AppWindow inherits Window {
 
                             // ── Appearance ──
                             if root.settings-shown-page == SettingsPage.appearance : SettingsPageFade {
+                                if settings-sheet.split : SettingsHero {
+                                    title: "Appearance"; field: root.page-field; art-width: LayoutMetrics.cover-side + 212px;
+                                    detail: root.tint-window && root.track-title != "" ? "Coloured by " + root.track-title + "." : "Theme, motion and the mini player.";
+                                    // The playing cover and the colours Tide is wearing because of it.
+                                    Cover { x: 0px; y: 0px; width: LayoutMetrics.cover-side; height: self.width; ground: root.page-field; light-mode: root.light-mode; artwork: root.next-covers[0]; seed: root.track-title; }
+                                    for swatch[index] in [root.hero-color, Theme.accent, Theme.pressed, Theme.window] : Rectangle {
+                                        x: LayoutMetrics.cover-side + 12px + index * 50px; y: 0px; width: 44px; height: LayoutMetrics.cover-side; border-radius: 9px; background: swatch;
+                                    }
+                                }
                                 SettingsGroup {
                                     title: "Theme";
                                     SettingBlock {
@@ -2794,6 +2827,12 @@ export component AppWindow inherits Window {
 
                             // ── Controls ──
                             if root.settings-shown-page == SettingsPage.controls : SettingsPageFade {
+                                if settings-sheet.split : SettingsHero {
+                                    title: "Controls"; detail: "Keyboard, media keys and gestures."; field: root.page-field; art-width: 440px;
+                                    KeyPicture { x: 0px; y: 0px; width: 110px; height: LayoutMetrics.cover-side; key: "J"; action: "Back 10 s"; }
+                                    KeyPicture { x: 122px; y: 0px; width: 196px; height: LayoutMetrics.cover-side; key: "Space"; action: "Play or pause"; }
+                                    KeyPicture { x: 330px; y: 0px; width: 110px; height: LayoutMetrics.cover-side; key: "L"; action: "Forward 10 s"; }
+                                }
                                 SettingsGroup {
                                     title: "Keyboard shortcuts";
                                     note: (root.mac-os ? "Select a shortcut, then press a ⌘, ⌥ or ⌃ combination. Esc cancels. " : "Select a shortcut, then press a Ctrl or Alt combination. Esc cancels. ")
@@ -2829,15 +2868,15 @@ export component AppWindow inherits Window {
                             // ── About ──
                             if root.settings-shown-page == SettingsPage.about : SettingsPageFade {
                                 Rectangle {
-                                    border-radius: 14px;
-                                    background: Theme.light ? #f3e3da : #2a1e27;
-                                    border-width: 1px; border-color: Theme.light ? #e6cfc3 : #3a2934;
+                                    border-radius: 10px;
+                                    min-height: settings-sheet.split ? LayoutMetrics.cover-side + 48px : 0px;
+                                    background: root.page-field;
                                     HorizontalLayout {
-                                        padding: 18px; spacing: 16px; cross-axis-alignment: center;
-                                        Image { width: 60px; height: 60px; source: @image-url("assets/tide-icon.png"); image-fit: contain; }
+                                        padding: settings-sheet.split ? 32px : 18px; spacing: settings-sheet.split ? 24px : 16px; cross-axis-alignment: center;
+                                        Image { width: settings-sheet.split ? 128px : 60px; height: self.width; source: @image-url("assets/tide-icon.png"); image-fit: contain; }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 6px; alignment: center;
-                                            Text { text: "Tide " + root.app-version; color: root.foreground; font-size: 20px; font-weight: 800; overflow: elide; }
+                                            Text { text: "Tide " + root.app-version; color: root.foreground; font-size: settings-sheet.split ? 44px : 20px; font-weight: 800; overflow: elide; }
                                             if root.update-current || root.update-busy || root.update-available || root.update-phase != 0 : HorizontalLayout {
                                                 alignment: start;
                                                 StatusPill { text: settings-sheet.update-summary; tone: settings-sheet.update-tone; }
@@ -2930,10 +2969,11 @@ export component AppWindow inherits Window {
                             animate opacity { duration: ControlMotion.feedback; }
                         }
                         HorizontalLayout {
-                            y: 0px; height: settings-content.header-height;
+                            y: settings-sheet.split ? 16px : 0px; height: settings-sheet.split ? 40px : settings-content.header-height;
                             padding-left: settings-content.gutter + settings-content.inset; padding-right: settings-sheet.split ? 20px : 12px; spacing: 12px;
                             cross-axis-alignment: center;
-                            VerticalLayout {
+                            Rectangle { horizontal-stretch: settings-sheet.split ? 1 : 0; min-width: 0px; }
+                            if !settings-sheet.split : VerticalLayout {
                                 horizontal-stretch: 1; min-width: 0px; spacing: 2px; alignment: center;
                                 Text {
                                     text: root.settings-shown-page == SettingsPage.account ? "Account"
@@ -2942,14 +2982,6 @@ export component AppWindow inherits Window {
                                         : root.settings-shown-page == SettingsPage.controls ? "Controls"
                                         : root.settings-shown-page == SettingsPage.about ? "About Tide" : "Playback";
                                     color: root.foreground; font-size: settings-sheet.split ? 30px : 20px; font-weight: 800; overflow: elide;
-                                }
-                                if settings-sheet.split : Text {
-                                    text: root.settings-shown-page == SettingsPage.account ? "Your YouTube Music connection"
-                                        : root.settings-shown-page == SettingsPage.audio ? "Output device, volume and sound"
-                                        : root.settings-shown-page == SettingsPage.appearance ? "Theme, motion and the mini player"
-                                        : root.settings-shown-page == SettingsPage.controls ? "Keyboard, media keys and gestures"
-                                        : root.settings-shown-page == SettingsPage.about ? "Version, updates and support" : "How songs start, end and follow each other";
-                                    color: root.secondary; font-size: 13px; overflow: elide;
                                 }
                             }
                             close-button := LibraryButton {

@@ -2375,6 +2375,7 @@ fn refresh(ui: &AppWindow, state: &State) {
             |tint| ui.set_now_tint(tint),
             |has| ui.set_has_now_tint(has),
         );
+        set_cover_colour(ui, &current_art);
         ui.set_track_artwork(current_art);
         // Now Playing shows the cover at up to 420px: fetch a large one only
         // while it is open, and drop it afterwards.
@@ -2396,7 +2397,7 @@ fn refresh(ui: &AppWindow, state: &State) {
         ui.set_track_artwork(slint::Image::default());
         ui.set_track_artwork_large(slint::Image::default());
     }
-    update_jam_covers(ui, state, &mut artwork);
+    update_next_covers(ui, state, &mut artwork);
 }
 
 fn patch_queue_artwork(ui: &AppWindow, state: &State) {
@@ -2451,6 +2452,9 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
             }
         }
     }
+    if ui.get_now_playing_open() {
+        visible_indices.extend((current + 1..tracks.len()).take(7));
+    }
     if jam_queue_visible {
         let range = artwork_view::uniform_visible_range(
             ui.get_jam_queue_y(),
@@ -2491,6 +2495,7 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
             |has| ui.set_has_now_tint(has),
         );
         if ui.get_track_artwork() != current_art {
+            set_cover_colour(ui, &current_art);
             ui.set_track_artwork(current_art);
         }
         let large = t
@@ -2503,12 +2508,12 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
             ui.set_track_artwork_large(large);
         }
     }
-    update_jam_covers(ui, state, &mut artwork);
+    update_next_covers(ui, state, &mut artwork);
 }
 
-/// The Jam page's covers: the playing song and the two after it, at full size.
-fn update_jam_covers(ui: &AppWindow, state: &State, artwork: &mut ArtworkCache) {
-    let covers: Vec<slint::Image> = if ui.get_jam_open() {
+/// The playing song and the two after it at full size, for the Jam and Settings pages.
+fn update_next_covers(ui: &AppWindow, state: &State, artwork: &mut artwork::ArtworkCache) {
+    let covers: Vec<slint::Image> = if ui.get_jam_open() || ui.get_settings_open() {
         let queue = &state.settings.queue;
         queue
             .tracks
@@ -2526,11 +2531,21 @@ fn update_jam_covers(ui: &AppWindow, state: &State, artwork: &mut ArtworkCache) 
     } else {
         Vec::new()
     };
-    let shown = ui.get_jam_covers();
+    let shown = ui.get_next_covers();
     if shown.row_count() != covers.len() || shown.iter().zip(&covers).any(|(a, b)| a != *b) {
-        ui.set_jam_covers(ModelRc::new(VecModel::from(covers)));
+        ui.set_next_covers(ModelRc::new(VecModel::from(covers)));
     }
 }
+/// Now Playing wears the cover's own colour, not the cleaned-up tint.
+fn set_cover_colour(ui: &AppWindow, image: &slint::Image) {
+    if let Some([r, g, b]) = image
+        .to_rgb8()
+        .and_then(|pixels| artwork::cover_colour(pixels.as_bytes()))
+    {
+        ui.set_now_cover_colour(slint::Color::from_rgb_u8(r, g, b));
+    }
+}
+
 /// A cover's tint when the cache has not computed one yet.
 fn artwork_tint(image: &slint::Image) -> Option<slint::Color> {
     let [r, g, b] = artwork::compute_tint_rgb(image.to_rgb8()?.as_bytes())?;
@@ -2733,6 +2748,18 @@ fn next_queue_index(s: &State) -> Option<usize> {
     next_playable(&s.settings.queue, s.settings.repeat, |track| {
         skip_disliked(s, track)
     })
+}
+
+/// The song after the next one, so a quick second skip is also ready.
+fn second_queue_index(s: &State, next: usize) -> Option<usize> {
+    s.settings
+        .queue
+        .tracks
+        .iter()
+        .enumerate()
+        .skip(next + 1)
+        .find(|(_, track)| !skip_disliked(s, track))
+        .map(|(index, _)| index)
 }
 
 // Queue and transport changes can supersede a shuffle without loading a new engine generation.
@@ -5435,11 +5462,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let p = engine.snapshot();
                 let eligible = preparation_eligible(s.active_playback, s.generation, &p);
                 let allowed = local_controls_allowed(&s);
-                let next = if eligible && allowed {
-                    next_queue_index(&s).map(|index| s.settings.queue.tracks[index].source.as_str())
+                let next_index = if eligible && allowed {
+                    next_queue_index(&s)
                 } else {
                     None
                 };
+                let source = |index: usize| s.settings.queue.tracks[index].source.as_str();
+                let next = next_index.map(source);
+                let second = next_index
+                    .and_then(|index| second_queue_index(&s, index))
+                    .map(source);
                 // Extraction takes seconds, so start it for the song most
                 // likely to be clicked while the listener is still choosing.
                 let candidate = weak
@@ -5453,12 +5485,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .as_ref()
                     .filter(|(_, since)| LIKELY_WINDOW.contains(&since.elapsed()))
                     .map(|(source, _)| source.as_str());
-                // The queue comes first; a finished stream stays available
-                // while the guess is prepared.
-                let wanted = match next {
-                    Some(next) if !engine.next_is_prepared(next) => Some(next),
-                    _ => guess.or(next),
-                };
+                // While a skipped-to song loads, leave the preparation of the
+                // one after it running: the next press may want it.
+                if s.active_playback && allowed && p.loading && guess.is_none() {
+                    return;
+                }
+                // The queue comes first, then the likely click, then the song
+                // after next. Finished streams stay available meanwhile.
+                let wanted = [next, guess, second]
+                    .into_iter()
+                    .flatten()
+                    .find(|source| !engine.next_is_prepared(source))
+                    .or(next)
+                    .or(guess);
                 let _ = engine.prepare_next(wanted);
             },
         );
@@ -6067,7 +6106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let queue_view = (
                     u.get_queue_open(),
                     u.get_jam_queue_visible(),
-                    u.get_jam_open(),
+                    u.get_jam_open() || u.get_settings_open(),
                     u.get_now_playing_open(),
                     u.get_now_playing_art(),
                     u.get_queue_artwork_y(),

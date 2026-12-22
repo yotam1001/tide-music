@@ -185,6 +185,41 @@ pub(crate) fn compute_tint_rgb(pixels: &[u8]) -> Option<[u8; 3]> {
     Some([channel(r), channel(g), channel(b)])
 }
 
+/// The cover's own main colour, at a brightness that suits a backdrop. Unlike
+/// the tint, its hue and softness are left as they are.
+pub(crate) fn cover_colour(pixels: &[u8]) -> Option<[u8; 3]> {
+    const FAMILIES: usize = 24;
+    let mut families = [[0.0f32; 4]; FAMILIES];
+    let mut lit = 0.0f32;
+    for rgb in pixels.as_chunks::<3>().0.iter().step_by(3) {
+        let [r, g, b] = rgb.map(|v| f32::from(v) / 255.0);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        // Black borders and shadows are on most covers.
+        if max < 0.16 {
+            continue;
+        }
+        lit += 1.0;
+        if max - min < 0.06 {
+            continue;
+        }
+        let weight = max - min;
+        let hue = hue_degrees(r, g, b);
+        let family = &mut families[(hue / 360.0 * FAMILIES as f32) as usize % FAMILIES];
+        family[0] += r * weight;
+        family[1] += g * weight;
+        family[2] += b * weight;
+        family[3] += weight;
+    }
+    let best = families.iter().max_by(|a, b| a[3].total_cmp(&b[3]))?;
+    // Too little colour to call it one: a black-and-white cover stays grey.
+    if best[3] < lit.max(1.0) * 0.012 {
+        return Some([150, 150, 154]);
+    }
+    let [r, g, b] = [best[0], best[1], best[2]].map(|v| v / best[3]);
+    let scale = 0.72 / r.max(g).max(b).max(0.01);
+    Some([r, g, b].map(|v| (v * scale * 255.0).clamp(0.0, 255.0) as u8))
+}
+
 fn hue_degrees(r: f32, g: f32, b: f32) -> f32 {
     let max = r.max(g).max(b);
     let c = max - r.min(g).min(b);

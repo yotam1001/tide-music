@@ -2,7 +2,7 @@
 // that sit inside them. The sheet itself lives in main.slint, where it can
 // bind directly to the window's preference properties.
 import { Button, CheckBox } from "std-widgets.slint";
-import { ControlMotion, Theme } from "theme.slint";
+import { LayoutMetrics, ControlMotion, Theme } from "theme.slint";
 
 export enum SettingsPage { account, playback, audio, appearance, controls, about }
 
@@ -35,12 +35,12 @@ export global SettingsTheme {
     in-out property <bool> columns: true;
     out property <color> pane: Theme.surface;
     out property <color> rail: Theme.window;
-    out property <color> card: Theme.surface;
-    out property <color> card-border: Theme.divider;
-    out property <color> row-hover: Theme.raised;
-    out property <color> row-pressed: Theme.hover;
-    out property <color> separator: Theme.divider;
-    out property <color> well: Theme.raised;
+    out property <color> card: Theme.raised;
+    out property <color> card-border: Theme.outline;
+    out property <color> row-hover: Theme.hover;
+    out property <color> row-pressed: Theme.pressed;
+    out property <color> separator: Theme.outline;
+    out property <color> well: Theme.surface;
     out property <color> well-border: Theme.outline;
     out property <color> keycap: Theme.hover;
     out property <color> keycap-edge: Theme.chrome;
@@ -161,35 +161,91 @@ export component SettingsPageFade inherits Rectangle {
     preferred-height: page.preferred-height;
     page := VerticalLayout {
         y: root.shift;
-        spacing: 24px; alignment: start;
+        spacing: 16px; alignment: start;
         @children
     }
 }
 
-// Related settings under one title. Flat rows, no boxes: a hairline opens the
-// group, and on wide windows the title sits in a column of its own.
-export component SettingsGroup inherits VerticalLayout {
+// The panel that opens a page: its name, and a live picture of what it controls.
+export component SettingsHero inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> note;
+    in property <color> field;
+    in property <length> art-width;
+    height: LayoutMetrics.cover-side + 48px;
+    border-radius: 10px; clip: true;
+    background: root.field;
+    private property <bool> pictured: root.width >= root.art-width + 340px;
+    VerticalLayout {
+        x: 32px; width: root.width - 64px - (root.pictured ? root.art-width + 32px : 0px); alignment: center; spacing: 8px;
+        Text { text: root.title; color: Theme.text; font-size: 48px; font-weight: 800; letter-spacing: -0.5px; overflow: elide; }
+        Text { text: root.detail; color: Theme.text.with-alpha(0.8); font-size: 15px; wrap: word-wrap; }
+        if root.note != "" : Text { text: root.note; color: Theme.text.with-alpha(0.62); font-size: 13px; overflow: elide; }
+    }
+    Rectangle {
+        x: root.width - 24px - root.art-width; y: 24px; width: root.art-width; height: root.height - 48px;
+        visible: root.pictured;
+        @children
+    }
+}
+
+// The equalizer as a row of tall bars, shaped by the chosen preset.
+export component SoundPicture inherits Rectangle {
+    in property <int> preset;
+    in property <bool> flat;
+    pure function level(band: int) -> float {
+        if root.flat || root.preset == 0 { return 0.5; }
+        if root.preset == 1 { return band < 4 ? 0.98 - band * 0.12 : 0.5; }
+        if root.preset == 2 { return band < 4 ? 0.14 + band * 0.1 : 0.5; }
+        if root.preset == 3 { return band > 6 ? 0.62 + (band - 7) * 0.12 : 0.5; }
+        if root.preset == 4 { return band < 2 ? 0.32 : band < 8 ? 0.8 - abs(band - 5) * 0.09 : 0.4; }
+        return band < 3 ? 0.92 - band * 0.12 : band > 7 ? 0.7 + (band - 8) * 0.11 : 0.46;
+    }
+    for band in 11 : Rectangle {
+        property <length> column: root.width / 11;
+        x: band * self.column; width: self.column - 8px;
+        height: root.height * root.level(band); y: root.height - self.height;
+        border-radius: 5px; background: Theme.accent.mix(Theme.text, 1 - band * 0.05);
+        animate height { duration: ControlMotion.enabled ? 260ms : 0ms; easing: ease-out; }
+    }
+}
+
+// A large key with what it does beneath it.
+export component KeyPicture inherits Rectangle {
+    in property <string> key;
+    in property <string> action;
+    Rectangle { y: 24px; height: parent.height - 72px; border-radius: 12px; background: Theme.window; }
+    Rectangle {
+        y: 16px; height: parent.height - 72px; border-radius: 12px; background: Theme.hover;
+        Text { text: root.key; color: Theme.text; font-size: 26px; font-weight: 750; }
+    }
+    Text { y: parent.height - 34px; width: parent.width; horizontal-alignment: center; text: root.action; color: Theme.text.with-alpha(0.8); font-size: 13px; }
+}
+
+// Related settings on one panel. Wide windows put the title in its own column.
+export component SettingsGroup inherits Rectangle {
     in property <string> title;
     in property <string> note;
-    spacing: 6px;
-    Rectangle { height: 1px; background: SettingsTheme.separator; }
-    if root.title != "" && !SettingsTheme.columns : Text {
-        text: root.title; color: Theme.text; font-size: 16px; font-weight: 750;
-    }
-    HorizontalLayout {
-        spacing: SettingsTheme.columns ? 24px : 0px;
-        VerticalLayout {
-            width: SettingsTheme.columns ? 190px : 0px; padding-top: 14px; alignment: start;
-            Text { text: SettingsTheme.columns ? root.title : ""; color: Theme.text; font-size: 16px; font-weight: 750; wrap: word-wrap; }
+    background: SettingsTheme.card;
+    border-radius: 10px;
+    VerticalLayout {
+        padding-top: 10px; padding-bottom: 12px; padding-left: 16px; padding-right: 8px; spacing: 4px;
+        if root.title != "" && !SettingsTheme.columns : Text { height: 34px; text: "  " + root.title; vertical-alignment: center; color: Theme.text; font-size: 17px; font-weight: 750; }
+        HorizontalLayout {
+            VerticalLayout {
+                width: SettingsTheme.columns ? 216px : 0px; padding-left: SettingsTheme.columns ? 8px : 0px; padding-top: 13px; alignment: start;
+                Text { text: SettingsTheme.columns ? root.title : ""; color: Theme.text; font-size: 18px; font-weight: 750; wrap: word-wrap; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1; min-width: 0px;
+                @children
+            }
         }
-        VerticalLayout {
-            horizontal-stretch: 1; min-width: 0px; padding-top: 2px; padding-bottom: 2px;
-            @children
+        if root.note != "" : HorizontalLayout {
+            padding-left: SettingsTheme.columns ? 232px : 16px; padding-right: 16px; padding-bottom: 14px;
+            Text { text: root.note; color: Theme.muted; font-size: 12px; wrap: word-wrap; accessible-live-region: polite; }
         }
-    }
-    if root.note != "" : HorizontalLayout {
-        padding-left: SettingsTheme.columns ? 230px : 16px;
-        Text { text: root.note; color: Theme.muted; font-size: 12px; wrap: word-wrap; accessible-live-region: polite; }
     }
 }
 
