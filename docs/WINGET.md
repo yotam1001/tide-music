@@ -31,7 +31,7 @@ installs per user, downloads checksum-pinned private playback dependencies,
 registers `Tide` / `Tide contributors` / `0.4.5` in Windows Apps, and supports
 `--silent`. Its existing uninstall command is noninteractive. Neither operation
 requires elevation. The original release asset must not be overwritten. Revision r2 also isolates the Windows PowerShell module path so setup works when launched from PowerShell 7.
-Setups from 0.4.43 on install in-process without starting PowerShell, so the
+Setups released since 2026-12-22 install in-process without starting PowerShell, so the
 module-path isolation no longer applies to installation. `--silent` keeps the same
 exit codes (0 installed, 1 failed, 2 invalid arguments) and stdout lines
 (`TIDE_PROGRESS|…`, `TIDE_RESULT|…`), and the registered uninstall command is
