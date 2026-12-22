@@ -1107,8 +1107,8 @@ mod tests {
     #[test]
     fn release_notes_open_the_offered_version() {
         assert_eq!(
-            release_notes_url(Some(&Version::parse("0.4.42").unwrap())),
-            "https://github.com/yotam1001/tide-music/releases/tag/v0.4.42"
+            release_notes_url(Some(&Version::parse("0.4.43").unwrap())),
+            "https://github.com/yotam1001/tide-music/releases/tag/v0.4.43"
         );
         assert_eq!(
             release_notes_url(None),
@@ -1666,6 +1666,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_start_failure_is_retryable_without_discarding_verified_download() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetErrorMode(mode: u32) -> u32;
+        }
+        // Fail without the "Unsupported 16-Bit Application" dialog, which would
+        // appear on the desktop of whoever runs this test.
+        const SEM_FAILCRITICALERRORS: u32 = 1;
+        // SAFETY: no pointers are passed; this only changes this test process.
+        unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("TideSetup.exe");
         let bytes = b"signed fixture that is not a Windows executable";

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.43 - 2026-12-22
+
 - Songs you are likely to play next start much sooner. As well as the
   next song in the queue, Tide now gets the top search result and the first song
   of an open playlist, album or artist ready before you press play. Other songs
