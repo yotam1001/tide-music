@@ -42,9 +42,12 @@ runuser -u tide-smoke -- env -i HOME=/home/tide-smoke PATH=/usr/bin:/bin \
 echo "== Open the window"
 apt-get install -y -qq --no-install-recommends \
     xvfb xauth dbus dbus-x11 xdotool imagemagick desktop-file-utils procps > /dev/null
+# Without -noreset, Xvfb resets when its last client leaves and drops a program
+# that is just connecting, such as Tide opening right after the sign-in probe.
+screen='-screen 0 1280x800x24 -noreset'
 # The Jam check starts the UI toolkit, so the full check needs a display.
 runuser -u tide-smoke -- env -i HOME=/home/tide-smoke PATH=/usr/bin:/bin \
-    xvfb-run -a "${verify[@]}"
+    xvfb-run -a -s "$screen" "${verify[@]}"
 desktop-file-validate /usr/share/applications/tide-music.desktop
 cat > "$work/open.sh" <<'EOF'
 set -eu
@@ -71,7 +74,7 @@ echo "PASS: Tide opened a window and its media controls"
 EOF
 status=0
 runuser -u tide-smoke -- env -i HOME=/home/tide-smoke PATH=/usr/bin:/bin LANG=C.UTF-8 \
-    xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- sh "$work/open.sh" || status=$?
+    xvfb-run -a -s "$screen" dbus-run-session -- sh "$work/open.sh" || status=$?
 cp /home/tide-smoke/tide.log /home/tide-smoke/tide.png "$output/" 2>/dev/null || true
 if [ "$status" != 0 ]; then
     cat /home/tide-smoke/tide.log || true

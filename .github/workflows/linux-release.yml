@@ -34,7 +34,7 @@ jobs:
       - run: python3 scripts/test_package_linux.py
       - name: Build, verify and package stable Tide
         run: |
-          xvfb-run -a scripts/package-linux.sh
+          xvfb-run -a -s '-screen 0 1280x800x24 -noreset' scripts/package-linux.sh
           # xvfb-run can mask a failing exit status; require the output too.
           test -s dist/Tide-x86_64.AppImage
           test -s dist/Tide-amd64.deb

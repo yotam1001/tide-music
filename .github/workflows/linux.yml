@@ -46,7 +46,7 @@ jobs:
           # MPRIS driven by a D-Bus client, Mini pin/opacity on a real X
           # window, and global chords pressed through XTEST. (The Jam smoke
           # needs mpv and runs against the bundled runtime when packaging.)
-          xvfb-run -a dbus-run-session -- cargo test -p tide-linux --test desktop --locked -- --ignored --test-threads=1
+          xvfb-run -a -s '-screen 0 1280x800x24 -noreset' dbus-run-session -- cargo test -p tide-linux --test desktop --locked -- --ignored --test-threads=1
       - name: Session key storage without a keyring (0600 key-file fallback)
         run: |
           export XDG_DATA_HOME="$(mktemp -d)"
