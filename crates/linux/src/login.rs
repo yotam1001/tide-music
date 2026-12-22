@@ -25,6 +25,30 @@ fn secure_url(raw: &str) -> Option<url::Url> {
         && u.password().is_none())
     .then_some(u)
 }
+/// Google's own country domains (https://www.google.com/supported_domains).
+/// After a password is accepted, Google sends the main frame through the
+/// `accounts.google.<country>` page for the visitor's region before returning
+/// to YouTube. The list is explicit because not every `google.<tld>` is Google's.
+const GOOGLE_COUNTRIES: &str = "
+    ad ae al am as at az ba be bf bg bi bj bs bt by ca cat cd cf cg ch ci cl cm cn co.ao
+    co.bw co.ck co.cr co.id co.il co.in co.jp co.ke co.kr co.ls co.ma co.mz co.nz co.th
+    co.tz co.ug co.uk co.uz co.ve co.vi co.za co.zm co.zw com.af com.ag com.ar com.au
+    com.bd com.bh com.bn com.bo com.br com.bz com.co com.cu com.cy com.do com.ec com.eg
+    com.et com.fj com.gh com.gi com.gt com.hk com.jm com.kh com.kw com.lb com.ly com.mm
+    com.mt com.mx com.my com.na com.ng com.ni com.np com.om com.pa com.pe com.pg com.ph
+    com.pk com.pr com.py com.qa com.sa com.sb com.sg com.sl com.sv com.tj com.tr com.tw
+    com.ua com.uy com.vc com.vn cv cz de dj dk dm dz ee es fi fm fr ga ge gg gl gm gr gy
+    hn hr ht hu ie im iq is it je jo kg ki kz la li lk lt lu lv md me mg mk ml mn mu mv
+    mw ne nl no nr nu pl pn ps pt ro rs ru rw sc se sh si sk sm sn so sr st td tg tl tm
+    tn to tt vu ws
+";
+/// The one path those country hosts are needed for.
+fn country_handoff(u: &url::Url) -> bool {
+    u.path() == "/accounts/SetSID"
+        && u.host_str()
+            .and_then(|host| host.strip_prefix("accounts.google."))
+            .is_some_and(|country| GOOGLE_COUNTRIES.split_whitespace().any(|c| c == country))
+}
 fn allowed(raw: &str) -> bool {
     secure_url(raw).is_some_and(|u| {
         matches!(
@@ -43,7 +67,7 @@ fn allowed(raw: &str) -> bool {
                     | "gds.google.com"
                     | "ogs.google.com"
             )
-        )
+        ) || country_handoff(&u)
     })
 }
 pub fn subframe_allowed(raw: &str) -> bool {
@@ -70,6 +94,16 @@ pub fn subframe_allowed(raw: &str) -> bool {
                 })
             })
         })
+}
+/// What the window says when a page outside the permitted list was refused.
+/// Only the site's name is shown: sign-in addresses carry secrets.
+fn refused_status(raw: &str) -> String {
+    let site = url::Url::parse(raw)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .filter(|host| host.len() <= 100)
+        .unwrap_or_else(|| "a page".into());
+    format!("Google sent sign-in to {site}, which Tide does not open. If this page stays blank, close it and connect from your regular browser in Tide.")
 }
 pub fn is_google_refusal_url(raw: &str) -> bool {
     secure_url(raw).is_some_and(|u| {
@@ -275,6 +309,7 @@ mod native {
         "location.origin === 'https://music.youtube.com' && !!window.__tideLoginHeaders";
     const HEADERS_SCRIPT: &str = "window.__tideLoginHeaders || ''";
     const LOGIN_DEADLINE: Duration = Duration::from_secs(10 * 60);
+    const REFUSED_DELAY: Duration = Duration::from_secs(3);
     const PROBE_DEADLINE: Duration = Duration::from_secs(30);
 
     #[derive(Default)]
@@ -285,6 +320,7 @@ mod native {
         label: Option<gtk::Label>,
         reading: bool,
         blocked: bool,
+        refused: Option<(String, Instant)>,
         generation: u64,
         done: bool,
         result: Option<Result<Outcome, String>>,
@@ -338,6 +374,9 @@ mod native {
         if allowed(&raw) || subframe_allowed(&raw) {
             decision.use_();
         } else {
+            // WebKit reports no failure for this. `update_ready` tells the user
+            // when no other page starts loading in its place.
+            STATE.with(|s| s.borrow_mut().refused = Some((refused_status(&raw), Instant::now())));
             decision.ignore();
         }
     }
@@ -386,6 +425,9 @@ mod native {
         if trusted && response.is_mime_type_supported() && !attachment {
             decision.use_();
         } else {
+            if is_main {
+                set_status(&refused_status(&raw));
+            }
             decision.ignore();
         }
     }
@@ -414,6 +456,18 @@ mod native {
         };
         if web.uri().is_some_and(|u| is_google_refusal_url(&u)) {
             mark_blocked();
+        }
+        let refused = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.refused
+                .take_if(|(_, since)| since.elapsed() >= REFUSED_DELAY)
+                .filter(|_| !s.blocked)
+        });
+        // On YouTube Music itself a refused address is only an embedded frame.
+        if let Some((status, _)) = refused {
+            if !web.uri().is_some_and(|u| is_music_url(&u)) {
+                set_status(&status);
+            }
         }
         web.evaluate_javascript(
             READY_SCRIPT,
@@ -684,6 +738,9 @@ mod native {
             if matches!(event, LoadEvent::Started | LoadEvent::Redirected) {
                 STATE.with(|s| s.borrow_mut().generation += 1);
             }
+            if matches!(event, LoadEvent::Started | LoadEvent::Committed) {
+                STATE.with(|s| s.borrow_mut().refused = None);
+            }
             if web.uri().is_some_and(|u| is_google_refusal_url(&u)) {
                 mark_blocked();
             }
@@ -808,6 +865,9 @@ mod tests {
             "https://myaccount.google.com/",
             "https://gds.google.com/web/chip",
             "https://ogs.google.com/u/0/widget/account",
+            "https://accounts.google.co.il/accounts/SetSID?ssdc=1",
+            "https://accounts.google.de/accounts/SetSID",
+            "https://accounts.google.com.br/accounts/SetSID",
         ] {
             assert!(allowed(u), "expected main-frame host allowed: {u}");
         }
@@ -817,6 +877,11 @@ mod tests {
             "https://@music.youtube.com/",
             "https://music.youtube.com:444/",
             "https://accounts.google.com.evil.org/",
+            "https://accounts.google.co.il.evil.org/accounts/SetSID",
+            "https://accounts.google.evil/accounts/SetSID",
+            "https://accounts.google.co.il/ServiceLogin",
+            "https://www.google.co.il/accounts/SetSID",
+            "http://accounts.google.co.il/accounts/SetSID",
             "file:///tmp/a",
         ] {
             assert!(!allowed(u), "expected main-frame host rejected: {u}");
@@ -839,6 +904,9 @@ mod tests {
         ] {
             assert!(!subframe_allowed(u), "expected subframe rejected: {u}");
         }
+        let refused = refused_status("https://login.example/path?token=secret");
+        assert!(refused.contains("login.example"));
+        assert!(!refused.contains("path") && !refused.contains("secret"));
         assert!(is_google_refusal_url(
             "https://accounts.google.com/v3/signin/rejected?continue=https://music.youtube.com/"
         ));
