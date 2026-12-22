@@ -443,8 +443,6 @@ export component AppWindow inherits Window {
     in property <bool> has-detail-tint: false;
     in property <color> now-tint;
     in property <bool> has-now-tint: false;
-    // The playing cover's own main colour, for Now Playing.
-    in property <color> now-cover-colour: #96969a;
     private property <color> hero-color: root.has-now-tint ? root.now-tint
         : root.detail-open && root.has-detail-tint ? root.detail-tint : Theme.accent;
     // Tint every surface, not only the player and headers. The app keeps the choice.
@@ -459,7 +457,7 @@ export component AppWindow inherits Window {
     private property <length> wanted-cover: clamp(floor((root.browse-width - 16px * root.home-columns) / root.home-columns / 1px) * 1px, 140px, 200px);
     changed wanted-cover => { LayoutMetrics.cover-side = root.wanted-cover; }
     // One flat tint for header fields, so covers can sit on it with cut corners.
-    private property <color> page-field: Theme.surface.mix(root.hero-color, Theme.light ? 0.86 : 0.82);
+    private property <color> page-field: Theme.surface.mix(root.hero-color, Theme.light ? 0.80 : 0.74);
     private property <length> detail-art: LayoutMetrics.cover-side;
     private property <length> detail-field-height: root.detail-is-artist ? root.detail-art + 84px : root.detail-art + 70px;
     in property <bool> collapsed;
@@ -1809,7 +1807,7 @@ export component AppWindow inherits Window {
                     // Backdrop: one flat field tinted from the cover, which also lets
                     // the covers on it have round corners. Nothing here moves, so it
                     // costs no CPU while music plays.
-                    property <color> field: Theme.window.mix(root.now-cover-colour, Theme.light ? 0.66 : 0.56);
+                    property <color> field: Theme.window.mix(root.hero-color, Theme.light ? 0.66 : 0.54);
                     HorizontalLayout {
                         padding-left: 56px; padding-right: 56px; padding-top: 56px; padding-bottom: 32px;
                         // Art, details and (on wide screens) the queue read as one centred group.

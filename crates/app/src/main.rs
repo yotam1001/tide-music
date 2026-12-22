@@ -2375,7 +2375,6 @@ fn refresh(ui: &AppWindow, state: &State) {
             |tint| ui.set_now_tint(tint),
             |has| ui.set_has_now_tint(has),
         );
-        set_cover_colour(ui, &current_art);
         ui.set_track_artwork(current_art);
         // Now Playing shows the cover at up to 420px: fetch a large one only
         // while it is open, and drop it afterwards.
@@ -2495,7 +2494,6 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
             |has| ui.set_has_now_tint(has),
         );
         if ui.get_track_artwork() != current_art {
-            set_cover_colour(ui, &current_art);
             ui.set_track_artwork(current_art);
         }
         let large = t
@@ -2536,16 +2534,6 @@ fn update_next_covers(ui: &AppWindow, state: &State, artwork: &mut artwork::Artw
         ui.set_next_covers(ModelRc::new(VecModel::from(covers)));
     }
 }
-/// Now Playing wears the cover's own colour, not the cleaned-up tint.
-fn set_cover_colour(ui: &AppWindow, image: &slint::Image) {
-    if let Some([r, g, b]) = image
-        .to_rgb8()
-        .and_then(|pixels| artwork::cover_colour(pixels.as_bytes()))
-    {
-        ui.set_now_cover_colour(slint::Color::from_rgb_u8(r, g, b));
-    }
-}
-
 /// A cover's tint when the cache has not computed one yet.
 fn artwork_tint(image: &slint::Image) -> Option<slint::Color> {
     let [r, g, b] = artwork::compute_tint_rgb(image.to_rgb8()?.as_bytes())?;

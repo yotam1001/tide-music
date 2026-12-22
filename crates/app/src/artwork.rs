@@ -108,132 +108,109 @@ struct Entry {
     last_used: u64,
 }
 
-/// The cover's strongest hue as a clean tint. Averaging every pixel turns most
-/// covers brown, so this picks one hue family and gives it a set brightness.
-/// Covers without real colour stay a neutral grey.
+/// The colour Tide wears for a cover: the hue that fills most of it, as strong
+/// as it is there, at one set lightness. Works in OKLab, where equal steps look
+/// equal, so tan stays tan and a dark blue stays blue.
 pub(crate) fn compute_tint_rgb(pixels: &[u8]) -> Option<[u8; 3]> {
-    const FAMILIES: usize = 24;
-    const NEUTRAL: [u8; 3] = [118, 118, 126];
-    let mut families = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); FAMILIES];
-    let (mut chroma, mut count) = (0.0f32, 0.0f32);
-    for rgb in pixels.as_chunks::<3>().0.iter().step_by(7) {
-        let (r, g, b) = (
-            f32::from(rgb[0]) / 255.0,
-            f32::from(rgb[1]) / 255.0,
-            f32::from(rgb[2]) / 255.0,
-        );
-        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
-        let c = max - min;
-        count += 1.0;
-        chroma += c;
-        if c < 0.08 {
-            continue;
-        }
-        let hue = hue_degrees(r, g, b);
-        // Skin, wood and paper are on most covers and rarely their colour.
-        let weight = c
-            * c
-            * if (15.0..50.0).contains(&hue) {
-                0.45
-            } else {
-                1.0
-            };
-        let family = &mut families[(hue / 360.0 * FAMILIES as f32) as usize % FAMILIES];
-        family.0 += r * weight;
-        family.1 += g * weight;
-        family.2 += b * weight;
-        family.3 += weight;
-    }
-    if count == 0.0 {
-        return None;
-    }
-    let best = (0..FAMILIES).max_by(|&a, &b| {
-        let score = |i: usize| {
-            families[i].3
-                + 0.5 * (families[(i + 1) % FAMILIES].3 + families[(i + FAMILIES - 1) % FAMILIES].3)
-        };
-        score(a).total_cmp(&score(b))
-    })?;
-    let (r, g, b, weight) = families[best];
-    if chroma / count < 0.05 || weight <= 0.0 {
-        return Some(NEUTRAL);
-    }
-    let (r, g, b) = (r / weight, g / weight, b / weight);
-    let mut hue = hue_degrees(r, g, b);
-    // Dark orange reads as mud; terracotta keeps the warmth.
-    // Dark yellow reads as olive, so it goes to the nearer clean neighbour:
-    // terracotta, or a true green.
-    if (12.0..64.0).contains(&hue) {
-        hue = 10.0;
-    } else if (64.0..140.0).contains(&hue) {
-        hue = 150.0;
-    }
-    let max = r.max(g).max(b);
-    let saturation = ((max - r.min(g).min(b)) / max.max(0.01)).clamp(0.35, 0.6);
-    let value = 0.8;
-    let c = value * saturation;
-    let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
-    let (r, g, b) = match (hue / 60.0) as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let channel = |v: f32| ((v + value - c) * 255.0).clamp(0.0, 255.0) as u8;
-    Some([channel(r), channel(g), channel(b)])
-}
-
-/// The cover's own main colour, at a brightness that suits a backdrop. Unlike
-/// the tint, its hue and softness are left as they are.
-pub(crate) fn cover_colour(pixels: &[u8]) -> Option<[u8; 3]> {
-    const FAMILIES: usize = 24;
+    const FAMILIES: usize = 36;
+    const NEUTRAL: [u8; 3] = [117, 117, 120];
+    const LIGHTNESS: f32 = 0.62;
+    // Summed a, b and weight of each hue family, and its pixel count.
     let mut families = [[0.0f32; 4]; FAMILIES];
-    let mut lit = 0.0f32;
+    let (mut sampled, mut lit) = (0u32, 0.0f32);
     for rgb in pixels.as_chunks::<3>().0.iter().step_by(3) {
-        let [r, g, b] = rgb.map(|v| f32::from(v) / 255.0);
-        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        sampled += 1;
+        let [lightness, a, b] = to_oklab(*rgb);
         // Black borders and shadows are on most covers.
-        if max < 0.16 {
+        if lightness <= 0.22 {
             continue;
         }
         lit += 1.0;
-        if max - min < 0.06 {
+        let chroma = a.hypot(b);
+        if chroma <= 0.03 {
             continue;
         }
-        let weight = max - min;
-        let hue = hue_degrees(r, g, b);
-        let family = &mut families[(hue / 360.0 * FAMILIES as f32) as usize % FAMILIES];
-        family[0] += r * weight;
-        family[1] += g * weight;
-        family[2] += b * weight;
-        family[3] += weight;
+        let weight = chroma.min(0.16);
+        let hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+        let family = &mut families[(hue / 10.0) as usize % FAMILIES];
+        family[0] += a * weight;
+        family[1] += b * weight;
+        family[2] += weight;
+        family[3] += 1.0;
     }
-    let best = families.iter().max_by(|a, b| a[3].total_cmp(&b[3]))?;
-    // Too little colour to call it one: a black-and-white cover stays grey.
-    if best[3] < lit.max(1.0) * 0.012 {
-        return Some([150, 150, 154]);
+    if sampled == 0 {
+        return None;
     }
-    let [r, g, b] = [best[0], best[1], best[2]].map(|v| v / best[3]);
-    let scale = 0.72 / r.max(g).max(b).max(0.01);
-    Some([r, g, b].map(|v| (v * scale * 255.0).clamp(0.0, 255.0) as u8))
+    let near = |centre: usize, offset: usize| (centre + FAMILIES + offset - 2) % FAMILIES;
+    let score = |centre: usize| -> f32 {
+        [0.25, 0.7, 1.0, 0.7, 0.25]
+            .iter()
+            .enumerate()
+            .map(|(offset, share)| families[near(centre, offset)][2] * share)
+            .sum()
+    };
+    let best = (0..FAMILIES).max_by(|&a, &b| score(a).total_cmp(&score(b)))?;
+    let mut sum = [0.0f32; 4];
+    for offset in 0..5 {
+        for (total, part) in sum.iter_mut().zip(families[near(best, offset)]) {
+            *total += part;
+        }
+    }
+    let share = sum[3] / lit.max(1.0);
+    // A logo or sticker is not the cover's colour.
+    if share < 0.05 {
+        return Some(NEUTRAL);
+    }
+    let (a, b) = (sum[0] / sum[2], sum[1] / sum[2]);
+    let chroma = (a.hypot(b) * 1.3 * (share / 0.18).min(1.0).powf(0.6)).min(0.13);
+    let mut hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+    // Yellow turns olive when it is dark, so it leans to gold or to green.
+    if (80.0..114.0).contains(&hue) {
+        hue = 72.0 + (hue - 80.0) * 0.18;
+    } else if (114.0..130.0).contains(&hue) {
+        hue = 130.0 + (hue - 114.0) * 0.4;
+    }
+    let (sin, cos) = hue.to_radians().sin_cos();
+    Some(from_oklab([LIGHTNESS, chroma * cos, chroma * sin]))
 }
 
-fn hue_degrees(r: f32, g: f32, b: f32) -> f32 {
-    let max = r.max(g).max(b);
-    let c = max - r.min(g).min(b);
-    if c <= 0.0 {
-        return 0.0;
-    }
-    let sector = if max == r {
-        ((g - b) / c).rem_euclid(6.0)
-    } else if max == g {
-        (b - r) / c + 2.0
-    } else {
-        (r - g) / c + 4.0
-    };
-    sector * 60.0
+fn to_oklab(rgb: [u8; 3]) -> [f32; 3] {
+    let [r, g, b] = rgb.map(|v| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+fn from_oklab([lightness, a, b]: [f32; 3]) -> [u8; 3] {
+    let l = (lightness + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (lightness - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (lightness - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    [
+        4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s,
+        -1.268_438 * l + 2.609_757_4 * m - 0.341_319_4 * s,
+        -0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s,
+    ]
+    .map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        let v = if v <= 0.003_130_8 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
+        (v * 255.0).round() as u8
+    })
 }
 
 /// Delivers synthetic thumbnails to a cache made by `new_synthetic`.
