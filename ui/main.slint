@@ -1,7 +1,7 @@
 import { AboutSlint, Button, ComboBox, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
 import { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, HomeBrowseRow } from "model.slint";
 import { ControlMotion, Theme, LayoutMetrics, TideSlider, LibraryButton, LibraryTab, NavigationButton, EqualizerBars, PreferenceRow } from "theme.slint";
-import { Cover, PlaylistTile, LoadingTracks, EmptyState, ArtistLink, SongRow, LibraryEntry, HomeCard, UpdateAction, SidebarCollection, QuickTile, MixHero, TideField, PinnedTile, CollectionArt, BrowseTile, MoodChip, RatingButton, SongActions } from "components.slint";
+import { Cover, PlaylistTile, SkeletonRows, SkeletonGrid, SkeletonHome, EmptyState, ArtistLink, SongRow, LibraryEntry, HomeCard, UpdateAction, SidebarCollection, QuickTile, MixHero, TideField, PinnedTile, CollectionArt, BrowseTile, MoodChip, RatingButton, SongActions } from "components.slint";
 import { QueueDrawer } from "queue.slint";
 import { SettingsPage, SettingsIcons, SettingsTheme, SettingsNavItem, SettingsRailFooter, SettingsAccountChip, SettingsPageFade, SettingsGroup, SettingsHero, SoundPicture, KeyPicture, SettingRow, SettingBlock, SettingItem, SettingToggle, SegmentedControl, ThemeCard, MiniPlayerPreview, EqualizerPreset, ShortcutSetting, StatusPill, RowSeparator } from "settings.slint";
 import { PlayerBar } from "player.slint";
@@ -957,7 +957,7 @@ export component AppWindow inherits Window {
                                     LibraryButton { width: 36px; height: 36px; round: true; show-tooltip: true; light-mode: root.light-mode; enabled: root.browsing-enabled; icon-path: "M 20 12 L 4 12 M 10 6 L 4 12 L 10 18"; label: root.detail-is-artist ? "Back from artist page" : "Back from collection details"; clicked => { if root.detail-is-artist { root.back-detail(); } else { root.close-detail(); } } }
                                 }
                                 if root.detail-is-artist : HorizontalLayout {
-                                    height: root.detail-art + 12px; padding-left: 8px; spacing: 32px; cross-axis-alignment: center;
+                                    height: root.detail-art + 12px; spacing: 32px; cross-axis-alignment: center;
                                     Cover { width: root.detail-art; height: root.detail-art; circle: true; ground: root.page-field; artwork: root.artist-portrait; light-mode: root.light-mode; }
                                     VerticalLayout {
                                         horizontal-stretch: 1; min-width: 0px; spacing: 4px; alignment: center;
@@ -1105,7 +1105,7 @@ export component AppWindow inherits Window {
                                     horizontal-scrollbar-policy: always-off;
                                     changed visible-height => { root.detail-artwork-height = self.visible-height; }
                                     VerticalLayout {
-                                        width: parent.width - 16px; padding-top: artist-slot.y;
+                                        x: 0px; width: parent.width - 16px; padding-top: artist-slot.y;
                                         Text { height: 40px; text: "Popular"; color: root.foreground; font-size: 23px; font-weight: 750; vertical-alignment: center; }
                                         artist-songs := HorizontalLayout {
                                             property <int> columns: root.browse-width >= 1000px ? 2 : 1;
@@ -1153,7 +1153,18 @@ export component AppWindow inherits Window {
                                     }
                                 } }
                                 if root.detail-filter != "" && root.detail-matches.length == 0 && root.detail-rows.length > 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: "No matching songs"; detail: "Clear the search to see the full list."; }
-                                if root.detail-busy && root.detail-rows.length == 0 : LoadingTracks { placeholder-color: root.outline; }
+                                if root.detail-busy && root.detail-rows.length == 0 && !root.detail-is-artist : VerticalLayout {
+                                    vertical-stretch: 1; min-height: 0px; padding-top: root.detail-has-cover ? 40px : 0px;
+                                    SkeletonRows { row-height: root.detail-row-height; numbered: root.detail-has-cover; album: root.detail-has-cover; label: "Loading tracks"; }
+                                }
+                                if root.detail-busy && root.detail-rows.length == 0 && root.detail-is-artist : VerticalLayout {
+                                    vertical-stretch: 1; min-height: 0px; padding-right: 16px;
+                                    Text { height: 40px; text: "Popular"; color: root.foreground; font-size: 23px; font-weight: 750; vertical-alignment: center; }
+                                    SkeletonRows { height: 5 * LayoutMetrics.artist-track-height; vertical-stretch: 0; row-height: LayoutMetrics.artist-track-height; numbered: true; columns: root.browse-width >= 1000px ? 2 : 1; label: "Loading songs"; }
+                                    Text { height: 64px; text: "Discography"; color: root.foreground; font-size: 23px; font-weight: 750; vertical-alignment: bottom; }
+                                    Rectangle { height: 12px; }
+                                    SkeletonGrid { columns: root.home-columns; label: "Loading albums"; }
+                                }
                                 if !root.detail-busy && root.detail-rows.length == 0 && (!root.detail-is-artist || root.artist-releases.length == 0) : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     heading: root.detail-is-artist ? "No top songs available" : "No tracks to show";
@@ -1308,7 +1319,7 @@ export component AppWindow inherits Window {
                                         }
                                     } }
                                 } }
-                                if root.search-busy && root.search-result-count == 0 : LoadingTracks { placeholder-color: root.outline; }
+                                if root.search-busy && root.search-result-count == 0 : SkeletonRows { label: "Searching"; }
                                 if root.search-retryable && !root.search-busy && root.search-result-count == 0 : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     heading: "Search unavailable"; detail: "";
@@ -1430,7 +1441,7 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 if root.library-note != "" : Text { height: 18px; text: root.library-note; font-size: 12px; color: root.secondary; overflow: elide; }
-                                if root.library-section == 0 && (root.playlist-count > 0 || (root.account-connected && root.library-filter == "")) : playlist-slot := Rectangle {
+                                if root.library-section == 0 && (root.playlist-count > 0 || (root.account-connected && root.library-filter == "" && !(root.account-busy && root.library-playlists.length == 0))) : playlist-slot := Rectangle {
                                     vertical-stretch: 1; min-height: 0px; z: -1;
                                     property <int> lead: ceil(self.y / (root.library-tiles ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height));
                                     property <length> lead-height: self.lead * (root.library-tiles ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height);
@@ -1485,7 +1496,11 @@ export component AppWindow inherits Window {
                                     }
                                 } }
                                 if root.library-section == 0 && root.library-playlists.length > 0 && root.library-filter != "" && root.library-order.length == 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: "No matching playlists"; detail: "Try another name, or clear the search."; }
-                                if root.library-section == 0 && root.library-playlists.length == 0 : EmptyState {
+                                if root.account-busy && (root.library-section == 0 ? root.library-playlists.length == 0 : root.library-cards.length == 0) && root.library-tiles && root.library-section != 3 : SkeletonGrid {
+                                    columns: root.library-section == 0 ? root.library-columns : root.library-browse-columns; round: root.library-section == 2; label: "Loading your library";
+                                }
+                                if root.account-busy && (root.library-section == 0 ? root.library-playlists.length == 0 : root.library-cards.length == 0) && !(root.library-tiles && root.library-section != 3) : SkeletonRows { label: "Loading your library"; }
+                                if root.library-section == 0 && root.library-playlists.length == 0 && !root.account-busy : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     heading: root.account-busy ? "Loading your library…" : root.library-loaded ? "No playlists yet" : "Your playlists";
                                     detail: !root.account-connected ? "Open Account to connect your YouTube Music session and load your library."
@@ -1526,7 +1541,7 @@ export component AppWindow inherits Window {
                                     }
                                 } }
                                 if root.library-section > 0 && root.library-cards.length > 0 && root.library-filter != "" && root.library-card-order.length == 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: "No matches"; detail: "Try another name, or clear the search."; }
-                                if root.library-section > 0 && root.library-cards.length == 0 : EmptyState {
+                                if root.library-section > 0 && root.library-cards.length == 0 && !root.account-busy : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     heading: root.account-busy ? "Loading your library…"
                                         : root.library-loaded ? (root.library-section == 1 ? "No saved albums yet" : root.library-section == 2 ? "No artists yet" : root.library-section == 4 ? "Nothing here right now" : "No listening history yet")
@@ -1586,7 +1601,7 @@ export component AppWindow inherits Window {
                                     vertical-stretch: 1;
                                     accessible-role: list; accessible-label: "Home recommendations";
                                     VerticalLayout {
-                                        width: parent.visible-width - 16px;
+                                        x: 0px; width: parent.visible-width - 16px;
                                         home-header := VerticalLayout {
                                             spacing: 18px; padding-bottom: 18px;
                                             // Cover loading offsets the shelves by this header.
@@ -1721,11 +1736,15 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
-                                if root.home-refreshing && root.recommendations.length == 0 : LoadingTracks { placeholder-color: root.outline; }
-                                if !root.home-refreshing && root.recommendations.length == 0 : EmptyState {
+                                if (root.home-refreshing || root.account-busy) && root.recommendations.length == 0 : SkeletonHome {
+                                    columns: root.home-columns;
+                                    tile-columns: !root.full-sidebar || root.jam-guest ? 0 : root.browse-width >= 1300px ? 3 : root.browse-width >= 860px ? 2 : 1;
+                                    tiles-width: root.browse-width * (self.tile-columns == 3 ? 0.5 : self.tile-columns == 2 ? 0.46 : 0.36);
+                                }
+                                if !root.home-refreshing && !root.account-busy && root.recommendations.length == 0 : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     welcome-actions: !root.account-connected && !root.account-busy && !root.jam-guest && root.browsing-enabled;
-                                    heading: root.account-busy ? "Loading your music…" : root.account-connected ? "Your recommendations" : "Welcome to Tide";
+                                    heading: root.account-connected ? "Your recommendations" : "Welcome to Tide";
                                     detail: root.account-connected ? "Refresh to load recommendations, or search for a song above." : "Connect YouTube Music to search songs, open your library, and see your recommendations.";
                                     connect-account => { root.account-open = true; }
                                 }

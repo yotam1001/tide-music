@@ -245,6 +245,8 @@ pub struct ArtworkCache {
     requests: Option<Arc<RequestQueue>>,
     /// Shelf cover size in physical pixels, newest last. Older sizes stay
     /// usable as stand-ins while a resized window loads sharper covers.
+    /// One pixel: the UI draws a plain placeholder until the cover arrives.
+    loading: Image,
     tile_sides: VecDeque<u32>,
     scale: f32,
     results: Receiver<Completion>,
@@ -261,6 +263,7 @@ impl ArtworkCache {
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: None,
+            loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
             tile_sides: VecDeque::from([SIDE]),
             scale: 1.0,
             results,
@@ -278,6 +281,7 @@ impl ArtworkCache {
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: None,
+            loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
             tile_sides: VecDeque::from([SIDE]),
             scale: 1.0,
             results,
@@ -320,6 +324,7 @@ impl ArtworkCache {
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: spawned.then_some(requests),
+            loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
             tile_sides: VecDeque::from([SIDE]),
             scale: 1.0,
             results,
@@ -384,9 +389,22 @@ impl ArtworkCache {
             .unwrap_or_default()
     }
 
+    /// What to show for a cover that is not here: nothing once it failed.
+    fn awaited(&self, url: &str, side: u32) -> Image {
+        match self.entries.get(&(url.to_owned(), side)) {
+            Some(entry) if entry.image.is_none() => Image::default(),
+            _ => self.loading.clone(),
+        }
+    }
+
     /// A shelf cover that is off screen: kept if cached, never requested.
     pub fn cached(&self, url: &str) -> Image {
-        self.stand_in(url)
+        let image = self.stand_in(url);
+        if image.size().width > 0 {
+            image
+        } else {
+            self.awaited(url, self.tile_side())
+        }
     }
 
     /// A row cover that is off screen: kept if cached, never requested.
@@ -394,7 +412,7 @@ impl ArtworkCache {
         self.entries
             .get(&(url.to_owned(), self.scaled(ROW_SIDE)))
             .and_then(|entry| entry.image.clone())
-            .unwrap_or_default()
+            .unwrap_or_else(|| self.awaited(url, self.scaled(ROW_SIDE)))
     }
 
     /// Return a shelf cover, or a stand-in while it loads (empty when there is
@@ -427,7 +445,7 @@ impl ArtworkCache {
             if image.size().width * 2 >= side {
                 image
             } else {
-                Image::default()
+                self.awaited(url, side)
             }
         }
     }

@@ -1654,7 +1654,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
                     .filter(|_| featured.contains(&index))
                     .map(|url| artwork.get_or_request_feature(url))
                     .unwrap_or_default();
-                if large.size().width > 0 {
+                if large.size().width > 1 {
                     large
                 } else {
                     p.artwork_url
@@ -2548,7 +2548,7 @@ fn set_tint_for(
     present: impl FnOnce(bool),
 ) {
     let tint = url.and_then(|url| artwork.tint_for(url)).or_else(|| {
-        (image.size().width > 0)
+        (image.size().width > 1)
             .then(|| artwork_tint(image))
             .flatten()
     });

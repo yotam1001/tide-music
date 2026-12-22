@@ -74,7 +74,7 @@ export component LyricsPage inherits Rectangle {
         }
         HorizontalLayout {
             height: root.short ? 28px : 72px; spacing: 16px; cross-axis-alignment: center;
-            if !root.short && root.artwork.width > 0 : Image { width: 64px; height: 64px; source: root.artwork; image-fit: contain; }
+            if !root.short && root.artwork.width > 1 : Image { width: 64px; height: 64px; source: root.artwork; image-fit: contain; }
             VerticalLayout {
                 spacing: 4px;
                 Text { height: root.short ? 24px : 28px; text: root.song; font-size: root.short ? 16px : 20px; horizontal-alignment: left; font-weight: 700; overflow: elide; color: Theme.text; }

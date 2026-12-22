@@ -44,7 +44,7 @@ export global Theme {
     out property <color> selected: self.washed ? self.surface-of(self.surface, #1b1b1d, #f8f6f4, 0.76, 0.82) : self.selected-for(self.light);
     out property <color> selected-ink: self.washed ? self.text-for(self.light) : self.selected-ink-for(self.light);
     out property <color> focus: self.light ? #68465d : #e88aa6;
-    out property <color> cover: self.light ? #e0d1c9 : #262329;
+    out property <color> cover: self.surface-of(self.light ? #e0d1c9 : #262329, #2d2d2f, #dad4cf, 0.86, 0.90);
     out property <color> cover-ink: self.light ? #956a61 : #c4879a;
     out property <color> rail: self.tinted(self.light ? #b7a599 : #3d414a, 0.90);
     out property <color> rail-disabled: self.light ? #c1b3aa : #33363e;

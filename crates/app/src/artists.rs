@@ -38,7 +38,7 @@ pub(super) struct AlbumBack {
 
 pub(super) fn refresh_page(s: &State, u: &AppWindow) {
     if !u.get_detail_open() || !u.get_detail_is_artist() {
-        if u.get_artist_portrait().size().width > 0 {
+        if u.get_artist_portrait().size().width > 1 {
             u.set_artist_portrait(Default::default());
         }
         if u.get_artist_releases().row_count() > 0 {
