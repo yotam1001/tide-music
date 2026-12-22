@@ -17,6 +17,9 @@ const RETRY_DELAY: Duration = Duration::from_secs(20);
 const RECENT_CAPACITY: usize = 6;
 #[cfg(any(windows, unix))]
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long quitting waits for an extraction to save its cookies.
+#[cfg(any(windows, unix))]
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
 #[cfg(any(windows, unix))]
 const MAX_OUTPUT_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -24,6 +27,8 @@ const MAX_OUTPUT_BYTES: u64 = 2 * 1024 * 1024;
 pub(super) struct Request {
     source: Option<String>,
     token: u64,
+    /// Changes when prepared streams are discarded, so a late one is too.
+    epoch: u64,
 }
 
 #[derive(Clone)]
@@ -45,6 +50,7 @@ struct State {
     promoted: Option<u64>,
     promoted_result: Option<(u64, Option<PreparedStream>)>,
     deferred: Option<Option<String>>,
+    epoch: u64,
 }
 
 impl State {
@@ -100,6 +106,7 @@ impl Preparation {
                     promoted: None,
                     promoted_result: None,
                     deferred: None,
+                    epoch: 0,
                 }),
                 token: AtomicU64::new(0),
                 closed: AtomicBool::new(false),
@@ -153,6 +160,7 @@ impl Preparation {
                 requests.send_replace(Request {
                     source: None,
                     token,
+                    epoch: state.epoch,
                 });
                 return;
             }
@@ -161,7 +169,11 @@ impl Preparation {
         state.ready = None;
         state.retry_after = None;
         let token = token.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-        requests.send_replace(Request { source, token });
+        requests.send_replace(Request {
+            source,
+            token,
+            epoch: state.epoch,
+        });
     }
 
     pub(super) fn clear(&self) {
@@ -175,6 +187,7 @@ impl Preparation {
         state.deferred = None;
         state.ready = None;
         state.recent.clear();
+        state.epoch = state.epoch.wrapping_add(1);
         if waiting {
             state.source = Some(String::new());
         }
@@ -244,6 +257,22 @@ impl Preparation {
             state.promoted = Some(token);
             return Taken::InFlight(token);
         }
+        // Skipping onto a ready song while the one after it is being extracted:
+        // keep that work, since a second skip will want it.
+        if !matching
+            && state
+                .source
+                .as_deref()
+                .is_some_and(|source| !source.is_empty())
+            && state.ready.is_none()
+            && state.retry_after.is_none()
+            && !self.closed.load(Ordering::Acquire)
+        {
+            if let Some(stream) = state.take_recent(source) {
+                state.remember(source.to_owned(), stream.clone());
+                return Taken::Ready(stream);
+            }
+        }
         let result = if matching {
             state.ready.take().filter(PreparedStream::is_fresh)
         } else {
@@ -261,6 +290,7 @@ impl Preparation {
         self.requests.send_replace(Request {
             source: None,
             token,
+            epoch: state.epoch,
         });
         self.promoted_notify.notify_waiters();
         result.map_or(Taken::None, Taken::Ready)
@@ -314,6 +344,16 @@ impl Preparation {
                 .recent
                 .iter()
                 .any(|(k, s)| k == source && s.is_fresh())
+    }
+
+    /// Keep a stream whose extraction outlived the request for it.
+    fn keep_late(&self, request: &Request, stream: PreparedStream) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(source) = &request.source {
+            if state.epoch == request.epoch && !self.closed.load(Ordering::Acquire) {
+                state.remember(source.clone(), stream);
+            }
+        }
     }
 
     fn current(&self, token: u64) -> bool {
@@ -396,8 +436,12 @@ async fn run_with_resolver<F, Fut>(
         if request.source.is_some() && preparation.current(request.token) {
             let token = request.token;
             // Await cleanup before starting another resolver: only one exists.
-            let stream = resolver(request).await;
-            preparation.complete(token, stream, Instant::now());
+            let stream = resolver(request.clone()).await;
+            if preparation.current(token) {
+                preparation.complete(token, stream, Instant::now());
+            } else if let Some(stream) = stream {
+                preparation.keep_late(&request, stream);
+            }
         }
         if requests.changed().await.is_err() {
             break;
@@ -477,11 +521,19 @@ fn resolve(
     });
     let started = Instant::now();
     let mut poll_ms = 5_u64;
+    // yt-dlp writes renewed cookies only when it exits. YouTube may already
+    // have retired the old ones, so stopping it early can end the sign-in: a
+    // superseded extraction finishes, and its stream stays available.
+    let mut closing: Option<Instant> = None;
     let completed_status = loop {
+        if closing.is_none() && preparation.closed.load(Ordering::Acquire) {
+            closing = Some(Instant::now());
+        }
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None)
-                if started.elapsed() < RESOLVE_TIMEOUT && preparation.current(request.token) =>
+                if started.elapsed() < RESOLVE_TIMEOUT
+                    && closing.is_none_or(|since| since.elapsed() < CLOSE_GRACE) =>
             {
                 thread::sleep(Duration::from_millis(poll_ms));
                 poll_ms = (poll_ms * 2).min(20);
@@ -506,9 +558,10 @@ fn resolve(
     if completed_status.is_some() {
         super::timing("resolve", started.elapsed());
     }
-    if !completed_status.is_some_and(|status| status.success())
-        || !preparation.current(request.token)
-    {
+    if completed_status.is_none() {
+        super::session_trace("extraction stopped before it could save cookies");
+    }
+    if !completed_status.is_some_and(|status| status.success()) {
         return None;
     }
     parse_stream(&bytes)
@@ -609,12 +662,39 @@ impl CookieCopy {
         else {
             return false;
         };
+        super::session_trace(&format!(
+            "extractor renewed: {}",
+            changed_cookie_names(&self.baseline, &updated)
+        ));
         if !queue.push(update) {
+            super::session_trace("renewal lost: too many waiting");
             return false;
         }
         self.baseline = updated;
         true
     }
+}
+
+/// Which cookies differ, by name only. Values never leave this function.
+#[cfg(any(windows, unix))]
+fn changed_cookie_names(before: &[u8], after: &[u8]) -> String {
+    fn rows(bytes: &[u8]) -> std::collections::BTreeMap<&str, &str> {
+        std::str::from_utf8(bytes)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split('\t').skip(5);
+                Some((fields.next()?, fields.next()?))
+            })
+            .collect()
+    }
+    let (before, after) = (rows(before), rows(after));
+    after
+        .iter()
+        .filter(|(name, value)| before.get(*name) != Some(value))
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(any(windows, unix))]
@@ -748,6 +828,82 @@ mod tests {
 
     fn stream() -> PreparedStream {
         parse_stream(br#"{"url":"https://r1.googlevideo.com/videoplayback?secret=hidden","acodec":"opus","title":"Song","http_headers":{"User-Agent":"agent","Referer":"https://www.youtube.com/"}}"#).unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_superseded_extraction_finishes_and_its_stream_is_kept() {
+        let (preparation, requests) = Preparation::new();
+        let release = Arc::new(Notify::new());
+        let gate = Arc::clone(&release);
+        preparation.set(Some("first".into()));
+        let worker = tokio::spawn(run_with_resolver(
+            Arc::clone(&preparation),
+            requests,
+            move |request: Request| {
+                let gate = Arc::clone(&gate);
+                async move {
+                    if request.source.as_deref() == Some("first") {
+                        gate.notified().await;
+                    }
+                    Some(stream())
+                }
+            },
+        ));
+        tokio::task::yield_now().await;
+        preparation.set(Some("second".into()));
+        release.notify_one();
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            preparation.is_ready("first"),
+            "a finished stream was dropped"
+        );
+        assert!(preparation.is_ready("second"));
+        // Discarding streams, as an account change does, drops late ones too.
+        let old = Request {
+            source: Some("late".into()),
+            token: 0,
+            epoch: preparation.state.lock().unwrap().epoch,
+        };
+        preparation.clear();
+        preparation.keep_late(&old, stream());
+        assert!(!preparation.is_ready("late"));
+        preparation.close();
+        worker.await.unwrap();
+    }
+
+    #[test]
+    fn traces_name_changed_cookies_without_their_values() {
+        let before = b"# Netscape\n.youtube.com\tTRUE\t/\tTRUE\t0\tSIDCC\told-secret\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tsame\n";
+        let after = b"# Netscape\n.youtube.com\tTRUE\t/\tTRUE\t0\tSIDCC\tnew-secret\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tsame\n";
+        assert_eq!(changed_cookie_names(before, after), "SIDCC");
+    }
+
+    #[test]
+    fn skipping_to_a_ready_song_keeps_preparing_the_one_after_it() {
+        let (preparation, requests) = Preparation::new();
+        preparation.set(Some("next".into()));
+        let next = requests.borrow().token;
+        preparation.complete(next, Some(stream()), Instant::now());
+        preparation.set(Some("second".into()));
+        assert!(preparation.is_ready("next"));
+        let second = requests.borrow().token;
+
+        assert!(matches!(preparation.take_for("next"), Taken::Ready(_)));
+        assert!(preparation.current(second), "the extraction was cancelled");
+        // The second skip waits for that same extraction instead of a new one.
+        assert!(
+            matches!(preparation.take_for("second"), Taken::InFlight(token) if token == second)
+        );
+        preparation.complete(second, Some(stream()), Instant::now());
+        assert!(preparation.promoted_result(second).flatten().is_some());
+
+        // A song that is not ready still takes the only resolver.
+        preparation.set(Some("later".into()));
+        let later = requests.borrow().token;
+        assert!(preparation.take_for("elsewhere").is_none());
+        assert!(!preparation.current(later));
     }
 
     #[tokio::test(flavor = "current_thread")]

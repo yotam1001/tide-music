@@ -197,8 +197,9 @@ fn guest_mini_keeps_leave_and_volume_reachable_and_blocks_transport() {
     ui.set_jam_open(true);
     let opened = draw(&window, 1140, 800);
     assert_eq!(
-        closed[550 * 1140 + 1000],
-        opened[550 * 1140 + 1000],
+        // Beside the page content, where only the shared surface shows.
+        closed[600 * 1140 + 1122],
+        opened[600 * 1140 + 1122],
         "Jam page changed the base canvas instead of using the native player surface"
     );
     ui.set_jam_open(false);

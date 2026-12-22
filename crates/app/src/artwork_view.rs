@@ -3,14 +3,27 @@
 use std::ops::Range;
 
 const OVERSCAN: usize = 2;
-const MAX_VISIBLE_IMAGES: usize = 40;
-const PER_GROUP_IMAGES: usize = 20;
+/// Rows are cheap, so load well past the edge: a flick lands on real covers.
+const ROW_OVERSCAN: usize = 10;
+// A maximised window shows four shelves of eight plus the look-ahead.
+const MAX_VISIBLE_IMAGES: usize = 120;
+const PER_GROUP_IMAGES: usize = 12;
 
 pub fn uniform_visible_range(
     scroll_y: f32,
     viewport_height: f32,
     count: usize,
     row_height: f32,
+) -> Range<usize> {
+    rows_in_view(scroll_y, viewport_height, count, row_height, ROW_OVERSCAN)
+}
+
+fn rows_in_view(
+    scroll_y: f32,
+    viewport_height: f32,
+    count: usize,
+    row_height: f32,
+    overscan: usize,
 ) -> Range<usize> {
     if count == 0 {
         return 0..0;
@@ -36,10 +49,10 @@ pub fn uniform_visible_range(
     } else {
         count
     };
-    let start = first.saturating_sub(OVERSCAN);
+    let start = first.saturating_sub(overscan);
     start
         ..last
-            .saturating_add(OVERSCAN)
+            .saturating_add(overscan)
             .min(count)
             .min(start + MAX_VISIBLE_IMAGES)
 }
@@ -52,7 +65,13 @@ pub fn grid_visible_range(
     row_height: f32,
 ) -> Range<usize> {
     let columns = columns.clamp(1, 8);
-    let rows = uniform_visible_range(scroll_y, height, count.div_ceil(columns), row_height);
+    let rows = rows_in_view(
+        scroll_y,
+        height,
+        count.div_ceil(columns),
+        row_height,
+        OVERSCAN,
+    );
     let start = (rows.start * columns).min(count);
     start
         ..(rows.end * columns)
@@ -173,13 +192,13 @@ mod tests {
         let groups = crate::browse_layout::home_groups(&vec!["Mixes".into(); 200], 6);
         assert_eq!(
             group_image_range(&groups, 0..1, |_| 0),
-            (0..20).collect::<Vec<_>>()
+            (0..PER_GROUP_IMAGES).collect::<Vec<_>>()
         );
         assert!(group_image_range(&groups, 0..0, |_| 0).is_empty());
         // Paged to card 50: covers follow the cards on screen.
         assert_eq!(
             group_image_range(&groups, 0..1, |_| 50),
-            (50..70).collect::<Vec<_>>()
+            (50..50 + PER_GROUP_IMAGES).collect::<Vec<_>>()
         );
         assert_eq!(group_image_range(&groups, 0..1, |_| 999), vec![199]);
         // Several shelves share the fixed bound, each starting at its first card.
@@ -189,6 +208,6 @@ mod tests {
         let groups = crate::browse_layout::home_groups(&labels, 6);
         let images = group_image_range(&groups, 0..10, |_| 0);
         assert_eq!(images.len(), MAX_VISIBLE_IMAGES);
-        assert_eq!(&images[20..22], &[20, 21]);
+        assert_eq!(&images[PER_GROUP_IMAGES..PER_GROUP_IMAGES + 2], &[20, 21]);
     }
 }

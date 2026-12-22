@@ -48,22 +48,21 @@ fn content_left(ui: &AppWindow, width: u32, height: u32) -> f32 {
     nav + if height >= 650 { 28.0 } else { 18.0 }
 }
 
-// Settings is a centred sheet with a 212px category rail (wide windows).
+// Settings fills the page beside its category list, centred on wide windows.
 // Returns where to click for the Appearance category and the Light card,
 // with the Dark and Light cards splitting the theme row.
-fn appearance_targets(width: u32, height: u32) -> ((f32, f32), (f32, f32)) {
-    let (width, height) = (width as f32, height as f32);
-    let sheet_width = (width - 64.0).min(940.0);
-    let sheet_height = (height - 56.0).min(700.0);
-    let (x, y) = ((width - sheet_width) / 2.0, (height - sheet_height) / 2.0);
-    let card = (sheet_width - 212.0 - 64.0 - 32.0 - 10.0) / 2.0;
-    (
-        (x + 100.0, y + 258.0),
-        (
-            x + 212.0 + 32.0 + 16.0 + card + 10.0 + card / 2.0,
-            y + 210.0,
-        ),
-    )
+fn appearance_targets(ui: &AppWindow, width: u32) -> ((f32, f32), (f32, f32)) {
+    let width = width as f32;
+    let metrics = ui.global::<LayoutMetrics>();
+    let rail = metrics.get_navigation_wide();
+    let page = (width - rail).min(1040.0);
+    let left = rail + (width - rail - page) / 2.0 + 40.0;
+    let right = left + page - 80.0;
+    // The group's title column folds away on narrow windows.
+    let cards = left + if width >= 1040.0 { 248.0 } else { 32.0 };
+    let folded = if width >= 1040.0 { 0.0 } else { 38.0 };
+    let y = 64.0 + 52.0 + metrics.get_cover_side() + 48.0 + 16.0 + 80.0 + folded;
+    ((100.0, 318.0), (cards + (right - 24.0 - cards) * 0.75, y))
 }
 fn click(ui: &AppWindow, x: f32, y: f32) {
     let position = LogicalPosition::new(x, y);
@@ -117,6 +116,19 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    // With nothing playing the window keeps Tide's own colours, tint or not.
+    ui.set_tint_window(true);
+    ui.set_current_index(-1);
+    ui.set_track_title("Nothing playing".into());
+    ui.show().unwrap();
+    let idle = draw(&window, 1140, 800);
+    ui.set_tint_window(false);
+    assert_eq!(
+        idle,
+        draw(&window, 1140, 800),
+        "an empty queue tinted the window"
+    );
+    // From here on, compare that palette rather than one tinted by a song.
     ui.set_rows(tracks());
     ui.set_current_index(0);
     ui.set_track_title("A Quiet Sun".into());
@@ -241,7 +253,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
                 ui.get_settings_open(),
                 "Settings is inaccessible at {width}"
             );
-            let (category, light_card) = appearance_targets(width, height);
+            let (category, light_card) = appearance_targets(&ui, width);
             draw(&window, width, height);
             click(&ui, category.0, category.1);
             assert_eq!(ui.get_settings_page(), SettingsPage::Appearance);
@@ -313,7 +325,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     ui.set_light_mode(false);
     ui.set_search_open(true);
     let before = draw(&window, 1140, 800);
-    click(&ui, 1087.0, 421.0);
+    click(&ui, 1107.0, 414.0);
     let menu = draw(&window, 1140, 800);
     export("song-menu-dark", 1140, 800, &menu);
     assert_ne!(menu, before, "song action did not display a menu");
@@ -357,7 +369,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         queue_action.get().is_none(),
         "dismissal must not queue a track"
     );
-    click(&ui, 1087.0, 421.0);
+    click(&ui, 1107.0, 414.0);
     draw(&window, 1140, 800);
     click(&ui, 400.0, 420.0);
     let dismissed = draw(&window, 1140, 800);
@@ -370,7 +382,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         );
     }
     assert!(queue_action.get().is_none());
-    click(&ui, 1087.0, 421.0);
+    click(&ui, 1107.0, 414.0);
     draw(&window, 1140, 800);
     key(&ui, Key::DownArrow);
     key(&ui, Key::Return);
@@ -383,7 +395,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     for light in [false, true] {
         ui.set_light_mode(light);
         draw(&window, 1140, 800);
-        click(&ui, 1087.0, 421.0);
+        click(&ui, 1107.0, 414.0);
         draw(&window, 1140, 800);
         key(&ui, Key::DownArrow);
         key(&ui, Key::DownArrow);
@@ -394,7 +406,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
             Some((0, false)),
             "Add to queue must target this search row"
         );
-        click(&ui, 1087.0, 421.0);
+        click(&ui, 1107.0, 414.0);
         draw(&window, 1140, 800);
         // Radio is the third item; playlist saving now follows it.
         key(&ui, Key::DownArrow);
@@ -428,7 +440,13 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         let pixels = draw(&window, width, height);
         export(&format!("library-supermix-{width}"), width, height, &pixels);
         // The Library search row (48px) sits above the Supermix and Liked tiles.
-        click(&ui, content_left(&ui, width, height) + 30.0, 253.0);
+        let before = supermix_opens.get();
+        click(&ui, content_left(&ui, width, height) + 30.0, 240.0);
+        assert_eq!(
+            supermix_opens.get(),
+            before + 1,
+            "My Supermix is out of reach at {width}x{height}"
+        );
     }
     assert_eq!(
         supermix_opens.get(),
@@ -499,7 +517,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         click(
             &ui,
             ui.global::<LayoutMetrics>().get_navigation_wide() + offset,
-            218.0,
+            200.0,
         );
         assert_eq!(
             playlist_action.get(),
@@ -613,7 +631,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     ui.on_cancel_native_sign_in(move || n.set(true));
     export("account-native-login", 1140, 800, &draw(&window, 1140, 800));
     // The sign-in action sits at the right of the account card.
-    click(&ui, 891.0, 184.0);
+    click(&ui, 970.0, 239.0);
     assert_eq!(
         login_calls.get(),
         1,
@@ -621,9 +639,9 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     );
     ui.set_native_login_busy(true);
     draw(&window, 1140, 800);
-    click(&ui, 891.0, 173.0);
+    click(&ui, 970.0, 224.0);
     assert_eq!(login_calls.get(), 1, "Do not launch a second login helper");
-    click(&ui, 891.0, 214.0);
+    click(&ui, 970.0, 260.0);
     assert!(
         cancelled.get(),
         "Temporary native sign-in must have a cancel action"

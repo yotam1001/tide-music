@@ -274,7 +274,7 @@ pub(super) fn refresh(s: &State, ui: &AppWindow) {
     let row_height = ui.global::<LayoutMetrics>().get_browse_row_height();
     let header_height = ui.global::<LayoutMetrics>().get_search_section_height();
     let visible = artwork_view::visible_range(
-        ui.get_search_artwork_y(),
+        ui.get_search_artwork_y() + ui.get_search_artwork_lead(),
         ui.get_search_artwork_height(),
         headers
             .iter()
@@ -307,7 +307,13 @@ pub(super) fn refresh(s: &State, ui: &AppWindow) {
                                 .checked_sub(hero_offset)
                                 .is_some_and(|row| visible.contains(&row)))
                 })
-                .map(|url| cache.get_or_request(url))
+                .map(|url| {
+                    if index < hero_offset {
+                        cache.get_or_request_hero(url)
+                    } else {
+                        cache.get_or_request_row(url)
+                    }
+                })
                 .unwrap_or_default(),
         })
         .collect();

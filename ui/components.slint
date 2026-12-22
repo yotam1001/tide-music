@@ -3,6 +3,20 @@ import { Button } from "std-widgets.slint";
 import { TrackRow, RecommendationRow, MenuAction } from "model.slint";
 import { ControlMotion, Theme, LayoutMetrics, LibraryButton, EqualizerBars } from "theme.slint";
 
+// Rounds what it covers by painting the corners in the colour behind it: the
+// software renderer clips children to plain rectangles.
+export component CornerMask inherits Rectangle {
+    in property <color> ground;
+    in property <length> rounding;
+    private property <length> band: root.rounding * 0.42 + 1px;
+    clip: true;
+    if root.rounding > 0px : Rectangle {
+        x: -root.band; y: -root.band;
+        width: root.width + 2 * root.band; height: root.height + 2 * root.band;
+        border-width: root.band; border-color: root.ground; border-radius: root.rounding + root.band;
+    }
+}
+
 // Source artwork takes priority; playlists share one bundled fallback image.
 export component Cover inherits Rectangle {
     in property <int> variant;
@@ -15,6 +29,12 @@ export component Cover inherits Rectangle {
     // Marks the song that is loaded in the player; `live` animates the bars.
     in property <bool> now-playing: false;
     in property <bool> live: false;
+    // The flat colour behind the cover, which its rounded corners are cut in.
+    in property <color> ground: Theme.surface;
+    in property <bool> circle: false;
+    in property <length> rounding: root.circle ? root.side / 2 : clamp(root.side * 0.045, 4px, 9px);
+    // Tide marks a cover that is still downloading with a single pixel.
+    private property <bool> loading: root.artwork.width == 1;
     private property <bool> missing: root.artwork.width == 0 || root.artwork.height == 0;
     // Generated covers for songs and playlists without artwork: a two-colour
     // gradient and soft shapes chosen from the title (or playlist id), so
@@ -24,9 +44,9 @@ export component Cover inherits Rectangle {
     private property <int> layout: Math.mod(floor(root.key / 6), 5);
     private property <length> side: min(root.width, root.height);
     border-radius: 7px;
-    background: root.painted ? Theme.art(Math.mod(root.key, 6)) : Theme.cover;
+    background: root.painted ? Theme.art(Math.mod(root.key, 6)) : root.loading ? Theme.pressed : Theme.cover;
     clip: true;
-    if root.artwork.width > 0 && root.artwork.height > 0 : Image {
+    if root.artwork.width > 1 && root.artwork.height > 0 : Image {
         width: parent.width;
         height: parent.height;
         source: root.artwork;
@@ -80,6 +100,7 @@ export component Cover inherits Rectangle {
             ink: #ffffff;
         }
     }
+    CornerMask { width: root.width; height: root.height; ground: root.ground; rounding: root.rounding; }
 }
 
 // Keep cover art square and anchored to the same edge as the caption.
@@ -90,6 +111,8 @@ export component TileArtwork inherits Rectangle {
     in property <int> variant;
     in property <bool> light-mode;
     in property <string> seed;
+    in property <color> ground: Theme.surface;
+    in property <bool> circle: false;
     // The owning tile's hover; it lifts the cover and reveals the play badge.
     in property <bool> hovered: false;
     min-width: 0px;
@@ -99,7 +122,7 @@ export component TileArtwork inherits Rectangle {
         x: 0px;
         width: min(root.width, root.max-side);
         height: self.width;
-        preserve-artwork: true;
+        ground: root.ground; circle: root.circle;
         artwork: root.artwork;
         playlist: root.playlist;
         variant: root.variant;
@@ -153,7 +176,6 @@ export component PlaylistTile inherits Rectangle {
     callback open();
     height: root.featured ? LayoutMetrics.home-spotlight-height : LayoutMetrics.library-tile-height;
     border-radius: 10px;
-    background: hover.has-hover ? (Theme.hover) : Colors.transparent;
     border-width: action.has-focus ? 2px : 0px;
     border-color: Theme.focus;
     hover := TouchArea {
@@ -172,32 +194,123 @@ export component PlaylistTile inherits Rectangle {
         }
     }
     if !root.featured || root.width < 360px : VerticalLayout {
-        padding: root.featured ? 14px : 10px; spacing: root.featured ? 5px : 6px; alignment: start;
-        TileArtwork { max-side: root.editorial ? 222px : root.featured ? 96px : 180px; artwork: root.artwork; playlist: root.playlist-cover; variant: root.cover-variant; light-mode: root.light-mode; seed: root.title; hovered: hover.has-hover && root.enabled; }
+        padding-top: 4px; spacing: root.featured ? 5px : 4px; alignment: start;
+        TileArtwork { max-side: root.editorial ? 222px : root.featured ? 96px : LayoutMetrics.cover-side; circle: root.collection-kind == "artist"; artwork: root.artwork; playlist: root.playlist-cover; variant: root.cover-variant; light-mode: root.light-mode; seed: root.title; hovered: hover.has-hover && root.enabled; }
         Text { height: 22px; text: root.title; color: Theme.text; font-size: root.editorial ? 18px : root.featured ? 16px : 14px; font-weight: 600; overflow: elide; }
         Text { height: 18px; text: root.subtitle; color: Theme.muted; font-size: 12px; overflow: elide; }
         if root.featured : Rectangle { height: 30px; min-width: 0px; LibraryButton { x: 0px; y: 0px; width: 112px; height: 30px; active: true; caption: "Open " + root.collection-kind; label: "Open " + root.collection-kind + " " + root.title; light-mode: root.light-mode; enabled: root.enabled; clicked => { root.open(); } } }
     }
 }
 
-export component LoadingTracks inherits VerticalLayout {
-    in property <color> placeholder-color;
-        vertical-stretch: 1; alignment: start; spacing: 8px;
-        for row in 3 : Rectangle {
-            height: 58px;
-            accessible-role: text;
-            accessible-label: row == 0 ? "Loading tracks" : "";
-            HorizontalLayout {
-                padding-left: 10px; spacing: 12px; cross-axis-alignment: center;
-                Rectangle { width: 42px; height: 42px; border-radius: 6px; background: root.placeholder-color; }
-                Rectangle {
-                    horizontal-stretch: 1; height: 32px;
-                    Rectangle { width: min(parent.width * 0.56, 220px); height: 9px; y: 4px; border-radius: 4px; background: root.placeholder-color; }
-                    Rectangle { width: min(parent.width * 0.32, 128px); height: 7px; y: 21px; border-radius: 3px; background: root.placeholder-color; }
-                }
-            }
+// Loading placeholders. Each stands exactly where its page's content will land,
+// and one soft band of light travels across them.
+component Bone inherits Rectangle {
+    in property <float> phase;
+    in property <float> at;
+    border-radius: 4px;
+    // A veil of the text colour keeps the hue steady as the light passes.
+    background: Theme.text.with-alpha(0.05 + 0.055 * (1 - clamp(abs(Math.mod(root.phase - root.at + 2, 1) - 0.5) * 4 - 0.6, 0, 1)));
+}
+
+// A cover with its two lines of text.
+component TileBone inherits Rectangle {
+    in property <float> phase;
+    in property <float> at;
+    in property <bool> round: false;
+    width: LayoutMetrics.cover-side; height: LayoutMetrics.library-tile-height;
+    Bone { x: 0px; y: 4px; width: parent.width; height: self.width; border-radius: root.round ? self.width / 2 : 9px; phase: root.phase; at: root.at; }
+    Bone { x: 0px; y: LayoutMetrics.cover-side + 15px; width: parent.width * 0.72; height: 11px; phase: root.phase; at: root.at; }
+    Bone { x: 0px; y: LayoutMetrics.cover-side + 38px; width: parent.width * 0.46; height: 9px; phase: root.phase; at: root.at; }
+}
+
+// Song rows, with the number, album and length columns where the page has them.
+export component SkeletonRows inherits Rectangle {
+    in property <length> row-height: LayoutMetrics.browse-row-height;
+    in property <bool> numbered: false;
+    in property <bool> album: false;
+    in property <int> columns: 1;
+    in property <string> label: "Loading songs";
+    in property <int> limit: 40;
+    private property <float> phase;
+    private property <length> column-width: (root.width - 28px * (root.columns - 1)) / root.columns;
+    private property <int> rows: min(root.limit, max(1, ceil(root.height / root.row-height)));
+    vertical-stretch: 1; min-height: 0px; clip: true;
+    accessible-role: text; accessible-label: root.label;
+    Timer { interval: 60ms; running: ControlMotion.enabled && !ControlMotion.backgrounded; triggered => { root.phase = Math.mod(root.phase + 0.036, 1); } }
+    for column in root.columns : Rectangle {
+        x: column * (root.column-width + 28px); width: root.column-width;
+        for row in root.rows : Rectangle {
+            property <length> start: root.numbered ? 48px : 10px;
+            property <float> wave: row * 0.05 + column * 0.12;
+            y: row * root.row-height; height: root.row-height;
+            if root.numbered : Bone { x: 18px; y: (parent.height - 10px) / 2; width: 12px; height: 10px; phase: root.phase; at: parent.wave; }
+            Bone { x: parent.start; y: (parent.height - 44px) / 2; width: 44px; height: 44px; phase: root.phase; at: parent.wave; }
+            // Lengths vary by row, as real titles do.
+            Bone { x: parent.start + 54px; y: parent.height / 2 - 15px; width: min(parent.width * 0.4, 130px + Math.mod(row * 67 + column * 41, 150) * 1px); height: 11px; phase: root.phase; at: parent.wave + 0.06; }
+            Bone { x: parent.start + 54px; y: parent.height / 2 + 6px; width: min(parent.width * 0.26, 74px + Math.mod(row * 43 + column * 29, 80) * 1px); height: 9px; phase: root.phase; at: parent.wave + 0.06; }
+            if root.album && parent.width >= 700px : Bone { x: parent.width * 0.63; y: (parent.height - 9px) / 2; width: 90px + Math.mod(row * 53, 90) * 1px; height: 9px; phase: root.phase; at: parent.wave + 0.2; }
+            Bone { x: parent.width - 80px; y: (parent.height - 9px) / 2; width: 28px; height: 9px; phase: root.phase; at: parent.wave + 0.3; }
         }
     }
+}
+
+// A grid of covers; `skip` leaves room for tiles already on the page.
+export component SkeletonGrid inherits Rectangle {
+    in property <int> columns: 1;
+    in property <int> skip: 0;
+    in property <bool> round: false;
+    in property <string> label: "Loading";
+    private property <float> phase;
+    private property <length> gap: root.columns < 2 ? 0px : max(8px, (root.width - 16px - root.columns * LayoutMetrics.cover-side) / (root.columns - 1));
+    vertical-stretch: 1; min-height: 0px; clip: true;
+    accessible-role: text; accessible-label: root.label;
+    Timer { interval: 60ms; running: ControlMotion.enabled && !ControlMotion.backgrounded; triggered => { root.phase = Math.mod(root.phase + 0.036, 1); } }
+    for cell in max(0, root.columns * ceil(root.height / LayoutMetrics.library-tile-height) - root.skip) : TileBone {
+        property <int> place: cell + root.skip;
+        property <int> column: Math.mod(self.place, root.columns);
+        x: self.column * (LayoutMetrics.cover-side + root.gap); y: floor(self.place / root.columns) * LayoutMetrics.library-tile-height;
+        round: root.round; phase: root.phase; at: self.column * 0.07 + floor(self.place / root.columns) * 0.1;
+    }
+}
+
+// Home before its first load: the mix panel, the playlist tiles, then shelves.
+export component SkeletonHome inherits Rectangle {
+    in property <int> columns: 1;
+    in property <int> tile-columns: 0;
+    in property <length> tiles-width;
+    private property <float> phase;
+    private property <length> inner: root.width - 16px;
+    private property <length> gap: root.columns < 2 ? 0px : max(8px, (root.inner - root.columns * LayoutMetrics.cover-side) / (root.columns - 1));
+    private property <length> shelves: root.tile-columns > 0 ? 218px : 0px;
+    private property <length> shelf-height: LayoutMetrics.home-heading-height + LayoutMetrics.library-tile-height + LayoutMetrics.home-row-gap;
+    vertical-stretch: 1; min-height: 0px; clip: true;
+    accessible-role: text; accessible-label: "Loading your recommendations";
+    Timer { interval: 60ms; running: ControlMotion.enabled && !ControlMotion.backgrounded; triggered => { root.phase = Math.mod(root.phase + 0.036, 1); } }
+    if root.tile-columns > 0 : Rectangle {
+        x: 0px; y: 0px; width: root.inner - root.tiles-width - 16px; height: 200px; border-radius: 10px; background: Theme.raised;
+        Rectangle { x: 28px; y: 48px; width: min(230px, parent.width - 56px); height: 26px; border-radius: 5px; background: Theme.pressed; }
+        Rectangle { x: 28px; y: 90px; width: min(180px, parent.width - 56px); height: 11px; border-radius: 4px; background: Theme.pressed; }
+        Rectangle { x: 28px; y: 125px; width: 116px; height: 42px; border-radius: 21px; background: Theme.pressed; }
+        if parent.width >= 304px + LayoutMetrics.cover-side + 14px : Rectangle { x: 304px; y: 12px; width: min(LayoutMetrics.cover-side, 176px); height: self.width; border-radius: 9px; background: Theme.pressed; }
+    }
+    if root.tile-columns > 0 : Rectangle {
+        x: root.inner - root.tiles-width; y: 0px; width: root.tiles-width; height: 200px;
+        property <length> tile-width: (self.width - 10px * (root.tile-columns - 1)) / root.tile-columns;
+        for tile in root.tile-columns * 3 : Rectangle {
+            property <float> wave: 0.35 + Math.mod(tile, root.tile-columns) * 0.09 + floor(tile / root.tile-columns) * 0.05;
+            x: Math.mod(tile, root.tile-columns) * (parent.tile-width + 10px); y: floor(tile / root.tile-columns) * 70px;
+            width: parent.tile-width; height: 60px; border-radius: 8px; background: Theme.raised;
+            Rectangle { x: 8px; y: 8px; width: 44px; height: 44px; border-radius: 4px; background: Theme.pressed; }
+            Rectangle { x: 65px; y: 17px; width: min(parent.width - 80px, 110px); height: 10px; border-radius: 4px; background: Theme.pressed; }
+            Rectangle { x: 65px; y: 36px; width: min(parent.width - 80px, 64px); height: 8px; border-radius: 4px; background: Theme.pressed; }
+        }
+    }
+    for shelf in max(1, ceil((root.height - root.shelves) / root.shelf-height)) : Rectangle {
+        x: 0px; y: root.shelves + shelf * root.shelf-height; width: root.inner; height: root.shelf-height;
+        Bone { x: 0px; y: 14px; width: shelf == 0 ? 150px : 230px; height: 18px; border-radius: 5px; phase: root.phase; at: shelf * 0.1; }
+        for tile in root.columns : TileBone { x: tile * (LayoutMetrics.cover-side + root.gap); y: LayoutMetrics.home-heading-height; phase: root.phase; at: tile * 0.07 + shelf * 0.1; }
+    }
+}
 
 export component EmptyState inherits Rectangle {
     in property <bool> light-mode;
@@ -217,7 +330,7 @@ export component EmptyState inherits Rectangle {
         Text { text: root.detail; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
         if root.welcome-actions : HorizontalLayout {
             height: 40px; spacing: 10px; alignment: center;
-            LibraryButton { width: 162px; height: 40px; light-mode: root.light-mode; quiet: false; caption: "Connect YouTube Music"; label: "Open account sign-in for your library and recommendations"; clicked => { root.connect-account(); } }
+            LibraryButton { width: 162px; height: 40px; light-mode: root.light-mode; quiet: false; active: true; caption: "Connect YouTube Music"; label: "Open account sign-in for your library and recommendations"; clicked => { root.connect-account(); } }
         }
     }
 }
@@ -387,8 +500,10 @@ export component SongRow inherits Rectangle {
     changed index => { if root.menu-active { root.menu-active = false; song-menu.close(); } }
     changed current => { if root.menu-active { root.menu-active = false; song-menu.close(); } }
     border-radius: 7px;
-    background: root.current ? (Theme.selected)
-        : action.pressed || row-hover.has-hover ? (Theme.hover) : Colors.transparent;
+    in property <color> ground: Theme.surface;
+    private property <color> fill: root.current ? Theme.selected
+        : !root.tile-mode && (action.pressed || row-hover.has-hover) ? Theme.hover : root.ground;
+    background: root.fill;
     border-width: action.has-focus ? 2px : 0px;
     border-color: Theme.focus;
     row-hover := TouchArea {
@@ -423,13 +538,13 @@ export component SongRow inherits Rectangle {
         }
     }
     if root.tile-mode && (!root.featured || root.width < 360px) : VerticalLayout {
-        padding: root.featured ? 14px : 10px; spacing: root.featured ? 5px : 6px; alignment: start;
-        TileArtwork { max-side: root.editorial ? 222px : root.featured ? 96px : 180px; artwork: root.track.artwork; light-mode: root.light-mode; seed: root.track.title; hovered: row-hover.has-hover && root.enabled; }
+        padding-top: 4px; spacing: root.featured ? 5px : 4px; alignment: start;
+        TileArtwork { max-side: root.editorial ? 222px : root.featured ? 96px : LayoutMetrics.cover-side; artwork: root.track.artwork; light-mode: root.light-mode; seed: root.track.title; hovered: row-hover.has-hover && root.enabled; }
         Text { height: 22px; min-width: 0px; text: root.track.title; color: Theme.text; font-size: root.editorial ? 18px : root.featured ? 16px : 14px; font-weight: 600; overflow: elide; }
         ArtistLink { height: 18px; artist: root.track.artist; enabled: root.enabled && root.track.artist-enabled; light-mode: root.light-mode; label-size: 12px; activated => { root.artist(); } }
         if root.featured : Rectangle { height: 30px; min-width: 0px; LibraryButton { x: 0px; y: 0px; width: 88px; height: 30px; active: true; caption: root.shared-queue ? "Add" : "Play"; leading-icon: root.shared-queue ? "M 12 5 L 12 19 M 5 12 L 19 12" : "M 7 4 L 20 12 L 7 20 Z"; label: root.shared-queue ? "Add " + root.track.title + " to the shared queue" : "Play " + root.track.title; light-mode: root.light-mode; enabled: root.enabled; clicked => { root.select(); } } }
     }
-    if root.tile-mode : LibraryButton { x: parent.width - 42px; y: 14px; width: 30px; height: 30px; quiet: true; show-tooltip: true; icon-kind: root.shared-queue ? "add" : "more"; label: root.shared-queue ? "Add to shared queue: " + root.track.title : "Actions for " + root.track.title; light-mode: root.light-mode; enabled: root.enabled; clicked => { if root.shared-queue { root.queue(false); } else { root.menu-active = true; song-menu.show(); } } }
+    if root.tile-mode : LibraryButton { visible: row-hover.has-hover || root.shared-queue || self.active; x: min(parent.width, LayoutMetrics.cover-side) - 36px; y: 10px; width: 30px; height: 30px; quiet: true; show-tooltip: true; icon-kind: root.shared-queue ? "add" : "more"; label: root.shared-queue ? "Add to shared queue: " + root.track.title : "Actions for " + root.track.title; light-mode: root.light-mode; enabled: root.enabled; clicked => { if root.shared-queue { root.queue(false); } else { root.menu-active = true; song-menu.show(); } } }
     if !root.tile-mode : VerticalLayout {
         padding-left: 10px;
         padding-right: 10px;
@@ -477,7 +592,7 @@ export component SongRow inherits Rectangle {
                     }
                 }
             }
-            Cover { width: root.removable ? 42px : root.ranked ? 42px : root.collection-row ? 42px : 48px; height: self.width; artwork: root.track.artwork; light-mode: root.light-mode; seed: root.track.title; now-playing: !root.collection-row && (root.current || root.now-playing); live: root.live; }
+            Cover { width: root.removable ? 42px : root.ranked ? 42px : 44px; height: self.width; ground: root.fill; artwork: root.track.artwork; light-mode: root.light-mode; seed: root.track.title; now-playing: !root.collection-row && (root.current || root.now-playing); live: root.live; }
             Rectangle {
                 horizontal-stretch: 1;
                 min-width: 0px;
@@ -594,13 +709,6 @@ export component SongRow inherits Rectangle {
             }
         }
     }
-    if !root.current && !root.tile-mode && !root.quick-mode && !root.removable : Rectangle {
-        x: root.ranked ? 92px : root.removable ? 72px : 68px;
-        y: parent.height - 1px;
-        height: 1px;
-        width: max(0px, parent.width - self.x - 10px);
-        background: Theme.divider;
-    }
 }
 
 export component LibraryEntry inherits Rectangle {
@@ -619,7 +727,9 @@ export component LibraryEntry inherits Rectangle {
     callback open();
     height: LayoutMetrics.browse-row-height;
     border-radius: 9px;
-    background: action.pressed || row-hover.has-hover ? (Theme.hover) : root.home-shortcut ? (root.light-mode ? #eee5de : #1b1f26) : Colors.transparent;
+    private property <color> fill: action.pressed || row-hover.has-hover ? Theme.hover : root.home-shortcut ? Theme.raised : Theme.surface;
+    in property <bool> circle: false;
+    background: root.fill;
     border-width: action.has-focus ? 2px : 0px;
     border-color: Theme.focus;
     row-hover := TouchArea {
@@ -631,10 +741,10 @@ export component LibraryEntry inherits Rectangle {
         padding: 10px;
         spacing: 10px;
         cross-axis-alignment: center;
-        if root.shortcut-icon == "" : Cover { width: 48px; height: 48px; artwork: root.artwork; playlist: root.playlist-cover; variant: root.cover-variant; light-mode: root.light-mode; seed: root.title; }
+        if root.shortcut-icon == "" : Cover { width: 44px; height: 44px; ground: root.fill; circle: root.circle; artwork: root.artwork; playlist: root.playlist-cover; variant: root.cover-variant; light-mode: root.light-mode; seed: root.title; }
         if root.shortcut-icon != "" : Rectangle {
-            width: 48px; height: 48px; border-radius: 9px; background: Theme.selected;
-            Path { x: 12px; y: 12px; width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24; fill: transparent; stroke: Theme.accent-ink; stroke-width: 1.7px; commands: root.shortcut-icon; }
+            width: 44px; height: 44px; border-radius: 4px; background: Theme.selected;
+            Path { x: 11px; y: 11px; width: 22px; height: 22px; viewbox-width: 24; viewbox-height: 24; fill: transparent; stroke: Theme.accent-ink; stroke-width: 1.7px; commands: root.shortcut-icon; }
         }
         VerticalLayout {
             horizontal-stretch: 1;
@@ -649,13 +759,6 @@ export component LibraryEntry inherits Rectangle {
             commands: root.add-target ? "M 12 5 L 12 19 M 5 12 L 19 12" : "M 9 5 L 16 12 L 9 19";
         }
         if !root.navigable : Text { width: 116px; text: root.unavailable-label; color: Theme.muted; font-size: 11px; horizontal-alignment: right; }
-    }
-    Rectangle {
-        x: 68px;
-        y: parent.height - 1px;
-        height: 1px;
-        width: max(0px, parent.width - 78px);
-        background: Theme.divider;
     }
 }
 
@@ -693,6 +796,7 @@ export component HomeCard inherits Rectangle {
         open => { root.select(root.source-index); }
     }
     if root.item.kind != "song" && root.quick : LibraryEntry {
+        circle: root.item.kind == "artist";
         playlist-cover: root.item.kind == "playlist"; cover-variant: root.item.cover-variant;
         width: parent.width; height: parent.height; title: root.item.title; subtitle: root.kind-subtitle; artwork: root.item.artwork;
         light-mode: root.light-mode; enabled: root.enabled && (root.item.kind == "playlist" || root.item.kind == "album" || root.item.kind == "artist"); navigable: true;
@@ -701,6 +805,8 @@ export component HomeCard inherits Rectangle {
 }
 
 export component RatingButton inherits Rectangle {
+    // On a strongly tinted page the accent can vanish into the background.
+    in property <bool> on-tint: false;
     in property <bool> negative: false;
     in property <bool> enabled: true;
     in property <bool> light-mode: false;
@@ -712,9 +818,9 @@ export component RatingButton inherits Rectangle {
         x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
         width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
         // Like fills with the accent; an active dislike stays neutral so it doesn't read as an error.
-        fill: root.active ? (root.negative ? Theme.text : Theme.accent) : Colors.transparent;
+        fill: root.active ? (root.negative ? Theme.text : root.on-tint ? Theme.text : Theme.accent) : Colors.transparent;
         // Clearly visible at rest (the like state should read at a glance).
-        stroke: root.active ? (root.negative ? Theme.text : Theme.accent) : Theme.text.with-alpha(0.82); stroke-width: 1.6px;
+        stroke: root.active ? (root.negative ? Theme.text : root.on-tint ? Theme.text : Theme.accent) : Theme.text.with-alpha(0.82); stroke-width: 1.6px;
         commands: root.negative ? "M 17 14 L 13 21 Q 10 21 11 16 L 11 15 L 5 15 Q 3 15 3.5 13 L 5.5 5 Q 6 3 8 3 L 17 3 Z M 21 14 L 18 14 L 18 3 L 21 3 Z"
             : "M 7 10 L 11 3 Q 14 3 13 8 L 13 9 L 19 9 Q 21 9 20.5 11 L 18.5 19 Q 18 21 16 21 L 7 21 Z M 3 10 L 6 10 L 6 21 L 3 21 Z";
         opacity: root.enabled ? 1 : 0.45;
@@ -758,11 +864,12 @@ export component CollectionArt inherits Rectangle {
     in property <bool> light-mode;
     // The playlist's title, so covers without artwork differ.
     in property <string> seed;
-    border-radius: 6px;
-    clip: true;
-    background: root.kind == "liked" ? @linear-gradient(135deg, #c43f68 0%, #6a3fb5 100%)
-        : root.kind == "mix" ? @linear-gradient(135deg, #2f6fd6 0%, #8a55e0 100%) : Theme.cover;
-    if root.kind == "playlist" : Cover { width: parent.width; height: parent.height; artwork: root.artwork; playlist: true; variant: root.variant; light-mode: root.light-mode; seed: root.seed; }
+    in property <color> ground: Theme.surface;
+    in property <length> rounding: clamp(min(root.width, root.height) * 0.045, 4px, 9px);
+    border-radius: root.rounding;
+    background: root.kind == "liked" ? @linear-gradient(135deg, #dc5a82 0%, #a62f55 100%)
+        : root.kind == "mix" ? @linear-gradient(135deg, #7a2f4d 0%, #35202d 100%) : Theme.cover;
+    if root.kind == "playlist" : Cover { width: parent.width; height: parent.height; ground: root.ground; rounding: root.rounding; artwork: root.artwork; playlist: true; variant: root.variant; light-mode: root.light-mode; seed: root.seed; }
     if root.kind != "playlist" : Path {
         x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
         width: parent.width * 0.46; height: self.width;
@@ -771,6 +878,7 @@ export component CollectionArt inherits Rectangle {
         commands: root.kind == "liked" ? "M 12 20 C 4 14 2 10 4 7 C 6 4 10 4 12 8 C 14 4 18 4 20 7 C 22 10 20 14 12 20 Z"
             : "M 3 8 L 3 16 M 8 4 L 8 20 M 13 7 L 13 17 M 18 3 L 18 21";
     }
+    if root.kind != "playlist" : CornerMask { width: root.width; height: root.height; ground: root.ground; rounding: root.rounding; }
 }
 
 // A collection in the full sidebar: small cover, title and subtitle.
@@ -785,10 +893,10 @@ export component SidebarCollection inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> light-mode;
     callback open();
-    height: 48px;
+    height: 52px;
     border-radius: 8px;
-    background: root.active ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
-    animate background { duration: ControlMotion.feedback; easing: ease-out; }
+    private property <color> fill: root.active ? Theme.selected : touch.has-hover ? Theme.hover : Theme.window;
+    background: root.fill;
     border-width: control.has-focus ? 2px : 0px;
     border-color: Theme.focus;
     opacity: root.enabled ? 1 : 0.5;
@@ -798,7 +906,7 @@ export component SidebarCollection inherits Rectangle {
     }
     HorizontalLayout {
         padding-left: 8px; padding-right: 8px; spacing: 10px; cross-axis-alignment: center;
-        CollectionArt { width: 34px; height: 34px; kind: root.kind; variant: root.variant; artwork: root.artwork; light-mode: root.light-mode; seed: root.title; }
+        CollectionArt { width: 44px; height: 44px; ground: root.fill; kind: root.kind; variant: root.variant; artwork: root.artwork; light-mode: root.light-mode; seed: root.title; }
         VerticalLayout {
             horizontal-stretch: 1; min-width: 0px; spacing: 1px; alignment: center;
             Text { text: root.title; color: root.active ? Theme.selected-ink : Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
@@ -807,22 +915,79 @@ export component SidebarCollection inherits Rectangle {
     }
 }
 
-// Wide Home shortcut: cover on the left, title, and a play badge on hover.
+// A text field in Tide's own style: a pill with an optional search glyph.
+export component TideField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder-text;
+    in property <string> label;
+    in property <bool> search: true;
+    in property <bool> enabled: true;
+    in property <color> fill: Theme.raised;
+    callback edited();
+    callback accepted(string);
+    private property <length> inset: root.search ? 38px : 16px;
+    height: 36px; min-width: 120px;
+    border-radius: 18px;
+    background: input.has-focus || hover.has-hover ? Theme.hover : root.fill;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.focus : Theme.outline;
+    hover := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    if root.search : Path {
+        x: 14px; y: (parent.height - self.height) / 2; width: 15px; height: 15px; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: input.has-focus ? Theme.text : Theme.muted; stroke-width: 2px;
+        commands: "M 10.5 3 A 7.5 7.5 0 1 0 10.5 18 A 7.5 7.5 0 1 0 10.5 3 Z M 16 16 L 22 22";
+    }
+    Rectangle {
+        x: root.inset; width: max(0px, parent.width - root.inset - (input.text != "" ? 36px : 14px)); height: parent.height; clip: true;
+        input := TextInput {
+            width: parent.width; height: parent.height; vertical-alignment: center; single-line: true;
+            color: Theme.text; selection-background-color: Theme.accent.with-alpha(0.3); font-size: 13px;
+            enabled: root.enabled;
+            accessible-role: text-input; accessible-label: root.label;
+            edited => { root.edited(); }
+            accepted => { root.accepted(self.text); }
+        }
+        if input.text == "" : Text { width: parent.width; height: parent.height; text: root.placeholder-text; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+    }
+    if input.text != "" : LibraryButton {
+        x: parent.width - 32px; y: (parent.height - 28px) / 2; width: 28px; height: 28px; round: true; caption: "×"; label: "Clear " + root.label;
+        clicked => { input.text = ""; root.edited(); input.focus(); }
+    }
+}
+
+// Liked Songs and My Supermix as covers, first in the library grid.
+export component PinnedTile inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> kind;
+    in property <bool> enabled: true;
+    callback open();
+    height: LayoutMetrics.library-tile-height;
+    border-radius: 9px; border-width: action.has-focus ? 2px : 0px; border-color: Theme.focus;
+    touch := TouchArea {
+        enabled: root.enabled; mouse-cursor: pointer;
+        action := Button { width: parent.width; height: parent.height; opacity: 0; text: ""; enabled: root.enabled; accessible-label: "Open " + root.title; clicked => { root.open(); } }
+    }
+    CollectionArt { x: 0px; y: 4px; width: min(root.width, LayoutMetrics.cover-side); height: self.width; kind: root.kind; opacity: touch.has-hover ? 0.88 : 1; }
+    Text { x: 0px; y: LayoutMetrics.cover-side + 8px; width: root.width; height: 22px; text: root.title; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+    Text { x: 0px; y: LayoutMetrics.cover-side + 34px; width: root.width; height: 18px; text: root.subtitle; color: Theme.muted; font-size: 12px; overflow: elide; }
+}
+
+// Home shortcut: a cover, a title and, on hover, a play badge.
 export component QuickTile inherits Rectangle {
-    // Show the play badge at rest, for one-click "Jump back in" shortcuts.
     in property <bool> play-visible: false;
     in property <string> title;
+    in property <string> subtitle;
     in property <string> kind: "playlist";
     in property <int> variant;
     in property <image> artwork;
     in property <bool> enabled: true;
     in property <bool> light-mode;
     callback open();
-    height: 56px;
+    private property <color> fill: control.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.raised;
+    height: 60px;
     border-radius: 8px;
-    clip: true;
-    background: control.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.raised;
-    animate background { duration: ControlMotion.feedback; easing: ease-out; }
+    background: root.fill;
     border-width: control.has-focus ? 2px : 0px;
     border-color: Theme.focus;
     opacity: root.enabled ? 1 : 0.5;
@@ -830,25 +995,64 @@ export component QuickTile inherits Rectangle {
         enabled: root.enabled; mouse-cursor: pointer;
         control := Button { width: parent.width; height: parent.height; opacity: 0; text: ""; enabled: root.enabled; accessible-label: "Open " + root.title; clicked => { root.open(); } }
     }
-    CollectionArt { x: 0px; y: 0px; width: root.height; height: root.height; border-radius: 0px; kind: root.kind; variant: root.variant; artwork: root.artwork; light-mode: root.light-mode; seed: root.title; }
-    Text {
-        x: root.height + 14px; width: root.width - self.x - 56px; height: root.height;
-        text: root.title; color: Theme.text; font-size: 14px; font-weight: 700;
-        vertical-alignment: center; overflow: elide;
-    }
+    CollectionArt { x: 8px; y: (root.height - self.height) / 2; width: 44px; height: 44px; kind: root.kind; variant: root.variant; artwork: root.artwork; light-mode: root.light-mode; seed: root.title; ground: root.fill; }
+    // Clipped: right-to-left titles can paint outside an elided Text.
     Rectangle {
-        x: root.width - 46px; y: (root.height - self.height) / 2 + (touch.has-hover || root.play-visible ? 0px : 4px);
-        width: 34px; height: 34px; border-radius: 17px;
-        background: Theme.accent;
-        opacity: (touch.has-hover || control.has-focus || root.play-visible) && root.enabled ? 1 : 0;
-        drop-shadow-blur: touch.has-hover ? 8px : 0px; drop-shadow-offset-y: 2px; drop-shadow-color: Theme.shadow;
-        animate opacity, y { duration: ControlMotion.selection; easing: ease-out; }
-        Path {
-            x: (parent.width - self.width) / 2 + 1px; y: (parent.height - self.height) / 2;
-            width: 14px; height: 14px; viewbox-width: 24; viewbox-height: 24;
-            fill: Theme.on-accent; stroke: Theme.on-accent;
-            commands: "M 7 4 L 20 12 L 7 20 Z";
+        x: 65px; width: root.width - self.x - (touch.has-hover ? 50px : 12px); height: root.height; clip: true;
+        VerticalLayout {
+            alignment: center; spacing: 1px;
+            Text { text: root.title; color: Theme.text; font-size: 14px; font-weight: 650; overflow: elide; }
+            if root.subtitle != "" : Text { text: root.subtitle; color: Theme.muted; font-size: 12px; overflow: elide; }
         }
+    }
+    if (touch.has-hover || control.has-focus) && root.enabled : Rectangle {
+        x: root.width - 44px; width: 34px; height: 34px; border-radius: 17px; background: Theme.accent;
+        Path { x: 11px; y: 10px; width: 14px; height: 14px; viewbox-width: 24; viewbox-height: 24; fill: Theme.on-accent; stroke: Theme.on-accent; commands: "M 7 4 L 20 12 L 7 20 Z"; }
+    }
+}
+
+// Home's centrepiece: your mix, on a field tinted by the song that is playing,
+// with the covers it draws from fanned along its right side.
+export component MixHero inherits Rectangle {
+    in property <color> field: Theme.selected;
+    in property <[RecommendationRow]> picks;
+    in property <bool> enabled: true;
+    in property <bool> light-mode;
+    callback open();
+    private property <length> cover-side: min(LayoutMetrics.cover-side, root.height - 24px);
+    private property <length> fan-start: 304px;
+    private property <length> step: root.cover-side * 0.5;
+    private property <int> fan: root.width < root.fan-start + root.cover-side + 14px ? 0
+        : min(6, min(root.picks.length, floor((root.width - root.fan-start - root.cover-side - 14px) / root.step) + 1));
+    border-radius: 10px;
+    background: root.field;
+    opacity: root.enabled ? 1 : 0.6;
+    // Records leaning in a crate: the first in front, the rest behind it to the right.
+    for slot in root.fan : Rectangle {
+        property <int> place: root.fan - 1 - slot;
+        x: root.fan-start + self.place * root.step; y: (root.height - self.height) / 2;
+        width: root.cover-side; height: root.cover-side;
+        Rectangle { x: 0px; y: -1px; width: parent.width + 5px; height: parent.height + 2px; border-radius: 10px; background: root.field; }
+        Cover { width: parent.width; height: parent.height; ground: root.field; artwork: root.picks[parent.place].artwork; seed: root.picks[parent.place].title; light-mode: root.light-mode; }
+    }
+    VerticalLayout {
+        x: 28px; width: 270px; height: root.height; alignment: center; spacing: 4px;
+        Text { text: "My Supermix"; color: Theme.text; font-size: 36px; font-weight: 800; letter-spacing: -0.5px; overflow: elide; }
+        Text { text: "An endless mix of what you love"; color: Theme.text.with-alpha(0.78); font-size: 14px; overflow: elide; }
+        Rectangle { height: 12px; }
+        HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                width: 116px; height: 42px; border-radius: 21px; background: touch.has-hover ? Theme.accent-hover : Theme.accent;
+                Path { x: 22px; y: 12px; width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24; fill: Theme.on-accent; stroke: Theme.on-accent; commands: "M 7 4 L 20 12 L 7 20 Z"; }
+                Text { x: 48px; height: parent.height; vertical-alignment: center; text: "Listen"; color: Theme.on-accent; font-size: 15px; font-weight: 700; }
+            }
+        }
+    }
+    if control.has-focus : Rectangle { border-radius: 10px; border-width: 2px; border-color: Theme.focus; }
+    touch := TouchArea {
+        enabled: root.enabled; mouse-cursor: pointer;
+        control := Button { width: parent.width; height: parent.height; opacity: 0; text: ""; enabled: root.enabled; accessible-label: "Open My Supermix"; clicked => { root.open(); } }
     }
 }
 

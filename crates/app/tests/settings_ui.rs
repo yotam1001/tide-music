@@ -57,37 +57,37 @@ fn key(ui: &AppWindow, text: slint::SharedString) {
     ui.window()
         .dispatch_event(WindowEvent::KeyReleased { text });
 }
-// The sheet is centred: at 1140x800 the rail starts at x=100 and the page
-// content at x=312, both from y=50. The account card heads the rail. Rail
-// entries have fixed heights, so they do not move with the platform font.
-const RAIL_X: f32 = 200.0;
-const SWITCH_X: f32 = 970.0;
+// Settings fills the page: at 1140x800 the category list spans x=0..232 and the
+// settings sit in panels from x=272. Category entries have fixed heights, so
+// they do not move with the platform font.
+const RAIL_X: f32 = 100.0;
+const SWITCH_X: f32 = 1054.0;
 fn rail_y(page: SettingsPage) -> f32 {
     match page {
-        SettingsPage::Account => 157.0,
-        SettingsPage::Playback => 226.0,
-        SettingsPage::Audio => 268.0,
-        SettingsPage::Appearance => 310.0,
-        SettingsPage::Controls => 352.0,
-        _ => 394.0,
+        SettingsPage::Account => 169.0,
+        SettingsPage::Playback => 234.0,
+        SettingsPage::Audio => 276.0,
+        SettingsPage::Appearance => 318.0,
+        SettingsPage::Controls => 360.0,
+        _ => 402.0,
     }
 }
-// Narrow windows (650x420): an 82px icon rail from x=8, entries 52px tall.
-const NARROW_X: f32 = 47.0;
+// Small windows (650x420): an 82px icon rail, entries 46px tall.
+const NARROW_X: f32 = 41.0;
 fn narrow_y(page: SettingsPage) -> f32 {
     match page {
-        SettingsPage::Account => 45.0,
-        SettingsPage::Playback => 108.0,
-        SettingsPage::Audio => 162.0,
-        SettingsPage::Appearance => 216.0,
-        SettingsPage::Controls => 270.0,
-        _ => 324.0,
+        SettingsPage::Account => 101.0,
+        SettingsPage::Playback => 149.0,
+        SettingsPage::Audio => 197.0,
+        SettingsPage::Appearance => 245.0,
+        SettingsPage::Controls => 293.0,
+        _ => 341.0,
     }
 }
 // Shortcut rows: the keycap field, then Clear / Cancel beside it. Each row
 // is 56px tall; where the first starts follows the platform font.
-const KEYS_X: f32 = 834.0;
-const CLEAR_X: f32 = 966.0;
+const KEYS_X: f32 = 917.0;
+const CLEAR_X: f32 = 1048.0;
 const SHORTCUT_ROW: f32 = 56.0;
 
 #[test]
@@ -189,7 +189,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         // Row heights follow the platform font (macOS differs from Windows),
         // so locate the Listening history switch by its effect first.
         let mut history_y = None;
-        for y in (360..540).step_by(4) {
+        for y in (604..674).step_by(4) {
             let before = *switches.borrow();
             click(&ui, SWITCH_X, y as f32);
             if *switches.borrow() > before {
@@ -213,7 +213,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
             "Visual switch lost native Space-key support"
         );
         // The label is part of the row's target, not just the switch.
-        click(&ui, 500.0, history_y);
+        click(&ui, 600.0, history_y);
         assert_eq!(*switches.borrow(), before + 3);
         ui.set_history_feedback_enabled(false);
 
@@ -221,7 +221,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         click(&ui, RAIL_X, rail_y(SettingsPage::Controls));
         // Find the first keycap field by its effect, then aim at its centre
         // (the field is 38px tall).
-        let top = (130..280)
+        let top = (374..464)
             .step_by(2)
             .find(|&y| {
                 click(&ui, KEYS_X, y as f32);
@@ -303,11 +303,11 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         assert_eq!(ui.get_shortcut_recording_index(), 2);
         click(&ui, RAIL_X, rail_y(SettingsPage::Audio));
         assert_eq!(ui.get_shortcut_recording_index(), -1);
-        // Closing from the scrim cancels too.
+        // Closing cancels too.
         click(&ui, RAIL_X, rail_y(SettingsPage::Controls));
         click(&ui, KEYS_X, shortcut_y[2]);
-        click(&ui, 40.0, 400.0);
-        assert!(!ui.get_settings_open());
+        click(&ui, 1075.0, 90.0);
+        assert!(!ui.get_settings_open(), "Close button");
         assert_eq!(ui.get_shortcut_recording_index(), -1);
         draw(&window, 1140, 800, &format!("settings-closed-{theme}"));
     }
@@ -316,14 +316,14 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     ui.set_settings_page(SettingsPage::Appearance);
     ui.set_settings_open(true);
     draw(&window, 1140, 800, "settings-theme-before");
-    click(&ui, 462.0, 250.0);
+    click(&ui, 608.0, 454.0);
     assert!(
         !ui.get_light_mode() && !ui.get_follow_windows_theme(),
         "Dark card"
     );
-    click(&ui, 889.0, 250.0);
+    click(&ui, 988.0, 454.0);
     assert!(ui.get_follow_windows_theme(), "System card");
-    click(&ui, 675.0, 250.0);
+    click(&ui, 798.0, 454.0);
     assert!(
         ui.get_light_mode() && !ui.get_follow_windows_theme(),
         "Light card"
@@ -333,10 +333,10 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     // About: each link row opens its own page; the crash log has its own action.
     ui.set_settings_page(SettingsPage::About);
     draw(&window, 1140, 800, "settings-about-links");
-    for scroll in [0.0, -240.0] {
+    for scroll in [0.0, -260.0] {
         ui.set_settings_scroll_y(scroll);
         draw(&window, 1140, 800, "settings-about-scrolled");
-        for y in (380..740).step_by(6) {
+        for y in (494..690).step_by(6) {
             click(&ui, 700.0, y as f32);
         }
     }
@@ -353,7 +353,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     ui.set_settings_page(SettingsPage::Playback);
     ui.set_update_current(true);
     draw(&window, 1140, 800, "settings-footer-current");
-    click(&ui, 200.0, 712.0);
+    click(&ui, 100.0, 680.0);
     assert_eq!(ui.get_settings_page(), SettingsPage::About, "Rail footer");
     ui.set_update_current(false);
     ui.set_update_available(true);
@@ -447,7 +447,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     // Rows above it leave Settings, so scan only where the last row can be.
     // Scan bottom-up: below that row there is nothing to click at this x.
     let mut opened = false;
-    for y in (440..560).step_by(4).rev() {
+    for y in (464..590).step_by(4).rev() {
         click(&ui, 700.0, y as f32);
         if ui.get_settings_open() {
             opened = true;
@@ -459,7 +459,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     // Your playlists closes the sheet and opens the library behind it.
     ui.set_account_open(true);
     draw(&window, 1140, 800, "settings-account-connected-again");
-    for y in (260..380).step_by(4) {
+    for y in (330..420).step_by(4) {
         click(&ui, 700.0, y as f32);
         if !ui.get_account_open() {
             break;
@@ -502,7 +502,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     assert!(ui.get_settings_open());
     assert_eq!(ui.get_settings_page(), SettingsPage::Playback);
     // The compact footer also opens About.
-    click(&ui, NARROW_X, 395.0);
+    click(&ui, NARROW_X, 394.0);
     assert_eq!(
         ui.get_settings_page(),
         SettingsPage::About,

@@ -167,14 +167,17 @@ The current song stays fixed while reordering. Turning Autoplay off removes
 upcoming automatic suggestions while keeping the current song and your manual
 choices. Recommendations need a connected account and an available provider.
 
-Tide prepares one upcoming stream address to reduce transition delays. Network
+Tide prepares the next two stream addresses to reduce transition delays. Network
 and extraction delays can still cause gaps; playback is not guaranteed gapless.
 The best accessible audio stream is requested without re-encoding, but available
 quality depends on the song, account and extractor.
 
 ## Appearance and account
 
-- **Sun/moon:** change light/dark theme without changing window size.
+- **Theme:** choose Dark, Light or your system's theme under **Settings >
+  Appearance**.
+- **Colour the whole window:** pages take the playing cover's colour. Turn this
+  on under **Settings > Appearance** to colour the sidebar and header too.
 - **Window size:** drag the window edges; the layout adapts automatically.
 - **Mini:** reduce the player. Its size button first shrinks it to a one-row
   player; clicking it again returns to the full window.

@@ -49,7 +49,7 @@ fn outcome_message(code: i32) -> &'static str {
         #[cfg(windows)]
         6 => "Tide couldn’t save the verified session in Windows. Try again from your usual Windows account.",
         7 => "Sign-in timed out. Reopen the window when you’re ready to finish.",
-        8 => "Google blocked sign-in in the embedded window (common for Family Link or supervised accounts). Use Browser companion or Import session file from your regular browser below.",
+        8 => "Google blocked sign-in in the embedded window (common for Family Link or supervised accounts). Close this window and use Zen browser, Browser companion or Import session file below.",
         // The dynamic loader exits 127 when libwebkit2gtk-4.1 is not installed.
         #[cfg(target_os = "linux")]
         WEBKITGTK_MISSING => "Sign in with Google needs WebKitGTK. Install libwebkit2gtk-4.1-0 (Debian, Ubuntu) or webkit2gtk4.1 (Fedora, openSUSE), or use Browser companion or Import session file from your regular browser below.",

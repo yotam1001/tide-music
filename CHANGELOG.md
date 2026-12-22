@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- Tide has a new look. Home, Library, artist pages, Jams and Settings are
+  redesigned, with larger covers and simpler controls.
+- Pages, the player and Now Playing take the colour of the playing cover, and
+  fade from one song's colour to the next. To colour the whole window too, turn on
+  Settings > Appearance > **Colour the whole window**.
+- Home opens with My Supermix beside your playlists.
+- My Supermix and Liked Songs are the first covers in your Library, and
+  search, sort and view controls share one row.
+- Artist pages show popular songs in two columns on wide windows.
+- Page headers scroll away with the page, so lists get the full height. The
+  playlist header no longer jumps when you start scrolling.
+- Settings is a full page with a live preview of crossfade, equalizer and colours.
+- The seek bar spans the whole window and moves smoothly.
+- Skipping twice in a row is faster: Tide gets the next two songs ready.
+- Covers are sharper and stay in place while you scroll. Up Next on Now
+  Playing always shows its covers.
+- Each page shows a loading outline in its own shape, and covers that fail to
+  download are tried again.
+- Tide saves every sign-in renewal YouTube sends while it prepares or plays a
+  song. Some were lost before, for example when you closed Tide.
+- After a crash, Tide removes its temporary sign-in files the next time it starts.
+- Tide for Mac is ready for everyday use:
+  - Songs play on the Mac again. Signed-in playback now ships the same Deno runtime as Windows, which yt-dlp needs for YouTube's stream challenges, and audio reaches the speakers on current macOS. Before, mpv's CoreAudio output rejected YouTube's audio format.
+  - Family Link and other supervised Google accounts can sign in from Tide's own sign-in window, as on Windows. The window always fits above the Dock, can be resized, and Return connects.
+  - Already signed in to YouTube Music in Zen? **Account → Zen browser → Connect** uses that session in one click, even while Zen is open. This works on Windows too.
+  - Install with one Terminal command, without the Gatekeeper "Not Opened" block. Tide then updates itself: it downloads, verifies and replaces itself, then reopens, without asking you to approve it again or to re-enter your Mac password for the Keychain.
+  - Four-finger swipes between Spaces no longer flash a black strip at the bottom of the window.
+
 ## 0.4.43 - 2026-12-22
 
 - Songs you are likely to play next start much sooner. As well as the

@@ -13,26 +13,38 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Covers on screen together: sidebar playlists (40), a track list or grid
-// (up to 40), the queue panel (up to 40), plus the current song and header.
-// 192 thumbnails at 160x160 RGB stay under 15 MB and prevent scroll-back thrashing.
-const CACHE_CAPACITY: usize = 192;
-const PENDING_CAPACITY: usize = 32;
-// Fits the artwork-led shelves without retaining full-resolution source images.
-const SIDE: u32 = 160;
-const FEATURE_SIDE: u32 = 320;
+// Most entries are row covers of about 6 KB; the rest are shelf covers of
+// about 100 KB. Enough of both stay cached that scrolling back never reloads.
+const CACHE_CAPACITY: usize = 360;
+const PENDING_CAPACITY: usize = 96;
+// The software renderer scales images by dropping pixels, so each cover is
+// decoded at the size it is drawn. These are logical sizes; `set_sizes`
+// applies the window's scale and the current shelf cover size.
+const SIDE: u32 = 176;
+/// Covers in rows, the sidebar and shortcuts.
+const ROW_SIDE: u32 = 44;
+/// The top search result.
+const HERO_SIDE: u32 = 100;
+/// The player bar's cover.
+const PLAYER_SIDE: u32 = 56;
 /// Large covers kept at once. Callers must not show more than this many at a
 /// time, or they evict each other and the cards swap renditions (jitter).
 pub const FEATURE_CAPACITY: usize = 4;
 /// Now Playing's large cover; one at a time, evicted like any other entry.
-const LARGE_SIDE: u32 = 512;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_SOURCE_PIXELS: u64 = 1_000_000;
 const MAX_URL_BYTES: usize = 4096;
 const NEGATIVE_TTL: Duration = Duration::from_secs(60);
+/// Waits before a failed cover is tried again; a slow network often recovers
+/// at once. After these it counts as missing and waits `NEGATIVE_TTL`.
+const RETRY_AFTER: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(6),
+    Duration::from_secs(15),
+];
 /// Small parallelism hides per-image latency on artwork-led pages while
 /// staying a few idle threads and connections.
-const FETCHERS: usize = 4;
+const FETCHERS: usize = 6;
 
 struct Request {
     url: String,
@@ -100,25 +112,133 @@ struct Entry {
     tint: Option<[u8; 3]>,
     stored: Instant,
     last_used: u64,
+    /// Downloads of this cover that failed in a row.
+    failures: usize,
+    /// The interface was told to ask for this failed cover again.
+    recalled: bool,
 }
 
-fn compute_tint_rgb(pixels: &[u8]) -> Option<[u8; 3]> {
-    let (mut red, mut green, mut blue, mut weight) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-    for rgb in pixels.as_chunks::<3>().0.iter().step_by(7) {
-        let (r, g, b) = (f32::from(rgb[0]), f32::from(rgb[1]), f32::from(rgb[2]));
-        let w = 0.1 + (r.max(g).max(b) - r.min(g).min(b)) / 255.0;
-        red += r * w;
-        green += g * w;
-        blue += b * w;
-        weight += w;
+impl Entry {
+    fn retry_after(&self) -> Duration {
+        RETRY_AFTER
+            .get(self.failures.saturating_sub(1))
+            .copied()
+            .unwrap_or(NEGATIVE_TTL)
     }
-    if weight <= 0.0 {
+
+    /// Failed, but another attempt is coming soon.
+    fn retrying(&self) -> bool {
+        self.image.is_none() && self.failures <= RETRY_AFTER.len()
+    }
+
+    fn retry_due(&self) -> bool {
+        self.image.is_none() && self.stored.elapsed() >= self.retry_after()
+    }
+}
+
+/// The colour Tide wears for a cover: the hue that fills most of it, as strong
+/// as it is there, at one set lightness. Works in OKLab, where equal steps look
+/// equal, so tan stays tan and a dark blue stays blue.
+pub(crate) fn compute_tint_rgb(pixels: &[u8]) -> Option<[u8; 3]> {
+    const FAMILIES: usize = 36;
+    const NEUTRAL: [u8; 3] = [117, 117, 120];
+    const LIGHTNESS: f32 = 0.62;
+    // Summed a, b and weight of each hue family, and its pixel count.
+    let mut families = [[0.0f32; 4]; FAMILIES];
+    let (mut sampled, mut lit) = (0u32, 0.0f32);
+    for rgb in pixels.as_chunks::<3>().0.iter().step_by(3) {
+        sampled += 1;
+        let [lightness, a, b] = to_oklab(*rgb);
+        // Black borders and shadows are on most covers.
+        if lightness <= 0.22 {
+            continue;
+        }
+        lit += 1.0;
+        let chroma = a.hypot(b);
+        if chroma <= 0.03 {
+            continue;
+        }
+        let weight = chroma.min(0.16);
+        let hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+        let family = &mut families[(hue / 10.0) as usize % FAMILIES];
+        family[0] += a * weight;
+        family[1] += b * weight;
+        family[2] += weight;
+        family[3] += 1.0;
+    }
+    if sampled == 0 {
         return None;
     }
-    let (r, g, b) = (red / weight, green / weight, blue / weight);
-    let scale = 210.0 / r.max(g).max(b).max(24.0);
-    let channel = |value: f32| (value * scale).clamp(0.0, 255.0) as u8;
-    Some([channel(r), channel(g), channel(b)])
+    let near = |centre: usize, offset: usize| (centre + FAMILIES + offset - 2) % FAMILIES;
+    let score = |centre: usize| -> f32 {
+        [0.25, 0.7, 1.0, 0.7, 0.25]
+            .iter()
+            .enumerate()
+            .map(|(offset, share)| families[near(centre, offset)][2] * share)
+            .sum()
+    };
+    let best = (0..FAMILIES).max_by(|&a, &b| score(a).total_cmp(&score(b)))?;
+    let mut sum = [0.0f32; 4];
+    for offset in 0..5 {
+        for (total, part) in sum.iter_mut().zip(families[near(best, offset)]) {
+            *total += part;
+        }
+    }
+    let share = sum[3] / lit.max(1.0);
+    // A logo or sticker is not the cover's colour.
+    if share < 0.05 {
+        return Some(NEUTRAL);
+    }
+    let (a, b) = (sum[0] / sum[2], sum[1] / sum[2]);
+    let chroma = (a.hypot(b) * 1.3 * (share / 0.18).min(1.0).powf(0.6)).min(0.13);
+    let mut hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+    // Yellow turns olive when it is dark, so it leans to gold or to green.
+    if (80.0..114.0).contains(&hue) {
+        hue = 72.0 + (hue - 80.0) * 0.18;
+    } else if (114.0..130.0).contains(&hue) {
+        hue = 130.0 + (hue - 114.0) * 0.4;
+    }
+    let (sin, cos) = hue.to_radians().sin_cos();
+    Some(from_oklab([LIGHTNESS, chroma * cos, chroma * sin]))
+}
+
+fn to_oklab(rgb: [u8; 3]) -> [f32; 3] {
+    let [r, g, b] = rgb.map(|v| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+fn from_oklab([lightness, a, b]: [f32; 3]) -> [u8; 3] {
+    let l = (lightness + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (lightness - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (lightness - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    [
+        4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s,
+        -1.268_438 * l + 2.609_757_4 * m - 0.341_319_4 * s,
+        -0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s,
+    ]
+    .map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        let v = if v <= 0.003_130_8 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
+        (v * 255.0).round() as u8
+    })
 }
 
 /// Delivers synthetic thumbnails to a cache made by `new_synthetic`.
@@ -151,6 +271,12 @@ pub struct ArtworkCache {
     lru_clock: u64,
     pending: HashSet<(String, u32)>,
     requests: Option<Arc<RequestQueue>>,
+    /// Shelf cover size in physical pixels, newest last. Older sizes stay
+    /// usable as stand-ins while a resized window loads sharper covers.
+    /// One pixel: the UI draws a plain placeholder until the cover arrives.
+    loading: Image,
+    tile_sides: VecDeque<u32>,
+    scale: f32,
     results: Receiver<Completion>,
     generation: Arc<AtomicU64>,
     stopped: Arc<AtomicBool>,
@@ -165,6 +291,9 @@ impl ArtworkCache {
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: None,
+            loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
+            tile_sides: VecDeque::from([SIDE]),
+            scale: 1.0,
             results,
             generation: Arc::new(AtomicU64::new(0)),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -180,6 +309,9 @@ impl ArtworkCache {
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: None,
+            loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
+            tile_sides: VecDeque::from([SIDE]),
+            scale: 1.0,
             results,
             generation: Arc::new(AtomicU64::new(0)),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -220,6 +352,9 @@ impl ArtworkCache {
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             requests: spawned.then_some(requests),
+            loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
+            tile_sides: VecDeque::from([SIDE]),
+            scale: 1.0,
             results,
             generation,
             stopped,
@@ -233,27 +368,142 @@ impl ArtworkCache {
                 .get(&(url.to_owned(), side))
                 .and_then(|entry| entry.tint)
         };
-        let rgb = lookup(SIDE).or_else(|| lookup(FEATURE_SIDE))?;
+        let rgb = self.sides().into_iter().find_map(lookup)?;
         Some(Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]))
     }
 
-    /// Return a shared thumbnail or an empty image (the UI draws its placeholder).
-    /// Missing entries enqueue work without blocking, and duplicate requests coalesce.
+    /// Match decoding to the window: its scale and the shelf cover size.
+    pub fn set_sizes(&mut self, tile: f32, scale: f32) {
+        self.scale = scale.clamp(1.0, 3.0);
+        let side = ((tile * self.scale).round() as u32).clamp(64, 480);
+        if self.tile_sides.back() != Some(&side) {
+            self.tile_sides.retain(|known| *known != side);
+            self.tile_sides.push_back(side);
+            if self.tile_sides.len() > 3 {
+                self.tile_sides.pop_front();
+            }
+            // Shelf covers still queued at an earlier size would only delay
+            // the ones being drawn now.
+            let stale: Vec<u32> = self.tile_sides.iter().copied().collect();
+            let stale = &stale[..stale.len() - 1];
+            if let Some(requests) = &self.requests {
+                requests.items.lock().unwrap().retain(|item| {
+                    let keep = !stale.contains(&item.side);
+                    if !keep {
+                        self.pending.remove(&(item.url.clone(), item.side));
+                    }
+                    keep
+                });
+            }
+        }
+    }
+
+    fn tile_side(&self) -> u32 {
+        self.tile_sides.back().copied().unwrap_or(SIDE)
+    }
+
+    fn scaled(&self, side: u32) -> u32 {
+        (side as f32 * self.scale).round() as u32
+    }
+
+    /// Every size a cover may be cached at, best stand-in first.
+    fn sides(&self) -> Vec<u32> {
+        let mut sides: Vec<u32> = self.tile_sides.iter().rev().copied().collect();
+        sides.extend([
+            self.scaled(HERO_SIDE),
+            self.scaled(PLAYER_SIDE),
+            self.scaled(ROW_SIDE),
+        ]);
+        sides
+    }
+
+    /// Any cached rendition of this cover, without loading or touching the LRU.
+    fn stand_in(&self, url: &str) -> Image {
+        self.sides()
+            .into_iter()
+            .find_map(|side| {
+                self.entries
+                    .get(&(url.to_owned(), side))
+                    .and_then(|entry| entry.image.clone())
+            })
+            .unwrap_or_default()
+    }
+
+    /// What to show for a cover that is not here: nothing once it keeps failing.
+    fn awaited(&self, url: &str, side: u32) -> Image {
+        match self.entries.get(&(url.to_owned(), side)) {
+            Some(entry) if entry.image.is_none() && !entry.retrying() => Image::default(),
+            _ => self.loading.clone(),
+        }
+    }
+
+    /// A shelf cover that is off screen: kept if cached, never requested.
+    pub fn cached(&self, url: &str) -> Image {
+        let image = self.stand_in(url);
+        if image.size().width > 0 {
+            image
+        } else {
+            self.awaited(url, self.tile_side())
+        }
+    }
+
+    /// A row cover that is off screen: kept if cached, never requested.
+    pub fn cached_row(&self, url: &str) -> Image {
+        self.entries
+            .get(&(url.to_owned(), self.scaled(ROW_SIDE)))
+            .and_then(|entry| entry.image.clone())
+            .unwrap_or_else(|| self.awaited(url, self.scaled(ROW_SIDE)))
+    }
+
+    /// Return a shelf cover, or a stand-in while it loads (empty when there is
+    /// none; the UI then draws its placeholder). Never blocks.
     pub fn get_or_request(&mut self, url: &str) -> Image {
-        self.request(url, SIDE, false)
+        self.sharp_or_stand_in(url, self.tile_side(), false)
+    }
+
+    /// A cover for rows, the sidebar and shortcuts.
+    pub fn get_or_request_row(&mut self, url: &str) -> Image {
+        self.sharp_or_stand_in(url, self.scaled(ROW_SIDE), false)
+    }
+
+    pub fn get_or_request_hero(&mut self, url: &str) -> Image {
+        self.sharp_or_stand_in(url, self.scaled(HERO_SIDE), false)
     }
 
     pub fn get_or_request_current(&mut self, url: &str) -> Image {
-        self.request(url, SIDE, true)
+        self.sharp_or_stand_in(url, self.scaled(PLAYER_SIDE), true)
+    }
+
+    /// Fetch an upcoming song's player cover, so its picture and colour are
+    /// there the moment it starts.
+    pub fn prepare_current(&mut self, url: &str) {
+        self.request(url, self.scaled(PLAYER_SIDE), false);
+    }
+
+    fn sharp_or_stand_in(&mut self, url: &str, side: u32, priority: bool) -> Image {
+        let image = self.request(url, side, priority);
+        if image.size().width > 0 {
+            image
+        } else {
+            // A list cover stretched over a tile is a mosaic; the placeholder
+            // looks better for the moment the real one takes.
+            let image = self.stand_in(url);
+            if image.size().width * 2 >= side {
+                image
+            } else {
+                self.awaited(url, side)
+            }
+        }
     }
 
     /// The current song's cover at Now Playing size, from a larger source.
-    pub fn get_or_request_large(&mut self, url: &str) -> Image {
-        self.request(&large_url(url), LARGE_SIDE, true)
+    pub fn get_or_request_large(&mut self, url: &str, side: f32) -> Image {
+        let side = self.scaled(side.clamp(64.0, 480.0) as u32);
+        self.request(&large_url(url), side, true)
     }
 
     pub fn get_or_request_feature(&mut self, url: &str) -> Image {
-        self.request(url, FEATURE_SIDE, false)
+        self.sharp_or_stand_in(url, self.tile_side(), false)
     }
 
     fn next_stamp(&mut self) -> u64 {
@@ -264,18 +514,12 @@ impl ArtworkCache {
     fn request(&mut self, url: &str, side: u32, priority: bool) -> Image {
         // Check the cache before reparsing already validated URLs on every refresh.
         let key = (url.to_owned(), side);
-        let expired = if let Some(entry) = self.entries.get_mut(&key) {
-            if entry.image.is_some() || entry.stored.elapsed() < NEGATIVE_TTL {
+        if let Some(entry) = self.entries.get_mut(&key) {
+            if !entry.retry_due() {
                 self.lru_clock = self.lru_clock.wrapping_add(1);
                 entry.last_used = self.lru_clock;
                 return entry.image.clone().unwrap_or_default();
             }
-            true
-        } else {
-            false
-        };
-        if expired {
-            self.entries.remove(&key);
         }
         let pending = self.pending.contains(&key);
         if priority && pending {
@@ -297,16 +541,6 @@ impl ArtworkCache {
         {
             return Image::default();
         }
-        if side == FEATURE_SIDE
-            && self
-                .pending
-                .iter()
-                .filter(|(_, size)| *size == FEATURE_SIDE)
-                .count()
-                >= FEATURE_CAPACITY
-        {
-            return Image::default();
-        }
         let request = Request {
             url: key.0.clone(),
             side,
@@ -323,7 +557,21 @@ impl ArtworkCache {
     }
 
     pub fn poll(&mut self) -> bool {
-        !self.poll_completed().is_empty()
+        let completed = !self.poll_completed().is_empty();
+        self.recall_failed() || completed
+    }
+
+    /// Whether a failed cover is due another attempt. Pages request covers as
+    /// they redraw, so without this a failure would stay until the next scroll.
+    fn recall_failed(&mut self) -> bool {
+        let mut due = false;
+        for entry in self.entries.values_mut() {
+            if !entry.recalled && entry.retrying() && entry.retry_due() {
+                entry.recalled = true;
+                due = true;
+            }
+        }
+        due
     }
 
     /// Drain completed artwork thumbnails (already packed into SharedPixelBuffers
@@ -366,25 +614,8 @@ impl ArtworkCache {
         tint: Option<[u8; 3]>,
     ) {
         let key = (url, side);
-        self.entries.remove(&key);
-        if side == FEATURE_SIDE {
-            let feature_count = self
-                .entries
-                .keys()
-                .filter(|(_, s)| *s == FEATURE_SIDE)
-                .count();
-            if feature_count >= FEATURE_CAPACITY {
-                if let Some(oldest_key) = self
-                    .entries
-                    .iter()
-                    .filter(|((_, s), _)| *s == FEATURE_SIDE)
-                    .min_by_key(|(_, entry)| entry.last_used)
-                    .map(|(k, _)| k.clone())
-                {
-                    self.entries.remove(&oldest_key);
-                }
-            }
-        }
+        let earlier = self.entries.remove(&key).map_or(0, |entry| entry.failures);
+        let failures = if image.is_some() { 0 } else { earlier + 1 };
         if self.entries.len() == CACHE_CAPACITY {
             if let Some(oldest_key) = self
                 .entries
@@ -403,6 +634,8 @@ impl ArtworkCache {
                 tint,
                 stored: Instant::now(),
                 last_used: stamp,
+                failures,
+                recalled: false,
             },
         );
     }
@@ -476,7 +709,14 @@ fn worker(
         if request.generation != generation.load(Ordering::Acquire) {
             continue;
         }
-        let (buffer, tint) = match fetch(&agent, &request.url, request.side) {
+        // Ask for the size that will be drawn; some covers only exist as listed.
+        let sized = sized_url(&request.url, request.side);
+        let pixels = fetch(&agent, &sized, request.side).or_else(|| {
+            (sized != request.url)
+                .then(|| fetch(&agent, &request.url, request.side))
+                .flatten()
+        });
+        let (buffer, tint) = match pixels {
             Some(pixels) => {
                 let tint = compute_tint_rgb(&pixels);
                 let buffer = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
@@ -598,6 +838,22 @@ fn decode_thumbnail(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
         ImageRgba32F(pixels) => resized_rgb!(pixels, ImageRgba32F),
         _ => return None,
     })
+}
+
+/// Google-hosted covers take their size from the URL's `=w…-h…` suffix, and
+/// listings often link one smaller than it is drawn.
+fn sized_url(url: &str, side: u32) -> String {
+    let google = url::Url::parse(url).is_ok_and(|parsed| {
+        parsed.host_str().is_some_and(|host| {
+            host.ends_with("googleusercontent.com") || host.ends_with("ggpht.com")
+        })
+    });
+    match url.rsplit_once('=') {
+        Some((base, size)) if google && size.starts_with('w') => {
+            format!("{base}=w{side}-h{side}-l90-rj")
+        }
+        _ => url.to_owned(),
+    }
 }
 
 /// Ask YouTube's image hosts for a larger rendition of the same cover.
@@ -833,17 +1089,28 @@ mod tests {
         for index in 0..PENDING_CAPACITY {
             cache.get_or_request(&format!("https://i.ytimg.com/{index}"));
         }
-        cache.get_or_request_current("https://i.ytimg.com/20");
-        assert_eq!(
-            requests.items.lock().unwrap().front().unwrap().url,
-            "https://i.ytimg.com/20"
-        );
-        assert_eq!(requests.items.lock().unwrap().len(), PENDING_CAPACITY);
+        // The player draws its own size, so it is a download of its own.
         cache.get_or_request_current("https://i.ytimg.com/playing");
         assert_eq!(
             requests.items.lock().unwrap().front().unwrap().url,
             "https://i.ytimg.com/playing"
         );
+        assert_eq!(cache.pending.len(), PENDING_CAPACITY + 1);
+        // One queued while the song was still upcoming moves to the front.
+        cache.clear();
+        cache.prepare_current("https://i.ytimg.com/next");
+        cache.get_or_request("https://i.ytimg.com/shelf");
+        requests.items.lock().unwrap().rotate_left(1);
+        cache.get_or_request_current("https://i.ytimg.com/next");
+        assert_eq!(
+            requests.items.lock().unwrap().front().unwrap().url,
+            "https://i.ytimg.com/next"
+        );
+        assert_eq!(cache.pending.len(), 2);
+        for index in 0..=PENDING_CAPACITY {
+            cache.get_or_request(&format!("https://i.ytimg.com/{index}"));
+        }
+        cache.get_or_request_current("https://i.ytimg.com/playing");
         assert_eq!(cache.pending.len(), PENDING_CAPACITY + 1);
         cache.get_or_request_current("https://i.ytimg.com/another");
         assert_eq!(cache.pending.len(), PENDING_CAPACITY + 1);
@@ -852,48 +1119,64 @@ mod tests {
     }
 
     #[test]
-    fn featured_artwork_stays_bounded_and_separate_from_normal_thumbnails() {
+    fn each_drawn_size_is_its_own_download_and_scales_with_the_display() {
         let mut cache = offline_cache();
         let queue = Arc::new(RequestQueue::default());
         cache.requests = Some(queue.clone());
+        cache.set_sizes(188.0, 1.25);
         let url = "https://i.ytimg.com/same";
         cache.get_or_request(url);
         cache.get_or_request_feature(url);
-        for index in 0..8 {
-            let other = format!("https://i.ytimg.com/feature-{index}");
-            cache.get_or_request_feature(&other);
-            cache.insert(other, FEATURE_SIDE, None);
-        }
-        let queued = queue.items.lock().unwrap();
-        assert_eq!(
-            queued
-                .iter()
-                .filter(|request| request.side == FEATURE_SIDE)
-                .count(),
-            FEATURE_CAPACITY
-        );
-        assert_eq!(
-            queued.iter().filter(|request| request.url == url).count(),
-            2
-        );
-        assert_eq!(
-            cache
-                .entries
-                .keys()
-                .filter(|(_, side)| *side == FEATURE_SIDE)
-                .count(),
-            FEATURE_CAPACITY
-        );
+        cache.get_or_request_row(url);
+        let sides: Vec<u32> = queue.items.lock().unwrap().iter().map(|r| r.side).collect();
+        assert_eq!(sides, [235, 55], "a featured card is an ordinary tile");
+    }
 
-        let pixels = image::RgbImage::new(400, 400);
-        let mut bytes = Cursor::new(Vec::new());
-        pixels.write_to(&mut bytes, ImageFormat::Png).unwrap();
-        assert_eq!(
-            decode_thumbnail(bytes.get_ref(), FEATURE_SIDE)
-                .unwrap()
-                .len(),
-            (FEATURE_SIDE * FEATURE_SIDE * 3) as usize
-        );
+    #[test]
+    fn a_failed_cover_is_recalled_once_per_attempt_then_counts_as_missing() {
+        let mut cache = offline_cache();
+        let url = "https://i.ytimg.com/slow";
+        let key = (url.to_owned(), SIDE);
+        for (attempt, wait) in RETRY_AFTER.into_iter().enumerate() {
+            cache.insert(url.into(), SIDE, None);
+            assert_eq!(cache.entries[&key].failures, attempt + 1);
+            assert!(!cache.poll(), "too early for another attempt");
+            // Still coming: a plain placeholder rather than a generated cover.
+            assert_eq!(cache.get_or_request(url).size().width, 1);
+            cache.entries.get_mut(&key).unwrap().stored = Instant::now() - wait;
+            assert!(cache.poll());
+            assert!(!cache.poll(), "one recall per failure");
+        }
+        cache.insert(url.into(), SIDE, None);
+        assert_eq!(cache.get_or_request(url).size().width, 0);
+        let image = Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(SIDE, SIDE));
+        cache.insert(url.into(), SIDE, Some(image));
+        assert_eq!(cache.entries[&key].failures, 0);
+        assert_eq!(cache.get_or_request(url).size().width, SIDE);
+    }
+
+    #[test]
+    fn a_covers_tint_is_its_own_main_colour() {
+        let cover = |areas: &[(usize, [u8; 3])]| -> Vec<u8> {
+            areas
+                .iter()
+                .flat_map(|&(count, rgb)| std::iter::repeat_n(rgb, count))
+                .flatten()
+                .collect()
+        };
+        let tint = |areas: &[(usize, [u8; 3])]| compute_tint_rgb(&cover(areas)).unwrap();
+        let spread = |[r, g, b]: [u8; 3]| r.max(g).max(b) - r.min(g).min(b);
+
+        // Yellow and orange stay warm and golden instead of turning red.
+        let [r, g, b] = tint(&[(900, [246, 217, 24]), (100, [200, 60, 40])]);
+        assert!(r > g && g > b && r - g < 80, "{r} {g} {b}");
+        let [r, g, b] = tint(&[(500, [0, 0, 0]), (500, [30, 70, 200])]);
+        assert!(b > g && g > r, "{r} {g} {b}");
+        // A black border does not hide the picture; a sticker is not its colour.
+        assert!(spread(tint(&[(700, [5, 5, 5]), (300, [180, 150, 110])])) > 20);
+        assert!(spread(tint(&[(970, [128, 128, 128]), (30, [250, 230, 20])])) < 8);
+        assert!(spread(tint(&[(1000, [230, 230, 230])])) < 8);
+        assert_eq!(compute_tint_rgb(&[]), None);
     }
 
     #[test]

@@ -85,6 +85,10 @@ fn cover_grid_and_list_preserve_playlist_actions() {
     let selected = Rc::new(Cell::new((-1, -1)));
     let capture = selected.clone();
     ui.on_select_library_playlist(move |i| capture.set((1, i)));
+    let capture = selected.clone();
+    ui.on_open_supermix(move || capture.set((2, 0)));
+    let capture = selected.clone();
+    ui.on_play_liked(move || capture.set((2, 1)));
     let weak = ui.as_weak();
     ui.on_toggle_library_view(move || {
         let u = weak.upgrade().unwrap();
@@ -126,22 +130,34 @@ fn cover_grid_and_list_preserve_playlist_actions() {
             } else {
                 ui.global::<LayoutMetrics>().get_navigation_wide()
             };
-            let page = width as f32 - nav;
-            let left = nav + (width as f32 - nav - page) / 2.0 + 28.0;
-            let available = page - 56.0;
+            let left = nav + 28.0;
+            // The list ends 8px before the window edge and keeps 16px for its bar.
+            let available = width as f32 - left - 8.0 - 16.0;
             ui.set_library_open(true);
             render(&window, width, light, "library-grid");
             let columns = ui.get_library_columns();
-            for column in 0..columns {
+            let metrics = ui.global::<LayoutMetrics>();
+            let (cover, tile) = (metrics.get_cover_side(), metrics.get_library_tile_height());
+            let gap = ((available - columns as f32 * cover) / (columns - 1) as f32).max(8.0);
+            // Title, tabs and, at these widths, the search field on its own row.
+            let top = 234.0;
+            // My Supermix and Liked Songs lead, then the playlists follow in order.
+            for place in 0..columns * 2 {
+                let (row, column) = (place / columns, place % columns);
+                let y = top + row as f32 * tile + 30.0;
+                if y > 700.0 {
+                    break;
+                }
                 selected.set((-1, -1));
-                click(
-                    &ui,
-                    left + column as f32 * (available + 8.0) / columns as f32 + 30.0,
-                    330.0,
-                );
+                click(&ui, left + column as f32 * (cover + gap) + 30.0, y);
+                let expected = if place < 2 {
+                    (2, place)
+                } else {
+                    (1, place - 2)
+                };
                 assert_eq!(
                     selected.get(),
-                    (1, column),
+                    expected,
                     "Library tile changed source index at width {width}"
                 );
             }
@@ -149,7 +165,11 @@ fn cover_grid_and_list_preserve_playlist_actions() {
             assert!(!ui.get_library_grid());
             render(&window, width, light, "library-list");
             selected.set((-1, -1));
-            click(&ui, left + 100.0, 358.0);
+            click(
+                &ui,
+                left + 100.0,
+                top + 2.0 * metrics.get_browse_row_height() + 32.0,
+            );
             assert_eq!(
                 selected.get(),
                 (1, 0),

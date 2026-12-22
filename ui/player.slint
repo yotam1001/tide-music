@@ -6,11 +6,9 @@ import { Cover, ArtistLink, RatingButton } from "components.slint";
 export component PlayerBar inherits Rectangle {
     // Colour sampled from the current cover; it glows behind the now-playing area.
     in property <color> tint;
-    in property <bool> tinted: false;
     in property <bool> now-playing-open: false;
     callback expand();
-    private property <color> glow: root.tinted ? root.tint : Theme.accent;
-    animate glow { duration: ControlMotion.enabled ? 420ms : 0ms; easing: ease-in-out; }
+    private property <color> glow: root.tint;
     in property <bool> transport-enabled: true;
     in property <bool> shuffle-enabled;
     in property <bool> skip-enabled: root.transport-enabled;
@@ -23,7 +21,26 @@ export component PlayerBar inherits Rectangle {
     // A changed label can otherwise survive in a reused Windows software
     // surface until resize. Invalidate only this small bar on live updates.
     changed volume => { root.repaint-phase = !root.repaint-phase; }
-    changed position => { root.repaint-phase = !root.repaint-phase; }
+    changed position => {
+        root.repaint-phase = !root.repaint-phase;
+        // Hold a line that ran slightly ahead instead of stepping back.
+        if root.position > root.smooth-position || root.smooth-position - root.position > root.smooth-lead { root.smooth-position = root.position; }
+    }
+    // Playback reports its position a few times a second, which moves the seek
+    // line in visible jumps. Between reports this carries it on, half a pixel at
+    // a time; only the line itself repaints.
+    private property <float> smooth-position: 0;
+    private property <float> smooth-lead: ControlMotion.backgrounded ? 1.3 : 0.6;
+    init => { root.smooth-position = root.position; }
+    // Where the seek thumb sits, for pages drawn over the bar's top edge.
+    out property <length> thumb-x: root.width * min(1, max(0, root.smooth-position / max(1, root.duration))) - 7px;
+    seek-clock := Timer {
+        interval: ControlMotion.backgrounded ? 250ms : clamp(root.duration * 500ms / max(1, root.width / 1px), 33ms, 200ms);
+        running: ControlMotion.enabled && !root.paused && !root.window-minimized && !root.failed && root.duration > 0;
+        triggered => {
+            root.smooth-position = min(root.duration, min(root.position + root.smooth-lead, root.smooth-position + self.interval / 1s));
+        }
+    }
     changed playback-hint => { root.repaint-phase = !root.repaint-phase; }
     changed audio-quality => { root.repaint-phase = !root.repaint-phase; }
     in property <bool> light-mode;
@@ -73,15 +90,15 @@ export component PlayerBar inherits Rectangle {
     private property <color> foreground: Theme.text;
     private property <color> secondary: Theme.muted;
     background: Theme.chrome;
-    border-width: 1px;
-    border-color: Theme.outline;
     Rectangle { x: 1px; y: 1px; width: max(0px, parent.width - 2px); height: max(0px, parent.height - 2px); background: Theme.chrome; visible: root.repaint-phase; }
-    if !root.collapsed && root.track-title != "" : Rectangle {
-        x: 1px;
-        y: 1px;
-        width: max(0px, parent.width * 0.42);
-        height: max(0px, parent.height - 2px);
-        background: @linear-gradient(90deg, root.glow.with-alpha(Theme.light ? 0.16 : 0.22) 0%, root.glow.with-alpha(0) 100%);
+    // The cover's corners are cut in this colour, so it stays flat behind the
+    // cover and only then fades out.
+    private property <color> field: root.track-title == "" ? Theme.chrome : Theme.chrome.mix(root.glow, Theme.light ? 0.84 : 0.76);
+    if !root.collapsed : Rectangle { x: 0px; y: 0px; width: 92px; height: parent.height; background: root.field; }
+    if !root.collapsed : Rectangle { x: 92px; y: 0px; width: parent.width * 0.4; height: parent.height; background: @linear-gradient(90deg, root.field 0%, Theme.chrome 100%); }
+    if !root.collapsed : TideSlider {
+        x: -10px; y: -9px; width: root.width + 20px; height: 20px; z: 5;
+        reset-revision: root.input-revision; light-mode: root.light-mode; minimum: 0; maximum: max(1, root.duration); value: root.smooth-position; enabled: root.transport-enabled && root.duration > 0 && !root.failed; show-thumb: !root.failed; label: "Playback position"; value-text: root.format-time(root.position); released(value) => { root.seek(value); }
     }
     pure function format-time(seconds: float) -> string {
         let total: int = max(0, seconds);
@@ -158,7 +175,7 @@ export component PlayerBar inherits Rectangle {
                 // Text measures for the title column (outside the row layout).
                 title-measure := Text { visible: false; width: 0px; height: 0px; text: root.track-title == "" ? "Nothing playing" : root.track-title; font-size: 14px; font-weight: 650; }
                 artist-measure := Text { visible: false; width: 0px; height: 0px; text: root.failed ? "Couldn't play" : root.track-artist; font-size: root.failed ? 13px : 12px; }
-                Cover { width: parent.width; height: parent.height; artwork: root.artwork; light-mode: root.light-mode; seed: root.track-title; drop-shadow-blur: 12px; drop-shadow-offset-y: 3px; drop-shadow-color: Theme.shadow; }
+                Cover { width: parent.width; height: parent.height; ground: root.field; artwork: root.artwork; light-mode: root.light-mode; seed: root.track-title; drop-shadow-blur: 12px; drop-shadow-offset-y: 3px; drop-shadow-color: Theme.shadow; }
                 if root.track-title != "" : expand-area := TouchArea {
                     mouse-cursor: pointer;
                     Rectangle {
@@ -205,20 +222,12 @@ export component PlayerBar inherits Rectangle {
             spacing: 2px;
             alignment: center;
             TransportButtons {
-                height: 46px;
+                height: 52px;
                 enabled: root.transport-enabled; next-enabled: root.skip-enabled; shuffle-enabled: root.shuffle-enabled;
                 paused: root.paused; light-mode: root.light-mode; repeat-enabled: root.repeat-enabled;
                 show-repeat: !root.compact && !root.narrow; show-shuffle: !root.compact && !root.narrow;
                 toggle-repeat => { root.toggle-repeat(); } shuffle-queue => { root.shuffle-queue(); }
                 toggle-pause => { root.toggle-pause(); } previous-track => { root.previous-track(); } next-track => { root.next-track(); }
-            }
-            HorizontalLayout {
-                height: 22px;
-                spacing: 8px;
-                cross-axis-alignment: center;
-                Text { width: 40px; text: root.duration > 0 && !root.failed ? root.format-time(root.position) : "0:00"; color: root.secondary; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
-                TideSlider { reset-revision: root.input-revision; light-mode: root.light-mode; horizontal-stretch: 1; minimum: 0; maximum: max(1, root.duration); value: root.position; enabled: root.transport-enabled && root.duration > 0 && !root.failed; show-thumb: !root.failed; label: "Playback position"; value-text: root.format-time(root.position); released(value) => { root.seek(value); } }
-                Text { width: 40px; text: root.failed ? "-:--" : root.duration > 0 ? root.format-time(root.duration) : root.length-listed ? root.known-length : "-:--"; color: root.secondary; font-size: 11px; vertical-alignment: center; }
             }
         }
         HorizontalLayout {
@@ -226,13 +235,15 @@ export component PlayerBar inherits Rectangle {
             spacing: 4px;
             alignment: end;
             cross-axis-alignment: center;
+            if !root.narrow : Text { text: (root.duration > 0 && !root.failed ? root.format-time(root.position) : "0:00") + " / " + (root.failed ? "-:--" : root.duration > 0 ? root.format-time(root.duration) : root.length-listed ? root.known-length : "-:--"); color: root.secondary; font-size: 12px; vertical-alignment: center; }
+            if !root.narrow : Rectangle { width: 6px; }
             if root.ratings-right : RatingButton { width: 32px; height: 34px; enabled: root.rating-enabled && !root.rating-busy; light-mode: root.light-mode; active: root.rating == 1; label: root.rating == 1 ? "Remove like" : "Like this song on YouTube Music"; clicked => { root.rate(root.rating == 1 ? 0 : 1); } }
             if root.ratings-right : RatingButton { width: 32px; height: 34px; negative: true; enabled: root.rating-enabled && !root.rating-busy; light-mode: root.light-mode; active: root.rating == -1; label: root.rating == -1 ? "Remove dislike" : "Dislike this song on YouTube Music"; clicked => { root.rate(root.rating == -1 ? 0 : -1); } }
             LibraryButton { width: 36px; height: 36px; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 9 5 A 3 3 0 0 1 15 5 L 15 11 A 3 3 0 0 1 9 11 Z M 5 10 L 5 11 A 7 7 0 0 0 19 11 L 19 10 M 12 18 L 12 22 M 8 22 L 16 22"; label: root.lyrics-open ? "Close lyrics" : "Open lyrics"; active: root.lyrics-open; clicked => { root.toggle-lyrics(); } }
             LibraryButton { width: 36px; height: 36px; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 4 6 L 20 6 M 4 12 L 14 12 M 4 18 L 14 18 M 18 12 L 23 15 L 18 18 Z"; label: root.queue-open ? "Close queue" : "Open queue"; active: root.queue-open; clicked => { root.toggle-queue(); } }
             LibraryButton { width: 36px; height: 36px; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 3 4 L 21 4 L 21 20 L 3 20 Z M 12 12 L 19 12 L 19 18 L 12 18 Z"; label: "Open mini player"; clicked => { root.mini(); } }
             LibraryButton { width: 36px; height: 36px; show-tooltip: true; light-mode: root.light-mode; icon-path: root.volume <= 0 ? "M 3 9 L 7 9 L 12 5 L 12 19 L 7 15 L 3 15 Z M 16 9 L 22 15 M 22 9 L 16 15" : "M 3 9 L 7 9 L 12 5 L 12 19 L 7 15 L 3 15 Z M 16 8 C 19 10 19 14 16 16 M 19 5 C 24 9 24 15 19 19"; label: root.volume <= 0 ? "Unmute" : "Mute"; enabled: !root.volume-locked; clicked => { root.toggle-mute(); } }
-            if !root.narrow : TideSlider { reset-revision: root.input-revision; light-mode: root.light-mode; width: root.compact ? 90px : 116px; minimum: 0; maximum: 100; value: root.volume; step: root.volume-step; wheel-adjustable: true; label: root.volume-locked ? "Volume is set on your device in bit-perfect mode" : "Volume"; value-text: root.volume-locked ? "Device" : root.volume.to-fixed(0) + "%"; enabled: !root.volume-locked; changed(value) => { root.change-volume(value); } }
+            if !root.narrow : TideSlider { reset-revision: root.input-revision; light-mode: root.light-mode; width: root.compact ? 80px : 92px; minimum: 0; maximum: 100; value: root.volume; step: root.volume-step; wheel-adjustable: true; label: root.volume-locked ? "Volume is set on your device in bit-perfect mode" : "Volume"; value-text: root.volume-locked ? "Device" : root.volume.to-fixed(0) + "%"; enabled: !root.volume-locked; changed(value) => { root.change-volume(value); } }
         }
     }
 
@@ -247,7 +258,7 @@ export component PlayerBar inherits Rectangle {
             height: 44px;
             spacing: 6px;
             cross-axis-alignment: center;
-            Cover { width: 40px; height: 40px; artwork: root.artwork; light-mode: root.light-mode; seed: root.track-title; }
+            Cover { width: 40px; height: 40px; ground: Theme.chrome; artwork: root.artwork; light-mode: root.light-mode; seed: root.track-title; }
             VerticalLayout {
                 horizontal-stretch: 1;
                 min-width: 0px;
@@ -260,7 +271,7 @@ export component PlayerBar inherits Rectangle {
             TransportButtons { enabled: root.transport-enabled; next-enabled: root.skip-enabled; width: 150px; height: 44px; paused: root.paused; light-mode: root.light-mode; repeat-enabled: root.repeat-enabled; show-repeat: false; show-shuffle: false; toggle-pause => { root.toggle-pause(); } previous-track => { root.previous-track(); } next-track => { root.next-track(); } }
             LibraryButton { width: 32px; light-mode: root.light-mode; show-tooltip: true; icon-path: "M 14 4 L 20 4 L 20 10 M 20 4 L 13 11 M 10 20 L 4 20 L 4 14 M 4 20 L 11 13"; label: "Expand to full Tide window"; clicked => { root.restore(); } }
         }
-        TideSlider { reset-revision: root.input-revision; light-mode: root.light-mode; height: 20px; minimum: 0; maximum: max(1, root.duration); value: root.position; enabled: root.transport-enabled && root.duration > 0 && !root.failed; show-thumb: !root.failed; label: "Playback position"; value-text: root.format-time(root.position) + " of " + root.format-time(root.duration); released(value) => { root.seek(value); } }
+        TideSlider { reset-revision: root.input-revision; light-mode: root.light-mode; height: 20px; minimum: 0; maximum: max(1, root.duration); value: root.smooth-position; enabled: root.transport-enabled && root.duration > 0 && !root.failed; show-thumb: !root.failed; label: "Playback position"; value-text: root.format-time(root.position) + " of " + root.format-time(root.duration); released(value) => { root.seek(value); } }
     }
 
     // Mini player: the original two-row layout.
@@ -278,7 +289,7 @@ export component PlayerBar inherits Rectangle {
                 height: parent.height;
                 spacing: 12px;
                 cross-axis-alignment: center;
-                Cover { width: 44px; height: 44px; artwork: root.artwork; light-mode: root.light-mode; seed: root.track-title; }
+                Cover { width: 44px; height: 44px; ground: Theme.chrome; artwork: root.artwork; light-mode: root.light-mode; seed: root.track-title; }
                 VerticalLayout {
                     horizontal-stretch: 1; min-width: 0px; alignment: center;
                     spacing: 1px;
@@ -308,7 +319,7 @@ export component PlayerBar inherits Rectangle {
             spacing: 9px;
             cross-axis-alignment: center;
             Text { width: 38px; text: root.duration > 0 && !root.failed ? root.format-time(root.position) : "0:00"; color: root.secondary; font-size: 11px; horizontal-alignment: right; }
-            TideSlider { reset-revision: root.input-revision; light-mode: root.light-mode; horizontal-stretch: 1; minimum: 0; maximum: max(1, root.duration); value: root.position; enabled: root.transport-enabled && root.duration > 0 && !root.failed; show-thumb: !root.failed; label: "Playback position"; value-text: root.format-time(root.position); released(value) => { root.seek(value); } }
+            TideSlider { reset-revision: root.input-revision; light-mode: root.light-mode; horizontal-stretch: 1; minimum: 0; maximum: max(1, root.duration); value: root.smooth-position; enabled: root.transport-enabled && root.duration > 0 && !root.failed; show-thumb: !root.failed; label: "Playback position"; value-text: root.format-time(root.position); released(value) => { root.seek(value); } }
             Text { width: 38px; text: root.failed ? "-:--" : root.duration > 0 ? root.format-time(root.duration) : root.length-listed ? root.known-length : "-:--"; color: root.secondary; font-size: 11px; }
             LibraryButton { width: 28px; height: 28px; show-tooltip: true; light-mode: root.light-mode; icon-path: root.volume <= 0 ? "M 3 9 L 7 9 L 12 5 L 12 19 L 7 15 L 3 15 Z M 16 9 L 22 15 M 22 9 L 16 15" : "M 3 9 L 7 9 L 12 5 L 12 19 L 7 15 L 3 15 Z M 16 8 C 19 10 19 14 16 16 M 19 5 C 24 9 24 15 19 19"; label: root.volume <= 0 ? "Unmute" : "Mute"; enabled: !root.volume-locked; clicked => { root.toggle-mute(); } }
             TideSlider { reset-revision: root.input-revision; light-mode: root.light-mode; width: 105px; minimum: 0; maximum: 100; value: root.volume; step: root.volume-step; wheel-adjustable: true; label: root.volume-locked ? "Volume is set on your device in bit-perfect mode" : "Volume"; value-text: root.volume-locked ? "Device" : root.volume.to-fixed(0) + "%"; enabled: !root.volume-locked; changed(value) => { root.change-volume(value); } }

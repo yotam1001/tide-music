@@ -1,9 +1,9 @@
 import { AboutSlint, Button, ComboBox, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
 import { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, HomeBrowseRow } from "model.slint";
 import { ControlMotion, Theme, LayoutMetrics, TideSlider, LibraryButton, LibraryTab, NavigationButton, EqualizerBars, PreferenceRow } from "theme.slint";
-import { Cover, PlaylistTile, LoadingTracks, EmptyState, ArtistLink, SongRow, LibraryEntry, HomeCard, UpdateAction, SidebarCollection, QuickTile, BrowseTile, MoodChip, RatingButton, SongActions } from "components.slint";
+import { Cover, PlaylistTile, SkeletonRows, SkeletonGrid, SkeletonHome, EmptyState, ArtistLink, SongRow, LibraryEntry, HomeCard, UpdateAction, SidebarCollection, QuickTile, MixHero, TideField, PinnedTile, CollectionArt, BrowseTile, MoodChip, RatingButton, SongActions } from "components.slint";
 import { QueueDrawer } from "queue.slint";
-import { SettingsPage, SettingsIcons, SettingsTheme, SettingsNavItem, SettingsRailFooter, SettingsAccountChip, SettingsPageFade, SettingsGroup, SettingRow, SettingBlock, SettingItem, SettingToggle, SegmentedControl, ThemeCard, MiniPlayerPreview, EqualizerPreset, ShortcutSetting, StatusPill, RowSeparator } from "settings.slint";
+import { SettingsPage, SettingsIcons, SettingsTheme, SettingsNavItem, SettingsRailFooter, SettingsAccountChip, SettingsPageFade, SettingsGroup, SettingsHero, SoundPicture, KeyPicture, SettingRow, SettingBlock, SettingItem, SettingToggle, SegmentedControl, ThemeCard, MiniPlayerPreview, EqualizerPreset, ShortcutSetting, StatusPill, RowSeparator } from "settings.slint";
 import { PlayerBar } from "player.slint";
 import { LyricsPage } from "lyrics.slint";
 
@@ -99,6 +99,8 @@ export component AppWindow inherits Window {
     in-out property <int> account-index;
     callback switch-account(int);
     callback connect-account();
+    in property <bool> zen-available: false;
+    callback connect-zen();
     callback native-sign-in();
     callback cancel-native-sign-in();
     callback cancel-account();
@@ -114,8 +116,8 @@ export component AppWindow inherits Window {
     // Derive columns directly from the window, including navigation, padding,
     // queue and scrollbar. A deferred ListView width callback can retain the
     // previous screen's column count when navigating after a resize.
-    private property <length> browse-width: max(0px, (root.width - (root.compact-mode || root.width < 900px ? LayoutMetrics.navigation-narrow : LayoutMetrics.navigation-wide) - (root.queue-open && root.width >= 1050px ? 340px : 0px)) - (root.compact-mode ? 36px : 56px) - 16px);
-    out property <int> home-columns: max(1, min(8, floor(root.browse-width / 196px)));
+    private property <length> browse-width: max(0px, (root.width - (root.compact-mode || root.width < 900px ? LayoutMetrics.navigation-narrow : LayoutMetrics.navigation-wide) - (root.queue-open && root.width >= 1050px ? 340px : 0px)) - (root.compact-mode ? 24px : 36px) - 16px);
+    out property <int> home-columns: max(1, min(8, floor((root.browse-width + 16px) / 184px)));
     in property <bool> account-connected;
     in property <bool> account-verified;
     in property <bool> error-retryable;
@@ -342,12 +344,6 @@ export component AppWindow inherits Window {
     out property <SettingsPage> settings-shown-page: root.account-open ? SettingsPage.account : root.settings-page;
     in-out property <length> settings-scroll-y: 0px;
     // Category icon tiles: restrained tones that read on both themes.
-    private property <color> settings-tint-account: Theme.accent;
-    private property <color> settings-tint-playback: Theme.light ? #d0703f : #c8693a;
-    private property <color> settings-tint-audio: Theme.light ? #3b78b8 : #3a72b0;
-    private property <color> settings-tint-appearance: Theme.light ? #8358bd : #7b55b3;
-    private property <color> settings-tint-controls: Theme.light ? #2b8a7c : #2a8577;
-    private property <color> settings-tint-about: Theme.light ? #7c7378 : #5f6570;
     changed settings-page => {
         if root.settings-page == SettingsPage.account {
             root.settings-page = SettingsPage.playback;
@@ -409,6 +405,11 @@ export component AppWindow inherits Window {
     in property <image> track-artwork;
     // A larger copy of the cover, loaded only while Now Playing is open.
     in property <image> track-artwork-large;
+    // The size Now Playing draws the cover at; it is decoded at exactly this.
+    out property <length> now-playing-art: 480px;
+    // The playing song and the two after it, at cover size,
+    // for the Jam and Settings pages.
+    in property <[image]> next-covers;
     callback now-playing-toggled();
     changed now-playing-open => { root.now-playing-toggled(); }
     in property <float> position;
@@ -445,8 +446,27 @@ export component AppWindow inherits Window {
     in property <color> now-tint;
     in property <bool> has-now-tint: false;
     private property <color> hero-color: root.has-now-tint ? root.now-tint
-        : root.detail-open && root.has-detail-tint ? root.detail-tint : Theme.accent;
-    animate hero-color { duration: ControlMotion.enabled ? 420ms : 0ms; easing: ease-in-out; }
+        : root.detail-open && root.has-detail-tint ? root.detail-tint
+        // A song without a cover is grey: Tide's own colour would flash between songs.
+        : root.current-index >= 0 ? #757578 : Theme.accent;
+    // Everything tinted follows this one value, so the window changes as one.
+    animate hero-color { duration: ControlMotion.enabled ? 700ms : 0ms; easing: ease-in-out; }
+    // Tint every surface, not only the page and player. Off unless chosen.
+    in property <bool> tint-window: false;
+    callback toggle-tint-window();
+    private property <{ on: bool, colour: color }> wash-state: { on: root.tint-window && (root.has-now-tint || root.has-detail-tint || root.current-index >= 0), colour: root.hero-color };
+    function apply-wash() { Theme.wash = root.wash-state.colour; Theme.washed = root.wash-state.on; }
+    changed wash-state => { root.apply-wash(); }
+    // Whole pixels: a cover is decoded at exactly the size it is drawn.
+    private property <bool> settings-columns: root.width >= 1040px;
+    changed settings-columns => { SettingsTheme.columns = root.settings-columns; }
+    private property <length> wanted-cover: clamp(floor((root.browse-width - 16px * root.home-columns) / root.home-columns / 6px) * 6px, 140px, 260px);
+    changed wanted-cover => { LayoutMetrics.cover-side = root.wanted-cover; }
+    // One flat tint for header fields, so covers can sit on it with cut corners.
+    private property <color> page-field: Theme.surface.mix(root.hero-color, Theme.light ? 0.80 : 0.74);
+    private property <color> page-glow: Theme.surface.mix(root.hero-color, Theme.light ? 0.80 : 0.72);
+    private property <length> detail-art: LayoutMetrics.cover-side;
+    private property <length> detail-field-height: root.detail-is-artist ? root.detail-art + 84px : root.detail-art + 90px;
     in property <bool> collapsed;
     in property <bool> repeat-enabled;
     callback add-source(string);
@@ -496,29 +516,19 @@ export component AppWindow inherits Window {
     in property <image> detail-cover;
     in property <int> detail-cover-variant;
     in property <bool> detail-has-cover;
-    // The large cover header collapses into the compact title bar once the
-    // track list scrolls, so the list gets the room, as in other players.
     private property <bool> detail-cover-visible: (root.detail-has-cover || root.detail-navigation == "liked" || root.detail-navigation == "radio")
-        && !root.detail-is-artist && root.sidebar-profile && !root.detail-scrolled;
-    // Latched from the scroll position in a change handler, never read by a
-    // layout binding: the header's size changes the list's geometry, which
-    // clamps the scroll position, so binding one to the other is a cycle that
-    // Slint aborts ("Recursion detected") while scrolling.
-    private property <bool> detail-scrolled: false;
-    // Height the list gains when the hero collapses to the 48px title bar:
-    // the hero is its cover plus 12px (168px, or 232px on full-screen windows).
-    private property <length> detail-header-room: (root.browse-width >= 1100px && root.height >= 900px ? 232px : 168px) + 12px - 48px;
-    private property <length> detail-list-height: (root.detail-filter == "" ? root.detail-rows.length : root.detail-matches.length) * root.detail-row-height;
-    changed detail-artwork-y => {
-        if root.detail-scrolled {
-            if root.detail-artwork-y > -4px { root.detail-scrolled = false; }
-        } else if root.detail-artwork-y < -24px
-            // Collapse only if the list stays scrolled once it is taller;
-            // otherwise the clamp reopens the header and it flickers.
-            && root.detail-list-height - root.detail-artwork-height - root.detail-header-room >= -root.detail-artwork-y {
-            root.detail-scrolled = true;
-        }
-    }
+        && !root.detail-is-artist && root.sidebar-profile;
+    // Page headers scroll away with their list, as one page. The list spans the
+    // whole page and starts with blank rows; the header moves over them. `lead`
+    // is the height of those rows, which cover loading must skip.
+    out property <length> detail-artwork-lead;
+    out property <length> library-artwork-lead;
+    out property <length> search-artwork-lead;
+    private property <length> page-top: root.error-message != "" ? 0px : root.detail-open ? 14px : root.compact-mode || !root.sidebar-profile ? 14px : 22px;
+    private property <length> detail-page-y: (root.detail-is-artist ? root.detail-rows.length > 0 || root.artist-releases.length > 0
+        : root.detail-rows.length > 0 && (root.detail-filter == "" || root.detail-matches.length > 0)) ? min(0px, root.detail-artwork-y) : 0px;
+    private property <length> library-page-y: (root.library-section == 0 ? root.playlist-count > 0 || (root.account-connected && root.library-filter == "") : root.card-count > 0) ? min(0px, root.library-artwork-y) : 0px;
+    private property <length> search-page-y: (root.search-kind == 0 ? root.search-rows.length > 0 : root.search-cards.length > 0) ? min(0px, root.search-artwork-y) : 0px;
     out property <string> active-navigation: root.jam-open ? "jams" : root.detail-open ? (root.detail-is-artist ? "" : root.detail-navigation) : root.search-open ? "" : root.library-open ? "library" : "home";
     in property <string> detail-note;
     in property <bool> previous-page;
@@ -529,7 +539,7 @@ export component AppWindow inherits Window {
     in property <bool> detail-busy;
     private property <bool> detail-transport-enabled: root.detail-open && !root.jam-guest && root.browsing-enabled && !root.detail-busy;
     out property <bool> detail-play-enabled: root.detail-transport-enabled && root.detail-rows.length > 0;
-    out property <bool> detail-shuffle-enabled: root.detail-transport-enabled && !root.detail-is-artist
+    out property <bool> detail-shuffle-enabled: root.detail-transport-enabled
         && ((root.previous-page || root.next-page) ? !root.account-busy : root.detail-rows.length > 0);
     in-out property <bool> search-open;
     in property <[TrackRow]> search-rows;
@@ -640,7 +650,7 @@ export component AppWindow inherits Window {
     background: Theme.window;
     forward-focus: app-focus;
     changed height => { root.sidebar-profile = root.height >= 650px; SongActions.menu-bottom = root.height - (root.jam-active ? 134px : 100px); }
-    init => { SongActions.menu-bottom = root.height - (root.jam-active ? 134px : 100px); root.sidebar-profile = root.height >= 650px; Palette.color-scheme = root.light-mode ? light : dark; root.wide = root.width >= 1050px; root.narrow-navigation = root.width < 900px; root.header-branding = root.width >= 780px; }
+    init => { LayoutMetrics.cover-side = root.wanted-cover; SettingsTheme.columns = root.settings-columns; root.apply-wash(); SongActions.menu-bottom = root.height - (root.jam-active ? 134px : 100px); root.sidebar-profile = root.height >= 650px; Palette.color-scheme = root.light-mode ? light : dark; root.wide = root.width >= 1050px; root.narrow-navigation = root.width < 900px; root.header-branding = root.width >= 780px; }
     changed width => { root.wide = root.width >= 1050px; root.narrow-navigation = root.width < 900px; root.header-branding = root.width >= 780px; }
     changed collapsed => { if root.collapsed { root.suggestions-open = false; root.update-panel-open = false; root.settings-open = false; root.account-open = false; root.cancel-shortcut(); } }
     changed settings-open => {
@@ -888,8 +898,8 @@ export component AppWindow inherits Window {
                                     accessible-label: "Your playlists";
                                     horizontal-scrollbar-policy: always-off;
                                     for index in min(root.sidebar-playlist-count, root.library-playlists.length) : SidebarCollection {
-                                        height: 48px;
-                                        title: root.library-playlists[index].title; subtitle: root.library-playlists[index].subtitle; kind: "playlist"; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].artwork;
+                                        height: 52px;
+                                        title: root.library-playlists[index].title; subtitle: root.library-playlists[index].subtitle; kind: "playlist"; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].thumb;
                                         active: root.detail-open && !root.detail-is-artist && root.detail-title == root.library-playlists[index].title;
                                         enabled: root.collection-navigation-enabled; light-mode: root.light-mode;
                                         open => { root.select-library-playlist(index); }
@@ -906,12 +916,25 @@ export component AppWindow inherits Window {
                         background: Theme.surface;
                         border-top-left-radius: 14px;
                         clip: true;
-                        Rectangle {
-                            x: 0px;
-                            y: 0px;
-                            width: parent.width;
-                            height: 300px;
-                            background: @linear-gradient(180deg, root.hero-color.with-alpha(Theme.light ? 0.2 : 0.3) 0%, root.hero-color.with-alpha(0) 100%);
+                        if root.detail-open && (root.detail-cover-visible || root.detail-is-artist) && root.error-message == "" : Rectangle {
+                            x: 0px; y: root.detail-page-y; width: parent.width; height: root.detail-field-height; border-top-left-radius: 14px;
+                            background: root.page-field;
+                        }
+                        if root.detail-open && (root.detail-cover-visible || root.detail-is-artist) && root.error-message == "" : Rectangle {
+                            x: 0px; y: root.detail-page-y + root.detail-field-height; width: parent.width; height: 90px;
+                            background: @linear-gradient(180deg, root.page-field 0%, Theme.surface 100%);
+                        }
+                        // Other pages glow at the top in the song's colour and fade to the
+                        // plain surface before their covers begin: those cut their round
+                        // corners in it. The glow scrolls away with the page.
+                        if !(root.detail-open && (root.detail-cover-visible || root.detail-is-artist)) && root.current-index >= 0 && root.error-message == "" : Rectangle {
+                            property <bool> home: !root.detail-open && !root.search-open && !root.library-open;
+                            x: 0px; width: parent.width;
+                            y: root.detail-open ? root.detail-page-y : root.search-open ? root.search-page-y : root.library-open ? root.library-page-y : min(0px, root.home-artwork-y);
+                            height: !self.home ? 122px : root.full-sidebar ? 330px : 200px;
+                            // Gradients ignore corner radii, so a flat strip carries the rounded one.
+                            Rectangle { x: 0px; y: 0px; width: parent.width; height: 28px; border-top-left-radius: 14px; background: root.page-glow; }
+                            Rectangle { x: 0px; y: 14px; width: parent.width; height: parent.height - 14px; background: @linear-gradient(180deg, root.page-glow 0%, Theme.surface 100%); }
                         }
                         // Covers the panel for one frame when the page changes, then
                         // fades away so the new page appears smoothly. No input.
@@ -920,7 +943,8 @@ export component AppWindow inherits Window {
                             x: 0px;
                             width: parent.width;
                             height: parent.height;
-                            padding: root.compact-mode || !root.sidebar-profile ? 18px : 28px;
+                            padding-left: root.compact-mode || !root.sidebar-profile ? 18px : 28px; padding-right: root.compact-mode || !root.sidebar-profile ? 6px : 8px;
+                            padding-top: root.error-message == "" && (root.detail-open || root.search-open || root.library-open) ? 0px : root.compact-mode || !root.sidebar-profile ? 14px : 22px; padding-bottom: 0px;
                             spacing: 12px;
                             if root.error-message != "" : Rectangle {
                                 height: root.narrow-navigation ? 92px : 58px;
@@ -943,45 +967,38 @@ export component AppWindow inherits Window {
                                     LibraryButton { width: 28px; caption: "×"; label: "Dismiss error"; light-mode: root.light-mode; clicked => { root.dismiss-error(); } }
                                 }
                             }
-                            if root.detail-open : VerticalLayout {
-                                spacing: 12px;
+                            if root.detail-open : detail-page := Rectangle { vertical-stretch: 1; min-height: 0px; clip: true; detail-body := VerticalLayout {
+                                y: root.detail-page-y; width: parent.width; height: parent.height; padding-top: root.page-top;
+                                spacing: 10px;
                                 // Back sits where every browser and player puts it: top left.
                                 HorizontalLayout {
                                     height: 36px; alignment: start;
                                     LibraryButton { width: 36px; height: 36px; round: true; show-tooltip: true; light-mode: root.light-mode; enabled: root.browsing-enabled; icon-path: "M 20 12 L 4 12 M 10 6 L 4 12 L 10 18"; label: root.detail-is-artist ? "Back from artist page" : "Back from collection details"; clicked => { if root.detail-is-artist { root.back-detail(); } else { root.close-detail(); } } }
                                 }
-                                if root.detail-is-artist : Rectangle {
-                                    height: root.browse-width >= 1100px && root.height >= 900px ? 240px : root.browse-width >= 650px && root.height >= 680px ? 172px : 118px;
-                                    border-radius: 12px;
-                                    background: @linear-gradient(110deg, root.light-mode ? #e9d9d4 : #392936, root.light-mode ? #f5eeea : #12151a);
-                                    HorizontalLayout {
-                                        padding: 18px; spacing: 22px; cross-axis-alignment: center;
-                                        Cover { width: parent.height - 36px; height: self.width; border-radius: self.width / 2; artwork: root.artist-portrait; light-mode: root.light-mode; }
-                                        VerticalLayout {
-                                            horizontal-stretch: 1; min-width: 0px; spacing: 5px; alignment: center;
-                                            Text { text: "ARTIST"; color: Theme.selected-ink; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; }
-                                            Text { text: root.detail-title; color: root.foreground; font-size: root.browse-width >= 1100px ? 64px : root.browse-width >= 650px ? 46px : 28px; font-weight: 800; overflow: elide; }
+                                if root.detail-is-artist : HorizontalLayout {
+                                    height: root.detail-art + 12px; spacing: 32px; cross-axis-alignment: center;
+                                    Cover { width: root.detail-art; height: root.detail-art; circle: true; ground: root.page-field; artwork: root.artist-portrait; light-mode: root.light-mode; }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1; min-width: 0px; spacing: 4px; alignment: center;
+                                        Text { text: root.detail-title; color: root.foreground; font-size: root.browse-width >= 1100px ? 76px : root.browse-width >= 650px ? 52px : 30px; font-weight: 800; letter-spacing: -1px; overflow: elide; }
+                                        Text { text: "Artist"; color: root.foreground.with-alpha(0.78); font-size: 15px; }
+                                        Rectangle { height: 12px; }
+                                        HorizontalLayout {
+                                            height: 48px; spacing: 10px; alignment: start; cross-axis-alignment: center;
+                                            LibraryButton { width: 116px; height: 44px; round: true; active: true; caption-size: 15px; light-mode: root.light-mode; leading-icon: "M 7 4 L 20 12 L 7 20 Z"; caption: "Play"; label: "Play top songs"; enabled: root.detail-play-enabled; clicked => { root.play-detail(); } }
+                                            LibraryButton { width: 116px; height: 44px; round: true; quiet: false; caption-size: 14px; light-mode: root.light-mode; leading-icon: "M 3 6 L 7 6 C 11 6 13 18 17 18 L 21 18 M 17 14 L 21 18 L 17 22 M 3 18 L 7 18 C 11 18 13 6 17 6 L 21 6 M 17 2 L 21 6 L 17 10"; caption: "Shuffle"; label: "Shuffle top songs"; enabled: root.detail-shuffle-enabled; clicked => { root.shuffle-detail(); } }
                                         }
                                     }
                                 }
+                                if root.detail-is-artist : Rectangle { height: 8px; }
                                 if !root.detail-is-artist : HorizontalLayout {
                                     // Full-screen windows get a larger hero, as in Spotify and Apple Music.
-                                    property <length> art: root.detail-cover-visible ? (root.browse-width >= 1100px && root.height >= 900px ? 232px : 168px) : 0px;
+                                    property <length> art: root.detail-cover-visible ? root.detail-art : 0px;
                                     height: root.detail-cover-visible ? self.art + 12px : 48px;
                                     spacing: 24px;
                                     cross-axis-alignment: center;
-                                    if root.detail-cover-visible && root.detail-navigation != "liked" : Cover { width: parent.art; height: parent.art; artwork: root.detail-cover; variant: root.detail-cover-variant; playlist: true; light-mode: root.light-mode; drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: Theme.shadow;  seed: root.detail-title;}
-                                    if root.detail-cover-visible && root.detail-navigation == "liked" : Rectangle {
-                                        width: parent.art; height: parent.art; border-radius: 7px;
-                                        background: @linear-gradient(135deg, #c43f68 0%, #6a3fb5 100%);
-                                        drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: Theme.shadow;
-                                        Path {
-                                            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                                            width: parent.width * 0.38; height: self.width; viewbox-width: 24; viewbox-height: 24;
-                                            fill: #ffffff; stroke: #ffffff;
-                                            commands: "M 12 20 C 4 14 2 10 4 7 C 6 4 10 4 12 8 C 14 4 18 4 20 7 C 22 10 20 14 12 20 Z";
-                                        }
-                                    }
+                                    if root.detail-cover-visible && root.detail-navigation != "liked" : Cover { width: parent.art; height: parent.art; artwork: root.detail-cover; variant: root.detail-cover-variant; ground: root.page-field; playlist: true; light-mode: root.light-mode; drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: Theme.shadow;  seed: root.detail-title;}
+                                    if root.detail-cover-visible && root.detail-navigation == "liked" : CollectionArt { width: parent.art; height: parent.art; kind: "liked"; light-mode: root.light-mode; ground: root.page-field; }
                                     VerticalLayout {
                                         horizontal-stretch: 1; min-width: 0px; spacing: 8px; alignment: end;
                                         if root.detail-cover-visible : Text {
@@ -995,7 +1012,7 @@ export component AppWindow inherits Window {
                                                 : "" + root.detail-rows.length + (root.detail-rows.length == 1 ? " song" : " songs") + (root.detail-runtime != "" ? " · " + root.detail-runtime : "");
                                             color: root.secondary; font-size: 13px;
                                         }
-                                        if root.detail-cover-visible : Rectangle { height: 4px; }
+                                        if root.detail-cover-visible : Rectangle { height: 10px; }
                                         if root.detail-cover-visible : HorizontalLayout {
                                             height: 56px; spacing: 14px; alignment: start; cross-axis-alignment: center;
                                             LibraryButton { width: 56px; height: 56px; round: true; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 7 4 L 20 12 L 7 20 Z"; label: "Play " + root.detail-title; active: true; enabled: root.detail-play-enabled; clicked => { root.play-detail(); } }
@@ -1012,11 +1029,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
-                                if root.detail-is-artist : HorizontalLayout {
-                                    height: 48px; spacing: 12px; cross-axis-alignment: center;
-                                    LibraryButton { width: 48px; height: 48px; round: true; active: true; light-mode: root.light-mode; show-tooltip: true; icon-path: "M 7 4 L 20 12 L 7 20 Z"; label: "Play top songs"; enabled: root.detail-play-enabled; clicked => { root.play-detail(); } }
-                                    Text { horizontal-stretch: 1; text: "Popular"; color: root.foreground; font-size: 23px; font-weight: 650; vertical-alignment: center; }
-                                }
+                                if !root.detail-is-artist && root.detail-cover-visible : Rectangle { height: 10px; }
                                 if !root.detail-is-artist : HorizontalLayout {
                                     height: 36px;
                                     spacing: 8px;
@@ -1035,8 +1048,10 @@ export component AppWindow inherits Window {
                                         label: "Delete playlist"; enabled: root.browsing-enabled && root.collection-enabled && !root.collection-busy && !root.detail-busy;
                                         clicked => { root.playlist-manage-mode = 2; }
                                     }
-                                    LineEdit { horizontal-stretch: 1; height: 34px; text <=> root.detail-filter; edited => { root.filter-detail(); } placeholder-text: root.detail-is-artist ? "Find a song" : "Find in this playlist"; accessible-label: "Filter this list by title, artist or album"; }
-                                    if root.detail-filter != "" : LibraryButton { width: 30px; height: 30px; caption: "×"; label: "Clear list search"; light-mode: root.light-mode; clicked => { root.detail-filter = ""; root.filter-detail(); } }
+                                    TideField { horizontal-stretch: 1; max-width: 420px; text <=> root.detail-filter; edited => { root.filter-detail(); } placeholder-text: root.detail-is-artist ? "Find a song" : "Find in this playlist"; label: "Filter this list by title, artist or album"; }
+                                    Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                                    if root.previous-page || root.next-page : LibraryButton { width: 36px; round: true; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 15 5 L 8 12 L 15 19"; label: "Previous playlist page"; enabled: root.previous-page && !root.detail-page-stale && !root.detail-busy && !root.collection-busy && root.browsing-enabled; clicked => { root.change-playlist-page(false); } }
+                                    if root.previous-page || root.next-page : LibraryButton { width: 36px; round: true; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 9 5 L 16 12 L 9 19"; label: "Next playlist page"; enabled: root.next-page && !root.detail-page-stale && !root.detail-busy && !root.collection-busy && root.browsing-enabled; clicked => { root.change-playlist-page(true); } }
                                 }
                                 if root.detail-manageable && root.playlist-manage-mode != 0 : HorizontalLayout {
                                     height: 36px; spacing: 8px;
@@ -1063,11 +1078,6 @@ export component AppWindow inherits Window {
                                         clicked => { root.playlist-manage-mode = 0; }
                                     }
                                 }
-                                if !root.detail-is-artist && (root.previous-page || root.next-page) : HorizontalLayout {
-                                    height: 34px; spacing: 8px; alignment: start;
-                                    LibraryButton { width: 110px; light-mode: root.light-mode; caption: "Previous page"; label: "Previous playlist page"; enabled: root.previous-page && !root.detail-page-stale && !root.detail-busy && !root.collection-busy && root.browsing-enabled; clicked => { root.change-playlist-page(false); } }
-                                    LibraryButton { width: 96px; light-mode: root.light-mode; caption: "Next page"; label: "Next playlist page"; enabled: root.next-page && !root.detail-page-stale && !root.detail-busy && !root.collection-busy && root.browsing-enabled; clicked => { root.change-playlist-page(true); } }
-                                }
                                 if root.detail-note != "" && (!root.detail-is-artist || root.detail-rows.length == 0) : Text { text: root.detail-note; color: root.secondary; font-size: 12px; wrap: word-wrap; }
                                 if root.detail-has-cover && !root.detail-is-artist && root.detail-rows.length > 0 : Rectangle {
                                     height: 30px;
@@ -1090,48 +1100,74 @@ export component AppWindow inherits Window {
                                     }
                                     Rectangle { y: parent.height - 1px; width: parent.width; height: 1px; background: root.outline; }
                                 }
-                                if !root.detail-is-artist && root.detail-rows.length > 0 && (root.detail-filter == "" || root.detail-matches.length > 0) : ListView {
+                                if !root.detail-is-artist && root.detail-rows.length > 0 && (root.detail-filter == "" || root.detail-matches.length > 0) : detail-slot := Rectangle {
+                                    vertical-stretch: 1; min-height: 0px; z: -1;
+                                    property <int> lead: ceil(self.y / root.detail-row-height);
+                                    property <length> lead-height: self.lead * root.detail-row-height;
+                                    changed lead-height => { root.detail-artwork-lead = self.lead-height; }
+                                    // Kept apart from the layout: a list whose length is recomputed
+                                    // rebuilds every row, which closes menus and stutters.
+                                    property <int> total: self.lead + (root.detail-filter == "" ? root.detail-rows.length : root.detail-matches.length);
+                                    property <int> lines;
+                                    changed total => { self.lines = self.total; }
+                                    init => { self.lines = self.total; root.detail-artwork-lead = self.lead-height; }
+                                    ListView {
+                                    y: -detail-body.y - detail-slot.lead-height; height: detail-page.height + detail-slot.lead-height - detail-slot.y; width: parent.width;
                                     content-y <=> root.detail-artwork-y;
                                     changed visible-height => { root.detail-artwork-height = self.visible-height; }
-                                    vertical-stretch: 1;
                                     accessible-label: "Tracks in " + root.detail-title;
-                                    for visible-index in (root.detail-filter == "" ? root.detail-rows.length : root.detail-matches.length) : SongRow {
-                                        private property <int> source-index: root.detail-filter == "" ? visible-index : root.detail-matches[visible-index]; collection-row: root.detail-has-cover && !root.detail-is-artist; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; playlist-removable: !root.detail-page-stale && !root.detail-busy && root.detail-editable && self.source-index < root.detail-editable-entries.length && root.detail-editable-entries[self.source-index]; enabled: root.browsing-enabled; track: root.detail-rows[self.source-index]; index: self.source-index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-detail-track(self.source-index); } queue(next) => { root.queue-detail-track(self.source-index, next); } radio => { root.start-track-radio(1, self.source-index); } artist => { root.open-artist(1, self.source-index); } add-playlist => { root.add-to-playlist(1, self.source-index); } remove-playlist => { root.remove-playlist-song(self.source-index); } }
-                                }
-                                if root.detail-is-artist && (root.detail-rows.length > 0 || root.artist-releases.length > 0) : ScrollView {
+                                    for line in detail-slot.lines : Rectangle {
+                                        property <int> visible-index: line - detail-slot.lead;
+                                        height: root.detail-row-height;
+                                        if self.visible-index >= 0 : SongRow { width: parent.width; height: parent.height;
+                                        private property <int> source-index: root.detail-filter == "" ? parent.visible-index : root.detail-matches[parent.visible-index]; collection-row: root.detail-has-cover && !root.detail-is-artist; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; playlist-removable: !root.detail-page-stale && !root.detail-busy && root.detail-editable && self.source-index < root.detail-editable-entries.length && root.detail-editable-entries[self.source-index]; enabled: root.browsing-enabled; track: root.detail-rows[self.source-index]; index: self.source-index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-detail-track(self.source-index); } queue(next) => { root.queue-detail-track(self.source-index, next); } radio => { root.start-track-radio(1, self.source-index); } artist => { root.open-artist(1, self.source-index); } add-playlist => { root.add-to-playlist(1, self.source-index); } remove-playlist => { root.remove-playlist-song(self.source-index); } } }
+                                } }
+                                if root.detail-is-artist && (root.detail-rows.length > 0 || root.artist-releases.length > 0) : artist-slot := Rectangle {
+                                    vertical-stretch: 1; min-height: 0px; z: -1;
+                                    ScrollView {
+                                    y: -detail-body.y - artist-slot.y; height: detail-page.height; width: parent.width;
                                     content-y <=> root.detail-artwork-y;
                                     horizontal-scrollbar-policy: always-off;
                                     changed visible-height => { root.detail-artwork-height = self.visible-height; }
-                                    vertical-stretch: 1;
                                     VerticalLayout {
-                                        width: parent.width;
-                                        for visible-index in (root.artist-all-tracks ? root.detail-rows.length : min(5, root.detail-rows.length)) : SongRow {
-                                            private property <int> source-index: visible-index; ranked: true; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; enabled: root.browsing-enabled; track: root.detail-rows[self.source-index]; index: self.source-index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-detail-track(self.source-index); } queue(next) => { root.queue-detail-track(self.source-index, next); } radio => { root.start-track-radio(1, self.source-index); } artist => { root.open-artist(1, self.source-index); } add-playlist => { root.add-to-playlist(1, self.source-index); } }
-                                        if root.detail-rows.length > 5 : HorizontalLayout {
+                                        x: 0px; width: parent.width - 16px; padding-top: artist-slot.y;
+                                        Text { height: 40px; text: "Popular"; color: root.foreground; font-size: 23px; font-weight: 750; vertical-alignment: center; }
+                                        artist-songs := HorizontalLayout {
+                                            property <int> columns: root.browse-width >= 1000px ? 2 : 1;
+                                            property <int> shown: root.artist-all-tracks ? root.detail-rows.length : min(5 * self.columns, root.detail-rows.length);
+                                            property <int> per-column: ceil(self.shown / self.columns);
+                                            spacing: 28px;
+                                            for column in artist-songs.columns : VerticalLayout {
+                                                horizontal-stretch: 1; min-width: 0px; alignment: start;
+                                                for visible-index in max(0, min(artist-songs.per-column, artist-songs.shown - column * artist-songs.per-column)) : SongRow {
+                                            private property <int> source-index: column * artist-songs.per-column + visible-index; ranked: true; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; enabled: root.browsing-enabled; track: root.detail-rows[self.source-index]; index: self.source-index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-detail-track(self.source-index); } queue(next) => { root.queue-detail-track(self.source-index, next); } radio => { root.start-track-radio(1, self.source-index); } artist => { root.open-artist(1, self.source-index); } add-playlist => { root.add-to-playlist(1, self.source-index); } }
+                                            }
+                                        }
+                                        if root.detail-rows.length > 5 * artist-songs.columns : HorizontalLayout {
                                             height: 34px; alignment: start;
                                             LibraryButton { width: 108px; caption: root.artist-all-tracks ? "Show less" : "See more"; label: self.caption; light-mode: root.light-mode; clicked => { root.artist-all-tracks = !root.artist-all-tracks; } }
                                         }
                                         if root.artist-releases.length > 0 : VerticalLayout {
-                                            spacing: 8px; padding-top: 12px;
-                                            Text { height: 30px; text: "Discography"; color: root.foreground; font-size: 23px; font-weight: 650; }
+                                            spacing: 12px; padding-top: 20px;
+                                            Text { height: 30px; text: "Discography"; color: root.foreground; font-size: 23px; font-weight: 750; }
                                             HorizontalLayout {
                                                 height: 34px; spacing: 8px; alignment: start;
-                                                for label in ["All", "Albums", "Singles & EPs"] : LibraryButton {
-                                                    width: label == "Singles & EPs" ? 116px : 76px; caption: label; label: label; light-mode: root.light-mode;
-                                                    active: root.artist-release-filter == (label == "All" ? "" : label);
-                                                    clicked => { root.artist-release-filter = label == "All" ? "" : label; release-scroll.content-x = 0px; }
+                                                for label in ["All", "Albums", "Singles & EPs"] : LibraryTab {
+                                                    width: label == "Singles & EPs" ? 116px : 76px; title: label; label: label; light-mode: root.light-mode;
+                                                    selected: root.artist-release-filter == (label == "All" ? "" : label);
+                                                    select => { root.artist-release-filter = label == "All" ? "" : label; release-scroll.content-x = 0px; }
                                                 }
                                             }
                                             release-scroll := ScrollView {
-                                                vertical-scrollbar-policy: always-off;
+                                                vertical-scrollbar-policy: always-off; horizontal-scrollbar-policy: always-off;
                                                 height: LayoutMetrics.library-tile-height;
                                                 content-width: max(self.visible-width, release-shelf.min-width);
                                                 release-shelf := HorizontalLayout {
-                                                    width: parent.width; spacing: 12px; alignment: start;
+                                                    x: 0px; width: max(release-scroll.visible-width, self.min-width); spacing: 16px; alignment: start;
                                                     for release[index] in root.artist-releases : HorizontalLayout {
                                                         if root.artist-release-filter == "" || root.artist-release-filter == release.shelf : PlaylistTile {
-                                                            width: 172px; height: LayoutMetrics.library-tile-height; collection-kind: "album";
-                                                            title: release.title; subtitle: release.shelf; artwork: release.artwork; light-mode: root.light-mode;
+                                                            width: LayoutMetrics.cover-side; height: LayoutMetrics.library-tile-height; collection-kind: "album"; playlist-cover: false;
+                                                            title: release.title; subtitle: release.shelf == "Albums" ? "Album" : release.shelf == "Singles & EPs" ? "Single or EP" : release.shelf; artwork: release.artwork; light-mode: root.light-mode;
                                                             enabled: root.browsing-enabled && !root.account-busy;
                                                             open => { root.open-artist-release(index); }
                                                         }
@@ -1140,16 +1176,28 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
-                                }
+                                } }
                                 if root.detail-filter != "" && root.detail-matches.length == 0 && root.detail-rows.length > 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: "No matching songs"; detail: "Clear the search to see the full list."; }
-                                if root.detail-busy && root.detail-rows.length == 0 : LoadingTracks { placeholder-color: root.outline; }
+                                if root.detail-busy && root.detail-rows.length == 0 && !root.detail-is-artist : VerticalLayout {
+                                    vertical-stretch: 1; min-height: 0px; padding-top: root.detail-has-cover ? 40px : 0px;
+                                    SkeletonRows { row-height: root.detail-row-height; numbered: root.detail-has-cover; album: root.detail-has-cover; label: "Loading tracks"; }
+                                }
+                                if root.detail-busy && root.detail-rows.length == 0 && root.detail-is-artist : VerticalLayout {
+                                    vertical-stretch: 1; min-height: 0px; padding-right: 16px;
+                                    Text { height: 40px; text: "Popular"; color: root.foreground; font-size: 23px; font-weight: 750; vertical-alignment: center; }
+                                    SkeletonRows { height: 5 * LayoutMetrics.artist-track-height; vertical-stretch: 0; row-height: LayoutMetrics.artist-track-height; numbered: true; columns: root.browse-width >= 1000px ? 2 : 1; label: "Loading songs"; }
+                                    Text { height: 64px; text: "Discography"; color: root.foreground; font-size: 23px; font-weight: 750; vertical-alignment: bottom; }
+                                    Rectangle { height: 12px; }
+                                    SkeletonGrid { columns: root.home-columns; label: "Loading albums"; }
+                                }
                                 if !root.detail-busy && root.detail-rows.length == 0 && (!root.detail-is-artist || root.artist-releases.length == 0) : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     heading: root.detail-is-artist ? "No top songs available" : "No tracks to show";
                                     detail: root.detail-is-artist ? "Try another artist, or go back to your music." : "Choose another playlist from your Library.";
                                 }
-                            }
-                            if root.search-open && !root.detail-open : VerticalLayout {
+                            } }
+                            if root.search-open && !root.detail-open : search-page := Rectangle { vertical-stretch: 1; min-height: 0px; clip: true; search-body := VerticalLayout {
+                                y: root.search-page-y; width: parent.width; height: parent.height; padding-top: root.page-top;
                                 spacing: 12px;
                                 HorizontalLayout {
                                     height: 36px; alignment: start;
@@ -1188,7 +1236,7 @@ export component AppWindow inherits Window {
                                 }
                                 // Top result, like the hero card in other players' search.
                                 if root.search-kind == 0 && root.search-rows.length > 0 && root.browse-width >= 600px && root.height >= 680px : Rectangle {
-                                    height: 132px;
+                                    height: 132px; max-width: search-body.width - 16px;
                                     border-radius: 10px;
                                     background: hero-touch.has-hover ? Theme.hover : Theme.raised;
                                     animate background { duration: ControlMotion.feedback; easing: ease-out; }
@@ -1198,7 +1246,7 @@ export component AppWindow inherits Window {
                                     }
                                     HorizontalLayout {
                                         padding: 16px; spacing: 18px;
-                                        Cover { width: 100px; height: 100px; artwork: root.search-rows[0].artwork; light-mode: root.light-mode; seed: root.search-rows[0].title; drop-shadow-blur: 14px; drop-shadow-color: Theme.shadow; }
+                                        Cover { width: 100px; height: 100px; ground: hero-touch.has-hover ? Theme.hover : Theme.raised; artwork: root.search-rows[0].artwork; light-mode: root.light-mode; seed: root.search-rows[0].title; drop-shadow-blur: 14px; drop-shadow-color: Theme.shadow; }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 6px; alignment: center;
                                             Text { text: "TOP RESULT"; color: Theme.accent-ink; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
@@ -1220,10 +1268,9 @@ export component AppWindow inherits Window {
                                 }
                                 // "All" leads with its first result too: album, artist, playlist or song.
                                 if root.search-all-hero-visible : all-hero := Rectangle {
-                                    height: 132px;
+                                    height: 132px; max-width: search-body.width - 16px;
                                     border-radius: 10px;
                                     background: all-hero-touch.has-hover ? Theme.hover : Theme.raised;
-                                    animate background { duration: ControlMotion.feedback; easing: ease-out; }
                                     property <RecommendationRow> top: root.search-cards[0];
                                     property <string> kind-label: self.top.kind == "album" ? "Album" : self.top.kind == "artist" ? "Artist" : self.top.kind == "playlist" ? "Playlist" : self.top.kind == "song" ? "Song" : "Result";
                                     all-hero-touch := TouchArea {
@@ -1232,7 +1279,7 @@ export component AppWindow inherits Window {
                                     }
                                     HorizontalLayout {
                                         padding: 16px; spacing: 18px;
-                                        Cover { width: 100px; height: 100px; border-radius: all-hero.top.kind == "artist" ? 50px : 7px; artwork: all-hero.top.artwork; variant: all-hero.top.cover-variant; light-mode: root.light-mode; seed: all-hero.top.title; drop-shadow-blur: 14px; drop-shadow-color: Theme.shadow; }
+                                        Cover { width: 100px; height: 100px; circle: all-hero.top.kind == "artist"; ground: all-hero-touch.has-hover ? Theme.hover : Theme.raised; artwork: all-hero.top.artwork; variant: all-hero.top.cover-variant; light-mode: root.light-mode; seed: all-hero.top.title; drop-shadow-blur: 14px; drop-shadow-color: Theme.shadow; }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 6px; alignment: center;
                                             Text { text: "TOP RESULT"; color: Theme.accent-ink; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
@@ -1251,23 +1298,45 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
-                                if root.search-kind == 0 && root.search-rows.length > 0 : ListView {
+                                if root.search-kind == 0 && root.search-rows.length > 0 : song-slot := Rectangle {
+                                    vertical-stretch: 1; min-height: 0px; z: -1;
+                                    property <int> lead: ceil(self.y / LayoutMetrics.browse-row-height);
+                                    property <length> lead-height: self.lead * LayoutMetrics.browse-row-height;
+                                    changed lead-height => { root.search-artwork-lead = self.lead-height; }
+                                    // Kept apart from the layout: a list whose length is recomputed
+                                    // rebuilds every row, which closes menus and stutters.
+                                    property <int> total: self.lead + root.search-rows.length;
+                                    property <int> lines;
+                                    changed total => { self.lines = self.total; }
+                                    init => { self.lines = self.total; root.search-artwork-lead = self.lead-height; }
+                                    ListView {
+                                    y: -search-body.y - song-slot.lead-height; height: search-page.height + song-slot.lead-height - song-slot.y; width: parent.width;
                                     content-y <=> root.search-artwork-y;
                                     changed visible-height => { root.search-artwork-height = self.visible-height; }
-                                    vertical-stretch: 1;
                                     accessible-label: "Music search results";
-                                    for row[index] in root.search-rows : SongRow { shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; enabled: root.browsing-enabled; track: row; index: index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-search-track(index); } queue(next) => { root.queue-search-track(index, next); } radio => { root.start-track-radio(2, index); } artist => { root.open-artist(2, index); } add-playlist => { root.add-to-playlist(2, index); } }
-                                }
-                                if root.search-kind > 0 && root.search-cards.length > 0 : ListView {
+                                    for line in song-slot.lines : Rectangle {
+                                        property <int> index: line - song-slot.lead;
+                                        height: LayoutMetrics.browse-row-height;
+                                        if self.index >= 0 : SongRow { width: parent.width; height: parent.height; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; enabled: root.browsing-enabled; track: root.search-rows[parent.index]; index: parent.index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-search-track(parent.index); } queue(next) => { root.queue-search-track(parent.index, next); } radio => { root.start-track-radio(2, parent.index); } artist => { root.open-artist(2, parent.index); } add-playlist => { root.add-to-playlist(2, parent.index); } } }
+                                } }
+                                if root.search-kind > 0 && root.search-cards.length > 0 : card-slot := Rectangle {
+                                    vertical-stretch: 1; min-height: 0px; z: -1;
+                                    changed y => { root.search-artwork-lead = self.y; }
+                                    init => { root.search-artwork-lead = self.y; }
+                                    // Rows with and without a section title differ in height, and a ListView
+                                    // only estimates those; the header would drift from its rows.
+                                    ScrollView {
+                                    y: -search-body.y - card-slot.y; height: search-page.height; width: parent.width;
                                     content-y <=> root.search-artwork-y;
                                     changed visible-height => { root.search-artwork-height = self.visible-height; }
-                                    vertical-stretch: 1; accessible-label: "Music collection search results";
-                                    // The Top result card above already shows the first "All" result, so skip it
-                                    // here instead of collapsing item 0 to 0px inside ListView.
+                                    horizontal-scrollbar-policy: always-off;
+                                    accessible-role: list; accessible-label: "Music collection search results";
+                                    VerticalLayout {
+                                    x: 0px; width: parent.visible-width; padding-top: card-slot.y; alignment: start;
+                                    // The Top result card above already shows the first "All" result.
                                     for visible-index in max(0, root.search-cards.length - (root.search-all-hero-visible ? 1 : 0)) : search-card-row := VerticalLayout {
                                         property <int> card-index: visible-index + (root.search-all-hero-visible ? 1 : 0);
                                         property <RecommendationRow> card: root.search-cards[self.card-index];
-                                        height: (self.card.shelf != "" ? LayoutMetrics.search-section-height : 0px) + LayoutMetrics.browse-row-height;
                                         // The All view labels each YouTube Music section once.
                                         if search-card-row.card.shelf != "" : Text {
                                             height: LayoutMetrics.search-section-height; vertical-alignment: bottom;
@@ -1278,9 +1347,9 @@ export component AppWindow inherits Window {
                                             light-mode: root.light-mode; enabled: root.browsing-enabled && !root.account-busy;
                                             select => { root.select-search-card(search-card-row.card-index); }
                                         }
-                                    }
-                                }
-                                if root.search-busy && root.search-result-count == 0 : LoadingTracks { placeholder-color: root.outline; }
+                                    } }
+                                } }
+                                if root.search-busy && root.search-result-count == 0 : SkeletonRows { label: "Searching"; }
                                 if root.search-retryable && !root.search-busy && root.search-result-count == 0 : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     heading: "Search unavailable"; detail: "";
@@ -1330,25 +1399,35 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
-                            }
-                            if root.library-open && !root.detail-open && !root.search-open : VerticalLayout {
+                            } }
+                            if root.library-open && !root.detail-open && !root.search-open : library-page := Rectangle { vertical-stretch: 1; min-height: 0px; clip: true; library-body := VerticalLayout {
+                                y: root.library-page-y; width: parent.width; height: parent.height; padding-top: root.page-top;
                                 spacing: 12px;
+                                // One toolbar: the title, then every control for this page at one height.
                                 HorizontalLayout {
-                                    height: root.sidebar-profile ? 48px : 36px;
-                                    cross-axis-alignment: center;
-                                    VerticalLayout {
-                                        horizontal-stretch: 1; spacing: 2px; alignment: center;
-                                        Text { text: root.library-section == 4 ? "Explore" : "Your Library"; color: root.foreground; font-size: 30px; font-weight: 800; }
-                                        if root.sidebar-profile : Text { text: root.library-section == 4 ? "Browse charts, moods and genres" : "Your saved music and listening history"; color: root.secondary; font-size: 12px; overflow: elide; }
+                                    height: 44px; spacing: 8px; padding-right: 16px; cross-axis-alignment: center;
+                                    Text { text: root.library-section == 4 ? "Explore" : "Your Library"; color: root.foreground; font-size: 30px; font-weight: 800; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                                    if root.library-section != 4 && root.browse-width >= 860px : TideField {
+                                        width: min(360px, root.browse-width * 0.28); text <=> root.library-filter;
+                                        placeholder-text: root.library-section == 0 ? "Find in your playlists" : root.library-section == 1 ? "Find in your albums" : root.library-section == 2 ? "Find an artist" : "Find in your history";
+                                        label: "Filter this Library section by name";
+                                        edited => { root.library-filter-changed(); }
                                     }
+                                    if root.library-section < 3 && root.browse-width >= 560px : LibraryButton {
+                                        width: 142px; height: 36px; round: true; quiet: false; light-mode: root.light-mode; show-tooltip: true;
+                                        leading-icon: "M 7 4 L 7 20 M 3 16 L 7 20 L 11 16 M 17 20 L 17 4 M 13 8 L 17 4 L 21 8";
+                                        caption: root.library-sort == 0 ? "Recently added" : "A to Z"; label: root.library-sort == 0 ? "Sort by title" : "Sort by recently added";
+                                        clicked => { root.library-sort = root.library-sort == 0 ? 1 : 0; root.library-filter-changed(); }
+                                    }
+                                    if root.sidebar-profile && root.library-section != 3 : LibraryButton { width: 36px; height: 36px; round: true; quiet: false; show-tooltip: true; light-mode: root.light-mode; icon-path: root.library-tiles ? "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18" : "M 3 3 L 9 3 L 9 9 L 3 9 Z M 15 3 L 21 3 L 21 9 L 15 9 Z M 3 15 L 9 15 L 9 21 L 3 21 Z M 15 15 L 21 15 L 21 21 L 15 21 Z"; label: root.library-tiles ? "Switch to list view" : "Switch to cover grid"; clicked => { root.toggle-library-view(); } }
+                                    LibraryButton { width: 36px; height: 36px; round: true; quiet: false; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 20 7 L 20 3 M 20 7 L 16 7 M 20 7 A 9 9 0 1 0 21 14"; label: "Refresh this Library section"; enabled: root.browsing-enabled && root.account-connected && !root.account-busy; clicked => { root.refresh-library(); } }
                                     if root.library-section == 0 : LibraryButton {
-                                        width: 132px; height: 36px; light-mode: root.light-mode; quiet: false;
-                                        caption: "+ New playlist"; label: "Create a private playlist";
+                                        width: 132px; height: 36px; round: true; active: true; light-mode: root.light-mode;
+                                        leading-icon: "M 12 5 L 12 19 M 5 12 L 19 12"; caption: "New playlist"; label: "Create a private playlist";
                                         enabled: root.browsing-enabled && root.collection-enabled && !root.collection-busy && !root.account-busy;
                                         clicked => { root.playlist-create-open = !root.playlist-create-open; }
                                     }
-                                    if root.sidebar-profile && root.library-section != 3 : LibraryButton { width: 36px; height: 36px; show-tooltip: true; light-mode: root.light-mode; active: root.library-tiles; icon-path: root.library-tiles ? "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18" : "M 3 3 L 9 3 L 9 9 L 3 9 Z M 15 3 L 21 3 L 21 9 L 15 9 Z M 3 15 L 9 15 L 9 21 L 3 21 Z M 15 15 L 21 15 L 21 21 L 15 21 Z"; label: root.library-tiles ? "Switch to list view" : "Switch to cover grid"; clicked => { root.toggle-library-view(); } }
-                                    LibraryButton { width: 36px; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 20 7 L 20 3 M 20 7 L 16 7 M 20 7 A 9 9 0 1 0 21 14"; label: "Refresh this Library section"; enabled: root.browsing-enabled && root.account-connected && !root.account-busy; clicked => { root.refresh-library(); } }
                                 }
                                 HorizontalLayout {
                                     height: 32px; spacing: 8px; alignment: start;
@@ -1358,21 +1437,12 @@ export component AppWindow inherits Window {
                                         select => { root.select-library-section(index); }
                                     }
                                 }
-                                if root.library-section != 4 : HorizontalLayout {
-                                    height: 36px; spacing: 10px;
-                                    LineEdit {
-                                        horizontal-stretch: 1; text <=> root.library-filter;
-                                        placeholder-text: root.library-section == 0 ? "Find in your playlists" : root.library-section == 1 ? "Find in your albums" : root.library-section == 2 ? "Find an artist" : "Find in your history";
-                                        accessible-label: "Filter this Library section by name";
-                                        edited => { root.library-filter-changed(); }
-                                    }
-                                    if root.library-filter != "" : LibraryButton { width: 36px; height: 36px; caption: "×"; label: "Clear Library search"; light-mode: root.light-mode; clicked => { root.library-filter = ""; root.library-filter-changed(); } }
-                                    if root.library-section != 3 : ComboBox {
-                                        width: 150px; model: ["Recently added", "Title A–Z"]; current-index: root.library-sort;
-                                        accessible-label: "Sort this Library section";
-                                        selected(value) => { root.library-sort = self.current-index; root.library-filter-changed(); }
-                                    }
-                                }
+                                if root.library-section != 4 && root.browse-width < 860px : HorizontalLayout { padding-right: 16px; TideField {
+                                    text <=> root.library-filter;
+                                    placeholder-text: root.library-section == 0 ? "Find in your playlists" : root.library-section == 1 ? "Find in your albums" : root.library-section == 2 ? "Find an artist" : "Find in your history";
+                                    label: "Filter this Library section by name";
+                                    edited => { root.library-filter-changed(); }
+                                } }
                                 if root.library-section == 4 : HorizontalLayout {
                                     height: 36px; spacing: 12px;
                                     ComboBox { horizontal-stretch: 1; model: root.explore-categories; current-index: root.explore-category; enabled: root.account-connected && !root.account-busy; accessible-label: "Choose charts, a mood or a genre"; selected(value) => { root.select-explore-category(self.current-index); } }
@@ -1400,65 +1470,103 @@ export component AppWindow inherits Window {
                                         clicked => { root.playlist-create-open = false; root.playlist-create-title = ""; }
                                     }
                                 }
-                                if root.library-section == 0 : HorizontalLayout {
-                                    height: root.sidebar-profile ? 56px : 34px;
-                                    spacing: 10px;
-                                    // Shortcut tiles keep a card-like width instead of stretching into banners.
-                                    alignment: root.sidebar-profile ? start : stretch;
-                                    if root.sidebar-profile : QuickTile { width: min(340px, (parent.width - 10px) / 2); title: "My Supermix"; kind: "mix"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; open => { root.open-supermix(); } }
-                                    if root.sidebar-profile : QuickTile { width: min(340px, (parent.width - 10px) / 2); title: "Liked Songs"; kind: "liked"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; open => { root.play-liked(); } }
-                                    if !root.sidebar-profile : LibraryButton { quiet: false; horizontal-stretch: 1; height: 34px; caption: "My Supermix"; label: "Open My Supermix"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; clicked => { root.open-supermix(); } }
-                                    if !root.sidebar-profile : LibraryButton { quiet: false; horizontal-stretch: 1; height: 34px; caption: "Liked Songs"; label: "Open Liked Songs"; light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; clicked => { root.play-liked(); } }
-                                }
                                 if root.library-note != "" : Text { height: 18px; text: root.library-note; font-size: 12px; color: root.secondary; overflow: elide; }
-                                if root.library-section == 0 && root.playlist-count > 0 : library-list := ListView {
+                                if root.library-section == 0 && (root.playlist-count > 0 || (root.account-connected && root.library-filter == "" && !(root.account-busy && root.library-playlists.length == 0))) : playlist-slot := Rectangle {
+                                    vertical-stretch: 1; min-height: 0px; z: -1;
+                                    property <int> lead: ceil(self.y / (root.library-tiles ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height));
+                                    property <length> lead-height: self.lead * (root.library-tiles ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height);
+                                    changed lead-height => { root.library-artwork-lead = self.lead-height; }
+                                    // Kept apart from the layout: a list whose length is recomputed
+                                    // rebuilds every row, which closes menus and stutters.
+                                    property <int> total: self.lead + ceil(library-list.total / root.library-columns);
+                                    property <int> lines;
+                                    changed total => { self.lines = self.total; }
+                                    init => { self.lines = self.total; root.library-artwork-lead = self.lead-height; }
+                                    library-list := ListView {
+                                    y: -library-body.y - playlist-slot.lead-height; height: library-page.height + playlist-slot.lead-height - playlist-slot.y; width: parent.width;
+                                    // Supermix and Liked Songs lead; your playlists follow to their right.
+                                    property <int> pins: root.library-filter == "" && root.account-connected ? 2 : 0;
+                                    property <int> total: root.playlist-count + self.pins;
+                                    property <length> gap: root.library-columns < 2 ? 0px : max(8px, (self.visible-width - 16px - root.library-columns * LayoutMetrics.cover-side) / (root.library-columns - 1));
                                     content-y <=> root.library-artwork-y;
                                     changed visible-height => { root.library-artwork-height = self.visible-height; }
-                                    vertical-stretch: 1;
+                                    horizontal-scrollbar-policy: always-off;
                                     accessible-label: "Your saved playlists";
-                                    for group in ceil(root.playlist-count / root.library-columns) : Rectangle {
+                                    for line in playlist-slot.lines : playlist-line := Rectangle {
+                                        property <int> group: line - playlist-slot.lead;
                                         height: root.library-tiles ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height;
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            for column in root.library-columns : Rectangle {
-                                                horizontal-stretch: 1; min-width: 0px;
-                                                private property <int> position: group * root.library-columns + column;
-                                                private property <int> item-index: self.position >= root.playlist-count ? root.library-playlists.length : root.playlists-ordered ? root.library-order[self.position] : self.position;
-                                                if self.item-index < root.library-playlists.length && root.library-tiles : PlaylistTile {
-                                                    width: parent.width; height: parent.height;
-                                                    cover-variant: root.library-playlists[parent.item-index].cover-variant; title: root.library-playlists[parent.item-index].title; subtitle: root.library-playlists[parent.item-index].subtitle; artwork: root.library-playlists[parent.item-index].artwork;
-                                                    light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected;
-                                                    open => { root.select-library-playlist(parent.item-index); }
-                                                }
-                                                if self.item-index < root.library-playlists.length && !root.library-tiles : LibraryEntry {
-                                                    width: parent.width; height: parent.height;
-                                                    cover-variant: root.library-playlists[parent.item-index].cover-variant; title: root.library-playlists[parent.item-index].title; subtitle: root.library-playlists[parent.item-index].subtitle; artwork: root.library-playlists[parent.item-index].artwork;
-                                                    light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected;
-                                                    open => { root.select-library-playlist(parent.item-index); }
-                                                }
+                                        for column in (playlist-line.group < 0 ? 0 : root.library-columns) : Rectangle {
+                                            private property <int> position: playlist-line.group * root.library-columns + column - library-list.pins;
+                                            private property <int> item-index: self.position < 0 || self.position >= root.playlist-count ? root.library-playlists.length : root.playlists-ordered ? root.library-order[self.position] : self.position;
+                                            private property <string> pin: self.position == -2 ? "mix" : self.position == -1 ? "liked" : "";
+                                            x: root.library-tiles ? column * (LayoutMetrics.cover-side + library-list.gap) : 0px;
+                                            width: root.library-tiles ? LayoutMetrics.cover-side : library-list.visible-width;
+                                            height: parent.height;
+                                            if self.pin != "" && root.library-tiles : PinnedTile {
+                                                width: parent.width; height: parent.height; kind: parent.pin;
+                                                title: parent.pin == "mix" ? "My Supermix" : "Liked Songs"; subtitle: parent.pin == "mix" ? "Made for you" : "Every song you liked";
+                                                enabled: root.browsing-enabled && root.account-connected;
+                                                open => { if parent.pin == "mix" { root.open-supermix(); } else { root.play-liked(); } }
+                                            }
+                                            if self.pin != "" && !root.library-tiles : LibraryEntry {
+                                                width: parent.width; height: parent.height;
+                                                shortcut-icon: parent.pin == "mix" ? "M 3 8 L 3 16 M 8 4 L 8 20 M 13 7 L 13 17 M 18 3 L 18 21" : "M 12 20 C 4 14 2 10 4 7 C 6 4 10 4 12 8 C 14 4 18 4 20 7 C 22 10 20 14 12 20 Z";
+                                                title: parent.pin == "mix" ? "My Supermix" : "Liked Songs"; subtitle: parent.pin == "mix" ? "Made for you" : "Every song you liked";
+                                                light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected;
+                                                open => { if parent.pin == "mix" { root.open-supermix(); } else { root.play-liked(); } }
+                                            }
+                                            if self.item-index < root.library-playlists.length && root.library-tiles : PlaylistTile {
+                                                width: parent.width; height: parent.height;
+                                                cover-variant: root.library-playlists[parent.item-index].cover-variant; title: root.library-playlists[parent.item-index].title; subtitle: root.library-playlists[parent.item-index].subtitle; artwork: root.library-playlists[parent.item-index].artwork;
+                                                light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected;
+                                                open => { root.select-library-playlist(parent.item-index); }
+                                            }
+                                            if self.item-index < root.library-playlists.length && !root.library-tiles : LibraryEntry {
+                                                width: parent.width; height: parent.height;
+                                                cover-variant: root.library-playlists[parent.item-index].cover-variant; title: root.library-playlists[parent.item-index].title; subtitle: root.library-playlists[parent.item-index].subtitle; artwork: root.library-playlists[parent.item-index].thumb;
+                                                light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected;
+                                                open => { root.select-library-playlist(parent.item-index); }
                                             }
                                         }
                                     }
-                                }
+                                } }
                                 if root.library-section == 0 && root.library-playlists.length > 0 && root.library-filter != "" && root.library-order.length == 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: "No matching playlists"; detail: "Try another name, or clear the search."; }
-                                if root.library-section == 0 && root.library-playlists.length == 0 : EmptyState {
+                                if root.account-busy && (root.library-section == 0 ? root.library-playlists.length == 0 : root.library-cards.length == 0) && root.library-tiles && root.library-section != 3 : SkeletonGrid {
+                                    columns: root.library-section == 0 ? root.library-columns : root.library-browse-columns; round: root.library-section == 2; label: "Loading your library";
+                                }
+                                if root.account-busy && (root.library-section == 0 ? root.library-playlists.length == 0 : root.library-cards.length == 0) && !(root.library-tiles && root.library-section != 3) : SkeletonRows { label: "Loading your library"; }
+                                if root.library-section == 0 && root.library-playlists.length == 0 && !root.account-busy && !(root.account-connected && root.library-filter == "") : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     heading: root.account-busy ? "Loading your library…" : root.library-loaded ? "No playlists yet" : "Your playlists";
                                     detail: !root.account-connected ? "Open Account to connect your YouTube Music session and load your library."
                                         : root.account-busy ? "" : root.library-loaded ? "Create one with + New playlist, or save playlists on YouTube Music."
                                         : "Refresh to load your saved playlists.";
                                 }
-                                if root.library-section > 0 && root.card-count > 0 : library-browse-list := ListView {
+                                if root.library-section > 0 && root.card-count > 0 : browse-slot := Rectangle {
+                                    vertical-stretch: 1; min-height: 0px; z: -1;
+                                    property <int> lead: ceil(self.y / (root.library-tiles && root.library-section != 3 ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height));
+                                    property <length> lead-height: self.lead * (root.library-tiles && root.library-section != 3 ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height);
+                                    changed lead-height => { root.library-artwork-lead = self.lead-height; }
+                                    // Kept apart from the layout: a list whose length is recomputed
+                                    // rebuilds every row, which closes menus and stutters.
+                                    property <int> total: self.lead + ceil(root.card-count / root.library-browse-columns);
+                                    property <int> lines;
+                                    changed total => { self.lines = self.total; }
+                                    init => { self.lines = self.total; root.library-artwork-lead = self.lead-height; }
+                                    library-browse-list := ListView {
+                                    y: -library-body.y - browse-slot.lead-height; height: library-page.height + browse-slot.lead-height - browse-slot.y; width: parent.width;
                                     content-y <=> root.library-artwork-y;
                                     changed visible-height => { root.library-artwork-height = self.visible-height; }
-                                    vertical-stretch: 1; accessible-label: root.library-section == 1 ? "Saved albums" : root.library-section == 2 ? "Your artists" : root.library-section == 4 ? "Explore music" : "Listening history";
-                                    for group in ceil(root.card-count / root.library-browse-columns) : Rectangle {
+                                    accessible-label: root.library-section == 1 ? "Saved albums" : root.library-section == 2 ? "Your artists" : root.library-section == 4 ? "Explore music" : "Listening history";
+                                    for line in browse-slot.lines : browse-line := Rectangle {
+                                        property <int> group: line - browse-slot.lead;
                                         height: root.library-tiles && root.library-section != 3 ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height;
                                         HorizontalLayout {
-                                            spacing: 8px;
-                                            for column in root.library-browse-columns : Rectangle {
-                                                horizontal-stretch: 1; min-width: 0px;
-                                                private property <int> position: group * root.library-browse-columns + column;
+                                            property <length> gap: root.library-browse-columns < 2 ? 0px : max(8px, (library-browse-list.visible-width - 16px - root.library-browse-columns * LayoutMetrics.cover-side) / (root.library-browse-columns - 1));
+                                            spacing: self.gap; alignment: root.library-browse-columns < 2 ? stretch : start;
+                                            for column in (browse-line.group < 0 ? 0 : root.library-browse-columns) : Rectangle {
+                                                horizontal-stretch: 1; min-width: root.library-browse-columns < 2 ? 0px : LayoutMetrics.cover-side; max-width: root.library-browse-columns < 2 ? 100000px : LayoutMetrics.cover-side;
+                                                private property <int> position: browse-line.group * root.library-browse-columns + column;
                                                 private property <int> item-index: self.position >= root.card-count ? root.library-cards.length : root.cards-ordered ? root.library-card-order[self.position] : self.position;
                                                 if self.item-index < root.library-cards.length : HomeCard {
                                                     width: parent.width; height: parent.height; quick: !root.library-tiles || root.library-section == 3;
@@ -1471,9 +1579,9 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
-                                }
+                                } }
                                 if root.library-section > 0 && root.library-cards.length > 0 && root.library-filter != "" && root.library-card-order.length == 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: "No matches"; detail: "Try another name, or clear the search."; }
-                                if root.library-section > 0 && root.library-cards.length == 0 : EmptyState {
+                                if root.library-section > 0 && root.library-cards.length == 0 && !root.account-busy : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     heading: root.account-busy ? "Loading your library…"
                                         : root.library-loaded ? (root.library-section == 1 ? "No saved albums yet" : root.library-section == 2 ? "No artists yet" : root.library-section == 4 ? "Nothing here right now" : "No listening history yet")
@@ -1482,7 +1590,7 @@ export component AppWindow inherits Window {
                                         : root.library-loaded ? (root.library-section == 1 ? "Albums you save on YouTube Music show up here." : root.library-section == 2 ? "Artists you subscribe to on YouTube Music show up here." : root.library-section == 4 ? "Choose another mood or genre." : "Songs you play in Tide or YouTube Music show up here.")
                                         : "Refresh to load this section from YouTube Music.";
                                 }
-                            }
+                            } }
                             if !root.library-open && !root.detail-open && !root.search-open : VerticalLayout {
                                 spacing: 18px;
                                 // The greeting and quick tiles scroll with the shelves, as
@@ -1509,9 +1617,9 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
-                                    if root.account-connected && root.height >= 620px && !root.full-sidebar : quick := Rectangle {
+                                    if root.account-connected && !root.full-sidebar : quick := Rectangle {
                                         property <int> columns: root.browse-width >= 760px ? 3 : 2;
-                                        property <int> count: min(self.columns * 2, root.library-playlists.length + 2);
+                                        property <int> count: root.height < 620px ? 2 : min(self.columns * 2, root.library-playlists.length + 2);
                                         property <length> tile-width: (self.width - 10px * (self.columns - 1)) / self.columns;
                                         property <bool> tiles-enabled: root.browsing-enabled && root.account-connected;
                                         height: ceil(self.count / self.columns) * 66px - 10px;
@@ -1521,7 +1629,7 @@ export component AppWindow inherits Window {
                                             x: Math.mod(index + 2, quick.columns) * (quick.tile-width + 10px);
                                             y: floor((index + 2) / quick.columns) * 66px;
                                             width: quick.tile-width;
-                                            title: root.library-playlists[index].title; kind: "playlist"; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].artwork;
+                                            title: root.library-playlists[index].title; kind: "playlist"; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].thumb;
                                             light-mode: root.light-mode; enabled: quick.tiles-enabled;
                                             open => { root.select-library-playlist(index); }
                                         }
@@ -1533,7 +1641,7 @@ export component AppWindow inherits Window {
                                     vertical-stretch: 1;
                                     accessible-role: list; accessible-label: "Home recommendations";
                                     VerticalLayout {
-                                        width: parent.visible-width - 16px;
+                                        x: 0px; width: parent.visible-width - 16px;
                                         home-header := VerticalLayout {
                                             spacing: 18px; padding-bottom: 18px;
                                             // Cover loading offsets the shelves by this header.
@@ -1558,33 +1666,37 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                             }
-                                            if root.account-connected && root.full-sidebar && !root.jam-guest : VerticalLayout {
-                                                spacing: 10px;
-                                                Text { text: "Jump back in"; color: root.foreground; font-size: 22px; font-weight: 750; }
-                                                HorizontalLayout {
-                                                    height: 56px; spacing: 12px; alignment: start;
-                                                    // At most four across; never wider than a quarter row.
-                                                    property <length> tile: min(420px, (self.width - 36px) / 4);
-                                                    QuickTile { width: parent.tile; title: "Liked Songs"; kind: "liked"; play-visible: true; light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.play-liked(); } }
-                                                    QuickTile { width: parent.tile; title: "My Supermix"; kind: "mix"; play-visible: true; light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.open-supermix(); } }
-                                                    // Only the first two playlists: no hidden tiles for the rest.
-                                                    if root.library-playlists.length > 0 : QuickTile {
-                                                        width: parent.tile;
-                                                        title: root.library-playlists[0].title; kind: "playlist"; variant: root.library-playlists[0].cover-variant; artwork: root.library-playlists[0].artwork; play-visible: true;
+                                            if root.account-connected && root.full-sidebar && !root.jam-guest : HorizontalLayout {
+                                                height: 200px; spacing: 16px;
+                                                MixHero {
+                                                    horizontal-stretch: 1; min-width: 0px; field: root.page-field; picks: root.recommendations;
+                                                    light-mode: root.light-mode; enabled: root.browsing-enabled; open => { root.open-supermix(); }
+                                                }
+                                                // Your playlists, right beside the mix: three rows, as many columns as fit.
+                                                home-side := Rectangle {
+                                                    // Full columns of three, so few playlists leave no hole.
+                                                    property <int> count: min(9, root.sidebar-playlist-count + 1);
+                                                    property <int> columns: min(root.browse-width >= 1300px ? 3 : root.browse-width >= 860px ? 2 : 1, ceil(self.count / 3));
+                                                    property <int> tile-rows: ceil(min(self.count, self.columns * 3) / self.columns);
+                                                    property <length> tile-width: (self.width - 10px * (self.columns - 1)) / self.columns;
+                                                    property <length> tile-height: (200px - 10px * (self.tile-rows - 1)) / self.tile-rows;
+                                                    width: root.browse-width * (self.columns == 3 ? 0.5 : self.columns == 2 ? 0.46 : 0.32);
+                                                    for index in min(home-side.columns * 3, root.sidebar-playlist-count + 1) : QuickTile {
+                                                        property <int> playlist: index - 1;
+                                                        x: Math.mod(index, home-side.columns) * (home-side.tile-width + 10px); y: floor(index / home-side.columns) * (home-side.tile-height + 10px);
+                                                        width: home-side.tile-width; height: home-side.tile-height;
+                                                        kind: index == 0 ? "liked" : "playlist";
+                                                        title: index == 0 ? "Liked Songs" : root.library-playlists[self.playlist].title;
+                                                        subtitle: index == 0 ? "Every song you liked" : root.library-playlists[self.playlist].subtitle;
+                                                        variant: root.library-playlists[self.playlist].cover-variant; artwork: root.library-playlists[self.playlist].thumb;
                                                         light-mode: root.light-mode; enabled: root.browsing-enabled;
-                                                        open => { root.select-library-playlist(0); }
-                                                    }
-                                                    if root.library-playlists.length > 1 : QuickTile {
-                                                        width: parent.tile;
-                                                        title: root.library-playlists[1].title; kind: "playlist"; variant: root.library-playlists[1].cover-variant; artwork: root.library-playlists[1].artwork; play-visible: true;
-                                                        light-mode: root.light-mode; enabled: root.browsing-enabled;
-                                                        open => { root.select-library-playlist(1); }
+                                                        open => { if index == 0 { root.play-liked(); } else { root.select-library-playlist(self.playlist); } }
                                                     }
                                                 }
                                             }
-                                            if root.account-connected && root.height >= 620px && !root.full-sidebar : home-quick := Rectangle {
+                                            if root.account-connected && !root.full-sidebar : home-quick := Rectangle {
                                                 property <int> columns: root.browse-width >= 760px ? 3 : 2;
-                                                property <int> count: min(self.columns * 2, root.library-playlists.length + 2);
+                                                property <int> count: root.height < 620px ? 2 : min(self.columns * 2, root.library-playlists.length + 2);
                                                 property <length> tile-width: (self.width - 10px * (self.columns - 1)) / self.columns;
                                                 property <bool> tiles-enabled: root.browsing-enabled && root.account-connected;
                                                 height: ceil(self.count / self.columns) * 66px - 10px;
@@ -1594,7 +1706,7 @@ export component AppWindow inherits Window {
                                                     x: Math.mod(index + 2, home-quick.columns) * (home-quick.tile-width + 10px);
                                                     y: floor((index + 2) / home-quick.columns) * 66px;
                                                     width: home-quick.tile-width;
-                                                    title: root.library-playlists[index].title; kind: "playlist"; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].artwork;
+                                                    title: root.library-playlists[index].title; kind: "playlist"; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].thumb;
                                                     light-mode: root.light-mode; enabled: home-quick.tiles-enabled;
                                                     open => { root.select-library-playlist(index); }
                                                 }
@@ -1628,7 +1740,7 @@ export component AppWindow inherits Window {
                                                 // Quick picks fit two more, smaller squares per row.
                                                 // Picks stay small enough (≤160px wide) for art and captions to fit
                                                 // their row; wider windows show more cards instead of larger ones.
-                                                property <int> per-page: self.picks ? max(root.home-columns + 2, floor((self.width + 16px) / 176px)) : root.home-columns;
+                                                property <int> per-page: root.home-columns;
                                                 property <length> row-height: self.picks ? LayoutMetrics.home-pick-height : LayoutMetrics.library-tile-height;
                                                 Rectangle {
                                                     height: LayoutMetrics.home-heading-height;
@@ -1638,13 +1750,13 @@ export component AppWindow inherits Window {
                                                         x: parent.width - 80px; y: 4px; width: 36px; height: 36px; round: true; quiet: true; show-tooltip: true; light-mode: root.light-mode;
                                                         icon-path: "M 15 5 L 8 12 L 15 19"; label: "Previous in " + group.title;
                                                         enabled: shelf.content-x < 0px;
-                                                        clicked => { shelf.content-x = min(0px, shelf.content-x + shelf.visible-width + 16px); }
+                                                        clicked => { shelf.content-x = min(0px, shelf.content-x + shelf.visible-width + shelf.gap); }
                                                     }
                                                     if group.count > parent.per-page : LibraryButton {
                                                         x: parent.width - 38px; y: 4px; width: 36px; height: 36px; round: true; quiet: true; show-tooltip: true; light-mode: root.light-mode;
                                                         icon-path: "M 9 5 L 16 12 L 9 19"; label: "More in " + group.title;
                                                         enabled: shelf.content-x > shelf.visible-width - shelf.content-width + 1px;
-                                                        clicked => { shelf.content-x = max(min(0px, shelf.visible-width - shelf.content-width), shelf.content-x - shelf.visible-width - 16px); }
+                                                        clicked => { shelf.content-x = max(min(0px, shelf.visible-width - shelf.content-width), shelf.content-x - shelf.visible-width - shelf.gap); }
                                                     }
                                                 }
                                                 shelf := ScrollView {
@@ -1652,11 +1764,12 @@ export component AppWindow inherits Window {
                                                     vertical-scrollbar-policy: always-off;
                                                     horizontal-scrollbar-policy: always-off;
                                                     // Exactly `per-page` cards per page.
-                                                    property <length> card-width: (self.visible-width - 16px * (parent.per-page - 1)) / parent.per-page;
-                                                    content-width: max(self.visible-width, group.count * (self.card-width + 16px) - 16px);
-                                                    changed content-x => { root.home-shelf-scrolled(group.start, max(0, floor(-self.content-x / (self.card-width + 16px)))); }
+                                                    property <length> card-width: min(self.visible-width, LayoutMetrics.cover-side);
+                                                    property <length> gap: parent.per-page < 2 ? 16px : max(8px, (self.visible-width - self.card-width * parent.per-page) / (parent.per-page - 1));
+                                                    content-width: max(self.visible-width, group.count * (self.card-width + self.gap) - self.gap);
+                                                    changed content-x => { root.home-shelf-scrolled(group.start, max(0, floor(-self.content-x / (self.card-width + self.gap)))); }
                                                     for offset in group.count : HomeCard {
-                                                        x: offset * (shelf.card-width + 16px); y: 0px;
+                                                        x: offset * (shelf.card-width + shelf.gap); y: 0px;
                                                         width: shelf.card-width; height: shelf.height; quick: false;
                                                         item: root.recommendations[group.start + offset]; source-index: group.start + offset;
                                                         light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected && !root.account-busy; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
@@ -1667,11 +1780,15 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
-                                if root.home-refreshing && root.recommendations.length == 0 : LoadingTracks { placeholder-color: root.outline; }
-                                if !root.home-refreshing && root.recommendations.length == 0 : EmptyState {
+                                if (root.home-refreshing || root.account-busy) && root.recommendations.length == 0 : SkeletonHome {
+                                    columns: root.home-columns;
+                                    tile-columns: !root.full-sidebar || root.jam-guest ? 0 : root.browse-width >= 1300px ? 3 : root.browse-width >= 860px ? 2 : 1;
+                                    tiles-width: root.browse-width * (self.tile-columns == 3 ? 0.5 : self.tile-columns == 2 ? 0.46 : 0.32);
+                                }
+                                if !root.home-refreshing && !root.account-busy && root.recommendations.length == 0 : EmptyState {
                                     vertical-stretch: 1; light-mode: root.light-mode;
                                     welcome-actions: !root.account-connected && !root.account-busy && !root.jam-guest && root.browsing-enabled;
-                                    heading: root.account-busy ? "Loading your music…" : root.account-connected ? "Your recommendations" : "Welcome to Tide";
+                                    heading: root.account-connected ? "Your recommendations" : "Welcome to Tide";
                                     detail: root.account-connected ? "Refresh to load recommendations, or search for a song above." : "Connect YouTube Music to search songs, open your library, and see your recommendations.";
                                     connect-account => { root.account-open = true; }
                                 }
@@ -1741,30 +1858,25 @@ export component AppWindow inherits Window {
                 }
                 if root.now-playing-presented : np := Rectangle {
                     width: parent.width; height: parent.height;
-                    background: Theme.window;
+                    background: self.field;
                     opacity: ControlMotion.enabled ? 0 : 1;
-                    init => { self.opacity = 1; }
+                    init => { self.opacity = 1; root.now-playing-art = self.art; }
                     animate opacity { duration: ControlMotion.selection; easing: ease-out; }
                     TouchArea { }
-                    property <length> art: max(140px, min(480px, min(self.height - 160px, (self.width - 160px) * 0.42)));
+                    // Steps of 20px, so resizing the window does not decode a cover per pixel.
+                    property <length> art: floor(max(140px, min(480px, min(self.height - 160px, (self.width - 160px) * 0.42))) / 20px) * 20px;
+                    changed art => { root.now-playing-art = self.art; }
                     property <int> upcoming: max(0, root.rows.length - root.current-index - 1);
-                    // Backdrop: a static gradient tinted from the cover. The software
-                    // renderer upscales a stretched thumbnail into visible blocks,
-                    // and a drifting image would cost CPU while music plays.
-                    Rectangle {
-                        // Two stops only: the software renderer draws a seam
-                        // line at an intermediate gradient stop.
-                        background: @linear-gradient(180deg, Theme.window.with-alpha(0.4) 0%, Theme.window 100%);
-                    }
-                    Rectangle {
-                        background: @linear-gradient(160deg, root.hero-color.with-alpha(Theme.light ? 0.36 : 0.5) 0%, root.hero-color.with-alpha(0) 100%);
-                    }
+                    // Backdrop: one flat field tinted from the cover, which also lets
+                    // the covers on it have round corners. Nothing here moves, so it
+                    // costs no CPU while music plays.
+                    property <color> field: Theme.window.mix(root.hero-color, Theme.light ? 0.66 : 0.54);
                     HorizontalLayout {
                         padding-left: 56px; padding-right: 56px; padding-top: 56px; padding-bottom: 32px;
                         // Art, details and (on wide screens) the queue read as one centred group.
                         spacing: 48px; alignment: center; cross-axis-alignment: center;
                         Cover {
-                            width: np.art; height: np.art; border-radius: 14px;
+                            width: np.art; height: np.art; rounding: 20px; ground: np.field;
                             artwork: root.track-artwork-large.width > 0 ? root.track-artwork-large : root.track-artwork; seed: root.track-title; light-mode: root.light-mode;
                             drop-shadow-blur: 48px; drop-shadow-offset-y: 18px; drop-shadow-color: Theme.shadow;
                         }
@@ -1786,8 +1898,8 @@ export component AppWindow inherits Window {
                             }
                             HorizontalLayout {
                                 alignment: start; spacing: 6px;
-                                RatingButton { width: 40px; height: 36px; enabled: root.rating-enabled && !root.rating-busy; light-mode: root.light-mode; active: root.current-rating == 1; label: root.current-rating == 1 ? "Remove like" : "Like this song on YouTube Music"; clicked => { root.rate-song(root.current-rating == 1 ? 0 : 1); } }
-                                RatingButton { width: 40px; height: 36px; negative: true; enabled: root.rating-enabled && !root.rating-busy; light-mode: root.light-mode; active: root.current-rating == -1; label: root.current-rating == -1 ? "Remove dislike" : "Dislike this song on YouTube Music"; clicked => { root.rate-song(root.current-rating == -1 ? 0 : -1); } }
+                                RatingButton { on-tint: true; width: 40px; height: 36px; enabled: root.rating-enabled && !root.rating-busy; light-mode: root.light-mode; active: root.current-rating == 1; label: root.current-rating == 1 ? "Remove like" : "Like this song on YouTube Music"; clicked => { root.rate-song(root.current-rating == 1 ? 0 : 1); } }
+                                RatingButton { on-tint: true; width: 40px; height: 36px; negative: true; enabled: root.rating-enabled && !root.rating-busy; light-mode: root.light-mode; active: root.current-rating == -1; label: root.current-rating == -1 ? "Remove dislike" : "Dislike this song on YouTube Music"; clicked => { root.rate-song(root.current-rating == -1 ? 0 : -1); } }
                                 // Secondary: a quiet pill, never louder than playback itself.
                                 LibraryButton {
                                     width: root.sleep-label == "" ? 96px : 132px; height: 36px; border-radius: 18px; quiet: true;
@@ -1824,14 +1936,14 @@ export component AppWindow inherits Window {
                             if root.lyrics-lines.length == 0 : Text { text: "UP NEXT"; color: Theme.muted; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; }
                             for offset in root.lyrics-lines.length > 0 ? 0 : min(4, np.upcoming) : Rectangle {
                                 height: 52px; border-radius: 8px;
-                                background: row-touch.has-hover ? Theme.hover : transparent;
+                                background: row-touch.has-hover ? Theme.hover : np.field;
                                 row-touch := TouchArea {
                                     mouse-cursor: pointer;
                                     Button { width: parent.width; height: parent.height; opacity: 0; text: ""; enabled: !root.jam-guest; accessible-label: "Play " + root.rows[root.current-index + 1 + offset].title + " now"; clicked => { root.select-track(root.current-index + 1 + offset); } }
                                 }
                                 HorizontalLayout {
                                     padding-left: 8px; padding-right: 8px; spacing: 12px; cross-axis-alignment: center;
-                                    Cover { width: 40px; height: 40px; artwork: root.rows[root.current-index + 1 + offset].artwork; seed: root.rows[root.current-index + 1 + offset].title; light-mode: root.light-mode; }
+                                    Cover { width: 44px; height: 44px; ground: row-touch.has-hover ? Theme.hover : np.field; artwork: root.rows[root.current-index + 1 + offset].artwork; seed: root.rows[root.current-index + 1 + offset].title; light-mode: root.light-mode; }
                                     VerticalLayout {
                                         horizontal-stretch: 1; min-width: 0px; spacing: 2px; alignment: center;
                                         Text { text: root.rows[root.current-index + 1 + offset].title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
@@ -1851,14 +1963,14 @@ export component AppWindow inherits Window {
                             Text { text: "UP NEXT"; color: Theme.muted; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; }
                             for offset in min(6, np.upcoming) : Rectangle {
                                 height: 56px; border-radius: 8px;
-                                background: next-touch.has-hover ? Theme.hover.with-alpha(0.7) : transparent;
+                                background: next-touch.has-hover ? Theme.hover : np.field;
                                 next-touch := TouchArea {
                                     mouse-cursor: pointer;
                                     Button { width: parent.width; height: parent.height; opacity: 0; text: ""; enabled: !root.jam-guest; accessible-label: "Play " + root.rows[root.current-index + 1 + offset].title + " now"; clicked => { root.select-track(root.current-index + 1 + offset); } }
                                 }
                                 HorizontalLayout {
                                     padding-left: 8px; padding-right: 8px; spacing: 12px; cross-axis-alignment: center;
-                                    Cover { width: 42px; height: 42px; artwork: root.rows[root.current-index + 1 + offset].artwork; seed: root.rows[root.current-index + 1 + offset].title; light-mode: root.light-mode; }
+                                    Cover { width: 44px; height: 44px; ground: next-touch.has-hover ? Theme.hover : np.field; artwork: root.rows[root.current-index + 1 + offset].artwork; seed: root.rows[root.current-index + 1 + offset].title; light-mode: root.light-mode; }
                                     VerticalLayout {
                                         horizontal-stretch: 1; min-width: 0px; spacing: 2px; alignment: center;
                                         Text { text: root.rows[root.current-index + 1 + offset].title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
@@ -1887,6 +1999,7 @@ export component AppWindow inherits Window {
                         drop-shadow-blur: 24px; drop-shadow-color: Theme.shadow;
                     }
                     QueueDrawer {
+                        ground: Theme.surface;
                         clip: true;
                         live: !root.paused;
                         source-name: root.jam-guest ? "Shared Jam" : root.queue-source;
@@ -1958,7 +2071,7 @@ export component AppWindow inherits Window {
                     background: Theme.surface;
                     border-top-left-radius: 14px;
                     Rectangle {
-                        x: root.jam-queue-visible ? 0px : max(0px, (parent.width - self.width) / 2); width: root.jam-queue-visible ? parent.width * 0.59 : min(820px, parent.width); height: parent.height;
+                        x: root.jam-queue-visible ? 0px : max(0px, (parent.width - self.width) / 2); width: root.jam-queue-visible ? parent.width * 0.59 : min(1120px, parent.width); height: parent.height;
                         background: transparent;
                         TouchArea { }
                         ScrollView {
@@ -1967,26 +2080,26 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 padding: root.sidebar-profile ? 28px : 18px; padding-bottom: 32px; spacing: root.sidebar-profile ? 16px : 10px; alignment: start;
                                 HorizontalLayout {
-                                    height: root.sidebar-profile ? 42px : 36px; spacing: 8px; cross-axis-alignment: center;
-                                    Text { horizontal-stretch: 1; text: root.jam-active ? "Listening together" : "Jams"; color: root.foreground; font-size: 28px; font-weight: 650; overflow: elide; }
+                                    height: root.sidebar-profile ? 42px : 36px; spacing: 8px; padding-right: root.jam-queue-visible ? 0px : 44px; cross-axis-alignment: center;
+                                    Text { horizontal-stretch: 1; text: root.jam-active ? "Listening together" : "Jams"; color: root.foreground; font-size: 30px; font-weight: 800; overflow: elide; }
                                     if root.jam-active && !root.jam-guest : LibraryButton {
                                         width: 126px; height: 36px; light-mode: root.light-mode; active: true;
                                         leading-icon: "M 9 9 L 20 9 L 20 21 L 9 21 Z M 6 16 L 3 16 L 3 3 L 14 3 L 14 6";
                                         caption: "Copy invite"; enabled: root.jam-invite-code != "";
                                         label: "Copy the private guest invite code"; clicked => { root.jam-copy-invite(); }
                                     }
-                                    LibraryButton { width: 30px; height: 30px; light-mode: root.light-mode; caption: "×"; label: "Close Jam controls"; clicked => { root.jam-open = false; } }
                                 }
                                 if !root.jam-active && root.height >= 460px : Text { height: 24px; text: root.jam-status; color: root.secondary; font-size: 13px; wrap: word-wrap; accessible-live-region: polite; }
                                 // One line on how this Jam works, under the title instead of below the fold.
-                                if root.jam-active : Text { text: root.jam-guest ? "The host controls playback. Press Next to ask everyone to skip." : "Friends paste your invite under Join friends and listen on their own account."; color: root.secondary; font-size: 13px; wrap: word-wrap; }
+                                if root.jam-active : Text { text: root.jam-guest ? "The host controls playback. Press Next to ask everyone to skip." : "Send the invite to friends. They paste it on their Jams page and listen with their own account."; color: root.secondary; font-size: 13px; wrap: word-wrap; }
                                 if root.jam-active && root.jam-queue-notice != "" : Text { height: 48px; text: root.jam-queue-notice; color: root.foreground; font-size: 12px; wrap: word-wrap; accessible-live-region: polite; }
-                                if root.jam-active && root.track-title != "" : HorizontalLayout {
-                                    height: root.jam-queue-visible ? 160px : 104px;
-                                    spacing: 18px; cross-axis-alignment: center;
+                                if root.jam-active && root.track-title != "" : Rectangle { height: root.jam-queue-visible ? LayoutMetrics.cover-side + 48px : 96px; border-radius: 10px; background: root.page-field; HorizontalLayout {
+                                    padding: root.jam-queue-visible ? 24px : 20px;
+                                    spacing: 24px; cross-axis-alignment: center;
                                     Cover {
-                                        width: root.jam-queue-visible ? 148px : 64px; height: self.width;
-                                        artwork: root.current-artwork; light-mode: root.light-mode; seed: root.track-title;
+                                        ground: root.page-field;
+                                        width: root.jam-queue-visible ? LayoutMetrics.cover-side : 56px; height: self.width;
+                                        artwork: root.jam-queue-visible ? root.next-covers[0] : root.current-artwork; light-mode: root.light-mode; seed: root.track-title;
                                     }
                                     VerticalLayout {
                                         min-width: 0px; horizontal-stretch: 1; alignment: center; spacing: 6px;
@@ -2002,7 +2115,7 @@ export component AppWindow inherits Window {
                                             Text { text: root.jam-time(root.duration); color: root.secondary; font-size: 11px; }
                                         }
                                     }
-                                }
+                                } }
                                 if root.jam-active : Rectangle { height: 1px; background: root.outline; }
                                 if root.jam-active && !root.jam-guest && root.jam-members.length > 0 : Text { text: "In this Jam (" + (root.jam-members.length + 1) + ")"; color: root.foreground; font-size: 18px; font-weight: 600; }
                                 if root.jam-active && !root.jam-guest : VerticalLayout {
@@ -2034,13 +2147,13 @@ export component AppWindow inherits Window {
                                 // Narrow windows have no queue column, so guests see the shared queue here.
                                 if root.jam-active && !root.jam-queue-visible : HorizontalLayout {
                                     height: 32px; spacing: 8px; cross-axis-alignment: center;
-                                    Text { horizontal-stretch: 1; text: "Shared queue (" + root.rows.length + ")"; color: root.foreground; font-size: 16px; font-weight: 600; }
-                                    LibraryButton { width: 96px; height: 30px; quiet: false; light-mode: root.light-mode; caption: "Add tracks"; label: "Browse music to add to the shared queue"; clicked => { root.jam-open = false; root.search-focus-revision += 1; } }
+                                    Text { horizontal-stretch: 1; text: "Queue (" + root.rows.length + ")"; color: root.foreground; font-size: 16px; font-weight: 600; }
+                                    LibraryButton { width: 96px; height: 30px; quiet: false; light-mode: root.light-mode; caption: "Add songs"; label: "Browse music to add to the shared queue"; clicked => { root.jam-open = false; root.search-focus-revision += 1; } }
                                 }
                                 if root.jam-active && !root.jam-queue-visible && root.rows.length == 0 : VerticalLayout {
                                     height: 120px; alignment: center; spacing: 6px;
                                     Text { text: "Nothing queued yet"; color: root.foreground; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
-                                    Text { text: "Use Add tracks to choose songs. Everyone hears them next."; color: root.secondary; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
+                                    Text { text: "Use Add songs to choose songs. Everyone hears them next."; color: root.secondary; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
                                 }
                                 if root.jam-active && !root.jam-queue-visible && root.rows.length > 0 : VerticalLayout {
                                     spacing: 2px;
@@ -2050,7 +2163,7 @@ export component AppWindow inherits Window {
                                         background: index == root.current-index ? Theme.selected : transparent;
                                         HorizontalLayout {
                                             padding-left: 8px; padding-right: 8px; spacing: 10px; cross-axis-alignment: center;
-                                            Cover { width: 40px; height: 40px; artwork: root.rows[index].artwork; light-mode: root.light-mode; seed: root.rows[index].title; }
+                                            Cover { width: 44px; height: 44px; ground: index == root.current-index ? Theme.selected : Theme.surface; artwork: root.rows[index].artwork; light-mode: root.light-mode; seed: root.rows[index].title; }
                                             VerticalLayout {
                                                 horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 2px;
                                                 Text { text: root.rows[index].title; color: root.foreground; font-size: 14px; font-weight: 600; overflow: elide; }
@@ -2068,20 +2181,54 @@ export component AppWindow inherits Window {
                                     LibraryButton { width: 150px; light-mode: root.light-mode; quiet: false; leading-icon: "M 18 3 L 21 7 L 17 10 M 21 7 L 8 7 C 2 7 2 17 8 17 L 19 17"; caption: "Replace invite"; label: "Replace the invite and invalidate the previous code"; clicked => { root.jam-rotate-invite(); } }
                                 }
 
-                                if !root.jam-active && jam-sheet.width >= 640px : HorizontalLayout {
-                                    height: root.sidebar-profile ? 194px : 154px; spacing: 28px;
-                                    VerticalLayout {
-                                        horizontal-stretch: 1; min-width: 0px; spacing: 12px; alignment: start;
-                                        Text { text: "Start a Jam"; font-size: 20px; font-weight: 600; color: root.foreground; }
-                                        Text { height: 50px; text: "Pick a song and invite friends to your shared queue."; color: root.secondary; font-size: 13px; wrap: word-wrap; }
-                                        LibraryButton { height: 38px; light-mode: root.light-mode; caption: "Start Jam"; label: "Host the current YouTube queue with an invite code"; active: true; clicked => { root.jam-host-code(); } }
+                                if !root.jam-active && jam-sheet.width >= 640px : Rectangle {
+                                    height: self.side + 80px; border-radius: 10px; background: root.page-field;
+                                    property <length> side: LayoutMetrics.cover-side;
+                                    // What everyone would hear: this song, with the next ones behind it.
+                                    for slot in max(0, min(self.width >= 900px ? 3 : 1, root.rows.length - max(0, root.current-index))) : Rectangle {
+                                        property <int> place: min(parent.width >= 900px ? 3 : 1, root.rows.length - max(0, root.current-index)) - 1 - slot;
+                                        x: parent.width - 40px - parent.side - (parent.width >= 900px ? 2 - self.place : 0) * 84px; y: 40px; width: parent.side; height: self.width;
+                                        Rectangle { x: 0px; y: -1px; width: parent.width + 6px; height: parent.height + 2px; border-radius: 10px; background: root.page-field; }
+                                        Cover {
+                                            width: parent.width; height: parent.height; ground: root.page-field; light-mode: root.light-mode; seed: root.rows[max(0, root.current-index) + parent.place].title;
+                                            artwork: root.next-covers[parent.place];
+                                        }
                                     }
-                                    Rectangle { width: 1px; background: root.outline; }
                                     VerticalLayout {
-                                        horizontal-stretch: 1; min-width: 0px; spacing: 12px; alignment: start;
-                                        Text { text: "Join friends"; font-size: 20px; font-weight: 600; color: root.foreground; }
-                                        LineEdit { height: 38px; text <=> root.jam-code-input; placeholder-text: "Room code or invite"; accessible-label: "Guest Jam invite code"; }
-                                        LibraryButton { height: 38px; quiet: false; light-mode: root.light-mode; caption: "Join Jam"; label: "Join using the pasted private invite code"; clicked => { root.jam-join-code(); } }
+                                        x: 40px; width: parent.width - 80px - parent.side - (parent.width >= 900px ? 200px : 32px); height: parent.height; alignment: center; spacing: 10px;
+                                        Text { text: "Same song, same second."; color: root.foreground; font-size: parent.width >= 420px ? 44px : 30px; font-weight: 800; letter-spacing: -0.5px; wrap: word-wrap; }
+                                        Text { text: "Start a Jam and your friends hear your queue with you. Everyone can add songs."; color: root.foreground.with-alpha(0.8); font-size: 15px; wrap: word-wrap; }
+                                        Rectangle { height: 8px; }
+                                        HorizontalLayout { alignment: start;
+                                            LibraryButton { width: 148px; height: 46px; round: true; caption-size: 15px; light-mode: root.light-mode; caption: "Start a Jam"; label: "Host the current YouTube queue with an invite code"; active: true; clicked => { root.jam-host-code(); } }
+                                        }
+                                    }
+                                }
+                                if !root.jam-active && jam-sheet.width >= 640px : HorizontalLayout {
+                                    spacing: 16px;
+                                    Rectangle {
+                                        horizontal-stretch: 1; height: 168px; border-radius: 10px; background: Theme.raised;
+                                        VerticalLayout {
+                                            padding: 24px; spacing: 8px; alignment: center;
+                                            Text { text: "Got an invite?"; font-size: 20px; font-weight: 750; color: root.foreground; }
+                                            Text { text: "Paste the code your friend sent you."; color: root.secondary; font-size: 13px; }
+                                            Rectangle { height: 4px; }
+                                            HorizontalLayout { spacing: 10px;
+                                                TideField { horizontal-stretch: 1; height: 42px; border-radius: 21px; search: false; fill: Theme.surface; text <=> root.jam-code-input; placeholder-text: "Invite code"; label: "Guest Jam invite code"; accepted => { root.jam-join-code(); } }
+                                                LibraryButton { width: 96px; height: 42px; round: true; quiet: false; active: root.jam-code-input != ""; caption-size: 14px; light-mode: root.light-mode; caption: "Join"; label: "Join using the pasted private invite code"; clicked => { root.jam-join-code(); } }
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1; height: 168px; border-radius: 10px; background: Theme.raised;
+                                        VerticalLayout {
+                                            padding: 24px; spacing: 10px; alignment: center;
+                                            for step[index] in ["Start a Jam from the song you're on", "Send the invite code to your friends", "Add songs together while it plays"] : HorizontalLayout {
+                                                height: 32px; spacing: 14px; cross-axis-alignment: center;
+                                                Text { width: 16px; text: index + 1; color: Theme.accent-ink; font-size: 20px; font-weight: 800; }
+                                                Text { horizontal-stretch: 1; text: step; color: root.foreground; font-size: 15px; overflow: elide; }
+                                            }
+                                        }
                                     }
                                 }
                                 // Narrow windows: the same two actions, stacked, so nothing clips.
@@ -2093,9 +2240,9 @@ export component AppWindow inherits Window {
                                         LibraryButton { width: 120px; height: 38px; light-mode: root.light-mode; caption: "Start Jam"; label: "Host the current YouTube queue with an invite code"; active: true; clicked => { root.jam-host-code(); } }
                                     }
                                     Rectangle { height: 1px; background: root.outline; }
-                                    Text { text: "Join friends"; font-size: 17px; font-weight: 600; color: root.foreground; }
+                                    Text { text: "Got an invite?"; font-size: 17px; font-weight: 600; color: root.foreground; }
                                     HorizontalLayout { height: 38px; spacing: 8px;
-                                        LineEdit { horizontal-stretch: 1; min-width: 0px; text <=> root.jam-code-input; placeholder-text: "Room code or invite"; accessible-label: "Guest Jam invite code"; }
+                                        LineEdit { horizontal-stretch: 1; min-width: 0px; text <=> root.jam-code-input; placeholder-text: "Invite code"; accessible-label: "Guest Jam invite code"; }
                                         LibraryButton { width: 96px; height: 38px; quiet: false; light-mode: root.light-mode; caption: "Join Jam"; label: "Join using the pasted private invite code"; clicked => { root.jam-join-code(); } }
                                     }
                                 }
@@ -2106,7 +2253,7 @@ export component AppWindow inherits Window {
                                 if !root.jam-active && root.jam-advanced : LibraryButton { height: 36px; light-mode: root.light-mode; caption: "Host with operator key…"; label: "Host the current YouTube queue and save a new private guest invite"; clicked => { root.jam-host(); } }
                                 if !root.jam-active && root.jam-advanced : LibraryButton { height: 36px; light-mode: root.light-mode; caption: "Open invite file…"; label: "Select a private Jam invite and follow its host"; clicked => { root.jam-join(); } }
                                 Rectangle { height: 12px; }
-                                if !root.jam-active : Text { height: 58px; text: "The free shared server currently allows two rooms. Use Advanced setup for your own server. Accounts and audio stay on each PC."; color: root.secondary; font-size: 11px; wrap: word-wrap; }
+                                if !root.jam-active : Text { height: 58px; text: "The free server runs two Jams at a time. If it is full, try again later or use your own server under Advanced setup. Your account stays on your PC."; color: root.secondary; font-size: 12px; wrap: word-wrap; }
                             }
                         }
                     }
@@ -2117,10 +2264,10 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             padding: 20px; spacing: 10px;
                             HorizontalLayout {
-                                height: 36px; spacing: 8px; cross-axis-alignment: center;
-                                Text { horizontal-stretch: 1; text: "Shared queue (" + root.rows.length + ")"; color: root.foreground; font-size: 23px; font-weight: 650; overflow: elide; }
+                                height: 36px; spacing: 8px; padding-right: 44px; cross-axis-alignment: center;
+                                Text { horizontal-stretch: 1; text: "Queue (" + root.rows.length + ")"; color: root.foreground; font-size: 23px; font-weight: 650; overflow: elide; }
                                 LibraryButton {
-                                    width: 104px; height: 36px; light-mode: root.light-mode; quiet: false; caption: "Add tracks";
+                                    width: 104px; height: 36px; light-mode: root.light-mode; quiet: false; caption: "Add songs";
                                     label: "Browse music to add to the shared queue";
                                     clicked => { root.jam-open = false; root.search-focus-revision += 1; }
                                 }
@@ -2137,9 +2284,10 @@ export component AppWindow inherits Window {
                             if root.rows.length == 0 : VerticalLayout {
                                 vertical-stretch: 1; alignment: center; spacing: 8px;
                                 Text { text: "Nothing queued yet"; color: root.foreground; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
-                                Text { text: root.jam-guest ? "Search for a song and press + to add it. Everyone hears it next." : "Search for a song, or use Add tracks. Everyone hears it next."; color: root.secondary; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
+                                Text { text: root.jam-guest ? "Search for a song and press + to add it. Everyone hears it next." : "Search for a song, or use Add songs. Everyone hears it next."; color: root.secondary; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
                             }
                             if root.rows.length > 0 : ListView {
+                                horizontal-scrollbar-policy: always-off;
                                 vertical-stretch: 1; content-y <=> root.jam-queue-y;
                                 changed visible-height => { root.jam-queue-height = self.visible-height; }
                                 accessible-label: "Shared Jam queue";
@@ -2147,8 +2295,8 @@ export component AppWindow inherits Window {
                                     height: LayoutMetrics.jam-row-height; border-radius: 7px;
                                     background: index == root.current-index ? (Theme.selected) : transparent;
                                     HorizontalLayout {
-                                        padding-left: 10px; padding-right: 10px; spacing: 10px; cross-axis-alignment: center;
-                                        Cover { width: 48px; height: 48px; artwork: track.artwork; light-mode: root.light-mode; seed: track.title; }
+                                        padding-left: 10px; padding-right: 22px; spacing: 10px; cross-axis-alignment: center;
+                                        Cover { width: 44px; height: 44px; ground: index == root.current-index ? Theme.selected : Theme.surface; artwork: track.artwork; light-mode: root.light-mode; seed: track.title; }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 3px;
                                             Text { text: track.title; color: root.foreground; font-size: 16px; font-weight: 600; overflow: elide; }
@@ -2160,6 +2308,7 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                    LibraryButton { x: parent.width - 52px; y: 20px; width: 36px; height: 36px; round: true; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 6 6 L 18 18 M 18 6 L 6 18"; label: "Close Jam controls"; clicked => { root.jam-open = false; } }
                 }
             }
             if root.jam-active : Rectangle {
@@ -2171,17 +2320,19 @@ export component AppWindow inherits Window {
                     LibraryButton { width: 90px; height: 26px; quiet: false; text-color: Theme.light ? #b42318 : #ff8a80; light-mode: root.light-mode; caption: root.jam-guest ? "Leave Jam" : "End Jam"; label: "Stop participating in this Jam"; clicked => { root.jam-leave(); } }
                 }
             }
-            PlayerBar {
+            player-bar := PlayerBar {
                 failed: root.playback-error-action != "";
                 swipe-enabled: root.trackpad-swipe;
                 swipe-reversed: root.swipe-reversed;
                 // The song's listed length, shown before playback reports one.
                 known-length: root.current-index >= 0 && root.current-index < root.rows.length ? root.rows[root.current-index].duration : "";
                 volume-locked: root.bit-perfect;
-                expand => { root.now-playing-open = !root.now-playing-open; }
+                expand => {
+                    if root.settings-open || root.account-open { root.settings-open = false; root.account-open = false; root.now-playing-open = true; }
+                    else { root.now-playing-open = !root.now-playing-open; }
+                }
                 now-playing-open: root.now-playing-open;
-                tint: root.now-tint;
-                tinted: root.has-now-tint;
+                tint: root.hero-color;
                 window-minimized: root.minimized;
                 transport-enabled: !root.jam-guest;
                 skip-enabled: root.can-skip;
@@ -2226,7 +2377,10 @@ export component AppWindow inherits Window {
                 change-volume(value) => { root.change-volume(value); }
                 restore => { root.collapse-player(); }
                 mini => { root.collapse-player(); }
-                toggle-queue => { root.queue-open = !root.queue-open; }
+                toggle-queue => {
+                    if root.settings-open || root.account-open { root.settings-open = false; root.account-open = false; root.queue-open = true; }
+                    else { root.queue-open = !root.queue-open; }
+                }
             }
         }
         if root.recents-visible : Rectangle {
@@ -2289,21 +2443,23 @@ export component AppWindow inherits Window {
                 }
             }
         }
-        // Settings: one centred sheet with a category rail. Account is the first
+        // Settings: a page of its own between the header and the player, with a category list. Account is the first
         // category, so the header's account and settings buttons open the same place.
         // Narrow windows keep the rail, as icon tiles with small labels.
         if (root.settings-open || root.account-open) && !root.collapsed && !root.lyrics-open : Rectangle {
-            width: root.width; height: root.height;
-            background: #00000080;
+            y: 64px; width: root.width; height: root.height < 560px ? root.height - 64px : max(0px, player-bar.y - 64px - (root.jam-active ? 34px : 0px));
+            background: Theme.window;
             opacity: ControlMotion.enabled ? 0 : 1;
             // Keyboard focus moves into the sheet, so Tab starts there and the
             // controls behind the scrim stay out of reach.
             init => { self.opacity = 1; sheet-scope.focus(); }
             animate opacity { duration: ControlMotion.enabled ? 200ms : 0ms; easing: ease-out; }
-            TouchArea { clicked => { root.settings-open = false; root.account-open = false; } }
+            TouchArea { }
+            // The seek thumb stands proud of the player bar; keep its top half visible.
+            if root.playback-error-action == "" && root.height >= 560px && !root.jam-active && !root.jam-guest && root.duration > 0 : Rectangle { x: player-bar.thumb-x; y: parent.height - 6px; z: 1; width: 14px; height: 14px; border-radius: 7px; background: Theme.accent; }
             settings-sheet := Rectangle {
                 property <bool> split: root.width >= 760px;
-                property <length> rail-width: self.split ? 212px : 82px;
+                property <length> rail-width: self.split ? LayoutMetrics.navigation-wide : 82px;
                 property <length> lift: ControlMotion.enabled ? 18px : 0px;
                 // Rail order: Account (hidden for Jam guests), then the five categories.
                 property <int> page-index: root.settings-shown-page == SettingsPage.account ? 0
@@ -2351,12 +2507,9 @@ export component AppWindow inherits Window {
                 }
                 init => { self.lift = 0; }
                 animate lift { duration: ControlMotion.enabled ? 260ms : 0ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1); }
-                width: min(940px, parent.width - (self.split ? 64px : 16px));
-                height: min(700px, parent.height - (self.split ? 56px : 16px));
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2 + self.lift;
-                background: SettingsTheme.pane; border-width: 1px; border-color: root.outline; border-radius: 18px;
-                drop-shadow-blur: 48px; drop-shadow-offset-y: 18px; drop-shadow-color: Theme.shadow;
+                width: parent.width; height: parent.height;
+                y: self.lift;
+                Rectangle { x: parent.rail-width; width: parent.width - self.x; height: parent.height; background: SettingsTheme.pane; border-top-left-radius: 14px; }
                 clip: true;
                 TouchArea { }
                 sheet-scope := FocusScope {
@@ -2369,9 +2522,7 @@ export component AppWindow inherits Window {
                     // Category rail.
                     Rectangle {
                         x: 1px; y: 1px; width: settings-sheet.rail-width - 1px; height: parent.height - 2px;
-                        border-top-left-radius: 17px; border-bottom-left-radius: 17px;
                         background: SettingsTheme.rail;
-                        Rectangle { x: parent.width - 1px; width: 1px; background: Theme.divider; }
                         // Up and Down move between categories while the rail has focus.
                         FocusScope {
                             focus-on-click: false; focus-on-tab-navigation: false;
@@ -2393,11 +2544,10 @@ export component AppWindow inherits Window {
                                 padding-top: settings-sheet.split ? 20px : 10px; padding-bottom: settings-sheet.split ? 14px : 8px;
                                 spacing: 2px;
                                 if settings-sheet.split : HorizontalLayout {
-                                    height: 44px; padding-left: 6px; spacing: 10px; cross-axis-alignment: center;
-                                    Image { width: 26px; height: 26px; source: @image-url("assets/tide-icon.png"); image-fit: contain; }
-                                    Text { text: "Settings"; color: root.foreground; font-size: 18px; font-weight: 800; vertical-alignment: center; }
+                                    height: 44px; padding-left: 14px; cross-axis-alignment: center;
+                                    Text { text: "Settings"; color: root.foreground; font-size: 22px; font-weight: 800; vertical-alignment: center; }
                                 }
-                                if settings-sheet.split : Rectangle { height: 10px; }
+                                if settings-sheet.split : Rectangle { height: 8px; }
                                 rail-account-card := SettingsAccountChip {
                                     visible: settings-sheet.split && !root.jam-guest;
                                     height: self.visible ? 56px : 0px;
@@ -2410,20 +2560,19 @@ export component AppWindow inherits Window {
                                 }
                                 rail-account := SettingsNavItem {
                                     visible: !settings-sheet.split && !root.jam-guest;
-                                    height: self.visible ? 52px : 0px;
-                                    stacked: true; title: "Account"; tint: root.settings-tint-account; icon-path: SettingsIcons.account;
+                                    height: self.visible ? 46px : 0px;
+                                    stacked: true; title: "Account"; icon-path: SettingsIcons.account;
                                     status-tone: root.account-verified ? 1 : root.account-connected || root.account-busy ? 2 : 0;
                                     status-text: root.account-busy ? "connecting" : root.account-verified ? "connected" : root.account-connected ? "needs verification" : "not connected";
                                     active: root.settings-shown-page == SettingsPage.account;
                                     select => { settings-sheet.open-page(0); }
                                 }
-                                if settings-sheet.split && !root.jam-guest : Rectangle { height: 16px; Rectangle { x: 8px; y: 7px; width: parent.width - 16px; height: 1px; background: Theme.divider; } }
-                                if !settings-sheet.split && !root.jam-guest : Rectangle { height: 7px; Rectangle { x: 14px; y: 3px; width: parent.width - 28px; height: 1px; background: Theme.divider; } }
-                                rail-playback := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "Playback"; tint: root.settings-tint-playback; icon-path: SettingsIcons.playback; active: root.settings-shown-page == SettingsPage.playback; select => { settings-sheet.open-page(1); } }
-                                rail-audio := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "Audio"; tint: root.settings-tint-audio; icon-path: SettingsIcons.audio; active: root.settings-shown-page == SettingsPage.audio; select => { settings-sheet.open-page(2); } }
-                                rail-appearance := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "Appearance"; tint: root.settings-tint-appearance; icon-path: SettingsIcons.appearance; active: root.settings-shown-page == SettingsPage.appearance; select => { settings-sheet.open-page(3); } }
-                                rail-controls := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "Controls"; tint: root.settings-tint-controls; icon-path: SettingsIcons.controls; active: root.settings-shown-page == SettingsPage.controls; select => { settings-sheet.open-page(4); } }
-                                rail-about := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "About"; tint: root.settings-tint-about; icon-path: SettingsIcons.about; active: root.settings-shown-page == SettingsPage.about; badge: root.update-available || root.update-phase == 2; select => { settings-sheet.open-page(5); } }
+                                if settings-sheet.split && !root.jam-guest : Rectangle { height: 10px; }
+                                rail-playback := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "Playback"; icon-path: SettingsIcons.playback; active: root.settings-shown-page == SettingsPage.playback; select => { settings-sheet.open-page(1); } }
+                                rail-audio := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "Audio"; icon-path: SettingsIcons.audio; active: root.settings-shown-page == SettingsPage.audio; select => { settings-sheet.open-page(2); } }
+                                rail-appearance := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "Appearance"; icon-path: SettingsIcons.appearance; active: root.settings-shown-page == SettingsPage.appearance; select => { settings-sheet.open-page(3); } }
+                                rail-controls := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "Controls"; icon-path: SettingsIcons.controls; active: root.settings-shown-page == SettingsPage.controls; select => { settings-sheet.open-page(4); } }
+                                rail-about := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "About"; icon-path: SettingsIcons.about; active: root.settings-shown-page == SettingsPage.about; badge: root.update-available || root.update-phase == 2; select => { settings-sheet.open-page(5); } }
                                 Rectangle { vertical-stretch: 1; }
                                 rail-footer := SettingsRailFooter {
                                     stacked: !settings-sheet.split;
@@ -2439,10 +2588,12 @@ export component AppWindow inherits Window {
                     settings-content := Rectangle {
                         x: settings-sheet.rail-width; y: 0px;
                         width: parent.width - self.x; height: parent.height;
-                        property <length> gutter: settings-sheet.split ? 32px : 18px;
-                        property <length> header-height: settings-sheet.split ? 84px : 58px;
+                        property <length> gutter: settings-sheet.split ? 40px : 18px;
+                        // Wide windows centre the page; the title lines up with it.
+                        property <length> inset: max(0px, (self.width - 1040px) / 2);
+                        property <length> header-height: !settings-sheet.split ? 58px : self.inset >= 48px ? 28px : 52px;
                         property <length> overflow: max(0px, settings-flick.content-height - settings-flick.height);
-                        property <bool> scrolled: settings-flick.content-y < -1px;
+                        property <bool> scrolled: !settings-sheet.split && settings-flick.content-y < -1px;
                         property <bool> more-below: self.overflow > 1px && -settings-flick.content-y < self.overflow - 1px;
                         settings-flick := Flickable {
                             y: settings-content.header-height; width: parent.width; height: parent.height - self.y - 1px;
@@ -2450,18 +2601,18 @@ export component AppWindow inherits Window {
                             content-width: self.width;
                             content-height: max(self.height, settings-pages.min-height, settings-pages.preferred-height);
                             settings-pages := VerticalLayout {
-                                width: settings-flick.width;
+                                x: settings-content.inset; width: min(settings-flick.width, 1040px);
                                 padding-left: settings-content.gutter; padding-right: settings-content.gutter;
-                                padding-top: 4px; padding-bottom: 32px; spacing: 24px; alignment: start;
+                                padding-top: 0px; padding-bottom: 32px; spacing: 16px; alignment: start;
 
                             // ── Account ──
                             if root.settings-shown-page == SettingsPage.account : SettingsPageFade {
                                 Rectangle {
-                                    border-radius: 14px;
-                                    background: Theme.light ? #f3e3da : #2a1e27;
-                                    border-width: 1px; border-color: Theme.light ? #e6cfc3 : #3a2934;
+                                    border-radius: 10px;
+                                    min-height: settings-sheet.split ? LayoutMetrics.cover-side + 48px : 0px;
+                                    background: root.page-field;
                                     HorizontalLayout {
-                                        padding: 18px; spacing: 16px; cross-axis-alignment: center;
+                                        padding: settings-sheet.split ? 32px : 18px; spacing: settings-sheet.split ? 24px : 16px; cross-axis-alignment: center;
                                         Rectangle {
                                             width: 60px; height: 60px; border-radius: 30px;
                                             background: root.account-verified ? Theme.accent : Theme.selected;
@@ -2469,7 +2620,7 @@ export component AppWindow inherits Window {
                                         }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 6px; alignment: center;
-                                            Text { text: root.account-name != "" ? root.account-name : "YouTube Music"; color: root.foreground; font-size: 19px; font-weight: 800; overflow: elide; }
+                                            Text { text: root.account-name != "" ? root.account-name : "YouTube Music"; color: root.foreground; font-size: settings-sheet.split ? 44px : 19px; font-weight: 800; overflow: elide; }
                                             HorizontalLayout {
                                                 alignment: start;
                                                 StatusPill {
@@ -2497,27 +2648,27 @@ export component AppWindow inherits Window {
                                 if root.account-verified : SettingsGroup {
                                     title: "From your account";
                                     SettingItem {
-                                        separator: false; title: "Your playlists"; icon-path: SettingsIcons.playlist; tint: root.settings-tint-audio;
+                                        separator: false; title: "Your playlists"; icon-path: SettingsIcons.playlist;
                                         detail: "Saved and created playlists";
                                         value: root.library-playlists.length == 0 && !root.library-loaded ? "Not loaded yet" : root.library-playlists.length == 1 ? "1 playlist" : root.library-playlists.length + " playlists";
                                         interactive: !root.account-busy; label: "Open your library";
                                         activate => { settings-sheet.leave(1); }
                                     }
                                     SettingItem {
-                                        title: "Liked songs"; icon-path: SettingsIcons.heart; tint: root.settings-tint-account;
+                                        title: "Liked songs"; icon-path: SettingsIcons.heart;
                                         detail: "Songs you gave a thumbs up";
                                         interactive: !root.account-busy; label: "Open Liked Songs";
                                         activate => { settings-sheet.leave(2); }
                                     }
                                     SettingItem {
-                                        title: "Recommendations"; icon-path: SettingsIcons.mix; tint: root.settings-tint-appearance;
+                                        title: "Recommendations"; icon-path: SettingsIcons.mix;
                                         detail: "Mixes and picks on Home";
                                         value: root.recommendations.length == 0 ? "None yet" : root.recommendations.length + " on Home";
                                         interactive: !root.account-busy; label: "Open Home";
                                         activate => { settings-sheet.leave(3); }
                                     }
                                     SettingItem {
-                                        title: "Listening history"; icon-path: SettingsIcons.history; tint: root.settings-tint-controls;
+                                        title: "Listening history"; icon-path: SettingsIcons.history;
                                         detail: "Played songs tune your recommendations";
                                         value: root.history-feedback-enabled ? "On" : "Off"; tone: root.history-feedback-enabled ? 1 : 0;
                                         label: "Listening history is " + (root.history-feedback-enabled ? "on" : "off") + ". Open Playback settings";
@@ -2526,8 +2677,14 @@ export component AppWindow inherits Window {
                                 }
                                 SettingsGroup {
                                     title: "Other ways to connect";
-                                    if root.native-login-available : SettingRow {
+                                    if root.zen-available : SettingRow {
                                         separator: false;
+                                        title: "Zen browser";
+                                        detail: "Signed in to YouTube Music in Zen? Connect it in one click. Works with Family Link.";
+                                        LibraryButton { width: 112px; height: 32px; quiet: false; active: !root.account-verified; light-mode: root.light-mode; caption: "Connect"; label: "Connect the YouTube Music session from Zen"; enabled: !root.account-busy && !root.native-login-busy; clicked => { root.connect-zen(); } }
+                                    }
+                                    if root.native-login-available : SettingRow {
+                                        separator: root.zen-available;
                                         title: "Browser companion";
                                         detail: "Chrome, Edge, Brave, Arc, Firefox or Zen. Best for Family Link.";
                                         LibraryButton { width: 112px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.companion-setup-available && root.companion-setup-open ? "Hide" : "Set up"; label: "Open browser companion setup or connection guide"; enabled: !root.account-busy && !root.native-login-busy; clicked => { if root.companion-setup-available { root.companion-setup-open = !root.companion-setup-open; } else { root.open-account-help(); } } }
@@ -2566,7 +2723,7 @@ export component AppWindow inherits Window {
                                     SettingRow {
                                         separator: root.native-login-available || (root.companion-setup-available && root.companion-setup-open);
                                         title: "Advanced options";
-                                        detail: "Switch the Google account slot or import a saved session.";
+                                        detail: "Use a different Google account or import a saved session.";
                                         LibraryButton { width: 112px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.advanced-open ? "Hide" : "Show"; label: root.advanced-open ? "Hide advanced account options" : "Show advanced account options"; clicked => { root.advanced-open = !root.advanced-open; } }
                                     }
                                     if root.advanced-open : SettingBlock {
@@ -2597,13 +2754,28 @@ export component AppWindow inherits Window {
 
                             // ── Playback ──
                             if root.settings-shown-page == SettingsPage.playback : SettingsPageFade {
+                                if settings-sheet.split : SettingsHero {
+                                    title: "Playback"; detail: "How songs start, end and follow each other."; field: root.page-field;
+                                    note: root.crossfade-seconds > 0 && !root.bit-perfect ? root.crossfade-seconds + " seconds of overlap between songs" : "";
+                                    art-width: LayoutMetrics.cover-side * 2 + 12px;
+                                    // This song and the next, overlapping as far as crossfade does.
+                                    Rectangle {
+                                        x: LayoutMetrics.cover-side + 12px - (root.bit-perfect ? 0 : root.crossfade-seconds) * 9px; width: LayoutMetrics.cover-side; height: self.width;
+                                        animate x { duration: ControlMotion.enabled ? 300ms : 0ms; easing: ease-out; }
+                                        Cover { width: parent.width; height: parent.height; ground: root.page-field; light-mode: root.light-mode; artwork: root.next-covers[1]; seed: root.rows[root.current-index + 1].title; }
+                                    }
+                                    Rectangle {
+                                        x: 0px; y: -1px; width: LayoutMetrics.cover-side + (root.crossfade-seconds > 0 && !root.bit-perfect ? 5px : 0px); height: LayoutMetrics.cover-side + 2px; border-radius: 10px; background: root.page-field;
+                                    }
+                                    Cover { x: 0px; y: 0px; width: LayoutMetrics.cover-side; height: self.width; ground: root.page-field; light-mode: root.light-mode; artwork: root.next-covers[0]; seed: root.track-title; }
+                                }
                                 SettingsGroup {
                                     title: "Transitions";
                                     note: root.bit-perfect ? "Off while Bit-perfect output is on (Audio)." : "";
                                     SettingBlock {
                                         separator: false;
                                         title: "Crossfade";
-                                        detail: root.crossfade-seconds == 0 ? "Overlap the end of each song with the start of the next." : "The next song starts under the end of this one, using a second, short-lived player while songs overlap.";
+                                        detail: root.crossfade-seconds == 0 ? "Overlap the end of each song with the start of the next." : "Overlaps the end of each song with the start of the next.";
                                         SegmentedControl {
                                             options: ["Off", "3 s", "6 s", "9 s", "12 s"]; label: "Crossfade";
                                             enabled: !root.bit-perfect;
@@ -2617,7 +2789,7 @@ export component AppWindow inherits Window {
                                     title: "Listening";
                                     note: root.history-feedback-status;
                                     SettingToggle { separator: false; title: "Listening history"; detail: "Send played songs to YouTube Music for better recommendations."; checked: root.history-feedback-enabled; toggled => { root.toggle-history-feedback(); } }
-                                    SettingToggle { title: "Skip known disliked songs"; detail: "Pass over songs you've given a thumbs down."; checked: root.skip-disliked; toggled => { root.toggle-skip-disliked(); } }
+                                    SettingToggle { title: "Skip songs you disliked"; detail: "Pass over songs you've given a thumbs down."; checked: root.skip-disliked; toggled => { root.toggle-skip-disliked(); } }
                                 }
                                 SettingsGroup {
                                     title: "Sharing";
@@ -2628,6 +2800,12 @@ export component AppWindow inherits Window {
 
                             // ── Audio ──
                             if root.settings-shown-page == SettingsPage.audio : SettingsPageFade {
+                                if settings-sheet.split : SettingsHero {
+                                    title: "Audio"; field: root.page-field; art-width: 396px;
+                                    detail: root.audio-device-index >= 0 && root.audio-device-index < root.audio-device-names.length ? root.audio-device-names[root.audio-device-index] : "Output device, volume and sound.";
+                                    note: root.audio-quality;
+                                    SoundPicture { width: 396px; height: LayoutMetrics.cover-side; preset: root.equalizer; flat: root.bit-perfect; }
+                                }
                                 SettingsGroup {
                                     title: "Output";
                                     SettingBlock {
@@ -2645,7 +2823,7 @@ export component AppWindow inherits Window {
                                 SettingsGroup {
                                     title: "Sound";
                                     note: "Shapes Tide's sound only. Presets that raise a band lower the overall level first, so loud songs don't distort.";
-                                    SettingToggle { separator: false; title: "Even volume"; detail: "Smooth out loud and quiet songs locally. Adds a small processing delay; off keeps the original dynamics."; checked: root.normalize-volume && !root.bit-perfect; enabled: !root.bit-perfect; toggled => { root.toggle-normalization(); } }
+                                    SettingToggle { separator: false; title: "Even volume"; detail: "Keeps loud and quiet songs at a similar level."; checked: root.normalize-volume && !root.bit-perfect; enabled: !root.bit-perfect; toggled => { root.toggle-normalization(); } }
                                     SettingBlock {
                                         title: "Equalizer";
                                         detail: root.bit-perfect ? "Off while Bit-perfect output is on." : "";
@@ -2663,6 +2841,15 @@ export component AppWindow inherits Window {
 
                             // ── Appearance ──
                             if root.settings-shown-page == SettingsPage.appearance : SettingsPageFade {
+                                if settings-sheet.split : SettingsHero {
+                                    title: "Appearance"; field: root.page-field; art-width: LayoutMetrics.cover-side + 212px;
+                                    detail: root.current-index >= 0 ? "Coloured by " + root.track-title + "." : "Theme, motion and the mini player.";
+                                    // The playing cover and the colours Tide is wearing because of it.
+                                    Cover { x: 0px; y: 0px; width: LayoutMetrics.cover-side; height: self.width; ground: root.page-field; light-mode: root.light-mode; artwork: root.next-covers[0]; seed: root.track-title; }
+                                    for swatch[index] in [root.hero-color, Theme.accent, Theme.pressed, Theme.window] : Rectangle {
+                                        x: LayoutMetrics.cover-side + 12px + index * 50px; y: 0px; width: 44px; height: LayoutMetrics.cover-side; border-radius: 9px; background: swatch;
+                                    }
+                                }
                                 SettingsGroup {
                                     title: "Theme";
                                     SettingBlock {
@@ -2688,8 +2875,9 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 SettingsGroup {
-                                    title: "Motion";
-                                    SettingToggle { separator: false; title: "Animations"; detail: "Smooth transitions, hover effects and live level bars."; checked: root.animations-enabled; toggled => { root.toggle-animations(); } }
+                                    title: "Colour and motion";
+                                    SettingToggle { separator: false; title: "Colour the whole window"; detail: "The sidebar, header and menus take on the song's colour too, not only the page."; checked: root.tint-window; toggled => { root.toggle-tint-window(); } }
+                                    SettingToggle { title: "Animations"; detail: "Smooth transitions, hover effects and live level bars."; checked: root.animations-enabled; toggled => { root.toggle-animations(); } }
                                 }
                                 SettingsGroup {
                                     title: "Mini player";
@@ -2711,6 +2899,12 @@ export component AppWindow inherits Window {
 
                             // ── Controls ──
                             if root.settings-shown-page == SettingsPage.controls : SettingsPageFade {
+                                if settings-sheet.split : SettingsHero {
+                                    title: "Controls"; detail: "Keyboard, media keys and gestures."; field: root.page-field; art-width: 440px;
+                                    KeyPicture { x: 0px; y: 0px; width: 110px; height: LayoutMetrics.cover-side; key: "J"; action: "Back 10 s"; }
+                                    KeyPicture { x: 122px; y: 0px; width: 196px; height: LayoutMetrics.cover-side; key: "Space"; action: "Play or pause"; }
+                                    KeyPicture { x: 330px; y: 0px; width: 110px; height: LayoutMetrics.cover-side; key: "L"; action: "Forward 10 s"; }
+                                }
                                 SettingsGroup {
                                     title: "Keyboard shortcuts";
                                     note: (root.mac-os ? "Select a shortcut, then press a ⌘, ⌥ or ⌃ combination. Esc cancels. " : "Select a shortcut, then press a Ctrl or Alt combination. Esc cancels. ")
@@ -2746,15 +2940,15 @@ export component AppWindow inherits Window {
                             // ── About ──
                             if root.settings-shown-page == SettingsPage.about : SettingsPageFade {
                                 Rectangle {
-                                    border-radius: 14px;
-                                    background: Theme.light ? #f3e3da : #2a1e27;
-                                    border-width: 1px; border-color: Theme.light ? #e6cfc3 : #3a2934;
+                                    border-radius: 10px;
+                                    min-height: settings-sheet.split ? LayoutMetrics.cover-side + 48px : 0px;
+                                    background: root.page-field;
                                     HorizontalLayout {
-                                        padding: 18px; spacing: 16px; cross-axis-alignment: center;
-                                        Image { width: 60px; height: 60px; source: @image-url("assets/tide-icon.png"); image-fit: contain; }
+                                        padding: settings-sheet.split ? 32px : 18px; spacing: settings-sheet.split ? 24px : 16px; cross-axis-alignment: center;
+                                        Image { width: settings-sheet.split ? 128px : 60px; height: self.width; source: @image-url("assets/tide-icon.png"); image-fit: contain; }
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 6px; alignment: center;
-                                            Text { text: "Tide " + root.app-version; color: root.foreground; font-size: 20px; font-weight: 800; overflow: elide; }
+                                            Text { text: "Tide " + root.app-version; color: root.foreground; font-size: settings-sheet.split ? 44px : 20px; font-weight: 800; overflow: elide; }
                                             if root.update-current || root.update-busy || root.update-available || root.update-phase != 0 : HorizontalLayout {
                                                 alignment: start;
                                                 StatusPill { text: settings-sheet.update-summary; tone: settings-sheet.update-tone; }
@@ -2785,12 +2979,12 @@ export component AppWindow inherits Window {
                                 SettingsGroup {
                                     title: "Help and information";
                                     note: "Links open in your browser.";
-                                    SettingItem { separator: false; external: true; title: "What’s new in " + root.app-version; detail: "Release notes for this version"; icon-path: SettingsIcons.sparkle; tint: root.settings-tint-playback; label: "What’s new in Tide " + root.app-version + ". Opens the release notes in your browser"; activate => { root.open-about-link(0); } }
-                                    SettingItem { external: true; title: "Report a problem"; detail: "Open an issue on GitHub"; icon-path: SettingsIcons.bug; tint: root.settings-tint-account; label: "Report a problem. Opens GitHub issues in your browser"; activate => { root.open-about-link(1); } }
-                                    if root.crash-log-available : SettingItem { title: "Crash log"; detail: "Review it before sharing it in a bug report"; icon-path: SettingsIcons.log; tint: root.settings-tint-about; label: "Show the crash log file in its folder. Review it before sharing it in a bug report."; activate => { root.open-crash-log(); } }
-                                    SettingItem { external: true; title: "Source code"; detail: "Tide is free and open source"; icon-path: SettingsIcons.code; tint: root.settings-tint-audio; label: "Source code. Opens Tide's GitHub repository in your browser"; activate => { root.open-about-link(2); } }
-                                    SettingItem { external: true; title: "Privacy"; detail: "What Tide stores and sends"; icon-path: SettingsIcons.shield; tint: root.settings-tint-controls; label: "Privacy. Opens Tide's privacy notes in your browser"; activate => { root.open-about-link(3); } }
-                                    SettingItem { external: true; title: "Third-party notices"; detail: "Licences of the libraries Tide uses"; icon-path: SettingsIcons.document; tint: root.settings-tint-appearance; label: "Third-party notices. Opens the licence notices in your browser"; activate => { root.open-about-link(4); } }
+                                    SettingItem { separator: false; external: true; title: "What’s new in " + root.app-version; detail: "Release notes for this version"; icon-path: SettingsIcons.sparkle; label: "What’s new in Tide " + root.app-version + ". Opens the release notes in your browser"; activate => { root.open-about-link(0); } }
+                                    SettingItem { external: true; title: "Report a problem"; detail: "Open an issue on GitHub"; icon-path: SettingsIcons.bug; label: "Report a problem. Opens GitHub issues in your browser"; activate => { root.open-about-link(1); } }
+                                    if root.crash-log-available : SettingItem { title: "Crash log"; detail: "Review it before sharing it in a bug report"; icon-path: SettingsIcons.log; label: "Show the crash log file in its folder. Review it before sharing it in a bug report."; activate => { root.open-crash-log(); } }
+                                    SettingItem { external: true; title: "Source code"; detail: "Tide is free and open source"; icon-path: SettingsIcons.code; label: "Source code. Opens Tide's GitHub repository in your browser"; activate => { root.open-about-link(2); } }
+                                    SettingItem { external: true; title: "Privacy"; detail: "What Tide stores and sends"; icon-path: SettingsIcons.shield; label: "Privacy. Opens Tide's privacy notes in your browser"; activate => { root.open-about-link(3); } }
+                                    SettingItem { external: true; title: "Third-party notices"; detail: "Licences of the libraries Tide uses"; icon-path: SettingsIcons.document; label: "Third-party notices. Opens the licence notices in your browser"; activate => { root.open-about-link(4); } }
                                 }
                                 SettingsGroup {
                                     title: "Built with";
@@ -2805,11 +2999,9 @@ export component AppWindow inherits Window {
                             }
                         }
                         // Soft fade at the bottom while more content is below.
-                        for step in 4 : Rectangle {
-                            x: 0px; width: parent.width;
-                            y: parent.height - self.height - 1px; height: 10px + step * 10px;
-                            border-bottom-right-radius: 17px;
-                            background: SettingsTheme.pane.with-alpha(0.24);
+                        Rectangle {
+                            x: 0px; width: parent.width - 14px; y: parent.height - self.height; height: 44px;
+                            background: @linear-gradient(180deg, SettingsTheme.pane.with-alpha(0) 0%, SettingsTheme.pane 100%);
                             opacity: settings-content.more-below ? 1 : 0;
                             animate opacity { duration: ControlMotion.feedback; }
                         }
@@ -2848,10 +3040,11 @@ export component AppWindow inherits Window {
                             animate opacity { duration: ControlMotion.feedback; }
                         }
                         HorizontalLayout {
-                            y: 0px; height: settings-content.header-height;
-                            padding-left: settings-content.gutter; padding-right: settings-sheet.split ? 20px : 12px; spacing: 12px;
+                            y: settings-sheet.split ? (settings-content.inset >= 48px ? 16px : 6px) : 0px; height: settings-sheet.split ? 40px : settings-content.header-height;
+                            padding-left: settings-content.gutter + settings-content.inset; padding-right: !settings-sheet.split ? 12px : settings-content.inset >= 48px ? 20px : settings-content.gutter + 8px; spacing: 12px;
                             cross-axis-alignment: center;
-                            VerticalLayout {
+                            Rectangle { horizontal-stretch: settings-sheet.split ? 1 : 0; min-width: 0px; }
+                            if !settings-sheet.split : VerticalLayout {
                                 horizontal-stretch: 1; min-width: 0px; spacing: 2px; alignment: center;
                                 Text {
                                     text: root.settings-shown-page == SettingsPage.account ? "Account"
@@ -2859,15 +3052,7 @@ export component AppWindow inherits Window {
                                         : root.settings-shown-page == SettingsPage.appearance ? "Appearance"
                                         : root.settings-shown-page == SettingsPage.controls ? "Controls"
                                         : root.settings-shown-page == SettingsPage.about ? "About Tide" : "Playback";
-                                    color: root.foreground; font-size: settings-sheet.split ? 24px : 20px; font-weight: 800; overflow: elide;
-                                }
-                                if settings-sheet.split : Text {
-                                    text: root.settings-shown-page == SettingsPage.account ? "Your YouTube Music connection"
-                                        : root.settings-shown-page == SettingsPage.audio ? "Output device, volume and sound"
-                                        : root.settings-shown-page == SettingsPage.appearance ? "Theme, motion and the mini player"
-                                        : root.settings-shown-page == SettingsPage.controls ? "Keyboard, media keys and gestures"
-                                        : root.settings-shown-page == SettingsPage.about ? "Version, updates and support" : "How songs start, end and follow each other";
-                                    color: root.secondary; font-size: 13px; overflow: elide;
+                                    color: root.foreground; font-size: settings-sheet.split ? 30px : 20px; font-weight: 800; overflow: elide;
                                 }
                             }
                             close-button := LibraryButton {

@@ -111,6 +111,8 @@ struct Settings {
     recent_searches: Vec<String>,
     /// Songs last played from search results, newest first, for one-press replay.
     recent_picks: Vec<Track>,
+    /// Tint the whole window with the playing song's cover.
+    tint_window: bool,
     /// Interface animations. On by default; off for reduced motion.
     animations: bool,
     /// How many times Tide has been opened, for the one-time star request.
@@ -159,6 +161,7 @@ impl Default for Settings {
             repeat: false,
             recent_searches: Vec::new(),
             recent_picks: Vec::new(),
+            tint_window: false,
             animations: true,
             launches: 0,
             star_prompt_done: false,
@@ -402,6 +405,20 @@ fn resize_after_unmaximize(u: &AppWindow, size: slint::LogicalSize) {
     });
 }
 
+/// Fill the screen. On a Mac this is a plain frame over the usable area,
+/// not a native zoom (see `fill_work_area`). Returns whether it took effect.
+fn maximize(u: &AppWindow) -> bool {
+    #[cfg(all(native_shell, target_os = "macos"))]
+    {
+        platform::native_view(u.window()).is_some_and(|view| platform::fill_work_area(view).is_ok())
+    }
+    #[cfg(not(all(native_shell, target_os = "macos")))]
+    {
+        u.window().set_maximized(true);
+        false
+    }
+}
+
 /// Maximize once the native window exists. A request made before the window
 /// is created is dropped, so retry briefly until Windows reports it.
 fn maximize_when_ready(u: &AppWindow) {
@@ -411,7 +428,9 @@ fn maximize_when_ready(u: &AppWindow) {
             if u.get_collapsed() || u.get_compact_mode() || u.window().is_maximized() {
                 return;
             }
-            u.window().set_maximized(true);
+            if maximize(&u) {
+                return;
+            }
             if left > 0 {
                 attempt(u.as_weak(), left - 1);
             }
@@ -424,7 +443,9 @@ fn maximize_when_ready(u: &AppWindow) {
 fn restore_window(u: &AppWindow, previous: Option<(bool, slint::LogicalSize)>) {
     match previous {
         Some((false, size)) => u.window().set_size(size),
-        _ => u.window().set_maximized(true),
+        _ => {
+            maximize(u);
+        }
     }
 }
 
@@ -439,11 +460,7 @@ fn local_controls_allowed(state: &State) -> bool {
         true
     }
 }
-async fn select_zen_session(index: i32) -> Option<tide_provider::Request> {
-    let mut dialog = rfd::AsyncFileDialog::new()
-        .set_title("Connect your Zen session: select cookies.sqlite in your profile")
-        .add_filter("Zen cookie database", &["sqlite"])
-        .set_file_name("cookies.sqlite");
+fn zen_profiles_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let profiles = std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join("Library/Application Support/zen/Profiles"));
@@ -452,14 +469,21 @@ async fn select_zen_session(index: i32) -> Option<tide_provider::Request> {
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let profiles =
         std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("zen/Profiles"));
-    if let Some(profiles) = profiles.filter(|path| path.is_dir()) {
+    profiles.filter(|path| path.is_dir())
+}
+async fn select_zen_session(index: i32) -> Option<tide_provider::Request> {
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .set_title("Connect your Zen session: select cookies.sqlite in your profile")
+        .add_filter("Zen cookie database", &["sqlite"])
+        .set_file_name("cookies.sqlite");
+    if let Some(profiles) = zen_profiles_dir() {
         dialog = dialog.set_directory(profiles);
     }
     dialog
         .pick_file()
         .await
         .map(|database| tide_provider::Request::Connect {
-            database: database.path().to_owned(),
+            database: Some(database.path().to_owned()),
             index: index.clamp(0, 9) as u32,
         })
 }
@@ -971,6 +995,7 @@ fn request_radio(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<LibraryResu
 }
 
 fn require_reconnect(s: &mut State, u: &AppWindow) {
+    tide_playback::session_trace("YouTube rejected the session");
     s.library_retry = None;
     s.account_verified = false;
     s.radio_resume_when_ready = false;
@@ -1111,6 +1136,28 @@ fn content_retry_request(request: &tide_provider::Request) -> Option<tide_provid
     }
 }
 
+/// Keep a sign-in that was renewed while the last song played. Nothing runs
+/// after this, so a busy session file gets quick retries.
+fn save_final_cookies(s: &State, updates: impl IntoIterator<Item = tide_playback::CookieUpdate>) {
+    let Some(provider) = &s.provider else { return };
+    if s.saved_connection.is_none() || s.pending_saved_connection.is_some() {
+        return;
+    }
+    // Another Tide may hold the session file. Quitting must stay quick.
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    for update in updates {
+        while provider
+            .merge_playback_cookies(update.account_index, update.baseline(), update.updated())
+            .is_err()
+        {
+            if Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 fn sync_playback_cookies(s: &mut State) -> bool {
     if s.library_worker.is_some()
         || s.pending_saved_connection.is_some()
@@ -1144,7 +1191,9 @@ fn sync_playback_cookies(s: &mut State) -> bool {
                 session_updated |= changed;
                 if changed {
                     s.cookie_updates_applied = s.cookie_updates_applied.saturating_add(1);
+                    tide_playback::session_trace("renewal saved");
                 } else {
+                    tide_playback::session_trace("renewal not needed or older than the saved one");
                     s.cookie_updates_not_applied = s.cookie_updates_not_applied.saturating_add(1);
                 }
                 s.pending_cookie_updates.pop_front();
@@ -1482,12 +1531,17 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
     let home_row_gap = metrics.get_home_row_gap();
     let home_heading_height = metrics.get_home_heading_height();
     let compact_mode = u.get_compact_mode();
+    artwork.set_sizes(
+        u.global::<LayoutMetrics>().get_cover_side(),
+        u.window().scale_factor(),
+    );
     let library_open = u.get_library_open();
     let library_section = u.get_library_section();
     let detail_open = u.get_detail_open();
     let search_open = u.get_search_open();
     let home_visible = u.get_home_artwork_visible();
     let columns = u.get_library_columns().max(1) as usize;
+    let library_tiles = u.get_library_tiles();
     let library_filter = u.get_library_filter().to_string();
     let playlist_order = library_view::order(
         s.library_playlists
@@ -1497,7 +1551,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         u.get_library_sort(),
     );
     let playlist_positions = artwork_view::grid_visible_range(
-        u.get_library_artwork_y(),
+        u.get_library_artwork_y() + u.get_library_artwork_lead(),
         u.get_library_artwork_height(),
         playlist_order.len(),
         columns,
@@ -1540,6 +1594,11 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         s.home_shelf_first.get(&start).copied().unwrap_or(0)
     });
     let home_image_set: std::collections::HashSet<usize> = home_images.iter().copied().collect();
+    let home_rows: std::collections::HashSet<usize> = home_groups
+        .iter()
+        .filter(|g| matches!(g.layout, browse_layout::Layout::Compact))
+        .flat_map(|g| g.start..g.start + g.count)
+        .collect();
     u.set_home_browse_rows(update_model(
         u.get_home_browse_rows(),
         home_groups
@@ -1580,14 +1639,32 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
             cover_variant: artwork::fallback_variant(&p.id),
             title: p.title.clone().into(),
             subtitle: p.subtitle.clone().into(),
+            thumb: p
+                .artwork_url
+                .as_deref()
+                .map(|url| {
+                    if (index < sidebar_limit && !compact_mode)
+                        || (show_library_playlists
+                            && !library_tiles
+                            && playlist_images.contains(&index))
+                        || (home_visible && index < 12)
+                    {
+                        artwork.get_or_request_row(url)
+                    } else {
+                        artwork.cached_row(url)
+                    }
+                })
+                .unwrap_or_default(),
             artwork: p
                 .artwork_url
                 .as_deref()
-                .filter(|_| {
-                    (index < sidebar_limit && !compact_mode)
-                        || (show_library_playlists && playlist_images.contains(&index))
+                .map(|url| {
+                    if show_library_playlists && library_tiles && playlist_images.contains(&index) {
+                        artwork.get_or_request(url)
+                    } else {
+                        artwork.cached(url)
+                    }
                 })
-                .map(|url| artwork.get_or_request(url))
                 .unwrap_or_default(),
         })
         .collect();
@@ -1623,16 +1700,31 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
                     .filter(|_| featured.contains(&index))
                     .map(|url| artwork.get_or_request_feature(url))
                     .unwrap_or_default();
-                if large.size().width > 0 {
+                if large.size().width > 1 {
                     large
                 } else {
                     p.artwork_url
                         .as_deref()
-                        .map(|url| artwork.get_or_request(url))
+                        .map(|url| {
+                            if home_rows.contains(&index) {
+                                artwork.get_or_request_row(url)
+                            } else {
+                                artwork.get_or_request(url)
+                            }
+                        })
                         .unwrap_or_default()
                 }
             } else {
-                slint::Image::default()
+                p.artwork_url
+                    .as_deref()
+                    .map(|url| {
+                        if home_rows.contains(&index) {
+                            artwork.cached_row(url)
+                        } else {
+                            artwork.cached(url)
+                        }
+                    })
+                    .unwrap_or_default()
             },
         })
         .collect();
@@ -1652,7 +1744,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         },
     );
     let card_positions = artwork_view::grid_visible_range(
-        u.get_library_artwork_y(),
+        u.get_library_artwork_y() + u.get_library_artwork_lead(),
         u.get_library_artwork_height(),
         card_order.len(),
         columns,
@@ -1685,8 +1777,16 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
             artwork: card
                 .artwork_url
                 .as_deref()
-                .filter(|_| show_library_cards && images.contains(&index))
-                .map(|url| artwork.get_or_request(url))
+                .filter(|_| show_library_cards)
+                .map(|url| {
+                    let rows = !library_tiles || library_section == 3;
+                    match (images.contains(&index), rows) {
+                        (true, true) => artwork.get_or_request_row(url),
+                        (true, false) => artwork.get_or_request(url),
+                        (false, true) => artwork.cached_row(url),
+                        (false, false) => artwork.cached(url),
+                    }
+                })
                 .unwrap_or_default(),
         })
         .collect();
@@ -1733,6 +1833,7 @@ fn restore_settings(value: serde_json::Value) -> Settings {
         light_mode,
         follow_windows_theme,
         library_grid,
+        tint_window,
         autoplay,
         skip_disliked,
         saved_dislikes,
@@ -1873,8 +1974,14 @@ fn content_rows(
             artwork: t
                 .artwork_url
                 .as_deref()
-                .filter(|_| visible && images.contains(&index))
-                .map(|url| artwork.get_or_request(url))
+                .filter(|_| visible)
+                .map(|url| {
+                    if images.contains(&index) {
+                        artwork.get_or_request_row(url)
+                    } else {
+                        artwork.cached_row(url)
+                    }
+                })
                 .unwrap_or_default(),
         })
         .collect()
@@ -1901,6 +2008,18 @@ fn update_detail_cover(s: &State, u: &AppWindow) {
     }
 }
 
+/// The part of the open list on screen, past the header that scrolls with it.
+/// An artist's few songs sit in columns, so they all load.
+fn detail_viewport(u: &AppWindow) -> (f32, f32) {
+    if u.get_detail_is_artist() {
+        return (0.0, f32::MAX);
+    }
+    (
+        u.get_detail_artwork_y() + u.get_detail_artwork_lead(),
+        u.get_detail_artwork_height(),
+    )
+}
+
 fn patch_detail_artwork(s: &State, u: &AppWindow) {
     artists::refresh_page(s, u);
     update_detail_cover(s, u);
@@ -1919,10 +2038,11 @@ fn patch_detail_artwork(s: &State, u: &AppWindow) {
     }
     let visible = u.get_detail_open();
     let mut visible_indices = std::collections::HashSet::new();
+    let (detail_scroll_y, detail_scroll_height) = detail_viewport(u);
     if visible {
         let range = artwork_view::uniform_visible_range(
-            u.get_detail_artwork_y(),
-            u.get_detail_artwork_height(),
+            detail_scroll_y,
+            detail_scroll_height,
             matches.row_count(),
             u.get_detail_row_height(),
         );
@@ -1936,21 +2056,13 @@ fn patch_detail_artwork(s: &State, u: &AppWindow) {
     }
     let mut artwork = s.artwork.borrow_mut();
     let mut prev = s.detail_art_indices.borrow_mut();
-    for &idx in prev.iter() {
-        if !visible_indices.contains(&idx) {
-            if let Some(mut row) = rows.row_data(idx) {
-                if row.artwork.size().width > 0 {
-                    row.artwork = slint::Image::default();
-                    rows.set_row_data(idx, row);
-                }
-            }
-        }
-    }
+    // Rows that scrolled out keep their small covers, so scrolling back never
+    // flashes placeholders.
     for &idx in &visible_indices {
         let next_art = s.detail_tracks[idx]
             .artwork_url
             .as_deref()
-            .map(|url| artwork.get_or_request(url))
+            .map(|url| artwork.get_or_request_row(url))
             .unwrap_or_default();
         if let Some(mut row) = rows.row_data(idx) {
             if row.artwork != next_art {
@@ -1974,7 +2086,7 @@ fn refresh_search_models(s: &State, u: &AppWindow) {
             s,
             visible,
             (
-                u.get_search_artwork_y(),
+                u.get_search_artwork_y() + u.get_search_artwork_lead(),
                 u.get_search_artwork_height(),
                 u.global::<LayoutMetrics>().get_browse_row_height(),
             ),
@@ -1994,13 +2106,14 @@ fn refresh_content_models(s: &State, u: &AppWindow) {
         selected.iter().map(|i| *i as i32).collect(),
     ));
     let mut loaded = s.detail_art_indices.borrow_mut();
+    let (detail_scroll_y, detail_scroll_height) = detail_viewport(u);
     let detail_rows = content_rows(
         &s.detail_tracks,
         s,
         u.get_detail_open(),
         (
-            u.get_detail_artwork_y(),
-            u.get_detail_artwork_height(),
+            detail_scroll_y,
+            detail_scroll_height,
             u.get_detail_row_height(),
         ),
         &selected,
@@ -2020,7 +2133,7 @@ fn refresh_content_models(s: &State, u: &AppWindow) {
             s,
             u.get_search_open() && !u.get_detail_open(),
             (
-                u.get_search_artwork_y(),
+                u.get_search_artwork_y() + u.get_search_artwork_lead(),
                 u.get_search_artwork_height(),
                 u.global::<LayoutMetrics>().get_browse_row_height(),
             ),
@@ -2276,8 +2389,13 @@ fn refresh(ui: &AppWindow, state: &State) {
                 artwork: t
                     .artwork_url
                     .as_deref()
-                    .filter(|_| show_art)
-                    .map(|url| artwork.get_or_request(url))
+                    .map(|url| {
+                        if show_art {
+                            artwork.get_or_request_row(url)
+                        } else {
+                            artwork.cached_row(url)
+                        }
+                    })
                     .unwrap_or_default(),
             }
         })
@@ -2310,7 +2428,7 @@ fn refresh(ui: &AppWindow, state: &State) {
             .artwork_url
             .as_deref()
             .filter(|_| ui.get_now_playing_open())
-            .map(|url| artwork.get_or_request_large(url))
+            .map(|url| artwork.get_or_request_large(url, ui.get_now_playing_art()))
             .unwrap_or_default();
         ui.set_track_artwork_large(large);
     } else {
@@ -2324,6 +2442,7 @@ fn refresh(ui: &AppWindow, state: &State) {
         ui.set_track_artwork(slint::Image::default());
         ui.set_track_artwork_large(slint::Image::default());
     }
+    update_next_covers(ui, state, &mut artwork);
 }
 
 fn patch_queue_artwork(ui: &AppWindow, state: &State) {
@@ -2378,6 +2497,9 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
             }
         }
     }
+    if ui.get_now_playing_open() {
+        visible_indices.extend((current + 1..tracks.len()).take(7));
+    }
     if jam_queue_visible {
         let range = artwork_view::uniform_visible_range(
             ui.get_jam_queue_y(),
@@ -2389,21 +2511,11 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
     }
     let mut artwork = state.artwork.borrow_mut();
     let mut prev = state.queue_art_indices.borrow_mut();
-    for &idx in prev.iter() {
-        if !visible_indices.contains(&idx) {
-            if let Some(mut row) = rows.row_data(idx) {
-                if row.artwork.size().width > 0 {
-                    row.artwork = slint::Image::default();
-                    rows.set_row_data(idx, row);
-                }
-            }
-        }
-    }
     for &idx in &visible_indices {
         let next_art = tracks[idx]
             .artwork_url
             .as_deref()
-            .map(|url| artwork.get_or_request(url))
+            .map(|url| artwork.get_or_request_row(url))
             .unwrap_or_default();
         if let Some(mut row) = rows.row_data(idx) {
             if row.artwork != next_art {
@@ -2434,37 +2546,50 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
             .artwork_url
             .as_deref()
             .filter(|_| ui.get_now_playing_open())
-            .map(|url| artwork.get_or_request_large(url))
+            .map(|url| artwork.get_or_request_large(url, ui.get_now_playing_art()))
             .unwrap_or_default();
         if ui.get_track_artwork_large() != large {
             ui.set_track_artwork_large(large);
         }
     }
+    update_next_covers(ui, state, &mut artwork);
 }
-/// A representative colour for a cover, favouring its colourful pixels and
-/// normalised in brightness so it reads as a tint in both themes.
+
+/// The playing song and the two after it at full size, for the Jam and Settings pages.
+fn update_next_covers(ui: &AppWindow, state: &State, artwork: &mut artwork::ArtworkCache) {
+    let after = state.settings.queue.current.map_or(0, |index| index + 1);
+    for track in state.settings.queue.tracks.iter().skip(after).take(2) {
+        if let Some(url) = &track.artwork_url {
+            artwork.prepare_current(url);
+        }
+    }
+    let covers: Vec<slint::Image> = if ui.get_jam_open() || ui.get_settings_open() {
+        let queue = &state.settings.queue;
+        queue
+            .tracks
+            .iter()
+            .skip(queue.current.unwrap_or(0))
+            .take(3)
+            .map(|track| {
+                track
+                    .artwork_url
+                    .as_deref()
+                    .map(|url| artwork.get_or_request(url))
+                    .unwrap_or_default()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let shown = ui.get_next_covers();
+    if shown.row_count() != covers.len() || shown.iter().zip(&covers).any(|(a, b)| a != *b) {
+        ui.set_next_covers(ModelRc::new(VecModel::from(covers)));
+    }
+}
+/// A cover's tint when the cache has not computed one yet.
 fn artwork_tint(image: &slint::Image) -> Option<slint::Color> {
-    let pixels = image.to_rgb8()?;
-    let (mut red, mut green, mut blue, mut weight) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-    for pixel in pixels.as_slice().iter().step_by(7) {
-        let (r, g, b) = (f32::from(pixel.r), f32::from(pixel.g), f32::from(pixel.b));
-        let w = 0.1 + (r.max(g).max(b) - r.min(g).min(b)) / 255.0;
-        red += r * w;
-        green += g * w;
-        blue += b * w;
-        weight += w;
-    }
-    if weight <= 0.0 {
-        return None;
-    }
-    let (r, g, b) = (red / weight, green / weight, blue / weight);
-    let scale = 210.0 / r.max(g).max(b).max(24.0);
-    let channel = |value: f32| (value * scale).clamp(0.0, 255.0) as u8;
-    Some(slint::Color::from_rgb_u8(
-        channel(r),
-        channel(g),
-        channel(b),
-    ))
+    let [r, g, b] = artwork::compute_tint_rgb(image.to_rgb8()?.as_bytes())?;
+    Some(slint::Color::from_rgb_u8(r, g, b))
 }
 
 fn set_tint_for(
@@ -2475,7 +2600,7 @@ fn set_tint_for(
     present: impl FnOnce(bool),
 ) {
     let tint = url.and_then(|url| artwork.tint_for(url)).or_else(|| {
-        (image.size().width > 0)
+        (image.size().width > 1)
             .then(|| artwork_tint(image))
             .flatten()
     });
@@ -2484,6 +2609,9 @@ fn set_tint_for(
             set(tint);
             present(true);
         }
+        // Its cover is still on the way: hold the last colour, so a skip fades
+        // straight from one song's colour to the next.
+        None if image.size().width == 1 => {}
         None => present(false),
     }
 }
@@ -2663,6 +2791,18 @@ fn next_queue_index(s: &State) -> Option<usize> {
     next_playable(&s.settings.queue, s.settings.repeat, |track| {
         skip_disliked(s, track)
     })
+}
+
+/// The song after the next one, so a quick second skip is also ready.
+fn second_queue_index(s: &State, next: usize) -> Option<usize> {
+    s.settings
+        .queue
+        .tracks
+        .iter()
+        .enumerate()
+        .skip(next + 1)
+        .find(|(_, track)| !skip_disliked(s, track))
+        .map(|(index, _)| index)
 }
 
 // Queue and transport changes can supersede a shuffle without loading a new engine generation.
@@ -3525,6 +3665,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let animations = state.borrow().settings.animations && !state.borrow().settings.transient;
         ui.global::<ControlMotion>().set_enabled(animations);
         ui.set_animations_enabled(state.borrow().settings.animations);
+        ui.set_tint_window(state.borrow().settings.tint_window);
         ui.set_search_kind(search_results::ALL);
     }
     ui.set_greeting(greeting(platform::local_hour()).into());
@@ -3780,6 +3921,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(u) = weak.upgrade() {
                 connect_picker(&picker_busy, state.clone(), &u, tx.clone());
             }
+        });
+    }
+    ui.set_zen_available(zen_profiles_dir().is_some());
+    {
+        // One click for people already signed in to YouTube Music in Zen,
+        // including Family Link accounts that Google keeps out of embedded
+        // sign-in windows. The helper picks the signed-in profile and the
+        // session is verified online before it replaces anything.
+        let state = state.clone();
+        let weak = ui.as_weak();
+        let tx = library_tx.clone();
+        ui.on_connect_zen(move || {
+            if !local_controls_allowed(&state.borrow()) {
+                return;
+            }
+            let Some(u) = weak.upgrade() else {
+                return;
+            };
+            let mut s = state.borrow_mut();
+            if s.library_worker.is_some() {
+                u.set_account_status(
+                    "A request is still in progress. Try connecting again.".into(),
+                );
+                return;
+            }
+            let index = u.get_account_index().clamp(0, 9) as u32;
+            request_library(
+                &mut s,
+                &u,
+                &tx,
+                tide_provider::Request::Connect {
+                    database: None,
+                    index,
+                },
+            );
         });
     }
     {
@@ -4676,6 +4852,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }};
     }
+    bind!(on_toggle_tint_window, |s, u| {
+        s.settings.tint_window = !s.settings.tint_window;
+        u.set_tint_window(s.settings.tint_window);
+        save(&s.settings);
+    });
     bind!(on_toggle_animations, |s, u| {
         s.settings.animations = !s.settings.animations;
         u.set_animations_enabled(s.settings.animations);
@@ -5226,7 +5407,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             EventResult, WinitWindowAccessor,
         };
         let weak = ui.as_weak();
-        ui.window().on_winit_window_event(move |_, event| {
+        // Opt-in window diagnostics (TIDE_WINDOW_TRACE=<file>): geometry,
+        // focus and visibility events only, no content or input.
+        let trace = std::env::var_os("TIDE_WINDOW_TRACE");
+        let started = std::time::Instant::now();
+        ui.window().on_winit_window_event(move |window, event| {
+            if let Some(path) = &trace {
+                let line = match event {
+                    WindowEvent::Resized(size) => {
+                        Some(format!("resized {}x{}", size.width, size.height))
+                    }
+                    WindowEvent::Moved(at) => Some(format!("moved {},{}", at.x, at.y)),
+                    WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                        Some(format!("scale {scale_factor}"))
+                    }
+                    WindowEvent::Focused(focused) => Some(format!("focused {focused}")),
+                    WindowEvent::Occluded(occluded) => Some(format!("occluded {occluded}")),
+                    _ => None,
+                };
+                if let Some(line) = line {
+                    let size = window.size();
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(path)
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(
+                            file,
+                            "{:>8} {line} (logical {}x{}, compact {}, mini {})",
+                            started.elapsed().as_millis(),
+                            size.width as f32 / window.scale_factor(),
+                            size.height as f32 / window.scale_factor(),
+                            weak.upgrade().is_some_and(|u| u.get_compact_mode()),
+                            weak.upgrade().is_some_and(|u| u.get_collapsed()),
+                        );
+                    }
+                }
+            }
             // Decorative motion stops while another app has focus or Tide is
             // minimized or in the tray; the software renderer would otherwise
             // keep drawing frames nobody is looking at.
@@ -5359,11 +5577,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let p = engine.snapshot();
                 let eligible = preparation_eligible(s.active_playback, s.generation, &p);
                 let allowed = local_controls_allowed(&s);
-                let next = if eligible && allowed {
-                    next_queue_index(&s).map(|index| s.settings.queue.tracks[index].source.as_str())
+                let next_index = if eligible && allowed {
+                    next_queue_index(&s)
                 } else {
                     None
                 };
+                let source = |index: usize| s.settings.queue.tracks[index].source.as_str();
+                let next = next_index.map(source);
+                // Not while paused: nobody is about to skip twice.
+                let second = next_index
+                    .filter(|_| !p.paused)
+                    .and_then(|index| second_queue_index(&s, index))
+                    .map(source);
                 // Extraction takes seconds, so start it for the song most
                 // likely to be clicked while the listener is still choosing.
                 let candidate = weak
@@ -5377,12 +5602,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .as_ref()
                     .filter(|(_, since)| LIKELY_WINDOW.contains(&since.elapsed()))
                     .map(|(source, _)| source.as_str());
-                // The queue comes first; a finished stream stays available
-                // while the guess is prepared.
-                let wanted = match next {
-                    Some(next) if !engine.next_is_prepared(next) => Some(next),
-                    _ => guess.or(next),
-                };
+                // While a skipped-to song loads, leave the preparation of the
+                // one after it running: the next press may want it.
+                if s.active_playback
+                    && allowed
+                    && p.loading
+                    && guess.is_none_or(|guess| engine.next_is_prepared(guess))
+                {
+                    return;
+                }
+                // The queue comes first, then the likely click, then the song
+                // after next. Finished streams stay available meanwhile.
+                let wanted = [next, guess, second]
+                    .into_iter()
+                    .flatten()
+                    .find(|source| !engine.next_is_prepared(source))
+                    .or(next)
+                    .or(guess);
                 let _ = engine.prepare_next(wanted);
             },
         );
@@ -5391,7 +5627,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Play/Pause action even when the user presses a media key twice quickly.
     // Metadata and timeline writes are cached inside MediaSession.
     let window_fit_timer = slint::Timer::default();
-    #[cfg(native_shell)]
+    // macOS keeps windows on screen across display changes itself; polling
+    // the usable area would also react to the temporary areas a Space swipe
+    // reports.
+    #[cfg(all(native_shell, not(target_os = "macos")))]
     if !test_mode && listening_seconds.is_none() && !smoke_autoplay_depletion {
         let weak = ui.as_weak();
         let mut fitted = None;
@@ -5988,17 +6227,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 let artwork_changed = s.artwork.borrow_mut().poll();
+                // Every view that draws full covers follows their size.
+                let cover_size = (
+                    u.global::<LayoutMetrics>().get_cover_side(),
+                    u.window().scale_factor(),
+                );
+                s.artwork.borrow_mut().set_sizes(cover_size.0, cover_size.1);
                 let queue_view = (
+                    cover_size,
                     u.get_queue_open(),
                     u.get_jam_queue_visible(),
+                    u.get_jam_open() || u.get_settings_open(),
                     u.get_now_playing_open(),
+                    u.get_now_playing_art(),
                     u.get_queue_artwork_y(),
                     u.get_queue_artwork_height(),
                     u.get_jam_queue_y(),
                     u.get_jam_queue_height(),
                 );
                 let library_view = (
-                    u.get_library_columns(),
+                    (cover_size, u.get_library_columns()),
                     u.get_home_columns(),
                     u.get_library_grid(),
                     u.get_library_open(),
@@ -6012,6 +6260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.get_home_artwork_height(),
                 );
                 let detail_view = (
+                    cover_size,
                     u.get_detail_open(),
                     u.get_detail_is_artist(),
                     u.get_detail_artwork_y(),
@@ -7353,7 +7602,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     s.music_feedback.shutdown();
     drop(std::mem::take(&mut s.crossfade));
     if let Some(engine) = s.engine.take() {
-        drop(engine);
+        let mut updates = std::mem::take(&mut s.pending_cookie_updates);
+        updates.extend(engine.take_cookie_updates());
+        updates.extend(engine.finish());
+        save_final_cookies(&s, updates);
     }
     result?;
     if performance
@@ -7843,7 +8095,7 @@ mod tests {
         }
         for request in [
             Request::Connect {
-                database: "fixture.sqlite".into(),
+                database: Some("fixture.sqlite".into()),
                 index: 1,
             },
             Request::SwitchAccount { index: 1 },

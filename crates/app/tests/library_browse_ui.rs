@@ -111,7 +111,9 @@ fn library_sections_keep_collection_and_history_actions_at_every_size() {
                 ui.global::<LayoutMetrics>().get_navigation_wide()
             };
             let left = nav + padding;
-            let tabs_y = if height >= 650 { 168.0 } else { 146.0 };
+            let tabs_y = if height >= 650 { 158.0 } else { 150.0 };
+            // Below 1144px the search field takes a row of its own.
+            let list_y = tabs_y + 28.0 + if width < 1144 { 48.0 } else { 0.0 };
             for (section, offset) in [(1, 134.0), (2, 218.0), (3, 308.0)] {
                 click(&ui, left + offset, tabs_y);
                 assert_eq!(selected.get(), section, "Tab clipped at {width}x{height}");
@@ -131,7 +133,7 @@ fn library_sections_keep_collection_and_history_actions_at_every_size() {
                     );
                 }
                 opened.set(-1);
-                click(&ui, left + 30.0, if height >= 650 { 278.0 } else { 258.0 });
+                click(&ui, left + 30.0, list_y + 32.0);
                 assert_eq!(
                     opened.get(),
                     0,
@@ -139,16 +141,14 @@ fn library_sections_keep_collection_and_history_actions_at_every_size() {
                 );
             }
             // Artist/radio use the history source, never the queue or Home's index zero.
-            // Rows start below the 48px Library search row.
-            let row_y = if height >= 650 { 244.0 } else { 222.0 };
             *artist.borrow_mut() = None;
-            click(&ui, left + 110.0, row_y + 47.0);
+            click(&ui, left + 80.0, list_y + 44.0);
             assert_eq!(
                 *artist.borrow(),
                 Some((5, 0)),
                 "History artist identity was lost"
             );
-            click(&ui, width as f32 - padding - 25.0, row_y + 36.0);
+            click(&ui, width as f32 - 33.0, list_y + 32.0);
             for _ in 0..3 {
                 key(&ui, Key::DownArrow);
             }
