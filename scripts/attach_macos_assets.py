@@ -1,4 +1,4 @@
-"""Attach rebuilt Mac disk images to a draft release, never to a published one.
+"""Attach rebuilt Mac disk images or Linux packages to a draft release, never to a published one.
 
 A published release's SHA256SUMS.txt records the digests people already
 downloaded. Rebuilt DMGs are not byte-identical, so replacing them on a public
@@ -57,9 +57,11 @@ def main():
     if not args.tag.startswith("v"):
         print("Expected v-prefixed release tag", file=sys.stderr)
         return 1
-    files = sorted([*args.dist.glob("*.dmg"), *args.dist.glob("*.dmg.sha256")])
-    if not any(path.suffix == ".dmg" for path in files):
-        print("No disk images to attach", file=sys.stderr)
+    packages = (".dmg", ".AppImage", ".deb")
+    files = sorted(path for kind in packages for pattern in (f"*{kind}", f"*{kind}.sha256")
+                   for path in args.dist.glob(pattern))
+    if not any(path.suffix in packages for path in files):
+        print("No disk images or Linux packages to attach", file=sys.stderr)
         return 1
     try:
         view = gh("release", "view", args.tag, "--json", "isDraft,assets", capture=True)
@@ -72,7 +74,7 @@ def main():
         print(error, file=sys.stderr)
         return 1
     if not uploads:
-        print(f"{args.tag} is published; verified its Mac assets and left them unchanged.")
+        print(f"{args.tag} is published; verified its assets and left them unchanged.")
         return 0
     gh("release", "upload", args.tag, *(str(args.dist / name) for name in uploads), "--clobber")
     return 0

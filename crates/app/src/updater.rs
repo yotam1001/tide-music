@@ -1,6 +1,52 @@
 //! Published stable releases only. No Google sessions or browser state enter this module.
+#[cfg(target_os = "linux")]
+#[path = "updater/appimage.rs"]
+mod handoff;
+#[cfg(not(target_os = "linux"))]
 mod handoff;
 mod publisher;
+
+/// Linux: whether this AppImage can replace itself in place.
+#[cfg(target_os = "linux")]
+fn appimage_replaceable() -> bool {
+    handoff::replaceable_appimage().is_some()
+}
+#[cfg(not(target_os = "linux"))]
+fn appimage_replaceable() -> bool {
+    false
+}
+
+/// The Debian package and the files that show dpkg installed this copy.
+#[cfg(any(test, target_os = "linux"))]
+const LINUX_DEB: &str = "Tide-amd64.deb";
+#[cfg(any(test, target_os = "linux"))]
+const DEB_PLAYER: &str = "/usr/bin/tide-music";
+#[cfg(target_os = "linux")]
+const DEB_RECORD: &str = "/var/lib/dpkg/info/tide-music.list";
+
+/// Whether the system package manager owns this copy. Tide then never
+/// replaces its own files; the user installs the newer package instead.
+#[cfg(any(test, target_os = "linux"))]
+fn deb_owned(executable: Option<&Path>, record: &Path) -> bool {
+    executable == Some(Path::new(DEB_PLAYER)) && record.is_file()
+}
+#[cfg(target_os = "linux")]
+fn deb_installed() -> bool {
+    deb_owned(
+        std::env::current_exe().ok().as_deref(),
+        Path::new(DEB_RECORD),
+    )
+}
+#[cfg(not(target_os = "linux"))]
+fn deb_installed() -> bool {
+    false
+}
+
+/// Copies updated by downloading a package in the browser: the Mac disk
+/// image and the Debian package.
+fn updates_in_browser() -> bool {
+    cfg!(target_os = "macos") || deb_installed()
+}
 
 use semver::Version;
 use sha2::{Digest, Sha256};
@@ -20,7 +66,25 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const MAX_INSTALLER: u64 = 96 * 1024 * 1024;
+/// The AppImage carries its own mpv and yt-dlp, so it is larger than setup.
+const MAX_INSTALLER: u64 = if cfg!(target_os = "linux") {
+    192 * 1024 * 1024
+} else {
+    96 * 1024 * 1024
+};
+/// The signed package this build installs: setup on Windows, the AppImage
+/// itself on Linux. macOS reads the Windows manifest only for its version.
+pub(super) const PACKAGE: &str = if cfg!(target_os = "linux") {
+    "Tide-x86_64.AppImage"
+} else {
+    "TideSetup.exe"
+};
+/// Name of the verified package inside the private update cache.
+const STAGED: &str = if cfg!(target_os = "linux") {
+    "Tide.AppImage"
+} else {
+    "TideSetup.exe"
+};
 const CACHE_MARKER: &str = "Tide updater cache v1\n";
 
 #[derive(Clone, Debug)]
@@ -35,8 +99,11 @@ pub(super) struct Release {
 /// without the API's 60-requests-an-hour limit per network, and the manifest
 /// already names the version, installer size and SHA-256, all covered by the
 /// publisher signature. No GitHub API call is made.
-const LATEST_MANIFEST: &str =
-    "https://github.com/yotam1001/tide-music/releases/latest/download/TideUpdate.json";
+const LATEST_MANIFEST: &str = if cfg!(target_os = "linux") {
+    "https://github.com/yotam1001/tide-music/releases/latest/download/TideUpdate-linux.json"
+} else {
+    "https://github.com/yotam1001/tide-music/releases/latest/download/TideUpdate.json"
+};
 
 /// A stable version newer than `current`, or None. Rejects malformed text.
 fn offered_version(text: &str, current: &str) -> Result<Option<Version>, String> {
@@ -62,7 +129,7 @@ fn release_for(version: Version, digest: &str, size: u64) -> Result<Release, Str
     }
     Ok(Release {
         url: format!(
-            "https://github.com/yotam1001/tide-music/releases/download/v{version}/TideSetup.exe"
+            "https://github.com/yotam1001/tide-music/releases/download/v{version}/{PACKAGE}"
         ),
         version,
         digest: digest.to_lowercase(),
@@ -83,14 +150,14 @@ fn release_notes_url(version: Option<&Version>) -> String {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
-fn mac_download_url(version: &Version, filename: &str) -> String {
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+fn package_download_url(version: &Version, filename: &str) -> String {
     format!("https://github.com/yotam1001/tide-music/releases/download/v{version}/{filename}")
 }
 
 #[cfg(target_os = "macos")]
 fn mac_download_available(version: &Version) -> Result<bool, String> {
-    let url = mac_download_url(version, MAC_DMG);
+    let url = package_download_url(version, MAC_DMG);
     let response = agent(10)
         .head(&url)
         .header("User-Agent", "Tide-Updater")
@@ -449,8 +516,8 @@ fn stage_installer_controlled(
 ) -> Result<PathBuf, String> {
     transfer.check()?;
     let directory = cache_directory(base)?;
-    let partial = directory.join("TideSetup.part");
-    let destination = directory.join("TideSetup.exe");
+    let partial = directory.join(format!("{STAGED}.part"));
+    let destination = directory.join(STAGED);
     let lock = directory.join(".update-lock");
     for path in [&partial, &destination, &lock] {
         plain(path)?;
@@ -548,7 +615,7 @@ fn launch(path: &Path, release: &Release) -> Result<handoff::Pending, LaunchFail
 }
 fn cached_installer(release: &Release, base: &Path) -> Option<PathBuf> {
     require_authorization(release).ok()?;
-    let path = cache_directory(base).ok()?.join("TideSetup.exe");
+    let path = cache_directory(base).ok()?.join(STAGED);
     verified_installer(&path, release).ok()?;
     Some(path)
 }
@@ -592,6 +659,9 @@ pub(super) struct Updater {
 }
 impl Updater {
     fn installable(&self) -> bool {
+        if cfg!(target_os = "linux") {
+            return appimage_replaceable();
+        }
         cfg!(windows)
             && self
                 .base
@@ -636,7 +706,7 @@ impl Updater {
                     ))
                 } else {
                     Completion::Checked(check().map(|candidate| {
-                        let cached = if cfg!(windows) {
+                        let cached = if cfg!(any(windows, target_os = "linux")) {
                             candidate
                                 .as_ref()
                                 .zip(base.as_ref())
@@ -698,7 +768,14 @@ impl Updater {
                     ui.set_update_phase(2);
                     match result {
                         Ok(()) => {
-                            ui.set_update_status("Setup is ready. Restarting Tide…".into());
+                            ui.set_update_status(
+                                if cfg!(target_os = "linux") {
+                                    "Update installed. Restarting Tide…"
+                                } else {
+                                    "Setup is ready. Restarting Tide…"
+                                }
+                                .into(),
+                            );
                             let _ = slint::quit_event_loop();
                         }
                         Err(message) => self.restart_failed(
@@ -784,22 +861,37 @@ impl Updater {
 
 pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>> {
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute());
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|home| home.join(".cache"))
+        });
     #[cfg(target_os = "macos")]
     let base = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .map(|home| home.join("Library/Caches/TideMusic"));
     let executable = std::env::current_exe().ok();
-    let installable = cfg!(windows)
-        && base
-            .as_deref()
-            .zip(executable.as_deref())
-            .is_some_and(|(base, exe)| installed_player(base, exe));
+    let installable = if cfg!(target_os = "linux") {
+        appimage_replaceable()
+    } else {
+        cfg!(windows)
+            && base
+                .as_deref()
+                .zip(executable.as_deref())
+                .is_some_and(|(base, exe)| installed_player(base, exe))
+    };
     ui.set_update_installable(installable);
+    ui.set_update_in_browser(updates_in_browser());
     let owner = Rc::new(RefCell::new(Updater {
         timer: slint::Timer::default(),
         available: None,
@@ -844,7 +936,7 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
                     let Some(release) = updater.available.as_ref() else {
                         return;
                     };
-                    let url = mac_download_url(&release.version, MAC_DMG);
+                    let url = package_download_url(&release.version, MAC_DMG);
                     let status = match crate::platform::open_web_page(&url) {
                         Ok(()) => "Downloading the Mac disk image in your browser. Quit Tide, then open it and drag Tide to Applications.".into(),
                         Err(_) => format!("Could not open your browser. Download {MAC_DMG} from the Tide {} release on GitHub.", release.version),
@@ -852,7 +944,24 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
                     ui.set_update_status(status.into());
                     return;
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "linux")]
+                {
+                    if deb_installed() {
+                        let Some(release) = updater.available.as_ref() else {
+                            return;
+                        };
+                        let url = package_download_url(&release.version, LINUX_DEB);
+                        let status = match crate::platform::open_web_page(&url) {
+                            Ok(()) => format!("Downloading {LINUX_DEB} in your browser. Open it to install the update, then restart Tide."),
+                            Err(_) => format!("Could not open your browser. Download {LINUX_DEB} from the Tide {} release on GitHub.", release.version),
+                        };
+                        ui.set_update_status(status.into());
+                        return;
+                    }
+                    ui.set_update_status("Automatic update works for the Tide AppImage in a folder you can write to. Download Tide-x86_64.AppImage from the latest release.".into());
+                    return;
+                }
+                #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                 {
                     ui.set_update_status("Automatic update is unavailable for this copy. Install TideSetup.exe from the latest release.".into());
                     return;
@@ -867,7 +976,14 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
                         updater.task = Task::Preparing(pending);
                         ui.set_update_busy(true);
                         ui.set_update_phase(4);
-                        ui.set_update_status("Preparing setup. Your music continues…".into());
+                        ui.set_update_status(
+                            if cfg!(target_os = "linux") {
+                                "Installing the update. Your music continues…"
+                            } else {
+                                "Preparing setup. Your music continues…"
+                            }
+                            .into(),
+                        );
                         let owner = Rc::downgrade(&state);
                         let weak = ui.as_weak();
                         updater.timer.start(
@@ -920,14 +1036,17 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
             }
         }
     });
-    if enabled && (cfg!(windows) || cfg!(target_os = "macos")) && ui.get_auto_update_checks() {
+    if enabled
+        && (cfg!(windows) || cfg!(target_os = "macos") || cfg!(target_os = "linux"))
+        && ui.get_auto_update_checks()
+    {
         let state = Rc::downgrade(&owner);
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_secs(15), move || {
             if let (Some(state), Some(ui)) = (state.upgrade(), weak.upgrade()) {
                 let updater = state.borrow();
                 let due = ui.get_auto_update_checks()
-                    && (cfg!(target_os = "macos") || updater.installable())
+                    && (updates_in_browser() || updater.installable())
                     && automatic_check_due(updater.base.as_deref(), unix_time().unwrap_or(0));
                 drop(updater);
                 if due {
@@ -1001,13 +1120,33 @@ mod tests {
     fn mac_update_download_targets_the_offered_version_and_architecture() {
         let version = Version::parse("0.5.0").unwrap();
         assert_eq!(
-            mac_download_url(&version, "Tide.dmg"),
+            package_download_url(&version, "Tide.dmg"),
             "https://github.com/yotam1001/tide-music/releases/download/v0.5.0/Tide.dmg"
         );
         assert_eq!(
-            mac_download_url(&version, "Tide-Intel.dmg"),
+            package_download_url(&version, "Tide-Intel.dmg"),
             "https://github.com/yotam1001/tide-music/releases/download/v0.5.0/Tide-Intel.dmg"
         );
+        assert_eq!(
+            package_download_url(&version, LINUX_DEB),
+            "https://github.com/yotam1001/tide-music/releases/download/v0.5.0/Tide-amd64.deb"
+        );
+    }
+
+    #[test]
+    fn only_the_packaged_player_with_a_dpkg_record_is_deb_owned() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = dir.path().join("tide-music.list");
+        let player = Some(Path::new(DEB_PLAYER));
+        // Another package manager's /usr/bin/tide-music has no dpkg record.
+        assert!(!deb_owned(player, &record));
+        fs::write(&record, "/usr/bin/tide-music\n").unwrap();
+        assert!(deb_owned(player, &record));
+        assert!(!deb_owned(
+            Some(Path::new("/tmp/.mount_Tide/usr/bin/tide-music")),
+            &record
+        ));
+        assert!(!deb_owned(None, &record));
     }
 
     fn parse(version: &str) -> Release {
@@ -1069,7 +1208,7 @@ mod tests {
         }
         assert!(offered_version("0.1.2", "0.1.2").unwrap().is_none());
         assert!(offered_version("0.1.2", "0.1.3").unwrap().is_none());
-        assert!(parse("0.1.2").url.ends_with("/v0.1.2/TideSetup.exe"));
+        assert!(parse("0.1.2").url.ends_with(&format!("/v0.1.2/{PACKAGE}")));
     }
     #[test]
     fn only_strictly_newer_stable_versions_are_offered() {
