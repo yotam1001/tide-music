@@ -36,9 +36,7 @@ LINUX_MANIFEST = "TideUpdate-linux.json"
 WINDOWS_FILES = (SETUP, PREVIEW, *COMPANIONS)
 PR_JOBS = {
     "Scripts, privacy and browser checks", "Pull request compile and formatting",
-    "macOS Rust checks", "playback-smoke",
     "jam-lab", "private-proxy-config", "render-container", "shared-relay-linux",
-    "Linux Rust checks", "Linux playback smoke",
 }
 STAGES = ("prepare", "merge", "windows", "sign", "draft", "tag", "macos", "publish", "verify")
 LOCKS = ("Cargo.lock", "experiments/jam/Cargo.lock")

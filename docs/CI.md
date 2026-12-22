@@ -12,7 +12,7 @@ The generated native interface was also included separately by the player and ni
 
 ```mermaid
 flowchart LR
-  A[Every PR: scripts, tests, Clippy, Mac and Linux Rust and playback] --> B[Merge to main: native Jam probes]
+  A[Feature PR: scripts, tests, Clippy, Mac and Linux Rust and playback] --> B[Merge to main: native Jam probes]
   B --> R[Release PR merge: build installer]
   R --> D[Real install, update, reopen, playback, removal]
   D --> G[Release validation]
@@ -24,6 +24,7 @@ flowchart LR
 - A release merge only builds the installer and runs the real installed-app test. `release_tide.py` refuses to merge the release PR until the Windows run on the current `main` commit is green.
 - PRs build a Mac bundle only when Mac packaging files change (`macos-bundle.yml`). The release tag always builds and verifies both DMGs, so a Mac release-build failure can first appear there, while the release is still a draft.
 - PRs build the Linux packages, and install the `.deb` on clean Ubuntu and Debian systems, only when Linux packaging files change (`linux-package.yml`). The release tag always builds both packages and installs the `.deb` once.
+- Mac and Linux Rust and playback checks run on feature PRs, limited to code relevant to each system. Release PRs skip them because they only change the version and changelog. Confirm they passed on the PRs being shipped.
 - The Homebrew developer build and the audit of published Mac downloads run only when **macOS checks** is started manually.
 - The standalone relay/container/native-clock jobs remain in the Jam workflow.
 - PR commits run once through `pull_request`; branch pushes and tags do not trigger duplicate checks. Main pushes and explicit manual dispatch remain supported.
