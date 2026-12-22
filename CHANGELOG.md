@@ -9,6 +9,9 @@
   - The Mini player stays on top with adjustable opacity, and global shortcuts work on X11 and through the desktop's shortcut portal on Wayland.
   - Sign-in keys are stored in your desktop keyring. **Sign in with Google** uses WebKitGTK, and the browser companion works with Chrome, Edge, Brave, Chromium and Firefox.
   - In the AppImage, **Check for updates** downloads the new version, checks its publisher signature, replaces this copy and restarts Tide. In the .deb version it downloads the new package in your browser for you to install.
+
+## 0.4.42 - 2026-12-22
+
 - Updates are easier to spot. When a new version is out, an **Update** button
   appears at the top of the window, next to Settings. It shows the download
   progress, then offers to restart Tide.
