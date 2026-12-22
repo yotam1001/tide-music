@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 pub const MAX_QUEUE_TRACKS: usize = 2000;
 /// Saved playlists, albums, artists and history items kept per Library list.
@@ -11,16 +12,19 @@ pub struct Artist {
     pub name: String,
 }
 impl Artist {
-    pub fn is_valid(&self) -> bool {
-        self.id.len() == 24
-            && self.id.starts_with("UC")
-            && self
-                .id
+    pub fn is_valid_parts(id: &str, name: &str) -> bool {
+        id.len() == 24
+            && id.starts_with("UC")
+            && id
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-            && !self.name.trim().is_empty()
-            && self.name.chars().count() <= 300
-            && !self.name.chars().any(char::is_control)
+            && !name.trim().is_empty()
+            && name.chars().count() <= 300
+            && !name.chars().any(char::is_control)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        Self::is_valid_parts(&self.id, &self.name)
     }
 }
 
@@ -73,7 +77,7 @@ pub struct AudioDevice {
 
 #[derive(Clone, Debug)]
 pub struct PlaybackSnapshot {
-    pub audio_devices: Vec<AudioDevice>,
+    pub audio_devices: Arc<[AudioDevice]>,
     pub audio_settings_error: bool,
     pub normalization_active: bool,
     pub generation: u64,
@@ -99,7 +103,7 @@ pub struct PlaybackSnapshot {
 impl Default for PlaybackSnapshot {
     fn default() -> Self {
         Self {
-            audio_devices: Vec::new(),
+            audio_devices: Arc::from([]),
             audio_settings_error: false,
             normalization_active: false,
             generation: 0,
@@ -235,8 +239,11 @@ impl Queue {
         {
             return false;
         }
-        let track = self.tracks.remove(source);
-        self.tracks.insert(target, track);
+        if source < target {
+            self.tracks[source..=target].rotate_left(1);
+        } else {
+            self.tracks[target..=source].rotate_right(1);
+        }
         true
     }
     pub fn remove_autoplay_upcoming(&mut self) {
@@ -244,9 +251,16 @@ impl Queue {
             .current
             .map_or(0, |i| i.saturating_add(1))
             .min(self.tracks.len());
-        let mut next = self.tracks.split_off(start);
-        next.retain(|track| !track.recommended);
-        self.tracks.extend(next);
+        let mut write = start;
+        for read in start..self.tracks.len() {
+            if !self.tracks[read].recommended {
+                if write != read {
+                    self.tracks.swap(write, read);
+                }
+                write += 1;
+            }
+        }
+        self.tracks.truncate(write);
     }
 
     /// Append recommendations once per source without changing the selection.
@@ -278,10 +292,15 @@ impl Queue {
         tracks: impl IntoIterator<Item = Track>,
     ) -> usize {
         let capacity = MAX_QUEUE_TRACKS.saturating_sub(retained.len());
-        let mut sources: HashSet<_> = self.tracks[retained.clone()]
-            .iter()
-            .map(|t| t.source.clone())
-            .collect();
+        if capacity == 0 {
+            return 0;
+        }
+        let mut sources = HashSet::with_capacity(retained.len());
+        sources.extend(
+            self.tracks[retained.clone()]
+                .iter()
+                .map(|t| t.source.clone()),
+        );
         let mut accepted = tracks
             .into_iter()
             .take(MAX_QUEUE_TRACKS)
@@ -323,14 +342,15 @@ impl Queue {
         if start >= self.tracks.len() {
             return;
         }
-        self.tracks[start..].sort_by_key(|track| track.recommended);
-        let split = self
-            .tracks
-            .iter()
-            .enumerate()
-            .skip(start)
-            .find(|(_, track)| track.recommended)
-            .map_or(self.tracks.len(), |(i, _)| i);
+        let mut split = start;
+        for i in start..self.tracks.len() {
+            if !self.tracks[i].recommended {
+                if i != split {
+                    self.tracks.swap(split, i);
+                }
+                split += 1;
+            }
+        }
         for (from, to) in [(start, split), (split, self.tracks.len())] {
             for i in (from + 1..to).rev() {
                 let j = from + shuffle_index(&mut seed, i - from + 1);

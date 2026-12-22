@@ -433,7 +433,9 @@ export component AppWindow inherits Window {
     // Short fade between browsing pages; runs only when Windows animations are on.
     private property <int> page-key: root.detail-open ? 3 : root.search-open ? 2 : root.library-open ? 1 : 0;
     private property <bool> page-curtain: false;
-    changed page-key => { if ControlMotion.enabled { root.page-curtain = true; } }
+    // Lets the app fill the new page's artwork now, not on its next timer tick.
+    callback page-switched();
+    changed page-key => { root.page-switched(); if ControlMotion.enabled { root.page-curtain = true; } }
     // Colours sampled from artwork by the app: the open collection's cover and
     // the current song's cover. The content glow and player take these tints.
     // The current song leads, so the glow follows each song change even on a
@@ -885,11 +887,10 @@ export component AppWindow inherits Window {
                                     vertical-stretch: 1;
                                     accessible-label: "Your playlists";
                                     horizontal-scrollbar-policy: always-off;
-                                    for row[index] in root.library-playlists : SidebarCollection {
-                                        visible: index < root.sidebar-playlist-count;
-                                        height: index < root.sidebar-playlist-count ? 48px : 0px;
-                                        title: row.title; subtitle: row.subtitle; kind: "playlist"; variant: row.cover-variant; artwork: row.artwork;
-                                        active: root.detail-open && !root.detail-is-artist && root.detail-title == row.title;
+                                    for index in min(root.sidebar-playlist-count, root.library-playlists.length) : SidebarCollection {
+                                        height: 48px;
+                                        title: root.library-playlists[index].title; subtitle: root.library-playlists[index].subtitle; kind: "playlist"; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].artwork;
+                                        active: root.detail-open && !root.detail-is-artist && root.detail-title == root.library-playlists[index].title;
                                         enabled: root.collection-navigation-enabled; light-mode: root.light-mode;
                                         open => { root.select-library-playlist(index); }
                                     }
@@ -1516,12 +1517,11 @@ export component AppWindow inherits Window {
                                         height: ceil(self.count / self.columns) * 66px - 10px;
                                         QuickTile { x: 0px; y: 0px; width: quick.tile-width; title: "Liked Songs"; kind: "liked"; light-mode: root.light-mode; enabled: quick.tiles-enabled; open => { root.play-liked(); } }
                                         QuickTile { x: quick.tile-width + 10px; y: quick.columns == 2 ? 0px : 0px; width: quick.tile-width; title: "My Supermix"; kind: "mix"; light-mode: root.light-mode; enabled: quick.tiles-enabled; open => { root.open-supermix(); } }
-                                        for row[index] in root.library-playlists : QuickTile {
-                                            visible: index + 2 < quick.count;
+                                        for index in max(0, quick.count - 2) : QuickTile {
                                             x: Math.mod(index + 2, quick.columns) * (quick.tile-width + 10px);
                                             y: floor((index + 2) / quick.columns) * 66px;
                                             width: quick.tile-width;
-                                            title: row.title; kind: "playlist"; variant: row.cover-variant; artwork: row.artwork;
+                                            title: root.library-playlists[index].title; kind: "playlist"; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].artwork;
                                             light-mode: root.light-mode; enabled: quick.tiles-enabled;
                                             open => { root.select-library-playlist(index); }
                                         }
@@ -1590,12 +1590,11 @@ export component AppWindow inherits Window {
                                                 height: ceil(self.count / self.columns) * 66px - 10px;
                                                 QuickTile { x: 0px; y: 0px; width: home-quick.tile-width; title: "Liked Songs"; kind: "liked"; light-mode: root.light-mode; enabled: home-quick.tiles-enabled; open => { root.play-liked(); } }
                                                 QuickTile { x: home-quick.tile-width + 10px; y: home-quick.columns == 2 ? 0px : 0px; width: home-quick.tile-width; title: "My Supermix"; kind: "mix"; light-mode: root.light-mode; enabled: home-quick.tiles-enabled; open => { root.open-supermix(); } }
-                                                for row[index] in root.library-playlists : QuickTile {
-                                                    visible: index + 2 < home-quick.count;
+                                                for index in max(0, home-quick.count - 2) : QuickTile {
                                                     x: Math.mod(index + 2, home-quick.columns) * (home-quick.tile-width + 10px);
                                                     y: floor((index + 2) / home-quick.columns) * 66px;
                                                     width: home-quick.tile-width;
-                                                    title: row.title; kind: "playlist"; variant: row.cover-variant; artwork: row.artwork;
+                                                    title: root.library-playlists[index].title; kind: "playlist"; variant: root.library-playlists[index].cover-variant; artwork: root.library-playlists[index].artwork;
                                                     light-mode: root.light-mode; enabled: home-quick.tiles-enabled;
                                                     open => { root.select-library-playlist(index); }
                                                 }
@@ -2046,18 +2045,18 @@ export component AppWindow inherits Window {
                                 if root.jam-active && !root.jam-queue-visible && root.rows.length > 0 : VerticalLayout {
                                     spacing: 2px;
                                     // A preview, not the full list: long Jam queues stay cheap to draw.
-                                    for track[index] in root.rows : Rectangle {
-                                        height: index < 25 ? 52px : 0px; border-radius: 7px;
+                                    for index in min(25, root.rows.length) : Rectangle {
+                                        height: 52px; border-radius: 7px;
                                         background: index == root.current-index ? Theme.selected : transparent;
-                                        if index < 25 : HorizontalLayout {
+                                        HorizontalLayout {
                                             padding-left: 8px; padding-right: 8px; spacing: 10px; cross-axis-alignment: center;
-                                            Cover { width: 40px; height: 40px; artwork: track.artwork; light-mode: root.light-mode; seed: track.title; }
+                                            Cover { width: 40px; height: 40px; artwork: root.rows[index].artwork; light-mode: root.light-mode; seed: root.rows[index].title; }
                                             VerticalLayout {
                                                 horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 2px;
-                                                Text { text: track.title; color: root.foreground; font-size: 14px; font-weight: 600; overflow: elide; }
-                                                Text { text: track.artist; color: root.secondary; font-size: 12px; overflow: elide; }
+                                                Text { text: root.rows[index].title; color: root.foreground; font-size: 14px; font-weight: 600; overflow: elide; }
+                                                Text { text: root.rows[index].artist; color: root.secondary; font-size: 12px; overflow: elide; }
                                             }
-                                            Text { width: 40px; text: track.duration; color: root.secondary; font-size: 11px; horizontal-alignment: right; }
+                                            Text { width: 40px; text: root.rows[index].duration; color: root.secondary; font-size: 11px; horizontal-alignment: right; }
                                         }
                                     }
                                 }

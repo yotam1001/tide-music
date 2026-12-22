@@ -42,6 +42,18 @@ pub(crate) trait CrossfadeEngine: Sized {
     fn snapshot(&self) -> tide_core::PlaybackSnapshot;
     fn send(&self, command: PlaybackCommand) -> Result<(), String>;
     fn load_at(&self, source: String, generation: u64, position: f64) -> Result<(), String>;
+    fn take_prepared(&self, _source: &str) -> Option<tide_playback::PreparedStream> {
+        None
+    }
+    fn load_prepared_at(
+        &self,
+        source: String,
+        generation: u64,
+        position: f64,
+        _prepared: tide_playback::PreparedStream,
+    ) -> Result<(), String> {
+        self.load_at(source, generation, position)
+    }
     fn configure_audio(&self, options: tide_playback::AudioOptions) -> Result<(), String>;
     fn retire(self);
 }
@@ -57,6 +69,20 @@ impl CrossfadeEngine for PlaybackHandle {
 
     fn load_at(&self, source: String, generation: u64, position: f64) -> Result<(), String> {
         PlaybackHandle::load_at(self, source, generation, position)
+    }
+
+    fn take_prepared(&self, source: &str) -> Option<tide_playback::PreparedStream> {
+        PlaybackHandle::take_prepared(self, source)
+    }
+
+    fn load_prepared_at(
+        &self,
+        source: String,
+        generation: u64,
+        position: f64,
+        prepared: tide_playback::PreparedStream,
+    ) -> Result<(), String> {
+        PlaybackHandle::load_prepared_at(self, source, generation, position, prepared)
     }
 
     fn configure_audio(&self, options: tide_playback::AudioOptions) -> Result<(), String> {
@@ -112,6 +138,10 @@ pub fn gains(t: f64) -> (f64, f64) {
 }
 
 impl<E: CrossfadeEngine> Crossfade<E> {
+    pub fn is_idle(&self) -> bool {
+        self.phase == Phase::Idle && self.standby.is_none() && self.primary_db == 0.0
+    }
+
     /// The main engine's current crossfade gain, for audio settings changes.
     pub fn primary_gain_db(&self) -> f64 {
         self.primary_db
@@ -261,12 +291,18 @@ impl<E: CrossfadeEngine> Crossfade<E> {
                     },
                 };
                 let standby_generation = (*generation).wrapping_add(1);
+                let prepared = primary.as_ref().and_then(|e| e.take_prepared(&source));
                 self.standby = Some(standby);
                 self.set_standby_with(settings, SILENT_GAIN_DB);
                 let engine = self.standby.as_ref().unwrap();
                 let loaded = engine
                     .send(PlaybackCommand::SetVolume(context.volume.clamp(0.0, 100.0)))
-                    .and_then(|()| engine.load_at(source.clone(), standby_generation, 0.0))
+                    .and_then(|()| match prepared {
+                        Some(stream) => {
+                            engine.load_prepared_at(source.clone(), standby_generation, 0.0, stream)
+                        }
+                        None => engine.load_at(source.clone(), standby_generation, 0.0),
+                    })
                     .and_then(|()| engine.send(PlaybackCommand::SetPaused(true)));
                 if loaded.is_err() {
                     self.cancel_with(settings, primary.as_ref());
@@ -434,7 +470,10 @@ fn start_standby(
 
 /// Debug builds print phase changes when TIDE_CROSSFADE_TRACE is set.
 fn trace(message: impl FnOnce() -> String) {
-    if cfg!(debug_assertions) && std::env::var_os("TIDE_CROSSFADE_TRACE").is_some() {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if cfg!(debug_assertions)
+        && *ENABLED.get_or_init(|| std::env::var_os("TIDE_CROSSFADE_TRACE").is_some())
+    {
         eprintln!("crossfade: {}", message());
     }
 }
@@ -443,6 +482,9 @@ fn trace(message: impl FnOnce() -> String) {
 /// true when the standby took over; the caller must then skip the rest of
 /// this tick, since `p` describes the retired engine.
 pub fn tick(s: &mut State, u: &AppWindow, p: &tide_core::PlaybackSnapshot) -> bool {
+    if s.settings.crossfade_seconds == 0 && s.crossfade.is_idle() {
+        return false;
+    }
     let next = next_queue_index(s).filter(|&index| Some(index) != s.settings.queue.current);
     let context = TickContext {
         local_controls_allowed: local_controls_allowed(s),
@@ -458,13 +500,14 @@ pub fn tick(s: &mut State, u: &AppWindow, p: &tide_core::PlaybackSnapshot) -> bo
         .as_ref()
         .map_or(0, |connection| connection.account_index);
     let connection_probe = s.connection_probe;
+    let standby_builder = || start_standby(lease, index, connection_probe);
     if !s.crossfade.tick_with(
         &mut s.engine,
         &mut s.settings,
         &mut s.generation,
         context,
         p,
-        || start_standby(lease, index, connection_probe),
+        standby_builder,
     ) {
         return false;
     }

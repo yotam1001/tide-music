@@ -368,6 +368,8 @@ struct State {
     crossfade: crossfade::Crossfade,
     radio_resume_when_ready: bool,
     volume_save_pending: bool,
+    detail_art_indices: RefCell<Vec<usize>>,
+    queue_art_indices: RefCell<Vec<usize>>,
     artwork: RefCell<artwork::ArtworkCache>,
 }
 
@@ -905,7 +907,10 @@ fn source_video_id(source: &str) -> Option<String> {
     artists::video_id(source)
 }
 fn song_row_key(source: &str) -> slint::SharedString {
-    source_video_id(source).as_deref().unwrap_or(source).into()
+    match artists::video_id_cow(source) {
+        Some(id) => id.as_ref().into(),
+        None => source.into(),
+    }
 }
 fn request_radio(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<LibraryResult>, force: bool) {
     if !local_controls_allowed(s) {
@@ -925,16 +930,16 @@ fn request_radio(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<LibraryResu
         return;
     };
     if !force
-        && (upcoming
-            .iter()
-            .filter(|track| !skip_disliked(s, track))
-            .take(3)
-            .count()
-            > 2
+        && (!s.radio_requests.ready_now(s.generation)
             || upcoming
                 .iter()
-                .any(|track| !track.recommended && !skip_disliked(s, track))
-            || !s.radio_requests.ready(s.generation, Instant::now()))
+                .filter(|track| !skip_disliked(s, track))
+                .take(3)
+                .count()
+                > 2
+            || upcoming
+                .iter()
+                .any(|track| !track.recommended && !skip_disliked(s, track)))
     {
         return;
     }
@@ -1469,7 +1474,19 @@ const SIDEBAR_ARTWORK: usize = 40;
 
 fn refresh_library_models(s: &State, u: &AppWindow) {
     let mut artwork = s.artwork.borrow_mut();
-    let row_height = u.global::<LayoutMetrics>().get_browse_row_height();
+    let metrics = u.global::<LayoutMetrics>();
+    let row_height = metrics.get_browse_row_height();
+    let tile_height = metrics.get_library_tile_height();
+    let compact_height = metrics.get_home_compact_height();
+    let pick_height = metrics.get_home_pick_height();
+    let home_row_gap = metrics.get_home_row_gap();
+    let home_heading_height = metrics.get_home_heading_height();
+    let compact_mode = u.get_compact_mode();
+    let library_open = u.get_library_open();
+    let library_section = u.get_library_section();
+    let detail_open = u.get_detail_open();
+    let search_open = u.get_search_open();
+    let home_visible = u.get_home_artwork_visible();
     let columns = u.get_library_columns().max(1) as usize;
     let library_filter = u.get_library_filter().to_string();
     let playlist_order = library_view::order(
@@ -1485,7 +1502,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         playlist_order.len(),
         columns,
         if u.get_library_tiles() {
-            u.global::<LayoutMetrics>().get_library_tile_height()
+            tile_height
         } else {
             row_height
         },
@@ -1508,24 +1525,21 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         u.get_home_artwork_height(),
         home_groups.iter().map(|g| {
             (match g.layout {
-                browse_layout::Layout::Compact => {
-                    u.global::<LayoutMetrics>().get_home_compact_height()
-                }
-                browse_layout::Layout::Tiles => {
-                    u.global::<LayoutMetrics>().get_library_tile_height()
-                }
-                browse_layout::Layout::Picks => u.global::<LayoutMetrics>().get_home_pick_height(),
-            }) + u.global::<LayoutMetrics>().get_home_row_gap()
+                browse_layout::Layout::Compact => compact_height,
+                browse_layout::Layout::Tiles => tile_height,
+                browse_layout::Layout::Picks => pick_height,
+            }) + home_row_gap
                 + if g.title.is_empty() {
                     0.0
                 } else {
-                    u.global::<LayoutMetrics>().get_home_heading_height()
+                    home_heading_height
                 }
         }),
     );
     let home_images = artwork_view::group_image_range(&home_groups, visible_groups, |start| {
         s.home_shelf_first.get(&start).copied().unwrap_or(0)
     });
+    let home_image_set: std::collections::HashSet<usize> = home_images.iter().copied().collect();
     u.set_home_browse_rows(update_model(
         u.get_home_browse_rows(),
         home_groups
@@ -1551,7 +1565,12 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         playlist_order.iter().map(|&index| index as i32).collect(),
     ));
     let sidebar_count = sidebar_playlist_count(s);
-    u.set_sidebar_playlist_count(sidebar_count as i32);
+    if u.get_sidebar_playlist_count() != sidebar_count as i32 {
+        u.set_sidebar_playlist_count(sidebar_count as i32);
+    }
+    let show_library_playlists =
+        library_open && library_section == 0 && !detail_open && !search_open;
+    let sidebar_limit = SIDEBAR_ARTWORK.min(sidebar_count);
     let playlists: Vec<PlaylistRow> = s
         .library_playlists
         .iter()
@@ -1565,12 +1584,8 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
                 .artwork_url
                 .as_deref()
                 .filter(|_| {
-                    (index < SIDEBAR_ARTWORK.min(sidebar_count) && !u.get_compact_mode())
-                        || (playlist_images.contains(&index)
-                            && u.get_library_open()
-                            && u.get_library_section() == 0
-                            && !u.get_detail_open()
-                            && !u.get_search_open())
+                    (index < sidebar_limit && !compact_mode)
+                        || (show_library_playlists && playlist_images.contains(&index))
                 })
                 .map(|url| artwork.get_or_request(url))
                 .unwrap_or_default(),
@@ -1588,7 +1603,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
                 .get(index)
                 .is_some_and(|p| p.featured_artwork_url.is_some() && p.kind != "song")
         },
-        u.get_home_columns() >= 3 && u.get_home_artwork_visible(),
+        u.get_home_columns() >= 3 && home_visible,
     );
     let cards: Vec<RecommendationRow> = s
         .recommendations
@@ -1601,7 +1616,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
             subtitle: p.subtitle.clone().into(),
             kind: p.kind.clone().into(),
             shelf: p.shelf.clone().into(),
-            artwork: if home_images.contains(&index) && u.get_home_artwork_visible() {
+            artwork: if home_visible && home_image_set.contains(&index) {
                 let large = p
                     .featured_artwork_url
                     .as_deref()
@@ -1630,7 +1645,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
             .map(|c| (c.title.as_str(), c.subtitle.as_str())),
         &library_filter,
         // History keeps its listening order.
-        if u.get_library_section() == 3 {
+        if library_section == 3 {
             library_view::SORT_RECENT
         } else {
             u.get_library_sort()
@@ -1641,8 +1656,8 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         u.get_library_artwork_height(),
         card_order.len(),
         columns,
-        if u.get_library_tiles() && u.get_library_section() != 3 {
-            u.global::<LayoutMetrics>().get_library_tile_height()
+        if u.get_library_tiles() && library_section != 3 {
+            tile_height
         } else {
             row_height
         },
@@ -1654,6 +1669,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         u.get_library_card_order(),
         card_order.iter().map(|&index| index as i32).collect(),
     ));
+    let show_library_cards = library_open && library_section > 0 && !detail_open && !search_open;
     let cards = s
         .library_browse
         .cards
@@ -1669,13 +1685,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
             artwork: card
                 .artwork_url
                 .as_deref()
-                .filter(|_| {
-                    images.contains(&index)
-                        && u.get_library_open()
-                        && u.get_library_section() > 0
-                        && !u.get_detail_open()
-                        && !u.get_search_open()
-                })
+                .filter(|_| show_library_cards && images.contains(&index))
                 .map(|url| artwork.get_or_request(url))
                 .unwrap_or_default(),
         })
@@ -1776,9 +1786,7 @@ fn save(settings: &Settings) {
         return;
     };
     if let Ok(bytes) = serde_json::to_vec(settings) {
-        if settings_store::save(&path, &bytes).is_err() {
-            eprintln!("Tide could not finish saving preferences.");
-        }
+        settings_store::save_async(path, bytes);
     }
 }
 fn sanitize_queue(queue: &mut Queue) -> bool {
@@ -1828,19 +1836,29 @@ fn content_rows(
     tracks: &[Track],
     s: &State,
     visible: bool,
-    y: f32,
-    height: f32,
-    row_height: f32,
+    viewport: (f32, f32, f32),
     selected: &[usize],
+    loaded_indices: Option<&mut Vec<usize>>,
 ) -> Vec<TrackRow> {
+    let (y, height, row_height) = viewport;
     let mut artwork = s.artwork.borrow_mut();
-    let range = artwork_view::visible_range(y, height, selected.iter().map(|_| row_height));
-    let images: std::collections::HashSet<_> = selected
-        .iter()
-        .skip(range.start)
-        .take(range.len())
-        .copied()
-        .collect();
+    let images: std::collections::HashSet<usize> = if visible {
+        let range = artwork_view::uniform_visible_range(y, height, selected.len(), row_height);
+        selected
+            .iter()
+            .skip(range.start)
+            .take(range.len())
+            .copied()
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    if let Some(loaded) = loaded_indices {
+        loaded.clear();
+        if visible {
+            loaded.extend(images.iter().copied());
+        }
+    }
     tracks
         .iter()
         .enumerate()
@@ -1861,49 +1879,153 @@ fn content_rows(
         })
         .collect()
 }
-fn refresh_content_models(s: &State, u: &AppWindow) {
-    artists::refresh_page(s, u);
-    let cover = s
+
+fn update_detail_cover(s: &State, u: &AppWindow) {
+    let cover_url = s
         .detail_cover_url
         .as_deref()
-        .filter(|_| u.get_detail_open() && u.get_detail_has_cover() && !u.get_detail_is_artist())
-        .map(|url| s.artwork.borrow_mut().get_or_request(url))
+        .filter(|_| u.get_detail_open() && u.get_detail_has_cover() && !u.get_detail_is_artist());
+    let mut artwork = s.artwork.borrow_mut();
+    let cover = cover_url
+        .map(|url| artwork.get_or_request(url))
         .unwrap_or_default();
-    set_tint(
+    set_tint_for(
+        &artwork,
+        cover_url,
         &cover,
         |tint| u.set_detail_tint(tint),
         |has| u.set_has_detail_tint(has),
     );
-    u.set_detail_cover(cover);
+    if u.get_detail_cover() != cover {
+        u.set_detail_cover(cover);
+    }
+}
+
+fn patch_detail_artwork(s: &State, u: &AppWindow) {
+    artists::refresh_page(s, u);
+    update_detail_cover(s, u);
+    let rows_rc = u.get_detail_rows();
+    let matches_rc = u.get_detail_matches();
+    let (Some(rows), Some(matches)) = (
+        rows_rc.as_any().downcast_ref::<VecModel<TrackRow>>(),
+        matches_rc.as_any().downcast_ref::<VecModel<i32>>(),
+    ) else {
+        refresh_content_models(s, u);
+        return;
+    };
+    if rows.row_count() != s.detail_tracks.len() {
+        refresh_content_models(s, u);
+        return;
+    }
+    let visible = u.get_detail_open();
+    let mut visible_indices = std::collections::HashSet::new();
+    if visible {
+        let range = artwork_view::uniform_visible_range(
+            u.get_detail_artwork_y(),
+            u.get_detail_artwork_height(),
+            matches.row_count(),
+            u.get_detail_row_height(),
+        );
+        for pos in range {
+            if let Some(idx) = matches.row_data(pos).and_then(|v| usize::try_from(v).ok()) {
+                if idx < s.detail_tracks.len() {
+                    visible_indices.insert(idx);
+                }
+            }
+        }
+    }
+    let mut artwork = s.artwork.borrow_mut();
+    let mut prev = s.detail_art_indices.borrow_mut();
+    for &idx in prev.iter() {
+        if !visible_indices.contains(&idx) {
+            if let Some(mut row) = rows.row_data(idx) {
+                if row.artwork.size().width > 0 {
+                    row.artwork = slint::Image::default();
+                    rows.set_row_data(idx, row);
+                }
+            }
+        }
+    }
+    for &idx in &visible_indices {
+        let next_art = s.detail_tracks[idx]
+            .artwork_url
+            .as_deref()
+            .map(|url| artwork.get_or_request(url))
+            .unwrap_or_default();
+        if let Some(mut row) = rows.row_data(idx) {
+            if row.artwork != next_art {
+                row.artwork = next_art;
+                rows.set_row_data(idx, row);
+            }
+        }
+    }
+    prev.clear();
+    prev.extend(visible_indices.iter().copied());
+}
+
+fn refresh_search_models(s: &State, u: &AppWindow) {
+    search_results::refresh(s, u);
+    let visible = u.get_search_open() && !u.get_detail_open();
+    let all_indices: Vec<usize> = (0..s.search_tracks.len()).collect();
+    u.set_search_rows(update_model(
+        u.get_search_rows(),
+        content_rows(
+            &s.search_tracks,
+            s,
+            visible,
+            (
+                u.get_search_artwork_y(),
+                u.get_search_artwork_height(),
+                u.global::<LayoutMetrics>().get_browse_row_height(),
+            ),
+            &all_indices,
+            None,
+        ),
+    ));
+}
+
+fn refresh_content_models(s: &State, u: &AppWindow) {
+    artists::refresh_page(s, u);
+    update_detail_cover(s, u);
     search_results::refresh(s, u);
     let selected = browse_filter::matching(&s.detail_tracks, 0, &u.get_detail_filter());
     u.set_detail_matches(update_model(
         u.get_detail_matches(),
         selected.iter().map(|i| *i as i32).collect(),
     ));
-    u.set_detail_rows(update_model(
-        u.get_detail_rows(),
-        content_rows(
-            &s.detail_tracks,
-            s,
-            u.get_detail_open(),
+    let mut loaded = s.detail_art_indices.borrow_mut();
+    let detail_rows = content_rows(
+        &s.detail_tracks,
+        s,
+        u.get_detail_open(),
+        (
             u.get_detail_artwork_y(),
             u.get_detail_artwork_height(),
             u.get_detail_row_height(),
-            &selected,
         ),
-    ));
-    u.set_detail_runtime(metadata::format_runtime(&s.detail_tracks).into());
+        &selected,
+        Some(&mut loaded),
+    );
+    drop(loaded);
+    u.set_detail_rows(update_model(u.get_detail_rows(), detail_rows));
+    let runtime = metadata::format_runtime(&s.detail_tracks);
+    if u.get_detail_runtime().as_str() != runtime {
+        u.set_detail_runtime(runtime.into());
+    }
+    let all_search: Vec<usize> = (0..s.search_tracks.len()).collect();
     u.set_search_rows(update_model(
         u.get_search_rows(),
         content_rows(
             &s.search_tracks,
             s,
             u.get_search_open() && !u.get_detail_open(),
-            u.get_search_artwork_y(),
-            u.get_search_artwork_height(),
-            u.global::<LayoutMetrics>().get_browse_row_height(),
-            &(0..s.search_tracks.len()).collect::<Vec<_>>(),
+            (
+                u.get_search_artwork_y(),
+                u.get_search_artwork_height(),
+                u.global::<LayoutMetrics>().get_browse_row_height(),
+            ),
+            &all_search,
+            None,
         ),
     ));
 }
@@ -2106,52 +2228,61 @@ fn refresh(ui: &AppWindow, state: &State) {
         .take(queue_images.len())
         .copied()
         .collect();
-    let jam_images = artwork_view::visible_range(
-        ui.get_jam_queue_y(),
-        ui.get_jam_queue_height(),
-        state
-            .settings
-            .queue
-            .tracks
-            .iter()
-            .map(|_| ui.global::<LayoutMetrics>().get_jam_row_height()),
-    );
-    let current_art = state
+    let jam_row_height = metrics.get_jam_row_height();
+    let jam_queue_visible = ui.get_jam_queue_visible();
+    let queue_open = ui.get_queue_open();
+    let jam_images = if jam_queue_visible {
+        artwork_view::uniform_visible_range(
+            ui.get_jam_queue_y(),
+            ui.get_jam_queue_height(),
+            state.settings.queue.tracks.len(),
+            jam_row_height,
+        )
+    } else {
+        0..0
+    };
+    let current_url = state
         .settings
         .queue
         .tracks
         .get(current)
-        .and_then(|track| track.artwork_url.as_deref())
+        .and_then(|track| track.artwork_url.as_deref());
+    let current_art = current_url
         .map(|url| artwork.get_or_request_current(url))
         .unwrap_or_default();
+    let mut loaded_queue = state.queue_art_indices.borrow_mut();
+    loaded_queue.clear();
     let rows: Vec<TrackRow> = state
         .settings
         .queue
         .tracks
         .iter()
         .enumerate()
-        .map(|(index, t)| TrackRow {
-            key: song_row_key(&t.source),
-            title: t.title.clone().into(),
-            artist: t.artist.clone().into(),
-            artist_enabled: artists::can_open(t),
-            album: t.album.clone().into(),
-            duration: metadata::format_duration(t.duration_seconds).into(),
-            recommended: t.recommended,
-            artwork: t
-                .artwork_url
-                .as_deref()
-                .filter(|_| {
-                    index == current
-                        || (ui.get_jam_queue_visible() && jam_images.contains(&index))
-                        || (ui.get_queue_open()
-                            && index >= current
-                            && queue_images.contains(&index))
-                })
-                .map(|url| artwork.get_or_request(url))
-                .unwrap_or_default(),
+        .map(|(index, t)| {
+            let show_art = index == current
+                || (jam_queue_visible && jam_images.contains(&index))
+                || (queue_open && index >= current && queue_images.contains(&index));
+            if show_art {
+                loaded_queue.push(index);
+            }
+            TrackRow {
+                key: song_row_key(&t.source),
+                title: t.title.clone().into(),
+                artist: t.artist.clone().into(),
+                artist_enabled: artists::can_open(t),
+                album: t.album.clone().into(),
+                duration: metadata::format_duration(t.duration_seconds).into(),
+                recommended: t.recommended,
+                artwork: t
+                    .artwork_url
+                    .as_deref()
+                    .filter(|_| show_art)
+                    .map(|url| artwork.get_or_request(url))
+                    .unwrap_or_default(),
+            }
         })
         .collect();
+    drop(loaded_queue);
     ui.set_rows(update_model(ui.get_rows(), rows));
     ui.set_current_index(state.settings.queue.current.map_or(-1, |i| i as i32));
     ui.set_has_radio_seed(current_video_id(state).is_some());
@@ -2165,7 +2296,9 @@ fn refresh(ui: &AppWindow, state: &State) {
         ui.set_track_artist(t.artist.clone().into());
         ui.set_track_artist_enabled(artists::can_open(t));
         ui.set_track_album(t.album.clone().into());
-        set_tint(
+        set_tint_for(
+            &artwork,
+            t.artwork_url.as_deref(),
             &current_art,
             |tint| ui.set_now_tint(tint),
             |has| ui.set_has_now_tint(has),
@@ -2190,6 +2323,122 @@ fn refresh(ui: &AppWindow, state: &State) {
         ui.set_track_album("".into());
         ui.set_track_artwork(slint::Image::default());
         ui.set_track_artwork_large(slint::Image::default());
+    }
+}
+
+fn patch_queue_artwork(ui: &AppWindow, state: &State) {
+    let rows_rc = ui.get_rows();
+    let matches_rc = ui.get_queue_matches();
+    let (Some(rows), Some(matches)) = (
+        rows_rc.as_any().downcast_ref::<VecModel<TrackRow>>(),
+        matches_rc.as_any().downcast_ref::<VecModel<i32>>(),
+    ) else {
+        refresh(ui, state);
+        return;
+    };
+    let tracks = &state.settings.queue.tracks;
+    if rows.row_count() != tracks.len() {
+        refresh(ui, state);
+        return;
+    }
+    let current = state.settings.queue.current.unwrap_or(0);
+    let queue_open = ui.get_queue_open();
+    let jam_queue_visible = ui.get_jam_queue_visible();
+    let metrics = ui.global::<LayoutMetrics>();
+    let mut visible_indices = std::collections::HashSet::new();
+    if current < tracks.len() {
+        visible_indices.insert(current);
+    }
+    if queue_open {
+        let row_height = metrics.get_queue_row_height();
+        let heading_height = metrics.get_queue_heading_height();
+        let match_count = matches.row_count();
+        let mut prev_idx: Option<usize> = None;
+        let range = artwork_view::visible_range(
+            ui.get_queue_artwork_y(),
+            ui.get_queue_artwork_height(),
+            (0..match_count).map(|pos| {
+                let idx = matches
+                    .row_data(pos)
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(0)
+                    .min(tracks.len().saturating_sub(1));
+                let heading = pos == 0
+                    || prev_idx == state.settings.queue.current
+                    || prev_idx.is_some_and(|p| tracks[idx].recommended != tracks[p].recommended);
+                prev_idx = Some(idx);
+                row_height + if heading { heading_height } else { 0.0 }
+            }),
+        );
+        for pos in range {
+            if let Some(idx) = matches.row_data(pos).and_then(|v| usize::try_from(v).ok()) {
+                if idx >= current && idx < tracks.len() {
+                    visible_indices.insert(idx);
+                }
+            }
+        }
+    }
+    if jam_queue_visible {
+        let range = artwork_view::uniform_visible_range(
+            ui.get_jam_queue_y(),
+            ui.get_jam_queue_height(),
+            tracks.len(),
+            metrics.get_jam_row_height(),
+        );
+        visible_indices.extend(range);
+    }
+    let mut artwork = state.artwork.borrow_mut();
+    let mut prev = state.queue_art_indices.borrow_mut();
+    for &idx in prev.iter() {
+        if !visible_indices.contains(&idx) {
+            if let Some(mut row) = rows.row_data(idx) {
+                if row.artwork.size().width > 0 {
+                    row.artwork = slint::Image::default();
+                    rows.set_row_data(idx, row);
+                }
+            }
+        }
+    }
+    for &idx in &visible_indices {
+        let next_art = tracks[idx]
+            .artwork_url
+            .as_deref()
+            .map(|url| artwork.get_or_request(url))
+            .unwrap_or_default();
+        if let Some(mut row) = rows.row_data(idx) {
+            if row.artwork != next_art {
+                row.artwork = next_art;
+                rows.set_row_data(idx, row);
+            }
+        }
+    }
+    prev.clear();
+    prev.extend(visible_indices.iter().copied());
+    if let Some(t) = state.settings.queue.current.and_then(|i| tracks.get(i)) {
+        let current_art = t
+            .artwork_url
+            .as_deref()
+            .map(|url| artwork.get_or_request_current(url))
+            .unwrap_or_default();
+        set_tint_for(
+            &artwork,
+            t.artwork_url.as_deref(),
+            &current_art,
+            |tint| ui.set_now_tint(tint),
+            |has| ui.set_has_now_tint(has),
+        );
+        if ui.get_track_artwork() != current_art {
+            ui.set_track_artwork(current_art);
+        }
+        let large = t
+            .artwork_url
+            .as_deref()
+            .filter(|_| ui.get_now_playing_open())
+            .map(|url| artwork.get_or_request_large(url))
+            .unwrap_or_default();
+        if ui.get_track_artwork_large() != large {
+            ui.set_track_artwork_large(large);
+        }
     }
 }
 /// A representative colour for a cover, favouring its colourful pixels and
@@ -2218,8 +2467,19 @@ fn artwork_tint(image: &slint::Image) -> Option<slint::Color> {
     ))
 }
 
-fn set_tint(image: &slint::Image, set: impl FnOnce(slint::Color), present: impl FnOnce(bool)) {
-    match artwork_tint(image) {
+fn set_tint_for(
+    artwork: &artwork::ArtworkCache,
+    url: Option<&str>,
+    image: &slint::Image,
+    set: impl FnOnce(slint::Color),
+    present: impl FnOnce(bool),
+) {
+    let tint = url.and_then(|url| artwork.tint_for(url)).or_else(|| {
+        (image.size().width > 0)
+            .then(|| artwork_tint(image))
+            .flatten()
+    });
+    match tint {
         Some(tint) => {
             set(tint);
             present(true);
@@ -2349,6 +2609,33 @@ fn start_window_media(ui: &AppWindow) -> Result<platform::MediaSession, String> 
     {
         let _ = ui;
         Err("System media controls are unavailable on this platform".into())
+    }
+}
+
+/// Prepare a guess once a page has settled, and give up well before the
+/// resolver's retry delay so each guess costs at most one extraction.
+const LIKELY_WINDOW: std::ops::Range<Duration> =
+    Duration::from_millis(400)..Duration::from_secs(15);
+
+/// The song a listener will most likely start from the page they are on: the
+/// top search result, or the first song of an open playlist, album or artist.
+fn likely_choice(s: &State, u: &AppWindow) -> Option<String> {
+    if u.get_settings_open() || u.get_account_open() || u.get_collapsed() {
+        return None;
+    }
+    if u.get_detail_open() {
+        s.detail_tracks.first().map(|track| track.source.clone())
+    } else if u.get_search_open() && !u.get_search_busy() {
+        s.search_tracks
+            .first()
+            .map(|track| track.source.clone())
+            .or_else(|| {
+                let card = s.search_cards.first()?;
+                (card_navigation::action(card) == Some(card_navigation::Action::Song))
+                    .then(|| recommendation_track(card).source)
+            })
+    } else {
+        None
     }
 }
 
@@ -2850,13 +3137,15 @@ fn search(query: String, cancel: Arc<AtomicBool>) -> Result<Vec<Track>, String> 
         bytes
     });
     let began = Instant::now();
+    let mut poll_ms = 5_u64;
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
             Ok(None)
                 if began.elapsed() < Duration::from_secs(45) && !cancel.load(Ordering::Acquire) =>
             {
-                std::thread::sleep(Duration::from_millis(100))
+                std::thread::sleep(Duration::from_millis(poll_ms));
+                poll_ms = (poll_ms * 2).min(40);
             }
             _ => {
                 child
@@ -3199,6 +3488,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         crossfade: crossfade::Crossfade::default(),
         radio_resume_when_ready: false,
         volume_save_pending: false,
+        detail_art_indices: RefCell::new(Vec::new()),
+        queue_art_indices: RefCell::new(Vec::new()),
         artwork: RefCell::new(if let Some(cache) = stress_cache {
             cache
         } else if test_mode {
@@ -3839,8 +4130,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     remember_pick(&mut s.settings, &track);
                     u.set_recent_picks(picks_model(&s.settings));
-                    start_tracks(&mut s, &u, vec![track], 0, false);
-                    save(&s.settings);
+                    if !start_tracks(&mut s, &u, vec![track], 0, false) {
+                        save(&s.settings);
+                    }
                 }
             }
         });
@@ -4413,8 +4705,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     remember_pick(&mut s.settings, &track);
                     u.set_recent_picks(picks_model(&s.settings));
                     u.set_suggested_picks(ModelRc::default());
-                    start_tracks(&mut s, &u, vec![track], 0, false);
-                    save(&s.settings);
+                    if !start_tracks(&mut s, &u, vec![track], 0, false) {
+                        save(&s.settings);
+                    }
                 }
             }
         });
@@ -4425,7 +4718,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = ui.as_weak();
         ui.on_now_playing_toggled(move || {
             if let Some(u) = weak.upgrade() {
-                refresh(&u, &state.borrow());
+                patch_queue_artwork(&u, &state.borrow());
+            }
+        });
+    }
+    {
+        // Immediately refresh visible artwork/models on page switches instead of
+        // waiting up to 250 ms for the next timer tick.
+        let state = state.clone();
+        let weak = ui.as_weak();
+        ui.on_page_switched(move || {
+            // Slint can report the change while a command still holds the state;
+            // the regular timer then refreshes the page.
+            if let (Some(u), Ok(s)) = (weak.upgrade(), state.try_borrow()) {
+                if u.get_detail_open() {
+                    patch_detail_artwork(&s, &u);
+                } else if u.get_search_open() {
+                    refresh_search_models(&s, &u);
+                } else {
+                    refresh_library_models(&s, &u);
+                }
+                if u.get_queue_open() || u.get_jam_queue_visible() {
+                    patch_queue_artwork(&u, &s);
+                }
             }
         });
     }
@@ -4623,7 +4938,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     100
                 };
                 u.set_mini_opacity(s.settings.mini_opacity as f32);
-                save(&s.settings);
+                s.volume_save_pending = true;
             }
         });
     }
@@ -5002,16 +5317,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 now,
                             );
                         }
+                        if !recovery.is_pending() {
+                            return;
+                        }
                         let Some(engine) = &s.engine else {
                             return;
                         };
                         if let Some((position, paused)) =
                             recovery.resume(s.generation, &engine.snapshot(), now)
                         {
-                            if play(&mut s, &u) {
-                                send(&mut s, &u, PlaybackCommand::Seek(position));
+                            if play_at(&mut s, &u, position) {
                                 send(&mut s, &u, PlaybackCommand::SetPaused(paused));
-                                u.set_paused(paused);
+                                if u.get_paused() != paused {
+                                    u.set_paused(paused);
+                                }
                             }
                         }
                     },
@@ -5026,6 +5345,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let preparation_timer = slint::Timer::default();
     if state.borrow().engine.is_some() {
         let state = state.clone();
+        let weak = ui.as_weak();
+        let mut likely: Option<(String, Instant)> = None;
         preparation_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
@@ -5037,11 +5358,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let p = engine.snapshot();
                 let eligible = preparation_eligible(s.active_playback, s.generation, &p);
-                let _ = engine.prepare_next(if eligible && local_controls_allowed(&s) {
+                let allowed = local_controls_allowed(&s);
+                let next = if eligible && allowed {
                     next_queue_index(&s).map(|index| s.settings.queue.tracks[index].source.as_str())
                 } else {
                     None
-                });
+                };
+                // Extraction takes seconds, so start it for the song most
+                // likely to be clicked while the listener is still choosing.
+                let candidate = weak
+                    .upgrade()
+                    .filter(|_| allowed && !test_mode)
+                    .and_then(|u| likely_choice(&s, &u));
+                if likely.as_ref().map(|(source, _)| source) != candidate.as_ref() {
+                    likely = candidate.map(|source| (source, Instant::now()));
+                }
+                let guess = likely
+                    .as_ref()
+                    .filter(|(_, since)| LIKELY_WINDOW.contains(&since.elapsed()))
+                    .map(|(source, _)| source.as_str());
+                // The queue comes first; a finished stream stays available
+                // while the guess is prepared.
+                let wanted = match next {
+                    Some(next) if !engine.next_is_prepared(next) => Some(next),
+                    _ => guess.or(next),
+                };
+                let _ = engine.prepare_next(wanted);
             },
         );
     }
@@ -5189,7 +5531,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(|engine| engine.snapshot())
                     .filter(|p| s.active_playback && p.generation == s.generation);
                 let (playing, position, duration) = if let Some(p) = snapshot {
-                    u.set_paused(p.paused);
+                    if u.get_paused() != p.paused {
+                        u.set_paused(p.paused);
+                    }
                     (!p.paused && !p.ended, p.position, p.duration)
                 } else {
                     (false, u.get_position() as f64, u.get_duration() as f64)
@@ -5227,7 +5571,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         let weak = ui.as_weak();
         let library_tx = library_tx.clone();
-        let mut last_content_view = None;
+        let mut last_queue_view = None;
+        let mut last_library_view = None;
+        let mut last_detail_view = None;
+        let mut last_search_view = None;
+        let mut last_picker_view = None;
         let mut last_volume_save = Instant::now();
         let mut last_bookmark_check = Instant::now();
         let mut connection_monitor = connection::Monitor::new();
@@ -5248,38 +5596,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                let content_view = (
-                    u.get_library_columns(),
-                    u.get_home_columns(),
-                    u.get_library_grid(),
-                    u.get_library_open(),
-                    u.get_detail_open(),
-                    u.get_search_open(),
-                    u.get_queue_open(),
-                    u.get_jam_queue_visible(),
-                    u.get_home_artwork_visible(),
-                    u.get_playlist_picker_open(),
-                    [
-                        (u.get_library_artwork_y(), u.get_library_artwork_height()),
-                        (u.get_home_artwork_y(), u.get_home_artwork_height()),
-                        (u.get_queue_artwork_y(), u.get_queue_artwork_height()),
-                        (u.get_jam_queue_y(), u.get_jam_queue_height()),
-                        (u.get_detail_artwork_y(), u.get_detail_artwork_height()),
-                        (u.get_search_artwork_y(), u.get_search_artwork_height()),
-                        (u.get_playlist_picker_artwork_y(), u.get_playlist_picker_artwork_height()),
-                    ],
-                );
                 if s.volume_save_pending && last_volume_save.elapsed() >= Duration::from_secs(1) {
                     s.volume_save_pending = false;
                     save(&s.settings);
                     last_volume_save = Instant::now();
-                }
-                if last_content_view != Some(content_view) {
-                    refresh(&u, &s);
-                    refresh_library_models(&s, &u);
-                    refresh_content_models(&s, &u);
-                    music_feedback::update_choices(&s, &u);
-                    last_content_view = Some(content_view);
                 }
                 while let Ok(result) = library_rx.try_recv() {
                     u.set_home_refreshing(false);
@@ -5381,7 +5701,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             u.set_error_message("".into());
                             s.library_playlists = order_library(playlists.into_iter().take(tide_core::MAX_LIBRARY_ITEMS).collect());
                             u.set_library_loaded(true);
-                            u.set_library_artwork_y(0.0);
                             u.set_library_artwork_y(0.0);
                             u.set_account_name(account.into());
                             refresh_library_models(&s, &u);
@@ -5669,10 +5988,91 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 let artwork_changed = s.artwork.borrow_mut().poll();
-                if artwork_changed {
-                    refresh(&u, &s);
+                let queue_view = (
+                    u.get_queue_open(),
+                    u.get_jam_queue_visible(),
+                    u.get_now_playing_open(),
+                    u.get_queue_artwork_y(),
+                    u.get_queue_artwork_height(),
+                    u.get_jam_queue_y(),
+                    u.get_jam_queue_height(),
+                );
+                let library_view = (
+                    u.get_library_columns(),
+                    u.get_home_columns(),
+                    u.get_library_grid(),
+                    u.get_library_open(),
+                    u.get_library_section(),
+                    u.get_detail_open(),
+                    u.get_search_open(),
+                    u.get_home_artwork_visible(),
+                    u.get_library_artwork_y(),
+                    u.get_library_artwork_height(),
+                    u.get_home_artwork_y(),
+                    u.get_home_artwork_height(),
+                );
+                let detail_view = (
+                    u.get_detail_open(),
+                    u.get_detail_is_artist(),
+                    u.get_detail_artwork_y(),
+                    u.get_detail_artwork_height(),
+                );
+                let search_view = (
+                    u.get_search_open(),
+                    u.get_detail_open(),
+                    u.get_search_kind(),
+                    u.get_search_artwork_y(),
+                    u.get_search_artwork_height(),
+                );
+                let picker_view = (
+                    u.get_playlist_picker_open(),
+                    u.get_playlist_picker_artwork_y(),
+                    u.get_playlist_picker_artwork_height(),
+                );
+                let queue_changed = last_queue_view != Some(queue_view);
+                let library_changed = last_library_view != Some(library_view);
+                let detail_changed = last_detail_view != Some(detail_view);
+                let search_changed = last_search_view != Some(search_view);
+                let picker_changed = last_picker_view != Some(picker_view);
+                if queue_changed {
+                    last_queue_view = Some(queue_view);
+                }
+                if library_changed {
+                    last_library_view = Some(library_view);
+                }
+                if detail_changed {
+                    last_detail_view = Some(detail_view);
+                }
+                if search_changed {
+                    last_search_view = Some(search_view);
+                }
+                if picker_changed {
+                    last_picker_view = Some(picker_view);
+                }
+                if queue_changed || (artwork_changed && !s.settings.queue.tracks.is_empty()) {
+                    patch_queue_artwork(&u, &s);
+                }
+                if detail_changed || (artwork_changed && u.get_detail_open()) {
+                    patch_detail_artwork(&s, &u);
+                }
+                if search_changed || (artwork_changed && u.get_search_open() && !u.get_detail_open()) {
+                    refresh_search_models(&s, &u);
+                }
+                let library_needs_artwork = artwork_changed
+                    && ((!s.recommendations.is_empty() && u.get_home_artwork_visible())
+                        || (!s.library_playlists.is_empty()
+                            && (!u.get_compact_mode()
+                                || (u.get_library_open()
+                                    && !u.get_detail_open()
+                                    && !u.get_search_open())))
+                        || (!s.library_browse.cards.is_empty()
+                            && u.get_library_open()
+                            && !u.get_detail_open()
+                            && !u.get_search_open()));
+                if library_changed || library_needs_artwork {
                     refresh_library_models(&s, &u);
-                    refresh_content_models(&s, &u);
+                }
+                if (picker_changed || artwork_changed) && u.get_playlist_picker_open() {
                     music_feedback::update_choices(&s, &u);
                 }
                 if s.active_playback || s.radio_resume_when_ready {
@@ -5686,17 +6086,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         continue;
                     }
                     match result {
-                        Ok(search_results::Results::Songs(tracks)) => {
-                            let count = tracks.len();
-                            s.search_tracks = tracks;
-                            u.set_search_busy(false);
-                            refresh_content_models(&s, &u);
-                            u.set_status_text(format!("{count} results").into());
-                        }
-                        Ok(search_results::Results::Collections(cards)) => {
-                            s.search_cards = cards;
-                            u.set_search_busy(false);
-                            refresh_content_models(&s, &u);
+                        Ok(results) => {
+                            search_results::cache_store(
+                                s.saved_connection.clone(),
+                                &s.search_query,
+                                u.get_search_kind(),
+                                &results,
+                            );
+                            match results {
+                                search_results::Results::Songs(tracks) => {
+                                    let count = tracks.len();
+                                    s.search_tracks = tracks;
+                                    u.set_search_busy(false);
+                                    refresh_content_models(&s, &u);
+                                    u.set_status_text(format!("{count} results").into());
+                                }
+                                search_results::Results::Collections(cards) => {
+                                    s.search_cards = cards;
+                                    u.set_search_busy(false);
+                                    refresh_content_models(&s, &u);
+                                }
+                            }
                         }
                         Err(search_results::Failure::Session) => {
                             u.set_search_busy(false);
@@ -5764,14 +6174,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     u.set_paused(p.paused);
                     let failed = p.error.is_some();
-                    if let Some(e) = &p.error {
-                        u.set_status_text(e.clone().into());
+                    let status: &str = if let Some(e) = &p.error {
+                        e.as_str()
                     } else if let Some(error) = &s.command_error {
-                        u.set_status_text(error.clone().into());
+                        error.as_str()
                     } else if p.loading {
-                        u.set_status_text("Loading…".into());
+                        "Loading…"
                     } else if s.active_playback {
-                        u.set_status_text(if p.paused { "Paused" } else { "Playing" }.into());
+                        if p.paused { "Paused" } else { "Playing" }
+                    } else {
+                        ""
+                    };
+                    if !status.is_empty() && u.get_status_text().as_str() != status {
+                        u.set_status_text(status.into());
                     }
                     if let Some(title) = p.title.as_ref().filter(|t| !t.is_empty()) {
                         if let Some(i) = s.settings.queue.current {
@@ -6923,6 +7338,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if bookmarked || s.volume_save_pending {
         save(&s.settings);
     }
+    settings_store::flush();
     s.search_cancel.store(true, Ordering::Release);
     s.library_cancel.store(true, Ordering::Release);
     if let Some(worker) = s.library_worker.take() {

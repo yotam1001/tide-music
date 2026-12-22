@@ -42,7 +42,45 @@ fn outputs(s: &State, p: &tide_core::PlaybackSnapshot) -> Vec<tide_core::AudioDe
     }
     devices
 }
+#[derive(PartialEq)]
+struct RefreshStamp {
+    devices: std::sync::Arc<[tide_core::AudioDevice]>,
+    audio_settings_error: bool,
+    normalize: bool,
+    equalizer: u8,
+    fade: bool,
+    crossfade: u8,
+    bit_perfect: bool,
+    audio_device: String,
+}
+
+thread_local! {
+    static LAST_REFRESH: RefCell<Option<RefreshStamp>> = const { RefCell::new(None) };
+}
+
 pub fn refresh(s: &State, u: &AppWindow, p: &tide_core::PlaybackSnapshot) {
+    let stamp = RefreshStamp {
+        devices: p.audio_devices.clone(),
+        audio_settings_error: p.audio_settings_error,
+        normalize: s.settings.normalize_volume,
+        equalizer: s.settings.equalizer,
+        fade: s.settings.fade_transitions,
+        crossfade: s.settings.crossfade_seconds,
+        bit_perfect: s.settings.bit_perfect,
+        audio_device: s.settings.audio_device.clone(),
+    };
+    let unchanged = LAST_REFRESH.with(|last| {
+        let mut last = last.borrow_mut();
+        if last.as_ref() == Some(&stamp) {
+            true
+        } else {
+            *last = Some(stamp);
+            false
+        }
+    });
+    if unchanged {
+        return;
+    }
     let devices = outputs(s, p);
     u.set_normalize_volume(s.settings.normalize_volume);
     u.set_equalizer(i32::from(s.settings.equalizer));

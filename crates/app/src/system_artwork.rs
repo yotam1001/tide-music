@@ -41,15 +41,18 @@ impl Publisher {
     }
 }
 fn encode(image: &Image) -> Option<Vec<u8>> {
-    use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
+    use image::{
+        codecs::png::{CompressionType, FilterType, PngEncoder},
+        ExtendedColorType, ImageEncoder,
+    };
     let size = image.size();
     // Only publish Tide's decoded native thumbnail, never source-resolution images.
     if size.width == 0 || size.height == 0 || size.width > 160 || size.height > 160 {
         return None;
     }
     let pixels = image.to_rgb8()?;
-    let mut bytes = Vec::new();
-    PngEncoder::new(&mut bytes)
+    let mut bytes = Vec::with_capacity((size.width * size.height * 3) as usize / 2);
+    PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::NoFilter)
         .write_image(
             pixels.as_bytes(),
             size.width,

@@ -122,7 +122,9 @@ pub(super) fn start(
             fail("terminal playback error"); return;
         }
         if !local && (s.account_error || !s.account_verified) { fail("account access failed"); return; }
-        recommendations_seen |= s.settings.queue.tracks.iter().any(|t| t.recommended);
+        if !recommendations_seen {
+            recommendations_seen = s.settings.queue.tracks.iter().any(|t| t.recommended);
+        }
         if !local {
             // Exercise fresh recommendation handoffs repeatedly instead of
             // letting one initial 25-track batch mask an exhausted-queue bug.

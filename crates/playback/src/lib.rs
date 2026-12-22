@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -25,9 +25,10 @@ mod cookie_updates;
 mod prefetch;
 pub use cookie_updates::CookieUpdate;
 use cookie_updates::CookieUpdates;
+pub use prefetch::PreparedStream;
 #[cfg(any(windows, unix))]
 mod recovery;
-use prefetch::{Preparation, PreparedStream};
+use prefetch::Preparation;
 
 #[cfg(windows)]
 mod owned_process;
@@ -64,6 +65,20 @@ pub struct PlaybackHandle {
     preparation: Arc<Preparation>,
     cookie_updates: Arc<CookieUpdates>,
     precise_position: Arc<AtomicBool>,
+    #[cfg(any(windows, unix))]
+    runtimes: RuntimePaths,
+    coalesced: Arc<CoalescedFlags>,
+    wake_callback: WakeCallback,
+}
+
+type WakeCallback = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+
+#[derive(Default)]
+struct CoalescedFlags {
+    volume: AtomicBool,
+    seek: AtomicBool,
+    paused: AtomicBool,
+    audio: AtomicBool,
 }
 
 /// Start the native playback worker. mpv is located at runtime but is not
@@ -157,6 +172,9 @@ fn start_runtime(runtimes: RuntimePaths) -> Result<PlaybackHandle, String> {
     let (preparation, preparation_rx) = Preparation::new();
     let cookie_updates = Arc::new(CookieUpdates::default());
     let precise_position = Arc::new(AtomicBool::new(false));
+    let coalesced = Arc::new(CoalescedFlags::default());
+    let wake_callback: WakeCallback = Arc::new(Mutex::new(None));
+    let handle_runtimes = runtimes.clone();
 
     let worker_snapshot = Arc::clone(&snapshot);
     let worker_generation = Arc::clone(&desired_generation);
@@ -168,6 +186,8 @@ fn start_runtime(runtimes: RuntimePaths) -> Result<PlaybackHandle, String> {
     let worker_preparation = Arc::clone(&preparation);
     let worker_cookie_updates = Arc::clone(&cookie_updates);
     let worker_precise_position = Arc::clone(&precise_position);
+    let worker_coalesced = Arc::clone(&coalesced);
+    let worker_wake = Arc::clone(&wake_callback);
     let worker = thread::Builder::new()
         .name("tide-playback".into())
         .spawn(move || {
@@ -187,6 +207,8 @@ fn start_runtime(runtimes: RuntimePaths) -> Result<PlaybackHandle, String> {
                     preparation_rx,
                     cookie_updates: worker_cookie_updates,
                     precise_position: worker_precise_position,
+                    coalesced: worker_coalesced,
+                    wake_callback: worker_wake,
                 },
             ));
         })
@@ -208,6 +230,9 @@ fn start_runtime(runtimes: RuntimePaths) -> Result<PlaybackHandle, String> {
         preparation,
         cookie_updates,
         precise_position,
+        runtimes: handle_runtimes,
+        coalesced,
+        wake_callback,
     })
 }
 
@@ -235,6 +260,43 @@ pub fn start_connection_probe(_: Option<PathBuf>, _: u32) -> Result<PlaybackHand
 }
 
 impl PlaybackHandle {
+    /// Register an optional lightweight waker invoked on track loaded/ended/error
+    /// transitions so the UI reacts immediately instead of waiting for a timer.
+    pub fn set_wake_callback(&self, callback: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self.wake_callback.lock().unwrap_or_else(|p| p.into_inner()) = callback;
+    }
+
+    /// Start a standby playback handle reusing this handle's discovered runtime
+    /// paths and cache directory, avoiding synchronous PATH/filesystem scans on
+    /// the UI thread during crossfades.
+    #[cfg(any(windows, unix))]
+    pub fn start_standby(
+        &self,
+        cookies: Option<PathBuf>,
+        account_index: u32,
+    ) -> Result<PlaybackHandle, String> {
+        if account_index > 9 {
+            return Err("Invalid signed-in account selection".into());
+        }
+        if cookies.as_ref().is_some_and(|path| !path.is_file()) {
+            return Err(
+                "The signed-in session file is unavailable. Reconnect your account.".into(),
+            );
+        }
+        let mut runtimes = self.runtimes.clone();
+        runtimes.cookies = cookies;
+        runtimes.account_index = account_index;
+        runtimes.null_output = false;
+        start_runtime(runtimes)
+    }
+
+    /// Take a fresh prefetched stream for `source` (e.g. to hand directly to a
+    /// crossfade standby engine without re-running yt-dlp).
+    pub fn take_prepared(&self, source: &str) -> Option<PreparedStream> {
+        let validated = validate_source(source).ok()?;
+        self.preparation.take_cached(&validated.source)
+    }
+
     /// Applies locally, including for Jam guests. Options survive worker recovery.
     pub fn configure_audio(&self, options: AudioOptions) -> Result<(), String> {
         if !options.valid() {
@@ -244,16 +306,41 @@ impl PlaybackHandle {
         if self.shutdown_requested.load(Ordering::Acquire) {
             return Err("Playback is shutting down.".into());
         }
-        self.command_tx
-            .try_send(WorkerCommand::ConfigureAudio)
-            .map_err(command_queue_error)?;
         *self.audio_options.lock().unwrap_or_else(|p| p.into_inner()) = options;
         self.snapshot_write().audio_settings_error = false;
+        if !self.coalesced.audio.swap(true, Ordering::AcqRel) {
+            if let Err(error) = self.command_tx.try_send(WorkerCommand::ConfigureAudio) {
+                self.coalesced.audio.store(false, Ordering::Release);
+                return Err(command_queue_error(error));
+            }
+        }
         Ok(())
     }
 
     /// Queue a track and its initial position as one playback intent.
     pub fn load_at(&self, source: String, generation: u64, position: f64) -> Result<(), String> {
+        self.load_internal(source, generation, position, None)
+    }
+
+    /// Queue a track with an already-prepared stream (e.g. transferred from the
+    /// primary engine to a crossfade standby engine).
+    pub fn load_prepared_at(
+        &self,
+        source: String,
+        generation: u64,
+        position: f64,
+        prepared: PreparedStream,
+    ) -> Result<(), String> {
+        self.load_internal(source, generation, position, Some(prepared))
+    }
+
+    fn load_internal(
+        &self,
+        source: String,
+        generation: u64,
+        position: f64,
+        supplied_prepared: Option<PreparedStream>,
+    ) -> Result<(), String> {
         if !position.is_finite() || position < 0.0 {
             return Err("Start position must be a finite, non-negative number.".into());
         }
@@ -279,10 +366,15 @@ impl PlaybackHandle {
             return Err("The playback engine is shutting down.".into());
         }
         let epoch = next_epoch(self.supersede_epoch.load(Ordering::Acquire));
-        let (prepared, promised) = match self.preparation.take_for(&validated.source) {
-            prefetch::Taken::Ready(stream) => (Some(stream), None),
-            prefetch::Taken::InFlight(token) => (None, Some(token)),
-            prefetch::Taken::None => (None, None),
+        let (prepared, promised) = if let Some(stream) = supplied_prepared {
+            self.preparation.clear();
+            (Some(stream), None)
+        } else {
+            match self.preparation.take_for(&validated.source) {
+                prefetch::Taken::Ready(stream) => (Some(stream), None),
+                prefetch::Taken::InFlight(token) => (None, Some(token)),
+                prefetch::Taken::None => (None, None),
+            }
         };
         if let Err(error) = self.command_tx.try_send(WorkerCommand::Load(PendingLoad {
             prepared,
@@ -341,10 +433,18 @@ impl PlaybackHandle {
                 if self.shutdown_requested.load(Ordering::Acquire) {
                     return Err("The playback engine is shutting down.".into());
                 }
-                self.try_send(ActionCommand::Seek)?;
-                let mut intent = self.intent.lock().unwrap_or_else(|p| p.into_inner());
-                intent.seek = Some(seconds);
-                intent.seek_revision = next_epoch(intent.seek_revision);
+                {
+                    let mut intent = self.intent.lock().unwrap_or_else(|p| p.into_inner());
+                    intent.seek = Some(seconds);
+                    intent.seek_revision = next_epoch(intent.seek_revision);
+                }
+                self.snapshot_write().position = seconds;
+                if !self.coalesced.seek.swap(true, Ordering::AcqRel) {
+                    if let Err(error) = self.try_send(ActionCommand::Seek) {
+                        self.coalesced.seek.store(false, Ordering::Release);
+                        return Err(error);
+                    }
+                }
                 Ok(())
             }
             PlaybackCommand::SetVolume(volume) => {
@@ -358,15 +458,22 @@ impl PlaybackHandle {
                 if self.shutdown_requested.load(Ordering::Acquire) {
                     return Err("The playback engine is shutting down.".into());
                 }
-                self.command_tx
-                    .try_send(WorkerCommand::Action {
-                        epoch: self.supersede_epoch.load(Ordering::Acquire),
-                        command: ActionCommand::SetVolume,
-                    })
-                    .map_err(command_queue_error)?;
                 self.desired_volume
                     .store(volume.to_bits(), Ordering::Release);
                 self.snapshot_write().volume = volume;
+                if !self.coalesced.volume.swap(true, Ordering::AcqRel) {
+                    if let Err(error) = self
+                        .command_tx
+                        .try_send(WorkerCommand::Action {
+                            epoch: self.supersede_epoch.load(Ordering::Acquire),
+                            command: ActionCommand::SetVolume,
+                        })
+                        .map_err(command_queue_error)
+                    {
+                        self.coalesced.volume.store(false, Ordering::Release);
+                        return Err(error);
+                    }
+                }
                 Ok(())
             }
             PlaybackCommand::Stop => {
@@ -394,9 +501,14 @@ impl PlaybackHandle {
                 if self.shutdown_requested.load(Ordering::Acquire) {
                     return Err("The playback engine is shutting down.".into());
                 }
-                self.try_send(ActionCommand::SetPaused)?;
                 self.intent.lock().unwrap_or_else(|p| p.into_inner()).paused = paused;
                 self.snapshot_write().paused = paused;
+                if !self.coalesced.paused.swap(true, Ordering::AcqRel) {
+                    if let Err(error) = self.try_send(ActionCommand::SetPaused) {
+                        self.coalesced.paused.store(false, Ordering::Release);
+                        return Err(error);
+                    }
+                }
                 Ok(())
             }
             PlaybackCommand::TogglePause => {
@@ -407,10 +519,18 @@ impl PlaybackHandle {
                 if self.shutdown_requested.load(Ordering::Acquire) {
                     return Err("The playback engine is shutting down.".into());
                 }
-                let paused = !self.intent.lock().unwrap_or_else(|p| p.into_inner()).paused;
-                self.try_send(ActionCommand::SetPaused)?;
-                self.intent.lock().unwrap_or_else(|p| p.into_inner()).paused = paused;
+                let paused = {
+                    let mut intent = self.intent.lock().unwrap_or_else(|p| p.into_inner());
+                    intent.paused = !intent.paused;
+                    intent.paused
+                };
                 self.snapshot_write().paused = paused;
+                if !self.coalesced.paused.swap(true, Ordering::AcqRel) {
+                    if let Err(error) = self.try_send(ActionCommand::SetPaused) {
+                        self.coalesced.paused.store(false, Ordering::Release);
+                        return Err(error);
+                    }
+                }
                 Ok(())
             }
             PlaybackCommand::Shutdown => {
@@ -436,11 +556,14 @@ impl PlaybackHandle {
     /// stream URLs stay in memory briefly and failures use ordinary loading.
     /// Pass `None` when the queue has no upcoming song or changes account.
     pub fn prepare_next(&self, source: Option<&str>) -> Result<(), String> {
-        let _gate = self.send_gate.lock().unwrap_or_else(|p| p.into_inner());
         if self.shutdown_requested.load(Ordering::Acquire) {
             return Err("The playback engine is shutting down.".into());
         }
         let source = source.map(validate_source).transpose()?;
+        let _gate = self.send_gate.lock().unwrap_or_else(|p| p.into_inner());
+        if self.shutdown_requested.load(Ordering::Acquire) {
+            return Err("The playback engine is shutting down.".into());
+        }
         self.preparation.set(
             source
                 .filter(|s| s.is_youtube && self.yt_dlp_available)
@@ -554,6 +677,8 @@ struct WorkerControls {
     preparation_rx: watch::Receiver<prefetch::Request>,
     cookie_updates: Arc<CookieUpdates>,
     precise_position: Arc<AtomicBool>,
+    coalesced: Arc<CoalescedFlags>,
+    wake_callback: WakeCallback,
 }
 
 #[derive(Clone, Debug)]
@@ -563,22 +688,38 @@ struct RuntimePaths {
     account_index: u32,
     mpv: PathBuf,
     yt_dlp: Option<PathBuf>,
+    child_path_cache: Arc<OnceLock<OsString>>,
     #[cfg(feature = "jam-lab-null-audio")]
     null_audio_for_lab: bool,
 }
 
 impl RuntimePaths {
     fn discover() -> Result<Self, String> {
-        let mpv = find_runtime_binary(runtime_binary_name("mpv"))
-            .ok_or_else(|| {
+        static DISCOVERED: OnceLock<(PathBuf, Option<PathBuf>)> = OnceLock::new();
+        let (mpv, yt_dlp) = if let Some((mpv, yt_dlp)) = DISCOVERED.get() {
+            if mpv.is_file() {
+                (mpv.clone(), yt_dlp.clone())
+            } else {
+                let mpv = find_runtime_binary(runtime_binary_name("mpv")).ok_or_else(|| {
+                    format!("{} was not found. Place it in the app runtime directory, .tools/runtime, or add it to PATH.", runtime_binary_name("mpv"))
+                })?;
+                (mpv, Self::discover_yt_dlp())
+            }
+        } else {
+            let mpv = find_runtime_binary(runtime_binary_name("mpv")).ok_or_else(|| {
                 format!("{} was not found. Place it in the app runtime directory, .tools/runtime, or add it to PATH.", runtime_binary_name("mpv"))
             })?;
+            let yt_dlp = Self::discover_yt_dlp();
+            let _ = DISCOVERED.set((mpv.clone(), yt_dlp.clone()));
+            (mpv, yt_dlp)
+        };
         Ok(Self {
             null_output: false,
             cookies: None,
             account_index: 0,
             mpv,
-            yt_dlp: Self::discover_yt_dlp(),
+            yt_dlp,
+            child_path_cache: Arc::new(OnceLock::new()),
             #[cfg(feature = "jam-lab-null-audio")]
             null_audio_for_lab: false,
         })
@@ -742,6 +883,7 @@ struct RunningPlayer {
     reader_task: tokio::task::JoinHandle<()>,
     session_id: u64,
     audio: PlayerAudio,
+    last_sent_volume: f64,
 }
 
 #[cfg(any(windows, unix))]
@@ -817,6 +959,12 @@ impl Drop for OwnedChild {
 
 #[cfg(windows)]
 struct OwnedJob(windows_sys::Win32::Foundation::HANDLE);
+
+// SAFETY: A Win32 Job Object HANDLE is a process-wide kernel object handle
+// with unique ownership in `OwnedJob`; transferring it across threads to
+// terminate/close on a blocking pool thread is safe.
+#[cfg(windows)]
+unsafe impl Send for OwnedJob {}
 
 #[cfg(windows)]
 impl OwnedJob {
@@ -920,6 +1068,7 @@ struct PlayerState {
     next_request_id: i64,
     requests: HashMap<i64, RequestPurpose>,
     prepared_fallback: Option<PendingLoad>,
+    last_load_used_ytdl: bool,
 }
 
 #[cfg(any(windows, unix))]
@@ -931,6 +1080,58 @@ enum RequestPurpose {
 enum IpcEvent {
     Line { session_id: u64, line: String },
     Closed { session_id: u64 },
+}
+
+#[cfg(any(windows, unix))]
+fn notify_wake(wake: &Mutex<Option<Arc<dyn Fn() + Send + Sync>>>) {
+    let cb = wake.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(cb) = cb {
+        cb();
+    }
+}
+
+#[cfg(any(windows, unix))]
+async fn retire_player(mut running: RunningPlayer, retired: &mut Vec<tokio::task::JoinHandle<()>>) {
+    retired.retain(|h| !h.is_finished());
+    let _ = tokio::time::timeout(
+        Duration::from_millis(50),
+        send_ipc_command(&mut running.writer, json!(["quit"]), None),
+    )
+    .await;
+    running.reader_task.abort();
+    let _ = (&mut running.reader_task).await;
+    let RunningPlayer {
+        mut child,
+        mut _cookie_copy,
+        cookie_updates,
+        account_index,
+        writer,
+        ..
+    } = running;
+    drop(writer);
+    retired.push(tokio::task::spawn_blocking(move || {
+        let deadline = Instant::now() + SHUTDOWN_GRACE;
+        let mut poll_ms = 5_u64;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(poll_ms));
+                    poll_ms = (poll_ms * 2).min(25);
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+            }
+        }
+        if child.terminate_tree().is_ok() {
+            if let Some(copy) = &mut _cookie_copy {
+                copy.publish_update(account_index, &cookie_updates);
+            }
+        }
+    }));
 }
 
 #[cfg(any(windows, unix))]
@@ -952,19 +1153,20 @@ async fn run_worker(
         preparation_rx,
         cookie_updates,
         precise_position,
+        coalesced,
+        wake_callback,
     } = controls;
     let (ipc_event_tx, mut ipc_event_rx) = mpsc::channel(IPC_EVENT_CAPACITY);
     let mut player: Option<RunningPlayer> = None;
+    let mut retired_players: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut state = PlayerState::default();
     let mut track: Option<recovery::Track> = None;
     let mut next_session_id = 1_u64;
     let mut watchdog = tokio::time::interval(Duration::from_millis(250));
     watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // A launched player waiting for the extraction already running for its
-    // song. Polled on its own branch so commands keep flowing meanwhile.
+    // song. Woken immediately by `preparation.promoted_notified()`.
     let mut pending_promise: Option<(u64, Instant)> = None;
-    let mut promise_poll = tokio::time::interval(Duration::from_millis(20));
-    promise_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // mpv reports time-pos ~17 times a second when observed. Ask for it at the
     // rate playback actually needs instead (see `position_poll_interval`).
     let mut position_due = tokio::time::Instant::now();
@@ -979,6 +1181,10 @@ async fn run_worker(
 
     loop {
         let mut fault = false;
+        let promise_deadline =
+            pending_promise.map(|(_, since)| tokio::time::Instant::from_std(since + PROMOTED_WAIT));
+        let promise_notified = preparation.promoted_notified();
+        tokio::pin!(promise_notified);
         tokio::select! {
             biased;
             changed = shutdown_rx.changed() => {
@@ -988,18 +1194,81 @@ async fn run_worker(
                 let Some(command) = command else { break; };
                 match command {
                     WorkerCommand::Load(load) => {
-                        let current = {
+                        let accepted = {
                             let _gate = send_gate.lock().unwrap_or_else(|p| p.into_inner());
-                            load.epoch == supersede_epoch.load(Ordering::Acquire)
+                            if load.epoch != supersede_epoch.load(Ordering::Acquire) {
+                                None
+                            } else {
+                                Some(intent.lock().unwrap_or_else(|p| p.into_inner()).clone())
+                            }
                         };
-                        if !current { continue; }
+                        let Some(accepted) = accepted else { continue; };
                         if let Some((token, _)) = pending_promise.take() { preparation.abandon(token); }
-                        if let Some(mut old) = player.take() { terminate_player(&mut old).await; }
-                        state = PlayerState::default();
-                        track = Some(recovery::Track::new(load, Instant::now()));
-                        // User loads are due now. Keep periodic ticks for recovery,
-                        // but don't make a new track wait for the next one.
-                        watchdog.reset_immediately();
+
+                        let mut can_reuse = player.as_mut().is_some_and(|running| {
+                            let alive = running.child.try_wait().ok().flatten().is_none();
+                            // A song still loading may yet report its own
+                            // start-file, which would be taken for the new one's.
+                            let prev_safe = state.awaiting_start.is_none()
+                                && track.as_ref().is_none_or(|t| t.loaded);
+                            alive && prev_safe
+                        });
+                        if can_reuse && load.prepared.is_none() {
+                            if let (Some(running), Some(canonical)) = (player.as_mut(), runtimes.cookies.as_deref()) {
+                                if let Some(copy) = running._cookie_copy.as_mut() {
+                                    if copy.refresh_from(canonical).is_err() {
+                                        can_reuse = false;
+                                    }
+                                }
+                            }
+                        }
+
+                        if can_reuse {
+                            let now = Instant::now();
+                            state = PlayerState::default();
+                            let mut current = recovery::Track::new(load, now);
+                            current.apply_seek(&accepted, now);
+                            current.session_started(now);
+                            let options = audio_options.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                            let volume = f64::from_bits(desired_volume.load(Ordering::Acquire));
+                            if let Some(running) = player.as_mut() {
+                                if running.audio.configure(&mut running.writer, &options).await.is_err() {
+                                    fault = true;
+                                } else if (volume - running.last_sent_volume).abs() > f64::EPSILON {
+                                    if send_ipc_command(&mut running.writer, json!(["set_property", "volume", volume]), None).await.is_err() {
+                                        fault = true;
+                                    } else {
+                                        running.last_sent_volume = volume;
+                                    }
+                                }
+                                if !fault {
+                                    if let Some(token) = current.load.promised.take() {
+                                        if let Some(stream) = preparation.promoted_result(token) {
+                                            if stream.is_none() { preparation.abandon(token); }
+                                            let mut next_load = current.load.clone();
+                                            next_load.prepared = stream;
+                                            fault = begin_load_at(running, &mut state, &mut next_load, current.position).await.is_err();
+                                        } else {
+                                            pending_promise = Some((token, Instant::now()));
+                                        }
+                                    } else {
+                                        let mut next_load = current.load.clone();
+                                        fault = begin_load_at(running, &mut state, &mut next_load, current.position).await.is_err();
+                                    }
+                                }
+                            }
+                            track = Some(current);
+                            watchdog.reset();
+                        } else {
+                            if let Some(old) = player.take() {
+                                retire_player(old, &mut retired_players).await;
+                            }
+                            state = PlayerState::default();
+                            track = Some(recovery::Track::new(load, Instant::now()));
+                            // User loads are due now. Keep periodic ticks for recovery,
+                            // but don't make a new track wait for the next one.
+                            watchdog.reset_immediately();
+                        }
                     }
                     WorkerCommand::Stop { epoch } => {
                         let current = {
@@ -1010,9 +1279,12 @@ async fn run_worker(
                         if let Some((token, _)) = pending_promise.take() { preparation.abandon(token); }
                         track = None;
                         state = PlayerState::default();
-                        if let Some(mut running) = player.take() { terminate_player(&mut running).await; }
+                        if let Some(running) = player.take() {
+                            retire_player(running, &mut retired_players).await;
+                        }
                     }
                     WorkerCommand::ConfigureAudio => {
+                        coalesced.audio.store(false, Ordering::Release);
                         let options = {
                             let _gate = send_gate.lock().unwrap_or_else(|p| p.into_inner());
                             audio_options.lock().unwrap_or_else(|p| p.into_inner()).clone()
@@ -1022,6 +1294,11 @@ async fn run_worker(
                         }
                     }
                     WorkerCommand::Action { epoch, command } => {
+                        match command {
+                            ActionCommand::SetPaused => coalesced.paused.store(false, Ordering::Release),
+                            ActionCommand::Seek => coalesced.seek.store(false, Ordering::Release),
+                            ActionCommand::SetVolume => coalesced.volume.store(false, Ordering::Release),
+                        }
                         // Accepted targets are authoritative, including controls queued
                         // while reconnecting. Pause/seek wait until the file is ready.
                         let accepted = {
@@ -1036,16 +1313,29 @@ async fn run_worker(
                                 fault = running.audio.set_paused(&mut running.writer, accepted.paused).await.is_err();
                             }
                         }
+                        let mut volume_update = None;
                         let command = match command {
                             ActionCommand::Seek if ready => track.as_mut().and_then(|track|
                                 track.apply_seek(&accepted, Instant::now()))
                                 .map(|seconds| json!(["seek", seconds, "absolute+exact"])),
-                            ActionCommand::SetVolume => Some(json!(["set_property", "volume",
-                                f64::from_bits(desired_volume.load(Ordering::Acquire))])),
+                            ActionCommand::SetVolume => {
+                                let volume = f64::from_bits(desired_volume.load(Ordering::Acquire));
+                                if player.as_ref().is_some_and(|r| (volume - r.last_sent_volume).abs() <= f64::EPSILON) {
+                                    None
+                                } else {
+                                    volume_update = Some(volume);
+                                    Some(json!(["set_property", "volume", volume]))
+                                }
+                            }
                             _ => None,
                         };
                         if let (Some(command), Some(running)) = (command, player.as_mut()) {
                             fault = send_ipc_command(&mut running.writer, command, None).await.is_err();
+                            if !fault {
+                                if let Some(volume) = volume_update {
+                                    running.last_sent_volume = volume;
+                                }
+                            }
                         }
                         // Report where a seek or pause landed, even while paused.
                         position_once = true;
@@ -1082,7 +1372,9 @@ async fn run_worker(
                                 continue;
                             }
                             let loaded;
+                            let mut ended_now = false;
                             let mut fade_level = None;
+                            let mut inline_fallback = None;
                             {
                                 let _gate = send_gate.lock().unwrap_or_else(|p| p.into_inner());
                                 let generation = desired_generation.load(Ordering::Acquire);
@@ -1092,77 +1384,93 @@ async fn run_worker(
                                 if !current { continue; }
                                 let active = active_is_current(&state, generation, epoch);
                                 let event = message.get("event").and_then(Value::as_str);
-                                let matching_end = active && event == Some("end-file")
-                                    && message.get("playlist_entry_id").and_then(Value::as_u64) == state.active_entry_id;
-                                fault = track.as_ref().is_some_and(|track|
-                                    recovery::message_failed(&state, track, &message, generation, epoch));
-                                // Retain the prepared fallback's generation/entry checks;
-                                // recovery always reloads its original source, never its URL.
-                                let prepared_failed = take_prepared_fallback(&mut state, &message, generation, epoch).is_some();
-                                fault |= prepared_failed;
-                                loaded = active && event == Some("file-loaded");
-                                let mut view = snapshot_write(&snapshot);
                                 if event == Some("log-message") {
                                     // Opt-in diagnostics: TIDE_DEBUG_MPV_LOG prints raw
                                     // warning/error lines with stream URLs redacted.
-                                    if std::env::var_os("TIDE_DEBUG_MPV_LOG").is_some() {
+                                    if debug_mpv_log() {
                                         let text = message.get("text").and_then(Value::as_str).unwrap_or_default();
                                         let redacted: Vec<&str> = text.split_whitespace()
                                             .map(|w| if w.contains("://") { "<url>" } else { w }).collect();
                                         eprintln!("MPV[{}] {}", message.get("prefix").and_then(Value::as_str).unwrap_or_default(), redacted.join(" "));
                                     }
                                     if let Some(failure) = recovery::source_failure(&message) {
-                                        view.source_failure = Some(failure);
+                                        snapshot_write(&snapshot).source_failure = Some(failure);
                                     }
                                     continue;
                                 }
-                                if matching_end && fault {
-                                    view.output_unavailable = recovery::output_failure(&message);
-                                }
-                                if loaded { view.output_unavailable = false; }
-                                // Do not publish an intermediate ended/error state: the app
-                                // may otherwise advance the queue before recovery is scheduled.
-                                if !fault {
-                                    apply_ipc_message(&mut state, &mut view, &message, generation, epoch);
-                                    if let Some(current) = track.as_mut() {
-                                        if loaded { current.file_loaded(Instant::now()); }
-                                        if active && event == Some("property-change") {
-                                            match message.get("name").and_then(Value::as_str) {
-                                                Some("time-pos") => {
-                                                    if let Some(position) = message.get("data").and_then(finite_non_negative) {
-                                                        current.observe_position(position, Instant::now());
-                                                        view.position = current.position;
-                                                        fade_level = Some(fade_gain(current.position, current.duration));
+                                let matching_end = active && event == Some("end-file")
+                                    && message.get("playlist_entry_id").and_then(Value::as_u64) == state.active_entry_id;
+                                if let Some(fallback) = take_prepared_fallback(&mut state, &message, generation, epoch) {
+                                    // Prepared CDN stream failed before playback started;
+                                    // immediately fall back to the original source on the
+                                    // live mpv process without sleeping or burning a retry.
+                                    preparation.forget(&fallback.source);
+                                    inline_fallback = Some(fallback);
+                                    loaded = false;
+                                } else {
+                                    fault = track.as_ref().is_some_and(|track|
+                                        recovery::message_failed(&state, track, &message, generation, epoch));
+                                    loaded = active && event == Some("file-loaded");
+                                    let mut view = snapshot_write(&snapshot);
+                                    if matching_end && fault {
+                                        view.output_unavailable = recovery::output_failure(&message);
+                                    }
+                                    if loaded { view.output_unavailable = false; }
+                                    // Do not publish an intermediate ended/error state: the app
+                                    // may otherwise advance the queue before recovery is scheduled.
+                                    if !fault {
+                                        apply_ipc_message(&mut state, &mut view, &message, generation, epoch);
+                                        if let Some(current) = track.as_mut() {
+                                            if loaded { current.file_loaded(Instant::now()); }
+                                            if active && event == Some("property-change") {
+                                                match message.get("name").and_then(Value::as_str) {
+                                                    Some("time-pos") => {
+                                                        if let Some(position) = message.get("data").and_then(finite_non_negative) {
+                                                            current.observe_position(position, Instant::now());
+                                                            view.position = current.position;
+                                                            fade_level = Some(fade_gain(current.position, current.duration));
+                                                        }
                                                     }
-                                                }
-                                                Some("duration") => {
-                                                    if let Some(duration) = message.get("data").and_then(finite_non_negative) {
-                                                        // Some demuxers shorten duration to the
-                                                        // bytes received immediately before EOF.
-                                                        // Keep the known full duration for recovery.
-                                                        current.duration = current.duration.max(duration);
-                                                        view.duration = current.duration;
+                                                    Some("duration") => {
+                                                        if let Some(duration) = message.get("data").and_then(finite_non_negative) {
+                                                            // Some demuxers shorten duration to the
+                                                            // bytes received immediately before EOF.
+                                                            // Keep the known full duration for recovery.
+                                                            current.duration = current.duration.max(duration);
+                                                            view.duration = current.duration;
+                                                        }
                                                     }
+                                                    _ => {}
                                                 }
-                                                _ => {}
                                             }
                                         }
+                                        if matching_end && view.ended {
+                                            track = None;
+                                            ended_now = true;
+                                        }
                                     }
-                                    if matching_end && view.ended { track = None; }
+                                    view.volume = f64::from_bits(desired_volume.load(Ordering::Acquire));
+                                    view.paused = intent.lock().unwrap_or_else(|p| p.into_inner()).paused || view.ended;
                                 }
-                                view.volume = f64::from_bits(desired_volume.load(Ordering::Acquire));
-                                view.paused = intent.lock().unwrap_or_else(|p| p.into_inner()).paused || view.ended;
+                            }
+                            if let Some(mut fallback) = inline_fallback {
+                                if let (Some(current), Some(running)) = (track.as_mut(), player.as_mut()) {
+                                    current.load.prepared = None;
+                                    if let Some(canonical) = runtimes.cookies.as_deref() {
+                                        if let Some(copy) = running._cookie_copy.as_mut() {
+                                            let _ = copy.refresh_from(canonical);
+                                        }
+                                    }
+                                    fault = begin_load_at(running, &mut state, &mut fallback, current.position).await.is_err();
+                                } else {
+                                    fault = true;
+                                }
                             }
                             // Commands can't be sent while the snapshot lock is held.
                             if let (Some(level), Some(running)) = (fade_level, player.as_mut()) {
                                 running.audio.update_fade(&mut running.writer, level).await;
                             }
                             if loaded && !fault {
-                                if let Some(running) = player.as_mut() {
-                                    if let Some(copy) = &mut running._cookie_copy {
-                                        copy.publish_update(running.account_index, &running.cookie_updates);
-                                    }
-                                }
                                 let accepted = intent.lock().unwrap_or_else(|p| p.into_inner()).clone();
                                 if let (Some(current), Some(running)) = (track.as_mut(), player.as_mut()) {
                                     if let Some(seconds) = current.apply_seek(&accepted, Instant::now()) {
@@ -1174,6 +1482,16 @@ async fn run_worker(
                                 }
                                 position_once = true;
                                 position_due = tokio::time::Instant::now();
+                                if !fault && state.last_load_used_ytdl {
+                                    if let Some(running) = player.as_mut() {
+                                        if let Some(copy) = &mut running._cookie_copy {
+                                            copy.publish_update(running.account_index, &running.cookie_updates);
+                                        }
+                                    }
+                                }
+                                notify_wake(&wake_callback);
+                            } else if ended_now {
+                                notify_wake(&wake_callback);
                             }
                         }
                     }
@@ -1181,13 +1499,22 @@ async fn run_worker(
                         if player.as_ref().is_some_and(|running| running.session_id == session_id) => {
                         fault = track.is_some();
                         if !fault {
-                            if let Some(mut failed) = player.take() { terminate_player(&mut failed).await; }
+                            if let Some(failed) = player.take() {
+                                retire_player(failed, &mut retired_players).await;
+                            }
                         }
                     }
                     _ => {}
                 }
             }
-            _ = promise_poll.tick(), if pending_promise.is_some() => {
+            _ = async {
+                if let Some(deadline) = promise_deadline {
+                    tokio::select! {
+                        () = &mut promise_notified => {}
+                        () = tokio::time::sleep_until(deadline) => {}
+                    }
+                }
+            }, if pending_promise.is_some() => {
                 let Some((token, since)) = pending_promise else { continue; };
                 let live = !*shutdown_rx.borrow() && track.as_ref().is_some_and(|current|
                     current.load.epoch == supersede_epoch.load(Ordering::Acquire));
@@ -1232,7 +1559,7 @@ async fn run_worker(
                     position_polls = position_polls.wrapping_add(1);
                 }
             }
-            _ = watchdog.tick() => {
+            _ = watchdog.tick(), if track.is_some() => {
                 let accepted = {
                     let _gate = send_gate.lock().unwrap_or_else(|p| p.into_inner());
                     intent.lock().unwrap_or_else(|p| p.into_inner()).clone()
@@ -1242,7 +1569,9 @@ async fn run_worker(
                     let now = Instant::now();
                     if current.retry_at.is_some_and(|retry_at| now >= retry_at) {
                         if let Some((token, _)) = pending_promise.take() { preparation.abandon(token); }
-                        if let Some(mut old) = player.take() { terminate_player(&mut old).await; }
+                        if let Some(old) = player.take() {
+                            retire_player(old, &mut retired_players).await;
+                        }
                         state = PlayerState::default();
                         current.apply_seek(&accepted, now);
                         current.session_started(now);
@@ -1259,9 +1588,15 @@ async fn run_worker(
                                     || running.audio.configure(&mut running.writer, &options).await.is_err() {
                                     fault = true;
                                 } else if let Some(token) = current.load.promised.take() {
-                                    // mpv started meanwhile; load once the extraction already
-                                    // running for this song finishes instead of repeating it.
-                                    pending_promise = Some((token, Instant::now()));
+                                    // Check synchronously first in case extraction finished during launch.
+                                    if let Some(stream) = preparation.promoted_result(token) {
+                                        if stream.is_none() { preparation.abandon(token); }
+                                        let mut load = current.load.clone();
+                                        load.prepared = stream;
+                                        fault = begin_load_at(&mut running, &mut state, &mut load, current.position).await.is_err();
+                                    } else {
+                                        pending_promise = Some((token, Instant::now()));
+                                    }
                                 } else {
                                     let mut load = current.load.clone();
                                     // Resume via mpv's per-file start option before audio starts.
@@ -1292,8 +1627,9 @@ async fn run_worker(
                     {
                         continue;
                     }
-                    let retry = current.schedule_retry(Instant::now());
                     let mut view = snapshot_write(&snapshot);
+                    let keep_prepared = view.output_unavailable;
+                    let retry = current.schedule_retry_with(Instant::now(), keep_prepared);
                     view.loading = retry;
                     view.retry_attempt = current.retry_attempt();
                     clear_audio_details(&mut view);
@@ -1313,8 +1649,8 @@ async fn run_worker(
             if let Some((token, _)) = pending_promise.take() {
                 preparation.abandon(token);
             }
-            if let Some(mut failed) = player.take() {
-                terminate_player(&mut failed).await;
+            if let Some(failed) = player.take() {
+                retire_player(failed, &mut retired_players).await;
             }
             state = PlayerState::default();
             if !retry {
@@ -1322,11 +1658,15 @@ async fn run_worker(
                     preparation.abandon(token);
                 }
                 track = None;
+                notify_wake(&wake_callback);
             }
         }
     }
     if let Some(mut running) = player.take() {
         terminate_player(&mut running).await;
+    }
+    for handle in retired_players {
+        let _ = handle.await;
     }
     preparation.close();
     let _ = preparation_task.await;
@@ -1406,10 +1746,10 @@ async fn launch_player(
         .arg("--ytdl=yes")
         .arg("--ytdl-format=bestaudio/best")
         .arg("--cache=yes")
-        .arg("--cache-secs=20")
-        .arg("--demuxer-readahead-secs=5")
+        .arg("--cache-secs=60")
+        .arg("--demuxer-readahead-secs=60")
         .arg("--demuxer-max-bytes=16MiB")
-        .arg("--demuxer-max-back-bytes=2MiB")
+        .arg("--demuxer-max-back-bytes=4MiB")
         .arg(format!("--volume={volume}"))
         .arg(format!("--input-ipc-server={pipe_path}"))
         .stdin(Stdio::null())
@@ -1478,6 +1818,7 @@ async fn launch_player(
         .map_err(|e| format!("Could not start mpv: {e}"))?;
     let started = Instant::now();
 
+    let mut connect_backoff_ms = 2_u64;
     let client = loop {
         if *shutdown_rx.borrow() || desired_epoch.load(Ordering::Acquire) != epoch {
             return Ok(None);
@@ -1493,13 +1834,15 @@ async fn launch_player(
         match connect_ipc(&pipe_path).await {
             Ok(client) => break client,
             Err(_) if started.elapsed() < IPC_CONNECT_TIMEOUT => {
+                let wait = Duration::from_millis(connect_backoff_ms);
+                connect_backoff_ms = (connect_backoff_ms * 2).min(25);
                 tokio::select! {
                     changed = shutdown_rx.changed() => {
                         if changed.is_err() || *shutdown_rx.borrow() {
                             return Ok(None);
                         }
                     }
-                    _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+                    _ = tokio::time::sleep(wait) => {}
                 }
             }
             Err(error) => {
@@ -1538,9 +1881,9 @@ async fn launch_player(
         }
     });
 
-    // Send initial controls before a track is loaded. These commands never
-    // include user input and use JSON arguments rather than text IPC syntax.
-    let mut running = RunningPlayer {
+    // Initial audio options (--audio-device=auto, --audio-exclusive=no,
+    // --volume={volume}, volume-gain=0.0, af="") are already set on the CLI.
+    let running = RunningPlayer {
         child,
         _cookie_copy: cookie_copy,
         cookie_updates,
@@ -1549,23 +1892,14 @@ async fn launch_player(
         reader_task,
         session_id,
         audio: PlayerAudio::default(),
+        last_sent_volume: volume,
     };
-    if let Err(error) = send_ipc_command(
-        &mut running.writer,
-        json!(["set_property", "volume", volume]),
-        None,
-    )
-    .await
-    {
-        terminate_player(&mut running).await;
-        return Err(format!("Could not initialize mpv IPC: {error}"));
-    }
     Ok(Some(running))
 }
 
 #[cfg(any(windows, unix))]
 async fn read_ipc_line(reader: &mut (impl AsyncBufRead + Unpin)) -> io::Result<Option<String>> {
-    let mut line = Vec::new();
+    let mut line = Vec::with_capacity(256);
     loop {
         let available = reader.fill_buf().await?;
         if available.is_empty() {
@@ -1614,12 +1948,22 @@ fn unique_pipe_path() -> String {
 /// with no extractor error to classify. These clients give URLs mpv can open.
 pub(crate) const PLAYER_CLIENTS: &str = "web_music,visionos";
 
+#[cfg(any(windows, unix))]
+fn debug_mpv_log() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| env::var_os("TIDE_DEBUG_MPV_LOG").is_some())
+}
+
 /// Opt-in diagnostics: with `TIDE_TIMINGS_LOG` set to a file path, append one
 /// `event milliseconds` line per measured span. Names and numbers only; never
 /// sources, URLs or account details.
 pub(crate) fn timing(event: &'static str, elapsed: Duration) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("TIDE_TIMINGS_LOG") else {
+    static PATH: OnceLock<Option<OsString>> = OnceLock::new();
+    let Some(path) = PATH
+        .get_or_init(|| env::var_os("TIDE_TIMINGS_LOG"))
+        .as_ref()
+    else {
         return;
     };
     if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
@@ -1633,8 +1977,10 @@ pub(crate) fn timing(event: &'static str, elapsed: Duration) {
 
 /// The `--extractor-args` value shared by playback and preparation.
 pub(crate) fn extractor_args(account_index: u32) -> String {
-    let clients =
-        std::env::var("TIDE_YTDL_PLAYER_CLIENT").unwrap_or_else(|_| PLAYER_CLIENTS.to_owned());
+    static CLIENTS: OnceLock<String> = OnceLock::new();
+    let clients = CLIENTS.get_or_init(|| {
+        env::var("TIDE_YTDL_PLAYER_CLIENT").unwrap_or_else(|_| PLAYER_CLIENTS.to_owned())
+    });
     let mut args = format!("youtube:player_client={clients}");
     if account_index > 0 {
         args.push_str(";player_skip=webpage,configs");
@@ -1644,6 +1990,9 @@ pub(crate) fn extractor_args(account_index: u32) -> String {
 
 #[cfg(any(windows, unix))]
 fn child_path(runtimes: &RuntimePaths) -> Result<OsString, String> {
+    if let Some(cached) = runtimes.child_path_cache.get() {
+        return Ok(cached.clone());
+    }
     let mut paths = Vec::new();
     if let Some(directory) = runtimes.mpv.parent() {
         paths.push(directory.to_path_buf());
@@ -1656,8 +2005,10 @@ fn child_path(runtimes: &RuntimePaths) -> Result<OsString, String> {
     if let Some(inherited) = env::var_os("PATH") {
         paths.extend(env::split_paths(&inherited));
     }
-    env::join_paths(paths)
-        .map_err(|error| format!("Could not prepare the mpv runtime PATH: {error}"))
+    let joined = env::join_paths(paths)
+        .map_err(|error| format!("Could not prepare the mpv runtime PATH: {error}"))?;
+    let _ = runtimes.child_path_cache.set(joined.clone());
+    Ok(joined)
 }
 
 /// Request ids for polled properties; see [`polled_property`].
@@ -1866,6 +2217,7 @@ async fn begin_load_at(
     )
     .await?;
     let mut command = if let Some(prepared) = &load.prepared {
+        state.last_load_used_ytdl = false;
         state.prepared_fallback = Some(PendingLoad {
             source: load.source.clone(),
             generation: load.generation,
@@ -1875,6 +2227,8 @@ async fn begin_load_at(
         });
         prepared.load_command()
     } else {
+        state.last_load_used_ytdl =
+            load.source.starts_with("http://") || load.source.starts_with("https://");
         state.prepared_fallback = None;
         json!(["loadfile", load.source, "replace", -1, {}])
     };
@@ -1939,7 +2293,7 @@ fn apply_ipc_message(
     if message.get("event").and_then(Value::as_str) == Some("property-change")
         && message.get("name").and_then(Value::as_str) == Some("audio-device-list")
     {
-        snapshot.audio_devices = audio_options::devices(&message["data"]);
+        snapshot.audio_devices = Arc::from(audio_options::devices(&message["data"]));
         return;
     }
     if message.get("event").and_then(Value::as_str) == Some("property-change")

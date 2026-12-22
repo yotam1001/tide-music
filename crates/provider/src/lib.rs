@@ -365,7 +365,7 @@ pub struct LyricWord {
     pub end_byte: usize,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum BrowseSection {
     Albums,
@@ -508,7 +508,7 @@ fn decode_helper_reply(bytes: &[u8]) -> Result<HelperReply, &'static str> {
     let response: Response = serde_json::from_slice(bytes)
         .map_err(|_| "Account helper returned an unsupported response")?;
     let mut refreshed = RefreshedHeaders::default();
-    if matches!(
+    if (matches!(
         response,
         Response::Library { .. }
             | Response::Tracks { .. }
@@ -522,14 +522,18 @@ fn decode_helper_reply(bytes: &[u8]) -> Result<HelperReply, &'static str> {
             | Response::Artists { .. }
             | Response::Lyrics { .. }
             | Response::Feedback { .. }
-    ) || matches!(&response, Response::Error { code } if code.starts_with("feedback_") || code == "lyrics_unavailable")
+    ) || matches!(&response, Response::Error { code } if code.starts_with("feedback_") || code == "lyrics_unavailable"))
+        && bytes.windows(19).any(|w| w == b"\"refreshed_headers\"")
     {
         if let Ok(document) = serde_json::from_slice::<RefreshEnvelope>(bytes) {
-            let mut encoded = serde_json::to_vec(&document.refreshed_headers.0).unwrap_or_default();
-            if encoded.len() <= MAX_SESSION {
-                refreshed.0 = parse_headers(&encoded).ok();
+            if !document.refreshed_headers.0.is_null() {
+                let mut encoded =
+                    serde_json::to_vec(&document.refreshed_headers.0).unwrap_or_default();
+                if encoded.len() <= MAX_SESSION {
+                    refreshed.0 = parse_headers(&encoded).ok();
+                }
+                encoded.zeroize();
             }
-            encoded.zeroize();
         }
     }
     Ok(HelperReply {
@@ -1184,7 +1188,12 @@ impl Provider {
             input.zeroize();
             return Err(SessionImportError::InvalidHeaders);
         }
-        let result = execute_helper(&input, cancel.clone(), Duration::from_secs(60));
+        let result = execute_helper(
+            &input,
+            cancel.clone(),
+            Duration::from_secs(60),
+            Reuse::Never,
+        );
         input.zeroize();
         match result
             .map_err(|_| {
@@ -1374,6 +1383,8 @@ impl Provider {
         })()
     }
     pub fn disconnect(&self) -> Result<(), String> {
+        #[cfg(any(windows, unix))]
+        close_warm_helpers();
         remove_stale_leases(&self.directory);
         #[cfg(unix)]
         if let Err(error) = fs::symlink_metadata(&self.directory) {
@@ -1433,13 +1444,15 @@ impl Provider {
         let mut headers = headers?;
         let revision = headers.remove(CONNECTION_REVISION);
         if revision.as_ref().is_some_and(|value| {
-            let parts: Vec<_> = value.split('-').collect();
+            let mut parts = value.split('-');
             value.len() > 100
-                || parts.len() != 4
-                || parts[0] != "v1"
-                || parts[1..]
-                    .iter()
-                    .any(|part| part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit()))
+                || parts.next() != Some("v1")
+                || (0..3).any(|_| {
+                    parts.next().is_none_or(|part| {
+                        part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit())
+                    })
+                })
+                || parts.next().is_some()
         }) {
             for value in headers.values_mut() {
                 value.zeroize();
@@ -1460,22 +1473,38 @@ impl Provider {
         }
         Ok(Some(connection))
     }
-    /// Capture identity and playback cookies under the same session guard.
+    /// Capture identity and playback cookies under the same session guard (single decrypt).
     pub fn playback_connection(
         &self,
     ) -> Result<(Option<SavedConnection>, Option<CookieLease>), String> {
         let _guard = SessionWriteLock::try_acquire(&self.directory)?;
-        Ok((self.saved_connection()?, self.cookie_lease()?))
+        if !self.is_connected() {
+            return Ok((None, None));
+        }
+        let (mut headers, revision) = self.read_session()?;
+        let connection = SavedConnection::from_headers(&headers, revision);
+        let lease = self.cookie_lease_from_headers(&mut headers)?;
+        Ok((Some(connection), lease))
     }
     pub fn cookie_lease(&self) -> Result<Option<CookieLease>, String> {
         if !self.is_connected() {
             return Ok(None);
         }
         let mut headers = self.headers()?;
-        let mut jar = cookie_jar(headers.get("cookie").ok_or("Saved session has no cookie")?)?;
+        self.cookie_lease_from_headers(&mut headers)
+    }
+    fn cookie_lease_from_headers(
+        &self,
+        headers: &mut BTreeMap<String, String>,
+    ) -> Result<Option<CookieLease>, String> {
+        let jar = headers
+            .get("cookie")
+            .ok_or("Saved session has no cookie")
+            .and_then(|cookie| cookie_jar(cookie));
         for value in headers.values_mut() {
             value.zeroize();
         }
+        let mut jar = jar.map_err(str::to_string)?;
         let name = format!(
             "playback-{}-{}.txt",
             std::process::id(),
@@ -1517,8 +1546,20 @@ impl Provider {
     }
 
     pub fn refresh_cookie_lease(&self, lease: &CookieLease) -> Result<(), String> {
+        let mut headers = self.headers()?;
+        self.refresh_cookie_lease_with_headers(lease, &mut headers)
+    }
+
+    fn refresh_cookie_lease_with_headers(
+        &self,
+        lease: &CookieLease,
+        headers: &mut BTreeMap<String, String>,
+    ) -> Result<(), String> {
         #[cfg(unix)]
         if directory_is_linked(&self.directory) {
+            for value in headers.values_mut() {
+                value.zeroize();
+            }
             return Err("Account storage must be an ordinary private directory".into());
         }
         let root = self
@@ -1542,9 +1583,11 @@ impl Provider {
                     && name.ends_with(".txt")
             })
         {
+            for value in headers.values_mut() {
+                value.zeroize();
+            }
             return Err("Playback cookie lease is outside account storage".into());
         }
-        let mut headers = self.headers()?;
         let jar = headers
             .get("cookie")
             .ok_or("Saved session has no cookie")
@@ -1577,8 +1620,8 @@ impl Provider {
                 file.set_permissions(fs::Permissions::from_mode(0o600))
                     .map_err(|_| "Could not update signed-in playback")?;
             }
-            file.sync_all()
-                .map_err(|_| "Could not update signed-in playback")?;
+            // Ephemeral runtime-only lease: atomic rename prevents partial reads
+            // without stalling callers on synchronous fsync().
             drop(file);
             fs::rename(&temporary, &lease.path).map_err(|_| "Could not update signed-in playback")
         })();
@@ -1598,10 +1641,18 @@ impl Provider {
     ) -> Result<(), String> {
         let _session_lock =
             SessionWriteLock::try_acquire(&self.directory).map_err(str::to_string)?;
-        if self.saved_connection()?.as_ref() != Some(expected) {
+        if !self.is_connected() {
             return Err("Saved connection changed; retry adoption".into());
         }
-        self.refresh_cookie_lease(lease)
+        let (mut headers, revision) = self.read_session()?;
+        let current = SavedConnection::from_headers(&headers, revision);
+        if &current != expected {
+            for value in headers.values_mut() {
+                value.zeroize();
+            }
+            return Err("Saved connection changed; retry adoption".into());
+        }
+        self.refresh_cookie_lease_with_headers(lease, &mut headers)
     }
 
     /// Merge only scoped extractor changes based on the still-current session.
@@ -1810,7 +1861,13 @@ impl Provider {
                 &serde_json::json!({"action":"connect_existing", "database": database, "index": index}),
             )
             .map_err(|_| "Could not prepare account connection")?;
-            return match execute_helper(&input, cancel.clone(), Duration::from_secs(600))?.response
+            return match execute_helper(
+                &input,
+                cancel.clone(),
+                Duration::from_secs(600),
+                Reuse::Never,
+            )?
+            .response
             {
                 Response::Session { headers } => self.save_verified_session_for_connection(
                     headers,
@@ -1822,6 +1879,11 @@ impl Provider {
             };
         }
         let switching = matches!(request, Request::SwitchAccount { .. });
+        let reuse = match request {
+            Request::SwitchAccount { .. } => Reuse::Never,
+            Request::Feedback { .. } => Reuse::Write,
+            _ => Reuse::Read,
+        };
         let timeout = if matches!(request, Request::Lyrics { .. }) {
             Duration::from_secs(25)
         } else if matches!(request, Request::Suggestions { .. }) {
@@ -1870,7 +1932,7 @@ impl Provider {
             input.zeroize();
             return Err("Session headers exceed the helper input limit".into());
         }
-        let result = execute_helper(&input, cancel.clone(), timeout);
+        let result = execute_helper(&input, cancel.clone(), timeout, reuse);
         input.zeroize();
         let mut reply = result?;
         let _session_lock = SessionWriteLock::acquire(&self.directory).map_err(str::to_string)?;
@@ -2681,14 +2743,354 @@ fn scoped_cookie_snapshot(bytes: &[u8]) -> Result<ScopedCookies, &'static str> {
 }
 
 #[cfg(any(windows, unix))]
-fn execute_helper(
-    input: &[u8],
-    cancel: Arc<AtomicBool>,
-    timeout: Duration,
-) -> Result<HelperReply, String> {
-    // Windows: managed embeddable Python beside the player. macOS: a bundled
-    // standalone CPython in Tide.app/Contents/Resources (found from
-    // Contents/MacOS through the ancestor walk), or a developer venv.
+const MAX_HELPER_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(any(windows, unix))]
+const MAX_WARM_HELPERS: usize = 2;
+#[cfg(any(windows, unix))]
+const WARM_HELPER_IDLE_TTL: Duration = Duration::from_secs(180);
+/// How long an abandoned request may keep its worker busy before the worker is
+/// stopped rather than reused.
+#[cfg(any(windows, unix))]
+const ABANDONED_REPLY_WAIT: Duration = Duration::from_secs(8);
+#[cfg(any(windows, unix))]
+static ABANDONED_WORKERS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(any(windows, unix))]
+struct WarmHelper {
+    child: tide_playback::OwnedProcess,
+    stdin: std::process::ChildStdin,
+    reply_rx: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    reader_thread: Option<std::thread::JoinHandle<()>>,
+    last_used: Instant,
+}
+
+#[cfg(any(windows, unix))]
+impl WarmHelper {
+    fn spawn(python: &Path, helper: &Path) -> Result<Self, String> {
+        let mut command = Command::new(python);
+        command
+            .arg("-I")
+            .arg("-B")
+            .arg(helper)
+            .arg("--serve")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = tide_playback::OwnedProcess::spawn(&mut command).map_err(|_| {
+            if cfg!(windows) {
+                "Account helper unavailable. Run scripts/setup-provider.ps1"
+            } else {
+                "Account helper unavailable. Reinstall Tide, or run scripts/setup-provider-macos.sh in a checkout"
+            }
+        })?;
+        let stdin = child
+            .take_stdin()
+            .ok_or("Account helper input unavailable")?;
+        let stdout = child
+            .take_stdout()
+            .ok_or("Account helper output unavailable")?;
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel::<std::io::Result<Vec<u8>>>(1);
+        let reader_thread = std::thread::Builder::new()
+            .name("tide-provider-reader".into())
+            .spawn(move || {
+                use std::io::BufRead;
+                let mut reader = std::io::BufReader::new(stdout);
+                loop {
+                    let mut line = Vec::with_capacity(4096);
+                    let mut exceeded = false;
+                    loop {
+                        match reader.fill_buf() {
+                            Ok([]) => {
+                                if !line.is_empty() {
+                                    let _ = reply_tx.send(Err(std::io::Error::new(
+                                        std::io::ErrorKind::UnexpectedEof,
+                                        "incomplete helper line",
+                                    )));
+                                }
+                                return;
+                            }
+                            Ok(buf) => {
+                                let nl = buf.iter().position(|&b| b == b'\n');
+                                let take = nl.map_or(buf.len(), |i| i + 1);
+                                if line.len() + take > MAX_HELPER_RESPONSE_BYTES + 1 {
+                                    exceeded = true;
+                                } else {
+                                    line.extend_from_slice(&buf[..take]);
+                                }
+                                reader.consume(take);
+                                if nl.is_some() {
+                                    break;
+                                }
+                            }
+                            Err(err) => {
+                                let _ = reply_tx.send(Err(err));
+                                return;
+                            }
+                        }
+                    }
+                    let msg = if exceeded {
+                        line.zeroize();
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "response exceeded limit",
+                        ))
+                    } else {
+                        Ok(line)
+                    };
+                    if reply_tx.send(msg).is_err() {
+                        return;
+                    }
+                }
+            })
+            .map_err(|_| "Account helper reader unavailable")?;
+        Ok(Self {
+            child,
+            stdin,
+            reply_rx,
+            reader_thread: Some(reader_thread),
+            last_used: Instant::now(),
+        })
+    }
+
+    fn is_alive(&mut self) -> bool {
+        self.last_used.elapsed() < WARM_HELPER_IDLE_TTL && matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn request(
+        &mut self,
+        input: &[u8],
+        cancel: &AtomicBool,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, HelperCallError> {
+        let mut payload = Vec::with_capacity(input.len() + 1);
+        payload.extend_from_slice(input);
+        payload.push(b'\n');
+        let write_result = self
+            .stdin
+            .write_all(&payload)
+            .and_then(|()| self.stdin.flush());
+        payload.zeroize();
+        if write_result.is_err() {
+            return Err(HelperCallError::NotSent);
+        }
+        let started = Instant::now();
+        let mut poll_ms = 5_u64;
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(HelperCallError::Cancelled);
+            }
+            if started.elapsed() > timeout {
+                return Err(HelperCallError::TimedOut);
+            }
+            let remaining = timeout.saturating_sub(started.elapsed());
+            let wait = Duration::from_millis(poll_ms).min(remaining);
+            poll_ms = (poll_ms * 2).min(25);
+            match self.reply_rx.recv_timeout(wait) {
+                Ok(Ok(bytes)) => {
+                    self.last_used = Instant::now();
+                    return Ok(bytes);
+                }
+                Ok(Err(_)) => return Err(HelperCallError::BrokenPipe),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(HelperCallError::BrokenPipe);
+                }
+            }
+        }
+    }
+
+    fn terminate(mut self) {
+        let _ = self.child.terminate_tree();
+        drop(self.stdin);
+        if let Some(thread) = self.reader_thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(any(windows, unix))]
+enum HelperCallError {
+    /// The worker never received the complete request, so repeating it is safe.
+    NotSent,
+    /// The worker died after accepting the request; it may have acted on it.
+    BrokenPipe,
+    Cancelled,
+    TimedOut,
+}
+
+#[cfg(any(windows, unix))]
+static WARM_HELPER_POOL: std::sync::OnceLock<std::sync::Mutex<Vec<WarmHelper>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(any(windows, unix))]
+fn warm_helper_pool() -> &'static std::sync::Mutex<Vec<WarmHelper>> {
+    WARM_HELPER_POOL.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+#[cfg(any(windows, unix))]
+fn close_warm_helpers() {
+    let workers: Vec<WarmHelper> = {
+        let mut pool = warm_helper_pool().lock().unwrap_or_else(|p| p.into_inner());
+        std::mem::take(&mut *pool)
+    };
+    for worker in workers {
+        worker.terminate();
+    }
+}
+
+#[cfg(any(windows, unix))]
+fn take_warm_helper(python: &Path, helper: &Path) -> Result<WarmHelper, String> {
+    let mut stale = Vec::new();
+    let reused = {
+        let mut pool = warm_helper_pool().lock().unwrap_or_else(|p| p.into_inner());
+        let mut found = None;
+        while let Some(mut worker) = pool.pop() {
+            if worker.is_alive() {
+                found = Some(worker);
+                break;
+            }
+            stale.push(worker);
+        }
+        found
+    };
+    for worker in stale {
+        worker.terminate();
+    }
+    match reused {
+        Some(worker) => Ok(worker),
+        None => WarmHelper::spawn(python, helper),
+    }
+}
+
+#[cfg(any(windows, unix))]
+fn return_warm_helper(worker: WarmHelper) {
+    let evicted = {
+        let mut pool = warm_helper_pool().lock().unwrap_or_else(|p| p.into_inner());
+        if pool.len() < MAX_WARM_HELPERS {
+            pool.push(worker);
+            None
+        } else {
+            Some(worker)
+        }
+    };
+    start_warm_helper_reaper();
+    if let Some(worker) = evicted {
+        worker.terminate();
+    }
+}
+
+/// Stop workers nobody has used for a while, so an idle Tide holds no Python
+/// process. The thread ends with the last pooled worker.
+#[cfg(any(windows, unix))]
+fn start_warm_helper_reaper() {
+    static RUNNING: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    if *running {
+        return;
+    }
+    *running = std::thread::Builder::new()
+        .name("tide-provider-idle".into())
+        .spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(15));
+            let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+            let idle: Vec<WarmHelper> = {
+                let mut pool = warm_helper_pool().lock().unwrap_or_else(|p| p.into_inner());
+                let (alive, idle) = std::mem::take(&mut *pool)
+                    .into_iter()
+                    .partition(|worker| worker.last_used.elapsed() < WARM_HELPER_IDLE_TTL);
+                *pool = alive;
+                if pool.is_empty() {
+                    *running = false;
+                }
+                idle
+            };
+            let done = !*running;
+            drop(running);
+            for worker in idle {
+                worker.terminate();
+            }
+            if done {
+                return;
+            }
+        })
+        .is_ok();
+}
+
+/// Let a cancelled read finish in the background and keep its worker. Typing
+/// cancels a suggestion request per keystroke; stopping the worker each time
+/// would make every following request pay for a new Python process.
+#[cfg(any(windows, unix))]
+fn recycle_abandoned(worker: WarmHelper) {
+    if ABANDONED_WORKERS.fetch_add(1, Ordering::AcqRel) >= MAX_WARM_HELPERS as u64 {
+        ABANDONED_WORKERS.fetch_sub(1, Ordering::AcqRel);
+        worker.terminate();
+        return;
+    }
+    let slot = Arc::new(std::sync::Mutex::new(Some(worker)));
+    let owned = slot.clone();
+    let spawned = std::thread::Builder::new()
+        .name("tide-provider-drain".into())
+        .spawn(move || {
+            let worker = owned.lock().unwrap_or_else(|p| p.into_inner()).take();
+            if let Some(mut worker) = worker {
+                match worker.reply_rx.recv_timeout(ABANDONED_REPLY_WAIT) {
+                    Ok(Ok(mut bytes)) => {
+                        bytes.zeroize();
+                        worker.last_used = Instant::now();
+                        return_warm_helper(worker);
+                    }
+                    _ => worker.terminate(),
+                }
+            }
+            ABANDONED_WORKERS.fetch_sub(1, Ordering::AcqRel);
+        })
+        .is_ok();
+    if !spawned {
+        ABANDONED_WORKERS.fetch_sub(1, Ordering::AcqRel);
+        if let Some(worker) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            worker.terminate();
+        }
+    }
+}
+
+/// Start a worker ahead of a request that is probably coming, such as when the
+/// listener begins typing a search. It receives no account data until used.
+#[cfg(any(windows, unix))]
+pub fn prewarm() {
+    static STARTING: AtomicBool = AtomicBool::new(false);
+    let ready = warm_helper_pool()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .any(|worker| worker.last_used.elapsed() < WARM_HELPER_IDLE_TTL);
+    if ready || custom_helper() || STARTING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("tide-provider-prewarm".into())
+        .spawn(|| {
+            let (python, helper) = resolve_helper_paths();
+            if let Ok(worker) = WarmHelper::spawn(&python, &helper) {
+                return_warm_helper(worker);
+            }
+            STARTING.store(false, Ordering::Release);
+        })
+        .is_ok();
+    if !spawned {
+        STARTING.store(false, Ordering::Release);
+    }
+}
+#[cfg(not(any(windows, unix)))]
+pub fn prewarm() {}
+
+#[cfg(any(windows, unix))]
+fn custom_helper() -> bool {
+    std::env::var_os("TIDE_PROVIDER_PYTHON").is_some()
+        || std::env::var_os("TIDE_PROVIDER_HELPER").is_some()
+}
+
+#[cfg(any(windows, unix))]
+fn resolve_helper_paths() -> (PathBuf, PathBuf) {
     #[cfg(windows)]
     let python = runtime_path(
         "TIDE_PROVIDER_PYTHON",
@@ -2715,6 +3117,96 @@ fn execute_helper(
         ],
         "tools/youtube_music.py",
     );
+    (python, helper)
+}
+
+#[cfg(any(windows, unix))]
+fn execute_helper(
+    input: &[u8],
+    cancel: Arc<AtomicBool>,
+    timeout: Duration,
+    reuse: Reuse,
+) -> Result<HelperReply, String> {
+    let (python, helper) = resolve_helper_paths();
+    let pooled = reuse != Reuse::Never
+        && !custom_helper()
+        && !input.contains(&b'\n')
+        && !input.contains(&b'\r');
+    let mut bytes = if pooled {
+        execute_warm(&python, &helper, input, cancel, timeout, reuse)?
+    } else {
+        execute_helper_oneshot(&python, &helper, input, cancel, timeout)?
+    };
+    if bytes.len() > MAX_HELPER_RESPONSE_BYTES {
+        bytes.zeroize();
+        return Err("Account helper failed or response exceeded the size limit".into());
+    }
+    let response = decode_helper_reply(&bytes);
+    bytes.zeroize();
+    let reply = response.map_err(str::to_string)?;
+    map_helper_reply(reply)
+}
+
+/// Whether a request may use a shared warm worker.
+#[cfg(any(windows, unix))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reuse {
+    /// Sign-in and account switching get their own short-lived process.
+    Never,
+    /// Changes the account: never repeated once a worker may have seen it.
+    Write,
+    /// Safe to repeat, and to finish unobserved after a cancellation.
+    Read,
+}
+
+#[cfg(any(windows, unix))]
+fn execute_warm(
+    python: &Path,
+    helper: &Path,
+    input: &[u8],
+    cancel: Arc<AtomicBool>,
+    timeout: Duration,
+    reuse: Reuse,
+) -> Result<Vec<u8>, String> {
+    let Ok(mut worker) = take_warm_helper(python, helper) else {
+        return execute_helper_oneshot(python, helper, input, cancel, timeout);
+    };
+    match worker.request(input, &cancel, timeout) {
+        Ok(bytes) => {
+            return_warm_helper(worker);
+            Ok(bytes)
+        }
+        Err(HelperCallError::Cancelled) => {
+            if reuse == Reuse::Read {
+                recycle_abandoned(worker);
+            } else {
+                worker.terminate();
+            }
+            Err("Account request cancelled or timed out".into())
+        }
+        Err(HelperCallError::TimedOut) => {
+            worker.terminate();
+            Err("Account request cancelled or timed out".into())
+        }
+        Err(HelperCallError::BrokenPipe) if reuse == Reuse::Write => {
+            worker.terminate();
+            Err("Account helper stopped unexpectedly".into())
+        }
+        Err(HelperCallError::NotSent | HelperCallError::BrokenPipe) => {
+            worker.terminate();
+            execute_helper_oneshot(python, helper, input, cancel, timeout)
+        }
+    }
+}
+
+#[cfg(any(windows, unix))]
+fn execute_helper_oneshot(
+    python: &Path,
+    helper: &Path,
+    input: &[u8],
+    cancel: Arc<AtomicBool>,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     let mut command = Command::new(python);
     command
         .arg("-I")
@@ -2745,13 +3237,14 @@ fn execute_helper(
         .take_stdout()
         .ok_or("Account helper output unavailable")?;
     let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(4096);
         stdout
-            .take(2 * 1024 * 1024 + 1)
+            .take(MAX_HELPER_RESPONSE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
     let started = Instant::now();
+    let mut poll_ms = 5_u64;
     let status = loop {
         if cancel.load(Ordering::Acquire) || started.elapsed() > timeout {
             let _ = child.terminate_tree();
@@ -2761,7 +3254,10 @@ fn execute_helper(
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) => {
+                std::thread::sleep(Duration::from_millis(poll_ms));
+                poll_ms = (poll_ms * 2).min(25);
+            }
             Err(_) => {
                 let _ = child.terminate_tree();
                 let _ = writer.join();
@@ -2779,13 +3275,15 @@ fn execute_helper(
         .join()
         .map_err(|_| "Account helper output failed")?
         .map_err(|_| "Account helper output failed")?;
-    if !status.success() || bytes.len() > 2 * 1024 * 1024 {
+    if !status.success() || bytes.len() > MAX_HELPER_RESPONSE_BYTES {
         bytes.zeroize();
         return Err("Account helper failed or response exceeded the size limit".into());
     }
-    let response = decode_helper_reply(&bytes);
-    bytes.zeroize();
-    let reply = response.map_err(str::to_string)?;
+    Ok(bytes)
+}
+
+#[cfg(any(windows, unix))]
+fn map_helper_reply(reply: HelperReply) -> Result<HelperReply, String> {
     let response: Result<Response, String> = match reply.response {
         Response::Error { code } if code == "lyrics_unavailable" => Ok(Response::Error { code }),
         Response::Error { code } if code == "runtime" => {
@@ -2844,22 +3342,38 @@ fn runtime_path(variable: &str, relatives: &[&str], fallback: &str) -> PathBuf {
     if let Some(path) = std::env::var_os(variable) {
         return path.into();
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            if variable == "TIDE_PROVIDER_HELPER" && parent.join(fallback).is_file() {
-                return parent.join(fallback);
-            }
-            for directory in parent.ancestors().take(5) {
-                for relative in relatives {
-                    let path = directory.join(relative);
-                    if path.is_file() {
-                        return path;
+    static PYTHON_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    static HELPER_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let cache = match variable {
+        "TIDE_PROVIDER_PYTHON" => Some(&PYTHON_CACHE),
+        "TIDE_PROVIDER_HELPER" => Some(&HELPER_CACHE),
+        _ => None,
+    };
+    if let Some(cached) = cache.and_then(|c| c.get()) {
+        return cached.clone();
+    }
+    let resolved = (|| {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                if variable == "TIDE_PROVIDER_HELPER" && parent.join(fallback).is_file() {
+                    return parent.join(fallback);
+                }
+                for directory in parent.ancestors().take(5) {
+                    for relative in relatives {
+                        let path = directory.join(relative);
+                        if path.is_file() {
+                            return path;
+                        }
                     }
                 }
             }
         }
+        PathBuf::from(fallback)
+    })();
+    if let Some(cache) = cache {
+        let _ = cache.set(resolved.clone());
     }
-    PathBuf::from(fallback)
+    resolved
 }
 
 #[cfg(windows)]
@@ -3076,6 +3590,76 @@ fn unseal_bytes(key_store: &dyn SessionKeyStore, sealed: &[u8]) -> Result<Vec<u8
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn warm_workers_are_reused_and_never_repeat_an_account_change() {
+        let python = Path::new(if cfg!(windows) { "python" } else { "python3" });
+        if Command::new(python).arg("--version").output().is_err() {
+            return; // Contributors without Python still have the other tests.
+        }
+        let directory = std::env::temp_dir().join(format!("tide-warm-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let (helper, log) = (directory.join("stub.py"), directory.join("requests.log"));
+        // Records every request it accepts, then answers, stalls or dies.
+        fs::write(
+            &helper,
+            r#"
+import os, sys, time
+log = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requests.log")
+def handle(line):
+    with open(log, "a") as out:
+        out.write(line.strip() + "\n")
+    if "die" in line and "--serve" in sys.argv:
+        os._exit(1)
+    if "slow" in line:
+        time.sleep(0.5)
+    print(os.getpid(), flush=True)
+if "--serve" in sys.argv:
+    for line in sys.stdin:
+        handle(line)
+else:
+    handle(sys.stdin.read())
+"#,
+        )
+        .unwrap();
+        let live = || Arc::new(AtomicBool::new(false));
+        let ask = |input: &str, reuse, cancel| {
+            execute_warm(
+                python,
+                &helper,
+                input.as_bytes(),
+                cancel,
+                Duration::from_secs(20),
+                reuse,
+            )
+            .map(|bytes| String::from_utf8(bytes).unwrap().trim().to_owned())
+        };
+        let first = ask("a", Reuse::Read, live()).unwrap();
+        assert_eq!(ask("b", Reuse::Write, live()).unwrap(), first);
+
+        // Cancelling a read returns at once, and its worker comes back.
+        let cancel = live();
+        let trigger = cancel.clone();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            trigger.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        assert!(ask("slow", Reuse::Read, cancel).is_err());
+        assert!(started.elapsed() < Duration::from_millis(400));
+        stopper.join().unwrap();
+        std::thread::sleep(Duration::from_millis(1000));
+        assert_eq!(ask("c", Reuse::Read, live()).unwrap(), first);
+
+        // A read may be repeated after a crash. An account change may not.
+        assert!(ask("die-read", Reuse::Read, live()).is_ok());
+        assert!(ask("die-write", Reuse::Write, live()).is_err());
+        close_warm_helpers();
+        let seen = fs::read_to_string(&log).unwrap();
+        assert_eq!(seen.matches("die-read").count(), 2);
+        assert_eq!(seen.matches("die-write").count(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn auth_rejection_is_stale_after_cookie_renewal() {
         let old = "__Secure-3PAPISID=old; VISITOR_INFO1_LIVE=old";
