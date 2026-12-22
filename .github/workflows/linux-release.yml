@@ -38,8 +38,6 @@ jobs:
           # xvfb-run can mask a failing exit status; require the output too.
           test -s dist/Tide-x86_64.AppImage
           test -s dist/Tide-amd64.deb
-      - name: Install, open and remove the finished Debian package
-        run: sudo bash scripts/smoke-deb.sh dist/Tide-amd64.deb "$RUNNER_TEMP/smoke"
       - name: Hash release assets
         working-directory: dist
         run: |
@@ -51,8 +49,27 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  publish:
+  # A clean container, as in linux-package.yml: hosted runners make /usr/share
+  # world-writable, which the package's ownership check rightly refuses.
+  deb-install:
+    name: Install .deb (ubuntu:22.04)
     needs: build
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-release-x86_64
+          path: dist
+      - name: Install, upgrade, open and remove the finished Debian package
+        run: bash scripts/smoke-deb.sh dist/Tide-amd64.deb smoke
+
+  # Nothing is attached to the draft unless the finished package installs.
+  publish:
+    needs: [build, deb-install]
     runs-on: ubuntu-latest
     permissions:
       contents: write
