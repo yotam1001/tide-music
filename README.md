@@ -82,11 +82,10 @@ or [Intel](https://github.com/yotam1001/tide-music/releases/latest/download/Tide
 
 ### Linux
 
-Linux packages start with the release after 0.4.42 and will appear on the
-[latest release](https://github.com/yotam1001/tide-music/releases/latest) page. This is a preview, for x86_64.
+This is a preview, for x86_64.
 
-- **Ubuntu, Debian, Mint and similar:** open `Tide-amd64.deb` to install it.
-- **Other distributions:** make `Tide-x86_64.AppImage` executable, then open it.
+- **Ubuntu, Debian, Mint and similar:** download [Tide-amd64.deb](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-amd64.deb) and open it to install.
+- **Other distributions:** download [Tide-x86_64.AppImage](https://github.com/yotam1001/tide-music/releases/latest/download/Tide-x86_64.AppImage), make it executable, then open it.
 
 Both carry their own playback tools. See the [Linux install guide](docs/INSTALLATION_LINUX.md).
 
