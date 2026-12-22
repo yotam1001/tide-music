@@ -1,3 +1,4 @@
+import importlib.util
 import io
 import os
 from contextlib import closing
@@ -1048,6 +1049,8 @@ class LoginTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout.getvalue()), {"type": "error", "code": code})
             self.assertNotIn("fixture", stdout.getvalue())
 
+@unittest.skipUnless(all(importlib.util.find_spec(name) for name in ("requests", "ytmusicapi")),
+                     "needs the packaged helper runtime")
 class WarmWorkerTests(unittest.TestCase):
     def test_serves_many_requests_without_keeping_account_data(self):
         import youtube_music
