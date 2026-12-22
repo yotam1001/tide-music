@@ -124,6 +124,35 @@ def matching_ci_run(workflow, sha, branch):
     return run
 
 
+def linux_release_run(sha, tag):
+    """Return the tag's own Linux run, or a manual rebuild of that same tag if it failed.
+
+    A tag push always runs the workflow file stored in the tag, so a fault in that
+    file can only be repaired by dispatching the fixed workflow from main.
+    """
+    try:
+        return matching_ci_run("linux-release.yml", sha, tag)
+    except Pending:
+        raise
+    except ReleaseError as failure:
+        runs = json.loads(gh("run", "list", "--workflow", "linux-release.yml", "--branch", "main",
+                             "--event", "workflow_dispatch", "--limit", "20", "--json",
+                             "databaseId,url,displayTitle,headBranch,event,status,conclusion"))
+        runs = [run for run in runs if run["displayTitle"] == f"Linux release {tag}"
+                and run["headBranch"] == "main" and run["event"] == "workflow_dispatch"]
+        if not runs:
+            raise failure
+    run = runs[0]
+    if run["status"] != "completed":
+        raise Pending(f"Linux rebuild of {tag} is {run['status']}. {run['url']}")
+    require(run["conclusion"] == "success", f"Linux rebuild of {tag} failed. {run['url']}")
+    logs = gh("run", "view", str(run["databaseId"]), "--log")
+    built = set(re.findall(r"Tagged source: ([0-9a-f]{40})\s*$", logs, re.M))
+    require(built == {sha}, f"Linux rebuild did not build {tag} at {sha}. {run['url']}")
+    print(f"Accepted the manual rebuild of {tag}. {run['url']}", flush=True)
+    return run
+
+
 def update_source(root, previous, version, release_date, extra_pins):
     pins = ("Cargo.toml", *LOCKS, *extra_pins)
     hits = git("grep", "-l", "-F", "-e", previous, "--", ":!CHANGELOG.md", cwd=root).splitlines()
@@ -449,13 +478,18 @@ try {
     def linux(self, path, release):
         """Verify the tagged Linux CI packages and sign the AppImage update manifest locally."""
         sha = self.merge_sha()
-        run = matching_ci_run("linux-release.yml", sha, self.tag_name)
+        run = linux_release_run(sha, self.tag_name)
         details = api(f"actions/runs/{run['databaseId']}/jobs?per_page=100")
         jobs = [job for job in details["jobs"] if job["name"] == "AppImage (x86_64)"]
         require(len(jobs) == 1 and jobs[0]["conclusion"] == "success"
                 and any(step["name"] == "Build, verify and package stable Tide"
                         and step["conclusion"] == "success" for step in jobs[0]["steps"]),
                 "Missing successful Linux AppImage packaging gate.")
+        installs = [job for job in details["jobs"] if job["name"] == "Install .deb (ubuntu:22.04)"]
+        require(len(installs) == 1 and installs[0]["conclusion"] == "success"
+                and any(step["name"] == "Install, upgrade, open and remove the finished Debian package"
+                        and step["conclusion"] == "success" for step in installs[0]["steps"]),
+                "Missing successful Debian package install gate.")
         print(f"AppImage packaging gate passed. {jobs[0]['html_url']}")
         digests = self.remote_digests(release, self.linux_files)
         require(all(digests[stable] == digests[versioned] for stable, versioned in self.linux_pairs.items()),
