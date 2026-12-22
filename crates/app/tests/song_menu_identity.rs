@@ -115,10 +115,13 @@ fn song_menu_ignores_artwork_and_closes_for_another_song() {
     )])));
     let closed = draw(&window, 1140, 800);
 
-    click(&ui, 1087.0, 421.0);
+    click(&ui, 1107.0, 414.0);
     let open = draw(&window, 1140, 800);
     let (changed, left, top, right, bottom) = changed_area(&closed, &open, 1140);
     assert!(changed > 0, "the song menu did not open");
+    // The pointer also highlights the row, cover included; judge only the menu,
+    // which opens at the row's right-hand end.
+    let left = left.max(right.saturating_sub(251));
     let menu_area = (left, top, right, bottom);
     assert!(
         right - left > 200 && bottom - top > 100,

@@ -458,7 +458,7 @@ export component AppWindow inherits Window {
     // Whole pixels: a cover is decoded at exactly the size it is drawn.
     private property <bool> settings-columns: root.width >= 1040px;
     changed settings-columns => { SettingsTheme.columns = root.settings-columns; }
-    private property <length> wanted-cover: clamp(floor((root.browse-width - 16px * root.home-columns) / root.home-columns / 1px) * 1px, 140px, 200px);
+    private property <length> wanted-cover: clamp(floor((root.browse-width - 16px * root.home-columns) / root.home-columns / 1px) * 1px, 140px, 260px);
     changed wanted-cover => { LayoutMetrics.cover-side = root.wanted-cover; }
     // One flat tint for header fields, so covers can sit on it with cut corners.
     private property <color> page-field: Theme.surface.mix(root.hero-color, Theme.light ? 0.80 : 0.74);
@@ -1089,13 +1089,18 @@ export component AppWindow inherits Window {
                                     property <int> lead: ceil(self.y / root.detail-row-height);
                                     property <length> lead-height: self.lead * root.detail-row-height;
                                     changed lead-height => { root.detail-artwork-lead = self.lead-height; }
-                                    init => { root.detail-artwork-lead = self.lead-height; }
+                                    // Kept apart from the layout: a list whose length is recomputed
+                                    // rebuilds every row, which closes menus and stutters.
+                                    property <int> total: self.lead + (root.detail-filter == "" ? root.detail-rows.length : root.detail-matches.length);
+                                    property <int> lines;
+                                    changed total => { self.lines = self.total; }
+                                    init => { self.lines = self.total; root.detail-artwork-lead = self.lead-height; }
                                     ListView {
                                     y: -detail-body.y - detail-slot.lead-height; height: detail-page.height + detail-slot.lead-height - detail-slot.y; width: parent.width;
                                     content-y <=> root.detail-artwork-y;
                                     changed visible-height => { root.detail-artwork-height = self.visible-height; }
                                     accessible-label: "Tracks in " + root.detail-title;
-                                    for line in detail-slot.lead + (root.detail-filter == "" ? root.detail-rows.length : root.detail-matches.length) : Rectangle {
+                                    for line in detail-slot.lines : Rectangle {
                                         property <int> visible-index: line - detail-slot.lead;
                                         height: root.detail-row-height;
                                         if self.visible-index >= 0 : SongRow { width: parent.width; height: parent.height;
@@ -1282,13 +1287,18 @@ export component AppWindow inherits Window {
                                     property <int> lead: ceil(self.y / LayoutMetrics.browse-row-height);
                                     property <length> lead-height: self.lead * LayoutMetrics.browse-row-height;
                                     changed lead-height => { root.search-artwork-lead = self.lead-height; }
-                                    init => { root.search-artwork-lead = self.lead-height; }
+                                    // Kept apart from the layout: a list whose length is recomputed
+                                    // rebuilds every row, which closes menus and stutters.
+                                    property <int> total: self.lead + root.search-rows.length;
+                                    property <int> lines;
+                                    changed total => { self.lines = self.total; }
+                                    init => { self.lines = self.total; root.search-artwork-lead = self.lead-height; }
                                     ListView {
                                     y: -search-body.y - song-slot.lead-height; height: search-page.height + song-slot.lead-height - song-slot.y; width: parent.width;
                                     content-y <=> root.search-artwork-y;
                                     changed visible-height => { root.search-artwork-height = self.visible-height; }
                                     accessible-label: "Music search results";
-                                    for line in song-slot.lead + root.search-rows.length : Rectangle {
+                                    for line in song-slot.lines : Rectangle {
                                         property <int> index: line - song-slot.lead;
                                         height: LayoutMetrics.browse-row-height;
                                         if self.index >= 0 : SongRow { width: parent.width; height: parent.height; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; enabled: root.browsing-enabled; track: root.search-rows[parent.index]; index: parent.index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-search-track(parent.index); } queue(next) => { root.queue-search-track(parent.index, next); } radio => { root.start-track-radio(2, parent.index); } artist => { root.open-artist(2, parent.index); } add-playlist => { root.add-to-playlist(2, parent.index); } } }
@@ -1298,7 +1308,12 @@ export component AppWindow inherits Window {
                                     property <int> lead: ceil(self.y / LayoutMetrics.browse-row-height);
                                     property <length> lead-height: self.lead * LayoutMetrics.browse-row-height;
                                     changed lead-height => { root.search-artwork-lead = self.lead-height; }
-                                    init => { root.search-artwork-lead = self.lead-height; }
+                                    // Kept apart from the layout: a list whose length is recomputed
+                                    // rebuilds every row, which closes menus and stutters.
+                                    property <int> total: self.lead + max(0, root.search-cards.length - (root.search-all-hero-visible ? 1 : 0));
+                                    property <int> lines;
+                                    changed total => { self.lines = self.total; }
+                                    init => { self.lines = self.total; root.search-artwork-lead = self.lead-height; }
                                     ListView {
                                     y: -search-body.y - card-slot.lead-height; height: search-page.height + card-slot.lead-height - card-slot.y; width: parent.width;
                                     content-y <=> root.search-artwork-y;
@@ -1306,7 +1321,7 @@ export component AppWindow inherits Window {
                                     accessible-label: "Music collection search results";
                                     // The Top result card above already shows the first "All" result, so skip it
                                     // here instead of collapsing item 0 to 0px inside ListView.
-                                    for line in card-slot.lead + max(0, root.search-cards.length - (root.search-all-hero-visible ? 1 : 0)) : Rectangle {
+                                    for line in card-slot.lines : Rectangle {
                                         height: line < card-slot.lead ? LayoutMetrics.browse-row-height : (root.search-cards[line - card-slot.lead + (root.search-all-hero-visible ? 1 : 0)].shelf != "" ? LayoutMetrics.search-section-height : 0px) + LayoutMetrics.browse-row-height;
                                         if line >= card-slot.lead : search-card-row := VerticalLayout {
                                         property <int> card-index: line - card-slot.lead + (root.search-all-hero-visible ? 1 : 0);
@@ -1411,12 +1426,12 @@ export component AppWindow inherits Window {
                                         select => { root.select-library-section(index); }
                                     }
                                 }
-                                if root.library-section != 4 && root.browse-width < 860px : TideField {
+                                if root.library-section != 4 && root.browse-width < 860px : HorizontalLayout { padding-right: 16px; TideField {
                                     text <=> root.library-filter;
                                     placeholder-text: root.library-section == 0 ? "Find in your playlists" : root.library-section == 1 ? "Find in your albums" : root.library-section == 2 ? "Find an artist" : "Find in your history";
                                     label: "Filter this Library section by name";
                                     edited => { root.library-filter-changed(); }
-                                }
+                                } }
                                 if root.library-section == 4 : HorizontalLayout {
                                     height: 36px; spacing: 12px;
                                     ComboBox { horizontal-stretch: 1; model: root.explore-categories; current-index: root.explore-category; enabled: root.account-connected && !root.account-busy; accessible-label: "Choose charts, a mood or a genre"; selected(value) => { root.select-explore-category(self.current-index); } }
@@ -1450,7 +1465,12 @@ export component AppWindow inherits Window {
                                     property <int> lead: ceil(self.y / (root.library-tiles ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height));
                                     property <length> lead-height: self.lead * (root.library-tiles ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height);
                                     changed lead-height => { root.library-artwork-lead = self.lead-height; }
-                                    init => { root.library-artwork-lead = self.lead-height; }
+                                    // Kept apart from the layout: a list whose length is recomputed
+                                    // rebuilds every row, which closes menus and stutters.
+                                    property <int> total: self.lead + ceil(library-list.total / root.library-columns);
+                                    property <int> lines;
+                                    changed total => { self.lines = self.total; }
+                                    init => { self.lines = self.total; root.library-artwork-lead = self.lead-height; }
                                     library-list := ListView {
                                     y: -library-body.y - playlist-slot.lead-height; height: library-page.height + playlist-slot.lead-height - playlist-slot.y; width: parent.width;
                                     // Supermix and Liked Songs lead; your playlists follow to their right.
@@ -1461,7 +1481,7 @@ export component AppWindow inherits Window {
                                     changed visible-height => { root.library-artwork-height = self.visible-height; }
                                     horizontal-scrollbar-policy: always-off;
                                     accessible-label: "Your saved playlists";
-                                    for line in playlist-slot.lead + ceil(library-list.total / root.library-columns) : playlist-line := Rectangle {
+                                    for line in playlist-slot.lines : playlist-line := Rectangle {
                                         property <int> group: line - playlist-slot.lead;
                                         height: root.library-tiles ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height;
                                         for column in (playlist-line.group < 0 ? 0 : root.library-columns) : Rectangle {
@@ -1516,13 +1536,18 @@ export component AppWindow inherits Window {
                                     property <int> lead: ceil(self.y / (root.library-tiles && root.library-section != 3 ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height));
                                     property <length> lead-height: self.lead * (root.library-tiles && root.library-section != 3 ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height);
                                     changed lead-height => { root.library-artwork-lead = self.lead-height; }
-                                    init => { root.library-artwork-lead = self.lead-height; }
+                                    // Kept apart from the layout: a list whose length is recomputed
+                                    // rebuilds every row, which closes menus and stutters.
+                                    property <int> total: self.lead + ceil(root.card-count / root.library-browse-columns);
+                                    property <int> lines;
+                                    changed total => { self.lines = self.total; }
+                                    init => { self.lines = self.total; root.library-artwork-lead = self.lead-height; }
                                     library-browse-list := ListView {
                                     y: -library-body.y - browse-slot.lead-height; height: library-page.height + browse-slot.lead-height - browse-slot.y; width: parent.width;
                                     content-y <=> root.library-artwork-y;
                                     changed visible-height => { root.library-artwork-height = self.visible-height; }
                                     accessible-label: root.library-section == 1 ? "Saved albums" : root.library-section == 2 ? "Your artists" : root.library-section == 4 ? "Explore music" : "Listening history";
-                                    for line in browse-slot.lead + ceil(root.card-count / root.library-browse-columns) : browse-line := Rectangle {
+                                    for line in browse-slot.lines : browse-line := Rectangle {
                                         property <int> group: line - browse-slot.lead;
                                         height: root.library-tiles && root.library-section != 3 ? LayoutMetrics.library-tile-height : LayoutMetrics.browse-row-height;
                                         HorizontalLayout {
@@ -2402,7 +2427,7 @@ export component AppWindow inherits Window {
         // category, so the header's account and settings buttons open the same place.
         // Narrow windows keep the rail, as icon tiles with small labels.
         if (root.settings-open || root.account-open) && !root.collapsed && !root.lyrics-open : Rectangle {
-            y: 64px; width: root.width; height: max(0px, player-bar.y - 64px - (root.jam-active ? 34px : 0px));
+            y: 64px; width: root.width; height: root.height < 560px ? root.height - 64px : max(0px, player-bar.y - 64px - (root.jam-active ? 34px : 0px));
             background: Theme.window;
             opacity: ControlMotion.enabled ? 0 : 1;
             // Keyboard focus moves into the sheet, so Tab starts there and the
@@ -2411,7 +2436,7 @@ export component AppWindow inherits Window {
             animate opacity { duration: ControlMotion.enabled ? 200ms : 0ms; easing: ease-out; }
             TouchArea { }
             // The seek thumb stands proud of the player bar; keep its top half visible.
-            if root.playback-error-action == "" : Rectangle { x: player-bar.thumb-x; y: parent.height - 6px; z: 1; width: 14px; height: 14px; border-radius: 7px; background: Theme.accent; }
+            if root.playback-error-action == "" && root.height >= 560px : Rectangle { x: player-bar.thumb-x; y: parent.height - 6px; z: 1; width: 14px; height: 14px; border-radius: 7px; background: Theme.accent; }
             settings-sheet := Rectangle {
                 property <bool> split: root.width >= 760px;
                 property <length> rail-width: self.split ? LayoutMetrics.navigation-wide : 82px;
@@ -2515,7 +2540,7 @@ export component AppWindow inherits Window {
                                 }
                                 rail-account := SettingsNavItem {
                                     visible: !settings-sheet.split && !root.jam-guest;
-                                    height: self.visible ? 52px : 0px;
+                                    height: self.visible ? 46px : 0px;
                                     stacked: true; title: "Account"; icon-path: SettingsIcons.account;
                                     status-tone: root.account-verified ? 1 : root.account-connected || root.account-busy ? 2 : 0;
                                     status-text: root.account-busy ? "connecting" : root.account-verified ? "connected" : root.account-connected ? "needs verification" : "not connected";
@@ -2523,11 +2548,11 @@ export component AppWindow inherits Window {
                                     select => { settings-sheet.open-page(0); }
                                 }
                                 if settings-sheet.split && !root.jam-guest : Rectangle { height: 10px; }
-                                rail-playback := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "Playback"; icon-path: SettingsIcons.playback; active: root.settings-shown-page == SettingsPage.playback; select => { settings-sheet.open-page(1); } }
-                                rail-audio := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "Audio"; icon-path: SettingsIcons.audio; active: root.settings-shown-page == SettingsPage.audio; select => { settings-sheet.open-page(2); } }
-                                rail-appearance := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "Appearance"; icon-path: SettingsIcons.appearance; active: root.settings-shown-page == SettingsPage.appearance; select => { settings-sheet.open-page(3); } }
-                                rail-controls := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "Controls"; icon-path: SettingsIcons.controls; active: root.settings-shown-page == SettingsPage.controls; select => { settings-sheet.open-page(4); } }
-                                rail-about := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 52px : 40px; title: "About"; icon-path: SettingsIcons.about; active: root.settings-shown-page == SettingsPage.about; badge: root.update-available || root.update-phase == 2; select => { settings-sheet.open-page(5); } }
+                                rail-playback := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "Playback"; icon-path: SettingsIcons.playback; active: root.settings-shown-page == SettingsPage.playback; select => { settings-sheet.open-page(1); } }
+                                rail-audio := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "Audio"; icon-path: SettingsIcons.audio; active: root.settings-shown-page == SettingsPage.audio; select => { settings-sheet.open-page(2); } }
+                                rail-appearance := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "Appearance"; icon-path: SettingsIcons.appearance; active: root.settings-shown-page == SettingsPage.appearance; select => { settings-sheet.open-page(3); } }
+                                rail-controls := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "Controls"; icon-path: SettingsIcons.controls; active: root.settings-shown-page == SettingsPage.controls; select => { settings-sheet.open-page(4); } }
+                                rail-about := SettingsNavItem { stacked: !settings-sheet.split; height: self.stacked ? 46px : 40px; title: "About"; icon-path: SettingsIcons.about; active: root.settings-shown-page == SettingsPage.about; badge: root.update-available || root.update-phase == 2; select => { settings-sheet.open-page(5); } }
                                 Rectangle { vertical-stretch: 1; }
                                 rail-footer := SettingsRailFooter {
                                     stacked: !settings-sheet.split;
@@ -2991,7 +3016,7 @@ export component AppWindow inherits Window {
                         }
                         HorizontalLayout {
                             y: settings-sheet.split ? 16px : 0px; height: settings-sheet.split ? 40px : settings-content.header-height;
-                            padding-left: settings-content.gutter + settings-content.inset; padding-right: settings-sheet.split ? 20px : 12px; spacing: 12px;
+                            padding-left: settings-content.gutter + settings-content.inset; padding-right: !settings-sheet.split ? 12px : settings-content.inset >= 48px ? 20px : settings-content.gutter + 8px; spacing: 12px;
                             cross-axis-alignment: center;
                             Rectangle { horizontal-stretch: settings-sheet.split ? 1 : 0; min-width: 0px; }
                             if !settings-sheet.split : VerticalLayout {

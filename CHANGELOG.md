@@ -6,7 +6,8 @@
   redesigned, with larger covers and simpler controls.
 - The whole window takes on a hint of the playing cover's colour, and Now
   Playing uses the album's own colour. Turn the window colour off under
-  Settings > Appearance > **Colour the whole window**.
+  Settings > Appearance > **Colour the whole window**. Colours fade from one
+  song to the next.
 - Home opens with My Supermix beside your playlists.
 - My Supermix and Liked Songs are the first covers in your Library, and
   search, sort and view controls share one row.
@@ -18,6 +19,11 @@
 - Skipping twice in a row is faster: Tide gets the next two songs ready.
 - Covers are sharper and stay in place while you scroll. Up Next on Now
   Playing always shows its covers.
+- Each page shows a loading outline in its own shape, and covers that fail to
+  download are tried again.
+- Closing Tide keeps a sign-in that was renewed while the last song played.
+  Before, this could sign you out.
+- After a crash, Tide removes its temporary sign-in files the next time it starts.
 
 ## 0.4.43 - 2026-12-22
 

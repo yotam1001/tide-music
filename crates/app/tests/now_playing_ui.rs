@@ -89,7 +89,8 @@ fn backdrop_is_static_and_seamless_while_playing() {
     }
     // The backdrop is a static, cover-tinted gradient: a stretched thumbnail
     // upscaled into visible blocks, and drifting it cost CPU while playing.
-    let start = backdrop_strip(&frame);
+    // Colours fade in when the song changes; compare once that is over.
+    let start = settle(&window);
     assert_eq!(start, settle(&window), "the backdrop moved while playing");
 
     ui.set_paused(true);

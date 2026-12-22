@@ -27,7 +27,6 @@ const ROW_SIDE: u32 = 44;
 const HERO_SIDE: u32 = 100;
 /// The player bar's cover.
 const PLAYER_SIDE: u32 = 56;
-const FEATURE_SIDE: u32 = 320;
 /// Large covers kept at once. Callers must not show more than this many at a
 /// time, or they evict each other and the cards swap renditions (jitter).
 pub const FEATURE_CAPACITY: usize = 4;
@@ -398,7 +397,6 @@ impl ArtworkCache {
     fn sides(&self) -> Vec<u32> {
         let mut sides: Vec<u32> = self.tile_sides.iter().rev().copied().collect();
         sides.extend([
-            FEATURE_SIDE,
             self.scaled(HERO_SIDE),
             self.scaled(PLAYER_SIDE),
             self.scaled(ROW_SIDE),
@@ -530,16 +528,6 @@ impl ArtworkCache {
         {
             return Image::default();
         }
-        if side == FEATURE_SIDE
-            && self
-                .pending
-                .iter()
-                .filter(|(_, size)| *size == FEATURE_SIDE)
-                .count()
-                >= FEATURE_CAPACITY
-        {
-            return Image::default();
-        }
         let request = Request {
             url: key.0.clone(),
             side,
@@ -615,24 +603,6 @@ impl ArtworkCache {
         let key = (url, side);
         let earlier = self.entries.remove(&key).map_or(0, |entry| entry.failures);
         let failures = if image.is_some() { 0 } else { earlier + 1 };
-        if side == FEATURE_SIDE {
-            let feature_count = self
-                .entries
-                .keys()
-                .filter(|(_, s)| *s == FEATURE_SIDE)
-                .count();
-            if feature_count >= FEATURE_CAPACITY {
-                if let Some(oldest_key) = self
-                    .entries
-                    .iter()
-                    .filter(|((_, s), _)| *s == FEATURE_SIDE)
-                    .min_by_key(|(_, entry)| entry.last_used)
-                    .map(|(k, _)| k.clone())
-                {
-                    self.entries.remove(&oldest_key);
-                }
-            }
-        }
         if self.entries.len() == CACHE_CAPACITY {
             if let Some(oldest_key) = self
                 .entries
@@ -1136,48 +1106,17 @@ mod tests {
     }
 
     #[test]
-    fn featured_artwork_stays_bounded_and_separate_from_normal_thumbnails() {
+    fn each_drawn_size_is_its_own_download_and_scales_with_the_display() {
         let mut cache = offline_cache();
         let queue = Arc::new(RequestQueue::default());
         cache.requests = Some(queue.clone());
+        cache.set_sizes(188.0, 1.25);
         let url = "https://i.ytimg.com/same";
         cache.get_or_request(url);
         cache.get_or_request_feature(url);
-        for index in 0..8 {
-            let other = format!("https://i.ytimg.com/feature-{index}");
-            cache.get_or_request_feature(&other);
-            cache.insert(other, FEATURE_SIDE, None);
-        }
-        let queued = queue.items.lock().unwrap();
-        assert_eq!(
-            queued
-                .iter()
-                .filter(|request| request.side == FEATURE_SIDE)
-                .count(),
-            FEATURE_CAPACITY
-        );
-        assert_eq!(
-            queued.iter().filter(|request| request.url == url).count(),
-            2
-        );
-        assert_eq!(
-            cache
-                .entries
-                .keys()
-                .filter(|(_, side)| *side == FEATURE_SIDE)
-                .count(),
-            FEATURE_CAPACITY
-        );
-
-        let pixels = image::RgbImage::new(400, 400);
-        let mut bytes = Cursor::new(Vec::new());
-        pixels.write_to(&mut bytes, ImageFormat::Png).unwrap();
-        assert_eq!(
-            decode_thumbnail(bytes.get_ref(), FEATURE_SIDE)
-                .unwrap()
-                .len(),
-            (FEATURE_SIDE * FEATURE_SIDE * 3) as usize
-        );
+        cache.get_or_request_row(url);
+        let sides: Vec<u32> = queue.items.lock().unwrap().iter().map(|r| r.side).collect();
+        assert_eq!(sides, [235, 55], "a featured card is an ordinary tile");
     }
 
     #[test]

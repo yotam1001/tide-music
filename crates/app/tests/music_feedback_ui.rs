@@ -157,10 +157,9 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     });
     draw(&window, 1140, 1400, "history-settings-off");
     assert!(!ui.get_history_feedback_enabled());
-    // Settings is centred: its sheet starts at y=350 in this tall window.
     // Row heights follow the platform font, so scan the switch column.
-    for y in (680..780).step_by(4) {
-        click(&ui, 970.0, y as f32);
+    for y in (580..650).step_by(4) {
+        click(&ui, 1054.0, y as f32);
         if *consent.borrow() {
             break;
         }
@@ -312,7 +311,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     for (guest, down_count) in [(false, 4), (true, 2)] {
         ui.set_jam_guest(guest);
         draw(&window, 1140, 800, "playlist-menu-before");
-        click(&ui, 1087.0, 421.0);
+        click(&ui, 1107.0, 414.0);
         draw(
             &window,
             1140,
@@ -359,7 +358,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     let captured = removed.clone();
     ui.on_remove_playlist_song(move |index| captured.borrow_mut().push(index));
     draw(&window, 1140, 800, "playlist-editable");
-    click(&ui, 1087.0, 261.0);
+    click(&ui, 1107.0, 260.0);
     draw(&window, 1140, 800, "playlist-menu-owned");
     // Remove is last, in its own group after Copy song link.
     for _ in 0..6 {

@@ -208,9 +208,6 @@ mod tests {
         let groups = crate::browse_layout::home_groups(&labels, 6);
         let images = group_image_range(&groups, 0..10, |_| 0);
         assert_eq!(images.len(), MAX_VISIBLE_IMAGES);
-        assert_eq!(
-            &images[PER_GROUP_IMAGES..PER_GROUP_IMAGES + 2],
-            &[20, 21]
-        );
+        assert_eq!(&images[PER_GROUP_IMAGES..PER_GROUP_IMAGES + 2], &[20, 21]);
     }
 }

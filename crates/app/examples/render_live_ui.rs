@@ -112,7 +112,7 @@ fn run() -> Result<(), String> {
         // Now Playing uses a separate 512px cover, as in the app.
         let large_ready = current_cover.as_deref().is_none_or(|url| {
             cache.get_or_request_current(url);
-            cache.get_or_request_large(url).size().width > 0
+            cache.get_or_request_large(url, 480.0).size().width > 0
         });
         let loaded = wanted
             .iter()
@@ -189,7 +189,7 @@ fn run() -> Result<(), String> {
         ui.set_track_artwork_large(
             card.artwork_url
                 .as_deref()
-                .map(|url| cache.get_or_request_large(url))
+                .map(|url| cache.get_or_request_large(url, 480.0))
                 .unwrap_or_default(),
         );
     }

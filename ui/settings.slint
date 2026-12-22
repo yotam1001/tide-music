@@ -64,7 +64,7 @@ export component SettingsNavItem inherits Rectangle {
     callback select();
     public function focus-item() { control.focus(); }
     out property <bool> item-focused: control.has-focus;
-    height: root.stacked ? 52px : 40px;
+    height: root.stacked ? 46px : 40px;
     border-radius: 10px;
     background: root.active ? Theme.selected : control.pressed ? SettingsTheme.row-pressed : touch.has-hover ? SettingsTheme.row-hover : transparent;
     animate background { duration: ControlMotion.feedback; easing: ease-out; }
@@ -82,7 +82,7 @@ export component SettingsNavItem inherits Rectangle {
     if root.active && !root.stacked : Rectangle { x: 0px; y: 10px; width: 3px; height: parent.height - 20px; border-radius: 1.5px; background: Theme.accent; }
     tile := Rectangle {
         x: root.stacked ? (parent.width - self.width) / 2 : 12px;
-        y: root.stacked ? 6px : (parent.height - self.height) / 2;
+        y: root.stacked ? 3px : (parent.height - self.height) / 2;
         width: root.stacked ? 26px : 20px; height: self.width;
         Path {
             x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
@@ -98,7 +98,7 @@ export component SettingsNavItem inherits Rectangle {
     }
     label := Text {
         x: root.stacked ? 2px : 44px;
-        y: root.stacked ? 34px : 0px;
+        y: root.stacked ? 29px : 0px;
         width: root.stacked ? parent.width - 4px : parent.width - self.x - (root.badge ? 22px : 10px);
         height: root.stacked ? 14px : parent.height;
         text: root.title; vertical-alignment: center; overflow: elide;
