@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-22
+
 - Tide has a new look. Home, Library, artist pages, Jams and Settings are
   redesigned, with larger covers and simpler controls.
 - Pages, the player and Now Playing take the colour of the playing cover, and

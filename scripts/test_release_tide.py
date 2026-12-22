@@ -180,11 +180,11 @@ class LinuxReleaseRunTests(unittest.TestCase):
     SHA, OTHER = "a" * 40, "b" * 40
 
     def push(self, conclusion="failure", status="completed"):
-        return {"databaseId": 1, "url": "push", "headSha": self.SHA, "headBranch": "v0.4.43",
+        return {"databaseId": 1, "url": "push", "headSha": self.SHA, "headBranch": "v1.0.0",
                 "event": "push", "status": status, "conclusion": conclusion}
 
     def rebuild(self, **changes):
-        return {"databaseId": 2, "url": "rebuild", "displayTitle": "Linux release v0.4.43",
+        return {"databaseId": 2, "url": "rebuild", "displayTitle": "Linux release v1.0.0",
                 "headBranch": "main", "event": "workflow_dispatch", "status": "completed",
                 "conclusion": "success", **changes}
 
@@ -196,7 +196,7 @@ class LinuxReleaseRunTests(unittest.TestCase):
             return json.dumps(rebuilds if "workflow_dispatch" in command else [push])
 
         with mock.patch.object(release_tide, "gh", side_effect=gh):
-            return release_tide.linux_release_run(self.SHA, "v0.4.43")["databaseId"]
+            return release_tide.linux_release_run(self.SHA, "v1.0.0")["databaseId"]
 
     def refuses(self, message, *args, **kwargs):
         with self.assertRaisesRegex(release_tide.ReleaseError, message):
@@ -219,7 +219,7 @@ class LinuxReleaseRunTests(unittest.TestCase):
             self.refuses("linux-release.yml failed", self.push(), [self.rebuild(**changes)])
 
     def test_newest_rebuild_must_have_passed(self):
-        self.refuses("rebuild of v0.4.43 failed", self.push(),
+        self.refuses("rebuild of v1.0.0 failed", self.push(),
                      [self.rebuild(conclusion="failure"), self.rebuild(databaseId=3)])
 
     def test_running_builds_are_pending(self):
