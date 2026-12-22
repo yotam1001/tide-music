@@ -449,8 +449,8 @@ export component AppWindow inherits Window {
         : root.current-index >= 0 ? #757578 : Theme.accent;
     // Everything tinted follows this one value, so the window changes as one.
     animate hero-color { duration: ControlMotion.enabled ? 700ms : 0ms; easing: ease-in-out; }
-    // Tint every surface, not only the player and headers. The app keeps the choice.
-    in property <bool> tint-window: true;
+    // Tint every surface, not only the page and player. Off unless chosen.
+    in property <bool> tint-window: false;
     callback toggle-tint-window();
     private property <{ on: bool, colour: color }> wash-state: { on: root.tint-window && (root.has-now-tint || root.has-detail-tint || root.current-index >= 0), colour: root.hero-color };
     function apply-wash() { Theme.wash = root.wash-state.colour; Theme.washed = root.wash-state.on; }
@@ -462,8 +462,9 @@ export component AppWindow inherits Window {
     changed wanted-cover => { LayoutMetrics.cover-side = root.wanted-cover; }
     // One flat tint for header fields, so covers can sit on it with cut corners.
     private property <color> page-field: Theme.surface.mix(root.hero-color, Theme.light ? 0.80 : 0.74);
+    private property <color> page-glow: Theme.surface.mix(root.hero-color, Theme.light ? 0.80 : 0.72);
     private property <length> detail-art: LayoutMetrics.cover-side;
-    private property <length> detail-field-height: root.detail-is-artist ? root.detail-art + 84px : root.detail-art + 70px;
+    private property <length> detail-field-height: root.detail-is-artist ? root.detail-art + 84px : root.detail-art + 90px;
     in property <bool> collapsed;
     in property <bool> repeat-enabled;
     callback add-source(string);
@@ -921,6 +922,18 @@ export component AppWindow inherits Window {
                             x: 0px; y: root.detail-page-y + root.detail-field-height; width: parent.width; height: 90px;
                             background: @linear-gradient(180deg, root.page-field 0%, Theme.surface 100%);
                         }
+                        // Other pages glow at the top in the song's colour and fade to the
+                        // plain surface before their covers begin: those cut their round
+                        // corners in it. The glow scrolls away with the page.
+                        if !(root.detail-open && (root.detail-cover-visible || root.detail-is-artist)) && root.current-index >= 0 && root.error-message == "" : Rectangle {
+                            property <bool> home: !root.detail-open && !root.search-open && !root.library-open;
+                            x: 0px; width: parent.width;
+                            y: root.detail-open ? root.detail-page-y : root.search-open ? root.search-page-y : root.library-open ? root.library-page-y : min(0px, root.home-artwork-y);
+                            height: !self.home ? 122px : root.full-sidebar ? 330px : 200px;
+                            // Gradients ignore corner radii, so a flat strip carries the rounded one.
+                            Rectangle { x: 0px; y: 0px; width: parent.width; height: 28px; border-top-left-radius: 14px; background: root.page-glow; }
+                            Rectangle { x: 0px; y: 14px; width: parent.width; height: parent.height - 14px; background: @linear-gradient(180deg, root.page-glow 0%, Theme.surface 100%); }
+                        }
                         // Covers the panel for one frame when the page changes, then
                         // fades away so the new page appears smoothly. No input.
                         Timer { interval: 16ms; running: root.page-curtain; triggered => { root.page-curtain = false; } }
@@ -1014,6 +1027,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
+                                if !root.detail-is-artist && root.detail-cover-visible : Rectangle { height: 10px; }
                                 if !root.detail-is-artist : HorizontalLayout {
                                     height: 36px;
                                     spacing: 8px;
@@ -2821,7 +2835,7 @@ export component AppWindow inherits Window {
                             if root.settings-shown-page == SettingsPage.appearance : SettingsPageFade {
                                 if settings-sheet.split : SettingsHero {
                                     title: "Appearance"; field: root.page-field; art-width: LayoutMetrics.cover-side + 212px;
-                                    detail: root.tint-window && root.current-index >= 0 ? "Coloured by " + root.track-title + "." : "Theme, motion and the mini player.";
+                                    detail: root.current-index >= 0 ? "Coloured by " + root.track-title + "." : "Theme, motion and the mini player.";
                                     // The playing cover and the colours Tide is wearing because of it.
                                     Cover { x: 0px; y: 0px; width: LayoutMetrics.cover-side; height: self.width; ground: root.page-field; light-mode: root.light-mode; artwork: root.next-covers[0]; seed: root.track-title; }
                                     for swatch[index] in [root.hero-color, Theme.accent, Theme.pressed, Theme.window] : Rectangle {
@@ -2854,7 +2868,7 @@ export component AppWindow inherits Window {
                                 }
                                 SettingsGroup {
                                     title: "Colour and motion";
-                                    SettingToggle { separator: false; title: "Colour the whole window"; detail: "Every page takes on the colour of the song that is playing."; checked: root.tint-window; toggled => { root.toggle-tint-window(); } }
+                                    SettingToggle { separator: false; title: "Colour the whole window"; detail: "The sidebar, header and menus take on the song's colour too, not only the page."; checked: root.tint-window; toggled => { root.toggle-tint-window(); } }
                                     SettingToggle { title: "Animations"; detail: "Smooth transitions, hover effects and live level bars."; checked: root.animations-enabled; toggled => { root.toggle-animations(); } }
                                 }
                                 SettingsGroup {

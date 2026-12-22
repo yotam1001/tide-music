@@ -117,6 +117,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     let ui = AppWindow::new().unwrap();
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     // With nothing playing the window keeps Tide's own colours, tint or not.
+    ui.set_tint_window(true);
     ui.set_current_index(-1);
     ui.set_track_title("Nothing playing".into());
     ui.show().unwrap();

@@ -4,10 +4,9 @@
 
 - Tide has a new look. Home, Library, artist pages, Jams and Settings are
   redesigned, with larger covers and simpler controls.
-- The whole window takes on a hint of the playing cover's colour, and Now
-  Playing uses the album's own colour. Turn the window colour off under
-  Settings > Appearance > **Colour the whole window**. Colours fade from one
-  song to the next.
+- Pages, the player and Now Playing take the colour of the playing cover, and
+  fade from one song's colour to the next. To colour the whole window too, turn on
+  Settings > Appearance > **Colour the whole window**.
 - Home opens with My Supermix beside your playlists.
 - My Supermix and Liked Songs are the first covers in your Library, and
   search, sort and view controls share one row.

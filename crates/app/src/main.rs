@@ -161,7 +161,7 @@ impl Default for Settings {
             repeat: false,
             recent_searches: Vec::new(),
             recent_picks: Vec::new(),
-            tint_window: true,
+            tint_window: false,
             animations: true,
             launches: 0,
             star_prompt_done: false,
@@ -974,6 +974,7 @@ fn request_radio(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<LibraryResu
 }
 
 fn require_reconnect(s: &mut State, u: &AppWindow) {
+    tide_playback::session_trace("YouTube rejected the session");
     s.library_retry = None;
     s.account_verified = false;
     s.radio_resume_when_ready = false;
@@ -1169,7 +1170,9 @@ fn sync_playback_cookies(s: &mut State) -> bool {
                 session_updated |= changed;
                 if changed {
                     s.cookie_updates_applied = s.cookie_updates_applied.saturating_add(1);
+                    tide_playback::session_trace("renewal saved");
                 } else {
+                    tide_playback::session_trace("renewal not needed or older than the saved one");
                     s.cookie_updates_not_applied = s.cookie_updates_not_applied.saturating_add(1);
                 }
                 s.pending_cookie_updates.pop_front();

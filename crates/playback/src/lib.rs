@@ -1966,6 +1966,26 @@ fn debug_mpv_log() -> bool {
 /// Opt-in diagnostics: with `TIDE_TIMINGS_LOG` set to a file path, append one
 /// `event milliseconds` line per measured span. Names and numbers only; never
 /// sources, URLs or account details.
+/// Opt-in sign-in diagnostics (`TIDE_SESSION_TRACE=<file>`): what happened and
+/// which cookies changed, by name. Never values, songs or account details.
+pub fn session_trace(event: &str) {
+    use std::io::Write;
+    static PATH: OnceLock<Option<OsString>> = OnceLock::new();
+    let Some(path) = PATH
+        .get_or_init(|| env::var_os("TIDE_SESSION_TRACE"))
+        .as_ref()
+    else {
+        return;
+    };
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let _ = writeln!(file, "{at} {event}");
+    }
+}
+
 pub(crate) fn timing(event: &'static str, elapsed: Duration) {
     use std::io::Write;
     static PATH: OnceLock<Option<OsString>> = OnceLock::new();
