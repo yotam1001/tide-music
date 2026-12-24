@@ -19,6 +19,7 @@ flowchart LR
   G --> M[Release tag: build and verify both Mac DMGs and the Linux packages]
 ```
 
+- Script tests are dealt over four Windows runners by `scripts/run_script_tests.py`. The installer tests hold a machine-wide setup mutex, so do not run shards side by side on one machine.
 - Scripts, provider tests, privacy scanning and browser tests run separately from Rust. A failure can be retried without rebuilding Rust.
 - Each check runs at one stage. The full workspace suite and Clippy run on the PR with native Jams enabled and are not repeated after merge. Private-input cancellation, dependency isolation and callback ownership probes run after feature merges to `main`.
 - A release merge only builds the installer and runs the real installed-app test. `release_tide.py` refuses to merge the release PR until the Windows run on the current `main` commit is green.

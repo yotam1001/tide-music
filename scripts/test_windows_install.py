@@ -497,6 +497,32 @@ if ([IO.File]::ReadAllText($session) -ne 'synthetic unchanged data') { throw 'Sa
 '''
 
 
+SCENARIOS = (
+    "multiple-player-update", "late-player-update", "close-player-boundaries", "preflight",
+    "fresh-remove", "upgrade", "preserve-extra", "dependency-failure-first",
+    "dependency-failure-update", "shortcut-failure", "registration-failure", "busy", "unknown-root",
+    "shortcut-conflict", "registration-conflict", "changed-shortcut-removal",
+    "changed-registration-removal", "corrupt-package", "traversal-record", "reparse", "lock",
+    "download", "archive-paths", "runtime-api-independent", "runtime-corrupt-download",
+    "app-entry-conflict", "app-entry-update-conflict", "app-entry-write-failure-first",
+    "app-entry-write-failure-update", "app-entry-marker-failure", "app-entry-version-update",
+    "owned-stale-registration", "owned-removed-registration", "removed-registration-tampered",
+    "removed-registration-unowned", "removed-registration-foreign-folder",
+    "owned-stale-registration-rollback", "owned-stale-registration-tampered",
+    "owned-stale-registration-foreign", "owned-stale-registration-manifest", "app-entry-migration",
+    "app-entry-new-race", "protocol",
+)
+BUILTIN_SCENARIOS = (
+    "multiple-player-update", "late-player-update", "close-player-boundaries", "preflight",
+    "fresh-remove", "upgrade", "registration-failure", "runtime-api-independent",
+    "runtime-corrupt-download", "app-entry-write-failure-update", "app-entry-version-update",
+    "owned-stale-registration", "owned-removed-registration", "removed-registration-tampered",
+    "removed-registration-unowned", "removed-registration-foreign-folder",
+    "owned-stale-registration-rollback", "owned-stale-registration-tampered",
+    "owned-stale-registration-foreign", "owned-stale-registration-manifest", "protocol",
+)
+
+
 @unittest.skipUnless(os.name == "nt" and shutil.which("pwsh"), "requires Windows PowerShell")
 class WindowsInstallTests(unittest.TestCase):
     def run_scenario(self, scenario, shell="pwsh"):
@@ -537,18 +563,6 @@ class WindowsInstallTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
             self.assertIn(b"PASS isolated installer lifecycle", result.stdout)
 
-    def test_isolated_lifecycle(self):
-        for scenario in ("multiple-player-update", "late-player-update", "close-player-boundaries", "preflight", "fresh-remove", "upgrade", "preserve-extra", "dependency-failure-first",
-                         "dependency-failure-update", "shortcut-failure", "registration-failure", "busy",
-                         "unknown-root", "shortcut-conflict", "registration-conflict",
-                         "changed-shortcut-removal", "changed-registration-removal", "corrupt-package",
-                         "traversal-record", "reparse", "lock", "download", "archive-paths",
-                         "runtime-api-independent", "runtime-corrupt-download", "app-entry-conflict",
-                         "app-entry-update-conflict", "app-entry-write-failure-first", "app-entry-write-failure-update",
-                         "app-entry-marker-failure", "app-entry-version-update", "owned-stale-registration", "owned-removed-registration", "removed-registration-tampered", "removed-registration-unowned", "removed-registration-foreign-folder", "owned-stale-registration-rollback", "owned-stale-registration-tampered", "owned-stale-registration-foreign", "owned-stale-registration-manifest", "app-entry-migration", "app-entry-new-race", "protocol"):
-            with self.subTest(scenario=scenario):
-                self.run_scenario(scenario)
-
     def test_actual_package_integrates_installer_allowlist(self):
         with tempfile.TemporaryDirectory(prefix="tide-package-test-") as temporary:
             source = Path(temporary).resolve()
@@ -583,12 +597,6 @@ class WindowsInstallTests(unittest.TestCase):
                                     env=environment, capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
             self.assertEqual(set(PAYLOAD), gate.PAYLOAD | gate.BROWSER_HOST_PAYLOAD)
-
-    @unittest.skipUnless(shutil.which("powershell.exe"), "requires built-in Windows PowerShell 5.1")
-    def test_builtin_windows_powershell_lifecycle(self):
-        for scenario in ("multiple-player-update", "late-player-update", "close-player-boundaries", "preflight", "fresh-remove", "upgrade", "registration-failure", "runtime-api-independent", "runtime-corrupt-download", "app-entry-write-failure-update", "app-entry-version-update", "owned-stale-registration", "owned-removed-registration", "removed-registration-tampered", "removed-registration-unowned", "removed-registration-foreign-folder", "owned-stale-registration-rollback", "owned-stale-registration-tampered", "owned-stale-registration-foreign", "owned-stale-registration-manifest", "protocol"):
-            with self.subTest(scenario=scenario):
-                self.run_scenario(scenario, "powershell.exe")
 
     @unittest.skipUnless(shutil.which("powershell.exe"), "requires Windows Forms")
     def test_hidden_player_accepts_normal_close(self):
@@ -662,6 +670,21 @@ Remove-Item -LiteralPath $path
                                     capture_output=True, timeout=15, check=False)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
             self.assertIn(b"PASS temp shortcut roundtrip", result.stdout)
+
+
+def add_scenario(name, scenario, shell):
+    def test(self):
+        self.run_scenario(scenario, shell)
+    if shell == "powershell.exe":
+        test = unittest.skipUnless(shutil.which(shell), "requires built-in Windows PowerShell 5.1")(test)
+    setattr(WindowsInstallTests, f"{name}_{scenario.replace('-', '_')}", test)
+
+
+# One test per scenario, so CI can spread them over several runners.
+for scenario in SCENARIOS:
+    add_scenario("test_isolated_lifecycle", scenario, "pwsh")
+for scenario in BUILTIN_SCENARIOS:
+    add_scenario("test_builtin_windows_powershell_lifecycle", scenario, "powershell.exe")
 
 
 if __name__ == "__main__":
