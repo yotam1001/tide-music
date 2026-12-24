@@ -64,6 +64,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # Before the cache step, which includes this file in its key.
+      - run: mkdir .cargo && cp .github/cargo-ci.toml .cargo/config.toml
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows-tests
@@ -103,6 +105,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # Before the cache step, which includes this file in its key.
+      - run: mkdir .cargo && cp .github/cargo-ci.toml .cargo/config.toml
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows-tests
@@ -130,6 +134,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # Before the cache step, which includes this file in its key.
+      - run: mkdir .cargo && cp .github/cargo-ci.toml .cargo/config.toml
       - uses: Swatinem/rust-cache@v2
         with:
           # Same dependencies as the native checks, which save this cache.

@@ -1,0 +1,18 @@
+# Cargo settings for hosted checks only; jobs copy this to .cargo/config.toml.
+# Local builds and release packages never read it.
+#
+# Dependencies come from the cache, so optimising them costs PRs nothing. It
+# makes the Slint compiler, which generates the interface, and the software
+# renderer, which the UI tests draw with, much faster. Tide's own crates stay
+# unoptimised, and debug assertions and overflow checks stay on everywhere.
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.dev.package.i-slint-compiler]
+opt-level = 3
