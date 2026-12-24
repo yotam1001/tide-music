@@ -35,6 +35,8 @@ Publication requires successful **Release validation**, successful applicable Ja
 
 ## Caching and disk use
 
+Pull requests can read caches saved on `main` but not each other's, so only `main` saves them. **Linux checks** run there weekly and after merges that change dependencies, purely to keep those caches warm; Windows refreshes its own after each feature merge.
+
 Rust dependency caching stays on GitHub-hosted runners. Incremental builds remain disabled, and this change does not create a local `target` directory or turn on caching of workspace debug binaries. Rust dependency caches may be saved on failure so retries can reuse dependencies; every validation still runs.
 
 ## Measuring improvement
