@@ -2,8 +2,6 @@ name: Linux packages
 # Only packaging changes need packages on the PR (~20 minutes). Every release
 # tag still builds, verifies and installs them in linux-release.yml.
 on:
-  push:
-    branches: ['linux/**']
   pull_request:
     paths:
       - 'packaging/linux/**'

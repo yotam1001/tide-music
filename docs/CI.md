@@ -23,6 +23,7 @@ flowchart LR
 - Each check runs at one stage. The full workspace suite and Clippy run on the PR with native Jams enabled and are not repeated after merge. Private-input cancellation, dependency isolation and callback ownership probes run after feature merges to `main`.
 - A release merge only builds the installer and runs the real installed-app test. `release_tide.py` refuses to merge the release PR until the Windows run on the current `main` commit is green.
 - PRs build a Mac bundle only when Mac packaging files change (`macos-bundle.yml`). The release tag always builds and verifies both DMGs, so a Mac release-build failure can first appear there, while the release is still a draft.
+- For an Intel Mac bundle before a release, start **macOS bundle** manually; manual runs build both architectures.
 - PRs build the Linux packages, and install the `.deb` on clean Ubuntu and Debian systems, only when Linux packaging files change (`linux-package.yml`). The release tag always builds both packages and installs the `.deb` once.
 - Mac and Linux Rust and playback checks run on feature PRs, limited to code relevant to each system. Release PRs skip them because they only change the version and changelog. Confirm they passed on the PRs being shipped.
 - The Homebrew developer build and the audit of published Mac downloads run only when **macOS checks** is started manually.

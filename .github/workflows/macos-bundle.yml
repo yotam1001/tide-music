@@ -2,8 +2,6 @@ name: macOS bundle
 # Only packaging changes need a bundle on the PR (~20 minutes). Every release
 # tag still builds, signs and verifies both DMGs in macos-release.yml.
 on:
-  push:
-    branches: ['mac/**']
   pull_request:
     paths:
       - 'packaging/macos/**'
