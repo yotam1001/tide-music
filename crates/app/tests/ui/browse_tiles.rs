@@ -7,7 +7,7 @@ use slint::platform::{
 use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
 use std::{cell::Cell, rc::Rc};
 use tide_music::*;
-#[path = "../src/browse_layout.rs"]
+#[path = "../../src/browse_layout.rs"]
 mod browse_layout;
 
 struct Platform(Rc<MinimalSoftwareWindow>);
@@ -96,7 +96,7 @@ fn cover_grid_and_list_preserve_playlist_actions() {
     });
     ui.show().unwrap();
     for width in [650, 1140] {
-        for light in [false, true] {
+        for &light in crate::support::themes() {
             ui.set_light_mode(light);
             ui.set_library_open(false);
             ui.set_library_grid(true);

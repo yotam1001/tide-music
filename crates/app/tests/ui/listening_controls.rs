@@ -128,7 +128,7 @@ fn filtered_playlist_and_queue_keep_absolute_indices_and_audio_has_its_own_page(
     ui.set_has_radio_seed(false);
     ui.set_account_verified(false);
     for width in [650, 1140] {
-        for light in [false, true] {
+        for &light in crate::support::themes() {
             ui.set_light_mode(light);
             ui.set_detail_open(true);
             ui.set_queue_open(false);

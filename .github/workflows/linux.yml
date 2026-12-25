@@ -1,8 +1,15 @@
 name: Linux checks
 on:
   push:
-    branches: ['linux/**']
+    branches: [main, 'linux/**']
+    # On main this only refreshes the dependency cache that pull requests use.
+    paths: ['**/Cargo.toml', '**/Cargo.lock', 'crates/linux/**', '.github/workflows/linux.yml']
   pull_request:
+    # Windows checks still scan every change; prose cannot break this build.
+    paths-ignore: ['**/*.md', 'docs/**', 'video/**']
+  schedule:
+    # Keeps the cache alive, and current when stable Rust changes.
+    - cron: '17 4 * * 1'
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -10,6 +17,9 @@ concurrency:
 permissions:
   contents: read
 env:
+  # Failures print the file and line without debug info, and builds are faster.
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
   # Build on the oldest supported runner so the AppImage runs on glibc 2.35+.
   LINUX_BUILD_DEPS: >-
     pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev
@@ -17,8 +27,8 @@ env:
     libxcursor-dev libxrandr-dev libxi-dev libdbus-1-dev
     libgtk-3-dev libwebkit2gtk-4.1-dev squashfs-tools xvfb
 jobs:
-  rust:
-    name: Linux Rust checks
+  clippy:
+    name: Linux Clippy
     # A release PR only bumps the version; its code passed this on earlier PRs.
     if: ${{ !startsWith(github.head_ref, 'release/') }}
     runs-on: ubuntu-22.04
@@ -30,12 +40,30 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: linux-validation
-          cache-on-failure: true
-      # Windows checks cover formatting and the UI tests; the playback smoke covers
-      # tide-playback. Only code that differs on Linux is checked here.
+          shared-key: linux-clippy
+          # Only main's caches reach other pull requests; PR copies just fill the quota.
+          save-if: ${{ github.event_name != 'pull_request' }}
+      # Windows checks cover formatting. Only code that differs on Linux is linted here.
       - run: cargo clippy -p tide-music --bins --locked -- -D warnings
       - run: cargo clippy -p tide-provider -p tide-linux --features tide-provider/native-login,tide-linux/native-login --lib --bins --locked -- -D warnings
+
+  rust:
+    name: Linux Rust checks
+    # A release PR only bumps the version; its code passed this on earlier PRs.
+    if: ${{ !startsWith(github.head_ref, 'release/') }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_BUILD_DEPS
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-validation
+          cache-on-failure: true
+          # Only main's caches reach other pull requests; PR copies just fill the quota.
+          save-if: ${{ github.event_name != 'pull_request' }}
+      # Windows checks cover the UI tests; the playback smoke covers
+      # tide-playback. Only code that differs on Linux is checked here.
       - run: cargo test -p tide-music --bins --locked
         env:
           RUST_TEST_THREADS: '2'
@@ -72,6 +100,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux-playback
+          # Only main's caches reach other pull requests; PR copies just fill the quota.
+          save-if: ${{ github.event_name != 'pull_request' }}
       # Probe the exact mpv and yt-dlp the AppImage ships (runtime.lock.json):
       # a newer mpv rejects a filter configuration that 0.41 accepts.
       - name: Install the pinned bundled runtime

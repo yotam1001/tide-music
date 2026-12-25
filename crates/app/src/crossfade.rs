@@ -936,79 +936,73 @@ mod tests {
     }
 
     #[test]
-    fn clear_queue_and_media_stop_during_crossfade_stop_both_engines_and_restore_gain() {
-        for clear_queue in [true, false] {
-            let mut settings = crossfade_settings();
-            let mut generation = 1u64;
-            let primary_probe = FakeEngine::new(70.0);
-            {
-                let mut p = primary_probe.state_mut();
-                p.snapshot.generation = generation;
-                p.snapshot.duration = 120.0;
-                p.snapshot.position = 105.0;
-                p.snapshot.paused = false;
-            }
-            let mut primary = Some(primary_probe.clone());
-            let standby_probe = FakeEngine::new(100.0);
-            let mut crossfade = Crossfade::<FakeEngine>::default();
-
-            // Preload, then advance into audible Mixing overlap so primary gain is attenuated.
-            assert!(!crossfade.tick_with(
-                &mut primary,
-                &mut settings,
-                &mut generation,
-                tick_context(70.0, Some(1)),
-                &primary_probe.snapshot(),
-                || Ok(standby_probe.clone()),
-            ));
-            {
-                let mut s = standby_probe.state_mut();
-                s.snapshot.loading = false;
-                s.snapshot.duration = 120.0;
-            }
-            primary_probe.state_mut().snapshot.position = 114.5;
-            assert!(!crossfade.tick_with(
-                &mut primary,
-                &mut settings,
-                &mut generation,
-                tick_context(70.0, Some(1)),
-                &primary_probe.snapshot(),
-                || Err("unexpected standby start".into()),
-            ));
-            primary_probe.state_mut().snapshot.position = 117.0;
-            assert!(!crossfade.tick_with(
-                &mut primary,
-                &mut settings,
-                &mut generation,
-                tick_context(70.0, Some(1)),
-                &primary_probe.snapshot(),
-                || Err("unexpected standby start".into()),
-            ));
-            assert!(matches!(crossfade.phase, Phase::Mixing { .. }));
-            assert!(!standby_probe.state().snapshot.paused);
-            assert!(primary_probe.state().gain_db < -1.0);
-
-            // Both clear-queue and system media-controls Stop route Stop and mark playback inactive.
-            route_command(
-                primary.as_ref(),
-                &mut crossfade,
-                &settings,
-                PlaybackCommand::Stop,
-            )
-            .unwrap();
-            if clear_queue {
-                settings.queue = Queue::default();
-            }
-
-            assert!(primary_probe.state().stopped);
-            assert!(primary_probe.state().snapshot.paused);
-            assert!(standby_probe.state().stopped);
-            assert!(standby_probe.state().snapshot.paused);
-            assert!(standby_probe.state().retired);
-            assert!(crossfade.standby.is_none());
-            assert_eq!(crossfade.phase, Phase::Idle);
-            assert_eq!(primary_probe.state().gain_db, 0.0);
-            assert_eq!(crossfade.primary_gain_db(), 0.0);
+    fn stop_during_crossfade_stops_both_engines_and_restores_gain() {
+        let mut settings = crossfade_settings();
+        let mut generation = 1u64;
+        let primary_probe = FakeEngine::new(70.0);
+        {
+            let mut p = primary_probe.state_mut();
+            p.snapshot.generation = generation;
+            p.snapshot.duration = 120.0;
+            p.snapshot.position = 105.0;
+            p.snapshot.paused = false;
         }
+        let mut primary = Some(primary_probe.clone());
+        let standby_probe = FakeEngine::new(100.0);
+        let mut crossfade = Crossfade::<FakeEngine>::default();
+
+        // Preload, then advance into audible Mixing overlap so primary gain is attenuated.
+        assert!(!crossfade.tick_with(
+            &mut primary,
+            &mut settings,
+            &mut generation,
+            tick_context(70.0, Some(1)),
+            &primary_probe.snapshot(),
+            || Ok(standby_probe.clone()),
+        ));
+        {
+            let mut s = standby_probe.state_mut();
+            s.snapshot.loading = false;
+            s.snapshot.duration = 120.0;
+        }
+        primary_probe.state_mut().snapshot.position = 114.5;
+        assert!(!crossfade.tick_with(
+            &mut primary,
+            &mut settings,
+            &mut generation,
+            tick_context(70.0, Some(1)),
+            &primary_probe.snapshot(),
+            || Err("unexpected standby start".into()),
+        ));
+        primary_probe.state_mut().snapshot.position = 117.0;
+        assert!(!crossfade.tick_with(
+            &mut primary,
+            &mut settings,
+            &mut generation,
+            tick_context(70.0, Some(1)),
+            &primary_probe.snapshot(),
+            || Err("unexpected standby start".into()),
+        ));
+        assert!(matches!(crossfade.phase, Phase::Mixing { .. }));
+        assert!(!standby_probe.state().snapshot.paused);
+        assert!(primary_probe.state().gain_db < -1.0);
+
+        // Both clear-queue and system media-controls Stop route Stop and mark playback inactive.
+        route_command(
+            primary.as_ref(),
+            &mut crossfade,
+            &settings,
+            PlaybackCommand::Stop,
+        )
+        .unwrap();
+        assert!(primary_probe.state().stopped);
+        assert!(primary_probe.state().snapshot.paused);
+        assert!(standby_probe.state().stopped);
+        assert!(standby_probe.state().snapshot.paused);
+        assert!(standby_probe.state().retired);
+        assert!(crossfade.standby.is_none());
+        assert_eq!(crossfade.phase, Phase::Idle);
+        assert_eq!(primary_probe.state().gain_db, 0.0);
+        assert_eq!(crossfade.primary_gain_db(), 0.0);
     }
 }

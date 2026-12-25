@@ -9,6 +9,15 @@ using System.Windows.Forms;
 using TideSetup;
 
 internal static class PayloadTests {
+    // Tide has no console. A copy of this console program would open a visible
+    // one, and closing that window ends the fixture with the wrong exit code.
+    static void CopyAsWindowedPlayer(string path) {
+        var image = File.ReadAllBytes(System.Reflection.Assembly.GetExecutingAssembly().Location);
+        var subsystem = BitConverter.ToInt32(image, 0x3c) + 0x5c;
+        if (image[subsystem] != 3) throw new Exception("Unexpected fixture program type.");
+        image[subsystem] = 2;
+        File.WriteAllBytes(path, image);
+    }
     static MemoryStream Fixture(string mutation) {
         var bytes = new MemoryStream();
         using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true)) {
@@ -141,11 +150,12 @@ internal static class PayloadTests {
         Directory.CreateDirectory(scratch);
         var failedPlayer = Path.Combine(scratch, "startup-failure.exe");
         var goodPlayer = Path.Combine(scratch, "startup-success.exe");
-        File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location, failedPlayer);
-        File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location, goodPlayer);
+        CopyAsWindowedPlayer(failedPlayer);
+        CopyAsWindowedPlayer(goodPlayer);
         try {
             for (var attempt = 0; attempt < 2; attempt++) {
-                try { SetupWindow.StartPlayer(failedPlayer, false); throw new Exception("Early startup exit was treated as a restart success."); }
+                // A busy PC can need seconds to scan and start this fresh copy.
+                try { SetupWindow.StartPlayer(failedPlayer, false, 20000); throw new Exception("Early startup exit was treated as a restart success."); }
                 catch (IOException error) { if (!error.Message.Contains("exit 37")) throw; }
             }
             using (var running = SetupWindow.StartPlayer(goodPlayer, false)) {

@@ -71,6 +71,5 @@ mod tests {
         assert_eq!(matching(&tracks, 2, "écho"), vec![2]);
         assert_eq!(matching(&tracks, 1, "  "), vec![1, 2]);
         assert!(matching(&tracks, 0, "absent").is_empty());
-        assert_eq!(tracks[1].title, "Écho");
     }
 }

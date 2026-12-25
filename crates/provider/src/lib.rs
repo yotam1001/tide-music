@@ -3789,7 +3789,10 @@ else:
         assert!(ask("slow", Reuse::Read, cancel).is_err());
         assert!(started.elapsed() < Duration::from_millis(400));
         stopper.join().unwrap();
-        std::thread::sleep(Duration::from_millis(1000));
+        while warm_helper_pool().lock().unwrap().is_empty() {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert_eq!(ask("c", Reuse::Read, live()).unwrap(), first);
 
         // A read may be repeated after a crash. An account change may not.

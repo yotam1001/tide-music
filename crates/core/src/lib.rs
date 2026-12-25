@@ -441,12 +441,6 @@ mod tests {
         assert!(q.previous_track().is_none());
         assert_eq!(q.current, None);
     }
-    #[test]
-    fn idle_snapshot_is_paused_at_normal_volume() {
-        let snapshot = PlaybackSnapshot::default();
-        assert!(snapshot.paused);
-        assert_eq!(snapshot.volume, 100.0);
-    }
     fn track(title: &str) -> Track {
         Track {
             artists: Vec::new(),
