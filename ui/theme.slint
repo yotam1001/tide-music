@@ -614,25 +614,42 @@ export component NavigationButton inherits Rectangle {
 }
 
 // Level bars for the song that is playing. They rest when paused or while the
-// window is in the background, and only tick while motion is enabled; their
+// window is in the background, and only move while motion is enabled; their
 // timer exists only while shown.
+//
+// Each 300 ms glide is drawn in five steps from a timer. A Slint animation
+// would redraw at the display's refresh rate for as long as the song plays.
 export component EqualizerBars inherits Rectangle {
     in property <bool> active: true;
     in property <color> ink: Theme.accent;
-    private property <int> tick: 0;
     private property <bool> moving: root.active && ControlMotion.enabled && !ControlMotion.backgrounded;
+    private property <int> steps: 5;
+    private property <int> step: 0;
+    private property <int> move: floor(root.step / root.steps);
+    private property <float> part: Math.mod(root.step, root.steps) / root.steps;
+    private property <float> glide: root.part * root.part * (3 - 2 * root.part);
+    // Settling to and from rest is a single short transition, so it can be smooth.
+    private property <float> rest: root.moving ? 0 : 1;
+    animate rest { duration: ControlMotion.enabled ? 280ms : 0ms; easing: ease-in-out; }
     width: 16px;
     height: 14px;
-    Timer { interval: 300ms; running: root.moving; triggered => { root.tick += 1; } }
+    pure function level(bar: int, move: int) -> float {
+        return 0.25 + 0.75 * abs(sin((move * (1.1 + bar * 0.63) + bar * 1.7) * 1rad));
+    }
+    Timer { interval: 60ms; running: root.moving; triggered => { root.step += 1; } }
+    // Always transparent, but it changes with the bars and is painted first, so
+    // the renderer repaints this one small area. Slint keeps three areas; four
+    // separate bars and the seek line would merge into much of the window. It
+    // reaches the end of the last bar, which would otherwise need its own area.
+    Rectangle { x: 0px; y: 0px; width: 16.5px; height: root.height; background: root.step + root.rest < 0 ? root.ink : transparent; }
     for bar in 4 : Rectangle {
+        private property <float> live: root.level(bar, root.move) * (1 - root.glide) + root.level(bar, root.move + 1) * root.glide;
+        private property <float> still: bar == 1 ? 0.9 : bar == 2 ? 0.6 : bar == 0 ? 0.45 : 0.3;
         x: bar * 4.5px;
         width: 3px;
-        height: root.moving
-            ? root.height * (0.25 + 0.75 * abs(sin((root.tick * (1.1 + bar * 0.63) + bar * 1.7) * 1rad)))
-            : root.height * (bar == 1 ? 0.9 : bar == 2 ? 0.6 : bar == 0 ? 0.45 : 0.3);
+        height: root.height * (self.live * (1 - root.rest) + self.still * root.rest);
         y: root.height - self.height;
         border-radius: 1.5px;
         background: root.ink;
-        animate height { duration: 280ms; easing: ease-in-out; }
     }
 }
