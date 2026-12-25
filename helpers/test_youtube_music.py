@@ -399,6 +399,8 @@ class ProviderTests(unittest.TestCase):
     @staticmethod
     def paged_library(count, denied=()):
         """A real client over canned playlist pages of 25, and its request log."""
+        if not all(importlib.util.find_spec(name) for name in ("requests", "ytmusicapi")):
+            raise unittest.SkipTest("needs the provider packages, which the scripts job installs")
         def item(i):
             return {"musicTwoRowItemRenderer": {
                 "title": {"runs": [{"text": f"List {i}", "navigationEndpoint": {
