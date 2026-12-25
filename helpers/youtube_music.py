@@ -17,6 +17,7 @@ import threading
 import time
 import unicodedata
 import warnings
+from functools import lru_cache
 from itertools import islice
 from urllib.parse import urlsplit
 
@@ -346,13 +347,65 @@ _ALBUM_ID_RE = re.compile(r"MPRE[A-Za-z0-9_-]{4,156}")
 _ARTIST_ID_RE = re.compile(r"UC[A-Za-z0-9_-]{22}")
 
 
+@lru_cache(maxsize=1)
+def shared_tls_context(bundle):
+    """The context urllib3 builds for a verified connection, with its roots loaded once.
+
+    requests rebuilds it for every connection, and OpenSSL 3 parses a CA file
+    about ten times slower than the same certificates passed as text.
+    A failure is raised, never cached.
+    """
+    import ssl
+    from urllib3.util.ssl_ import create_urllib3_context
+    context = create_urllib3_context(cert_reqs=ssl.CERT_REQUIRED)
+    with open(bundle, encoding="ascii") as roots:
+        context.load_verify_locations(cadata=roots.read())
+    return context
+
+
+def provider_session():
+    """A requests session whose default-verified connections share one TLS context.
+
+    Everything else keeps the stock path: a custom CA bundle (REQUESTS_CA_BUNDLE,
+    CURL_CA_BUNDLE), a client certificate, or a proxy that itself speaks TLS.
+    """
+    import requests
+    session = requests.Session()
+    try:
+        from requests.adapters import DEFAULT_CA_BUNDLE_PATH, HTTPAdapter
+        context = shared_tls_context(DEFAULT_CA_BUNDLE_PATH)
+
+        class SharedRootsAdapter(HTTPAdapter):
+            def build_connection_pool_key_attributes(self, request, verify, cert=None):
+                host, tls = super().build_connection_pool_key_attributes(request, verify, cert)
+                # Only fully verified pools may hold the context: urllib3 writes
+                # each pool's verification mode onto the context it is given.
+                if verify is True and not cert:
+                    tls["ssl_context"] = context
+                return host, tls
+
+            def cert_verify(self, conn, url, verify, cert):
+                if conn.conn_kw.get("ssl_context") is context:
+                    if conn.proxy is None or conn.proxy.scheme != "https":
+                        # The roots are loaded. Naming the bundle would load it again.
+                        return
+                    # urllib3 verifies a TLS proxy with the pool's bundle, not its context.
+                    conn.conn_kw["ssl_context"] = None
+                super().cert_verify(conn, url, verify, cert)
+
+        session.mount("https://", SharedRootsAdapter())
+    except Exception:
+        # The stock adapter stays mounted. It is slower and verifies the same way.
+        pass
+    return session
+
+
 def create_client(auth, reusable_session=None):
     from ytmusicapi import YTMusic
     from ytmusicapi.helpers import initialize_headers
-    import requests
     from functools import partial
     owned = reusable_session is None
-    session = requests.Session() if owned else reusable_session
+    session = provider_session() if owned else reusable_session
     session.cookies.clear()
     session.hooks["response"].clear()
     session._tide_request_timeout = 20
@@ -1763,14 +1816,14 @@ def serve():
     Account headers arrive with each request and are dropped after it.
     """
     try:
-        import requests
+        import requests  # noqa: F401
         import ytmusicapi  # noqa: F401  (imported now, so a prewarmed worker is ready)
     except ImportError:
         if sys.stdin.buffer.readline(MAX_INPUT + 2):
             sys.stdout.write('{"type":"error","code":"runtime"}\n')
             sys.stdout.flush()
         return
-    session = requests.Session()
+    session = provider_session()
     try:
         while True:
             raw = sys.stdin.buffer.readline(MAX_INPUT + 2)
