@@ -344,6 +344,7 @@ _COOKIE_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _LYRICS_BROWSE_RE = re.compile(r"MPLYt[A-Za-z0-9_=\-]{1,500}")
 _ALBUM_ID_RE = re.compile(r"MPRE[A-Za-z0-9_-]{4,156}")
 _ARTIST_ID_RE = re.compile(r"UC[A-Za-z0-9_-]{22}")
+_CONTINUATION_RE = re.compile(r"[A-Za-z0-9_.%=-]{1,4096}")
 
 
 def create_client(auth, reusable_session=None):
@@ -1347,6 +1348,44 @@ def mood_params(value):
     return isinstance(value, str) and 1 <= len(value) <= 2048 and all(33 <= ord(c) < 127 for c in value)
 
 
+def library_playlists(playlists, limit):
+    return {"playlists": [{"id": identifier(p.get("playlistId")), "title": clean(p.get("title")),
+                           "subtitle": playlist_count_label(p.get("count")),
+                           "artwork_url": artwork_url(p), "owned": p.get("owned") is True}
+                          for p in playlists[:limit] if isinstance(p, dict) and identifier(p.get("playlistId"))],
+            "truncated": len(playlists) > limit}
+
+
+def stop_after_first_page(client):
+    """Keep this client's playlist listing to one page; returns a list that
+    receives the token of the next page, if there is one."""
+    rest = []
+    send = getattr(client, "_send_request", None)
+
+    def first_page(endpoint, body, additional=""):
+        if body.get("browseId") == "FEmusic_liked_playlists" and additional:
+            # Kept exactly as sent: the token is already escaped for a URL.
+            token = additional.removeprefix("&ctoken=").partition("&")[0]
+            if _CONTINUATION_RE.fullmatch(token):
+                rest.append(token)
+                return {}  # ytmusicapi stops at a reply without a next page.
+        return send(endpoint, body, additional)
+
+    if send:
+        client._send_request = first_page
+    return rest
+
+
+def remaining_playlists(client, token, limit):
+    from ytmusicapi.continuations import get_continuations
+    from ytmusicapi.parsers.browsing import parse_content_list, parse_playlist
+    body = {"browseId": "FEmusic_liked_playlists"}
+    return get_continuations(
+        {"continuations": [{"nextContinuationData": {"continuation": token}}]}, "gridContinuation", limit,
+        lambda additional: client._send_request("browse", body, additional),
+        lambda items: parse_content_list(items, parse_playlist))
+
+
 def run(client, request):
     if request.get("action") == "lyrics":
         return lyrics(client, request.get("video_id"), request.get("allow_external", True) is True)
@@ -1580,19 +1619,28 @@ def run(client, request):
         return {"type": "artist", "name": name, "tracks": tracks(bounded, 50, (), True),
                 "truncated": len(items) > 50, "artwork_url": artwork_url(data, side=320),
                 "releases": releases}
-    if action == "library":
+    if action in ("library", "librarystart"):
         from concurrent.futures import ThreadPoolExecutor
+        # Startup needs the account answer, not every playlist: its reply holds
+        # the first page and a token for the rest, read by "librarymore".
+        rest = stop_after_first_page(client) if action == "librarystart" else []
         with ThreadPoolExecutor(max_workers=2) as pool:
             info_future = pool.submit(client.get_account_info)
             playlists_future = pool.submit(client.get_library_playlists, limit=MAX_LIBRARY_CARDS + 1)
             info = info_future.result()
             playlists = playlists_future.result()
-        return {"type": "library", "account": clean(info.get("accountName") or info.get("name") or "YouTube Music"),
-                "playlists": [{"id": identifier(p.get("playlistId")), "title": clean(p.get("title")),
-                               "subtitle": playlist_count_label(p.get("count")),
-                               "artwork_url": artwork_url(p), "owned": p.get("owned") is True}
-                              for p in playlists[:MAX_LIBRARY_CARDS] if isinstance(p, dict) and identifier(p.get("playlistId"))],
-                "truncated": len(playlists) > MAX_LIBRARY_CARDS}
+        result = {"type": "library", "account": clean(info.get("accountName") or info.get("name") or "YouTube Music"),
+                  **library_playlists(playlists, MAX_LIBRARY_CARDS)}
+        if rest and not result["truncated"]:
+            result["more"] = {"token": rest[0], "loaded": len(playlists)}
+        return result
+    if action == "librarymore":
+        token, loaded = request.get("token"), request.get("loaded")
+        if (not isinstance(token, str) or not _CONTINUATION_RE.fullmatch(token)
+                or type(loaded) is not int or not 0 <= loaded <= MAX_LIBRARY_CARDS):
+            return {"type": "error", "code": "request"}
+        room = MAX_LIBRARY_CARDS - loaded
+        return {"type": "playlists", **library_playlists(remaining_playlists(client, token, room + 1), room)}
     if action == "supermix":
         # Resolve this account's dynamic mix on demand, independently of Home's
         # small display pool. Never substitute another mix or a public playlist.

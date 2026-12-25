@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- If you press Play while Tide is still connecting to your account at startup,
+  the song starts as soon as Tide is connected. Before, the press was lost and
+  Tide showed an error.
+- With many playlists, Tide is ready to play sooner after it opens. It no longer
+  waits for your whole library to load first.
+
 ## 1.0.0 - 2026-12-22
 
 - Tide has a new look. Home, Library, artist pages, Jams and Settings are

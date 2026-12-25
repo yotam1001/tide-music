@@ -41,7 +41,7 @@ pub(super) fn refresh(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<Librar
         .library_browse
         .section
         .map(request)
-        .unwrap_or(Request::Library);
+        .unwrap_or_else(|| library_start::request(s));
     let request = if s.library_browse.section == Some(BrowseSection::Explore) {
         s.library_browse
             .category

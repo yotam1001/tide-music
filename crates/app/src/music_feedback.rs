@@ -506,14 +506,15 @@ pub fn install(
             video,
             expected,
             choices,
-            refreshing: false,
+            // Until the whole library is known, choices would be missing.
+            refreshing: s.library_rest.loading(),
             create_then_add: false,
             pending: None,
         });
         u.set_playlist_picker_artwork_y(0.0);
         update_choices(&s, &u);
         u.set_playlist_picker_song(track.title.into());
-        u.set_playlist_choices_busy(false);
+        u.set_playlist_choices_busy(s.library_rest.loading());
         u.set_playlist_picker_open(true);
     });
     let cancel_state = state.clone();
@@ -1081,7 +1082,7 @@ pub fn tick(s: &mut State, u: &AppWindow) {
         }
         u.set_playlist_choices_busy(false);
     }
-    if s.library_worker.is_none() {
+    if s.library_worker.is_none() && !s.library_rest.loading() {
         if let Some(picker) = s.music_feedback.picker.as_mut().filter(|p| p.refreshing) {
             picker.choices = s
                 .library_playlists
