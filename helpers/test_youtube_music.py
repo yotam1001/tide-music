@@ -395,6 +395,93 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(len(result["playlists"]), MAX_LIBRARY_CARDS)
         self.assertTrue(result["truncated"])
 
+    @staticmethod
+    def paged_library(count, denied=()):
+        """A real client over canned playlist pages of 25, and its request log."""
+        if not all(importlib.util.find_spec(name) for name in ("requests", "ytmusicapi")):
+            raise unittest.SkipTest("needs the provider packages, which the scripts job installs")
+        def item(i):
+            return {"musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": f"List {i}", "navigationEndpoint": {
+                    "browseEndpoint": {"browseId": f"VLPLfixture{i:04}"}}}]},
+                "subtitle": {"runs": [{"text": "Owner"}, {"text": " • "}, {"text": "12 tracks"}]},
+                "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": []}}}}}
+
+        def grid(start):
+            end = min(count, start + 25)
+            page = {"items": [item(i) for i in range(start, end)]}
+            if end < count:
+                page["continuations"] = [{"nextContinuationData": {"continuation": f"page{end}%253D"}}]
+            return page
+
+        client, session = create_client({"cookie": "__Secure-3PAPISID=fixture", "x-goog-authuser": "0"})
+        session.close()
+        seen = []
+
+        def send(endpoint, body, additional=""):
+            page = int(additional.split("ctoken=page")[1].split("%")[0]) if additional else 0
+            seen.append(endpoint if endpoint != "browse" else page)
+            if seen[-1] in denied:
+                raise RuntimeError("Server returned HTTP 401: Unauthorized.")
+            if endpoint == "account/account_menu":
+                return {"actions": [{"openPopupAction": {"popup": {"multiPageMenuRenderer": {"header": {
+                    "activeAccountHeaderRenderer": {"accountName": {"runs": [{"text": "Fixture"}]},
+                                                    "accountPhoto": {"thumbnails": [{"url": "x"}]}}}}}}}]}
+            if additional:
+                return {"continuationContents": {"gridContinuation": grid(page)}}
+            first = grid(0)
+            first["items"].insert(0, {})
+            return {"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {
+                "sectionListRenderer": {"contents": [{"gridRenderer": first}]}}}}]}}}
+
+        client._send_request = send
+        return client, seen
+
+    def test_startup_verifies_after_one_page_and_misses_no_playlist(self):
+        for count, pages in ((1000, 40), (1100, 41), (26, 2)):
+            client, seen = self.paged_library(count)
+            first = run(client, {"action": "librarystart"})
+            self.assertEqual(first["account"], "Fixture")
+            self.assertEqual(len(first["playlists"]), 25)
+            self.assertFalse(first["truncated"])
+            self.assertEqual(sorted(seen, key=str), [0, "account/account_menu"])
+            self.assertEqual(first["more"], {"token": "page25%253D", "loaded": 25})
+            client, more_seen = self.paged_library(count)
+            rest = run(client, {"action": "librarymore", **first["more"]})
+            whole = run(self.paged_library(count)[0], {"action": "library"})
+            self.assertEqual(first["playlists"] + rest["playlists"], whole["playlists"])
+            self.assertEqual(rest["truncated"], whole["truncated"])
+            self.assertEqual(whole["truncated"], count > MAX_LIBRARY_CARDS)
+            # The first page is not read twice, and the account is not asked again.
+            self.assertEqual(more_seen, list(range(25, pages * 25, 25)))
+            self.assertNotIn("more", whole)
+
+    def test_startup_with_a_small_library_adds_no_request(self):
+        for count in (0, 3, 25):
+            client, seen = self.paged_library(count)
+            result = run(client, {"action": "librarystart"})
+            self.assertEqual((len(result["playlists"]), len(seen)), (count, 2))
+            self.assertNotIn("more", result)
+
+    def test_startup_never_verifies_a_rejected_account(self):
+        client, _ = self.paged_library(1000, denied=("account/account_menu",))
+        with self.assertRaises(RuntimeError) as failure:
+            run(client, {"action": "librarystart"})
+        self.assertEqual(verified_request_failure(failure.exception, client), {"type": "error", "code": "session"})
+        # A denied later page does not end a session the account check accepts.
+        client, _ = self.paged_library(1000, denied=(50,))
+        with self.assertRaises(RuntimeError) as failure:
+            run(client, {"action": "librarymore", "token": "page25%253D", "loaded": 25})
+        self.assertEqual(verified_request_failure(failure.exception, client), {"type": "error", "code": "request"})
+
+    def test_library_continuation_rejects_unsafe_input(self):
+        client = MagicMock()
+        for token, loaded in (("a&b=c", 25), ("", 25), (None, 25), ("a" * 4097, 25),
+                              ("ok", -1), ("ok", True), ("ok", MAX_LIBRARY_CARDS + 1), ("ok", "25")):
+            self.assertEqual(run(client, {"action": "librarymore", "token": token, "loaded": loaded}),
+                             {"type": "error", "code": "request"})
+        self.assertEqual(client.mock_calls, [])
+
     def test_supermix_resolves_fresh_account_mix_outside_the_home_display_rows(self):
         shelf = lambda playlist: {"contents": [{"title": "My Supermix", "playlistId": playlist}]}
         client = SimpleNamespace(

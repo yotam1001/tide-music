@@ -293,6 +293,11 @@ pub enum Request {
         index: u32,
     },
     Library,
+    /// The account check and the first page of playlists: the answer Tide needs
+    /// before it may play, without waiting for a large library.
+    LibraryStart,
+    /// The playlists after a `LibraryStart` reply. Never verifies the account.
+    LibraryMore(LibraryRest),
     LibraryAlbums,
     LibraryArtists,
     History,
@@ -394,6 +399,13 @@ pub struct ExploreCategory {
     pub params: String,
 }
 
+/// Where a partly loaded library continues.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LibraryRest {
+    token: String,
+    loaded: u32,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Response {
@@ -422,6 +434,13 @@ pub enum Response {
     },
     Library {
         account: String,
+        playlists: Vec<Playlist>,
+        truncated: bool,
+        /// Set only for `LibraryStart`, when more pages exist.
+        #[serde(default)]
+        more: Option<LibraryRest>,
+    },
+    Playlists {
         playlists: Vec<Playlist>,
         truncated: bool,
     },
@@ -513,6 +532,7 @@ fn decode_helper_reply(bytes: &[u8]) -> Result<HelperReply, &'static str> {
     if (matches!(
         response,
         Response::Library { .. }
+            | Response::Playlists { .. }
             | Response::Tracks { .. }
             | Response::Home { .. }
             | Response::Browse { .. }
@@ -3851,6 +3871,42 @@ else:
             br#"{"type":"browse","section":"unknown","cards":[],"truncated":false}"#
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_partly_loaded_library_names_where_it_continues() {
+        assert_eq!(
+            serde_json::to_value(Request::LibraryStart).unwrap(),
+            serde_json::json!({"action":"librarystart"})
+        );
+        let reply = |more: &str| {
+            let json = format!(
+                r#"{{"type":"library","account":"A","playlists":[],"truncated":false{more}}}"#
+            );
+            match decode_helper_reply(json.as_bytes()).unwrap().response {
+                Response::Library { more, .. } => more,
+                _ => panic!("expected a library"),
+            }
+        };
+        assert!(reply("").is_none());
+        let rest = reply(r#","more":{"token":"abc%253D","loaded":25}"#).unwrap();
+        assert_eq!(
+            serde_json::to_value(Request::LibraryMore(rest)).unwrap(),
+            serde_json::json!({"action":"librarymore","token":"abc%253D","loaded":25})
+        );
+        let reply = decode_helper_reply(
+            br#"{"type":"playlists","playlists":[],"truncated":true,
+            "refreshed_headers":{"cookie":"__Secure-3PAPISID=fresh", "x-goog-authuser":"1"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            reply.response,
+            Response::Playlists {
+                truncated: true,
+                ..
+            }
+        ));
+        assert!(reply.refreshed.0.is_some());
     }
 
     #[test]
