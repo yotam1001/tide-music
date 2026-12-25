@@ -346,6 +346,14 @@ impl Preparation {
                 .any(|(k, s)| k == source && s.is_fresh())
     }
 
+    /// Whether the extraction requested for `source` has yet to finish.
+    pub(super) fn is_running(&self, source: &str) -> bool {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.source.as_deref() == Some(source)
+            && state.ready.is_none()
+            && state.retry_after.is_none()
+    }
+
     /// Keep a stream whose extraction outlived the request for it.
     fn keep_late(&self, request: &Request, stream: PreparedStream) {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -871,6 +879,32 @@ mod tests {
         assert!(!preparation.is_ready("late"));
         preparation.close();
         worker.await.unwrap();
+    }
+
+    #[test]
+    fn an_extraction_runs_until_it_succeeds_fails_or_is_replaced() {
+        let (preparation, requests) = Preparation::new();
+        assert!(!preparation.is_running("song"));
+        preparation.set(Some("song".into()));
+        assert!(preparation.is_running("song") && !preparation.is_running("other"));
+        let token = requests.borrow().token;
+        preparation.complete(token, None, Instant::now());
+        assert!(!preparation.is_running("song"), "a failure is not running");
+        // Letting go of a failed song leaves nothing for a later load to wait on.
+        preparation.set(None);
+        assert!(preparation.take_for("song").is_none());
+
+        preparation.set(Some("song".into()));
+        let token = requests.borrow().token;
+        preparation.complete(token, Some(stream()), Instant::now());
+        assert!(!preparation.is_running("song"));
+        // Letting go of a finished song keeps its stream for Play.
+        preparation.set(None);
+        assert!(preparation.take_for("song").is_some());
+
+        preparation.set(Some("song".into()));
+        preparation.set(Some("other".into()));
+        assert!(!preparation.is_running("song"));
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The song you left off on starts much faster when you press Play after opening
+  Tide. Tide gets it ready once, shortly after launch.
+
 ## 1.0.0 - 2026-12-22
 
 - Tide has a new look. Home, Library, artist pages, Jams and Settings are
