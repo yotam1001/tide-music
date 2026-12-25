@@ -106,6 +106,8 @@ jobs:
           $env:TIDE_RUNTIME_DIR = (Join-Path $PWD '.local/jam-native-runtime')
           cargo test -p tide-playback --locked native_audio_preferences_probe -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Native normalization and audio configuration probe failed' }
+          cargo test -p tide-playback --locked prepared_then_cold_probe -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Prepared-then-unprepared playback probe failed' }
           cargo run -p tide-music --locked --features experimental-jams -- --smoke-jam-ownership
           if ($LASTEXITCODE -ne 0) { throw 'Guest ownership verification failed' }
   preview:

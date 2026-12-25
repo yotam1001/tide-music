@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Playing a song Tide had not prepared, right after one it had, starts over a
+  second sooner. Its first try always failed before.
+
 ## 1.0.0 - 2026-12-22
 
 - Tide has a new look. Home, Library, artist pages, Jams and Settings are
