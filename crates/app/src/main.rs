@@ -1520,6 +1520,8 @@ fn sidebar_playlist_count(s: &State) -> usize {
 
 /// Sidebar covers load regardless of the Library page's scroll position.
 const SIDEBAR_ARTWORK: usize = 40;
+/// The first playlists, shown at the top of Home.
+const HOME_SHORTCUTS: usize = 12;
 
 fn refresh_library_models(s: &State, u: &AppWindow) {
     let mut artwork = s.artwork.borrow_mut();
@@ -1593,7 +1595,6 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
     let home_images = artwork_view::group_image_range(&home_groups, visible_groups, |start| {
         s.home_shelf_first.get(&start).copied().unwrap_or(0)
     });
-    let home_image_set: std::collections::HashSet<usize> = home_images.iter().copied().collect();
     let home_rows: std::collections::HashSet<usize> = home_groups
         .iter()
         .filter(|g| matches!(g.layout, browse_layout::Layout::Compact))
@@ -1623,52 +1624,14 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         u.get_library_order(),
         playlist_order.iter().map(|&index| index as i32).collect(),
     ));
-    let sidebar_count = sidebar_playlist_count(s);
-    if u.get_sidebar_playlist_count() != sidebar_count as i32 {
-        u.set_sidebar_playlist_count(sidebar_count as i32);
+    // Downloads start in the order asked for, so the page comes before the
+    // sidebar, which loads far more covers than it shows at once.
+    if home_visible {
+        let shortcuts = s.library_playlists.iter().take(HOME_SHORTCUTS);
+        for url in shortcuts.filter_map(|p| p.artwork_url.as_deref()) {
+            artwork.get_or_request_row(url);
+        }
     }
-    let show_library_playlists =
-        library_open && library_section == 0 && !detail_open && !search_open;
-    let sidebar_limit = SIDEBAR_ARTWORK.min(sidebar_count);
-    let playlists: Vec<PlaylistRow> = s
-        .library_playlists
-        .iter()
-        .enumerate()
-        .map(|(index, p)| PlaylistRow {
-            id: p.id.clone().into(),
-            cover_variant: artwork::fallback_variant(&p.id),
-            title: p.title.clone().into(),
-            subtitle: p.subtitle.clone().into(),
-            thumb: p
-                .artwork_url
-                .as_deref()
-                .map(|url| {
-                    if (index < sidebar_limit && !compact_mode)
-                        || (show_library_playlists
-                            && !library_tiles
-                            && playlist_images.contains(&index))
-                        || (home_visible && index < 12)
-                    {
-                        artwork.get_or_request_row(url)
-                    } else {
-                        artwork.cached_row(url)
-                    }
-                })
-                .unwrap_or_default(),
-            artwork: p
-                .artwork_url
-                .as_deref()
-                .map(|url| {
-                    if show_library_playlists && library_tiles && playlist_images.contains(&index) {
-                        artwork.get_or_request(url)
-                    } else {
-                        artwork.cached(url)
-                    }
-                })
-                .unwrap_or_default(),
-        })
-        .collect();
-    u.set_library_playlists(update_model(u.get_library_playlists(), playlists));
     // A fixed set of at most FEATURE_CAPACITY cards gets the large cover; the
     // rest always use thumbnails. Otherwise more large covers than the cache
     // holds evict each other on every refresh and the cards keep swapping
@@ -1682,6 +1645,36 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         },
         u.get_home_columns() >= 3 && home_visible,
     );
+    let mut home_covers = std::collections::HashMap::new();
+    if home_visible {
+        let columns = u.get_home_columns().max(1) as usize;
+        for index in artwork_view::shown_cards_first(&home_groups, &home_images, columns) {
+            let Some(p) = s.recommendations.get(index) else {
+                continue;
+            };
+            let large = p
+                .featured_artwork_url
+                .as_deref()
+                .filter(|_| featured.contains(&index))
+                .map(|url| artwork.get_or_request_feature(url))
+                .unwrap_or_default();
+            let cover = if large.size().width > 1 {
+                large
+            } else {
+                p.artwork_url
+                    .as_deref()
+                    .map(|url| {
+                        if home_rows.contains(&index) {
+                            artwork.get_or_request_row(url)
+                        } else {
+                            artwork.get_or_request(url)
+                        }
+                    })
+                    .unwrap_or_default()
+            };
+            home_covers.insert(index, cover);
+        }
+    }
     let cards: Vec<RecommendationRow> = s
         .recommendations
         .iter()
@@ -1693,28 +1686,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
             subtitle: p.subtitle.clone().into(),
             kind: p.kind.clone().into(),
             shelf: p.shelf.clone().into(),
-            artwork: if home_visible && home_image_set.contains(&index) {
-                let large = p
-                    .featured_artwork_url
-                    .as_deref()
-                    .filter(|_| featured.contains(&index))
-                    .map(|url| artwork.get_or_request_feature(url))
-                    .unwrap_or_default();
-                if large.size().width > 1 {
-                    large
-                } else {
-                    p.artwork_url
-                        .as_deref()
-                        .map(|url| {
-                            if home_rows.contains(&index) {
-                                artwork.get_or_request_row(url)
-                            } else {
-                                artwork.get_or_request(url)
-                            }
-                        })
-                        .unwrap_or_default()
-                }
-            } else {
+            artwork: home_covers.remove(&index).unwrap_or_else(|| {
                 p.artwork_url
                     .as_deref()
                     .map(|url| {
@@ -1725,7 +1697,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
                         }
                     })
                     .unwrap_or_default()
-            },
+            }),
         })
         .collect();
     u.set_recommendations(update_model(u.get_recommendations(), cards));
@@ -1791,6 +1763,52 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         })
         .collect();
     u.set_library_cards(update_model(u.get_library_cards(), cards));
+    let sidebar_count = sidebar_playlist_count(s);
+    if u.get_sidebar_playlist_count() != sidebar_count as i32 {
+        u.set_sidebar_playlist_count(sidebar_count as i32);
+    }
+    let show_library_playlists =
+        library_open && library_section == 0 && !detail_open && !search_open;
+    let sidebar_limit = SIDEBAR_ARTWORK.min(sidebar_count);
+    let playlists: Vec<PlaylistRow> = s
+        .library_playlists
+        .iter()
+        .enumerate()
+        .map(|(index, p)| PlaylistRow {
+            id: p.id.clone().into(),
+            cover_variant: artwork::fallback_variant(&p.id),
+            title: p.title.clone().into(),
+            subtitle: p.subtitle.clone().into(),
+            thumb: p
+                .artwork_url
+                .as_deref()
+                .map(|url| {
+                    if (index < sidebar_limit && !compact_mode)
+                        || (show_library_playlists
+                            && !library_tiles
+                            && playlist_images.contains(&index))
+                        || (home_visible && index < HOME_SHORTCUTS)
+                    {
+                        artwork.get_or_request_row(url)
+                    } else {
+                        artwork.cached_row(url)
+                    }
+                })
+                .unwrap_or_default(),
+            artwork: p
+                .artwork_url
+                .as_deref()
+                .map(|url| {
+                    if show_library_playlists && library_tiles && playlist_images.contains(&index) {
+                        artwork.get_or_request(url)
+                    } else {
+                        artwork.cached(url)
+                    }
+                })
+                .unwrap_or_default(),
+        })
+        .collect();
+    u.set_library_playlists(update_model(u.get_library_playlists(), playlists));
 }
 
 // Keep the model object stable while artwork arrives or its viewport moves.
@@ -2037,7 +2055,7 @@ fn patch_detail_artwork(s: &State, u: &AppWindow) {
         return;
     }
     let visible = u.get_detail_open();
-    let mut visible_indices = std::collections::HashSet::new();
+    let mut visible_indices = Vec::new();
     let (detail_scroll_y, detail_scroll_height) = detail_viewport(u);
     if visible {
         let range = artwork_view::uniform_visible_range(
@@ -2046,10 +2064,10 @@ fn patch_detail_artwork(s: &State, u: &AppWindow) {
             matches.row_count(),
             u.get_detail_row_height(),
         );
-        for pos in range {
+        for pos in artwork_view::loading_order(range, detail_scroll_y, u.get_detail_row_height()) {
             if let Some(idx) = matches.row_data(pos).and_then(|v| usize::try_from(v).ok()) {
                 if idx < s.detail_tracks.len() {
-                    visible_indices.insert(idx);
+                    visible_indices.push(idx);
                 }
             }
         }
@@ -2464,7 +2482,8 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
     let queue_open = ui.get_queue_open();
     let jam_queue_visible = ui.get_jam_queue_visible();
     let metrics = ui.global::<LayoutMetrics>();
-    let mut visible_indices = std::collections::HashSet::new();
+    // In list order, which is also the order they download in.
+    let mut visible_indices = std::collections::BTreeSet::new();
     if current < tracks.len() {
         visible_indices.insert(current);
     }
@@ -6226,6 +6245,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         request_library(&mut s, &u, &library_tx, request);
                     }
                 }
+                let window_shown = u.window().is_visible() && !u.window().is_minimized();
+                s.artwork.borrow_mut().set_window_shown(window_shown);
                 let artwork_changed = s.artwork.borrow_mut().poll();
                 // Every view that draws full covers follows their size.
                 let cover_size = (

@@ -93,7 +93,7 @@ ownership or retry behavior, even though they do not need separate UI screens.
 | --- | --- | --- |
 | Helper child process | Spawned, running, exited, canceled, process tree reaped | `crates/playback/src/owned_process.rs`; native-login and provider callers |
 | Request cancellation | Issued, cancel requested, worker unwinds, late completion discarded | Worker-specific cancellation flags and generation checks |
-| Cache failure entry | Absent, fetch attempted, failure retained, retry/eviction eligible | `crates/app/src/artwork.rs`; bounded thumbnail cache |
+| Cache failure entry | Absent, fetch attempted, failure retained, timed retries, then missing (server answered) or cut off (network unreachable) until a probe or another download succeeds; eviction eligible | `crates/app/src/artwork.rs`; bounded thumbnail cache |
 | Relay rate allowance | Available, consumed, limited, time window elapsed | `experiments/jam/src/relay.rs`; global and peer-specific counters |
 | Signed update authorization | Unverified, verified for exact bytes, expired, invalidated | `crates/app/src/updater/publisher.rs`; signature and expiry |
 | Installation ownership | Absent, owned/valid, stale owned record, foreign/conflicting | `scripts/install-common.ps1`; registry and release records |

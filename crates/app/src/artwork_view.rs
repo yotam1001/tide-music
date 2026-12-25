@@ -18,6 +18,18 @@ pub fn uniform_visible_range(
     rows_in_view(scroll_y, viewport_height, count, row_height, ROW_OVERSCAN)
 }
 
+/// The order to load a `uniform_visible_range` in: down from the first row on
+/// screen, then the look-ahead above it, nearest first.
+pub fn loading_order(
+    range: Range<usize>,
+    scroll_y: f32,
+    row_height: f32,
+) -> impl Iterator<Item = usize> {
+    let first = ((-scroll_y).max(0.0) / row_height.max(1.0)) as usize;
+    let first = first.clamp(range.start, range.end);
+    (first..range.end).chain((range.start..first).rev())
+}
+
 fn rows_in_view(
     scroll_y: f32,
     viewport_height: f32,
@@ -101,6 +113,30 @@ pub fn group_image_range(
     images
 }
 
+/// The order to load `group_image_range` in: the `columns` cards each shelf has
+/// on screen, shelf by shelf, then the cards waiting behind its paging arrow.
+pub fn shown_cards_first(
+    groups: &[crate::browse_layout::Group],
+    images: &[usize],
+    columns: usize,
+) -> Vec<usize> {
+    let mut place = 0;
+    let (mut shown, mut waiting) = (Vec::new(), Vec::new());
+    for (position, &index) in images.iter().enumerate() {
+        let same_shelf = position > 0
+            && images[position - 1] + 1 == index
+            && !groups.iter().any(|group| group.start == index);
+        place = if same_shelf { place + 1 } else { 0 };
+        if place < columns {
+            shown.push(index);
+        } else {
+            waiting.push(index);
+        }
+    }
+    shown.append(&mut waiting);
+    shown
+}
+
 pub fn visible_range(
     scroll_y: f32,
     viewport_height: f32,
@@ -153,6 +189,17 @@ mod tests {
         assert_eq!(visible_range(0.0, 380.0, [76.0; 100]), 0..7);
         assert_eq!(visible_range(-1520.0, 380.0, [76.0; 100]), 18..27);
         assert_eq!(visible_range(-7220.0, 380.0, [76.0; 100]), 93..100);
+    }
+
+    #[test]
+    fn rows_on_screen_load_before_the_look_ahead_above_them() {
+        let range = uniform_visible_range(-1080.0, 108.0, 100, 54.0);
+        assert_eq!(range, 10..32);
+        let order: Vec<_> = loading_order(range, -1080.0, 54.0).collect();
+        assert_eq!(order[..3], [20, 21, 22]);
+        assert_eq!(order[11..14], [31, 19, 18]);
+        assert_eq!(order.len(), 22);
+        assert_eq!(loading_order(0..3, f32::NAN, 0.0).count(), 3);
     }
 
     #[test]
@@ -209,5 +256,14 @@ mod tests {
         let images = group_image_range(&groups, 0..10, |_| 0);
         assert_eq!(images.len(), MAX_VISIBLE_IMAGES);
         assert_eq!(&images[PER_GROUP_IMAGES..PER_GROUP_IMAGES + 2], &[20, 21]);
+        let order = shown_cards_first(&groups, &images, 6);
+        assert_eq!(order[..7], [0, 1, 2, 3, 4, 5, 20]);
+        assert_eq!(order[60..62], [6, 7]);
+        assert_eq!(order.len(), images.len());
+        // Two short shelves with no gap between their cards are still two.
+        let labels: Vec<String> = ["A", "A", "A", "B", "B", "B"].map(Into::into).into();
+        let groups = crate::browse_layout::home_groups(&labels, 4);
+        let images = group_image_range(&groups, 0..2, |_| 0);
+        assert_eq!(shown_cards_first(&groups, &images, 2), [0, 1, 3, 4, 2, 5]);
     }
 }
