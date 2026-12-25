@@ -4191,6 +4191,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             picker_busy.cancel_account();
             if let Some(u) = weak.upgrade() {
                 let mut s = state.borrow_mut();
+                library_start::drop_play(&mut s, &u);
                 if s.library_worker.is_some() {
                     return;
                 }
