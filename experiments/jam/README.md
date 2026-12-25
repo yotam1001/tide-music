@@ -63,8 +63,12 @@ maintenance removes expired state. Restarting the relay forgets every room.
 
 Clients reject redirects, proxies, oversized responses and invalid incoming
 states as well as outgoing data. A host heartbeat stale for six seconds pauses
-guests; transport failure pauses after a three-second grace period, with at most
-five failed poll attempts. Explicit leave permanently disables that follower.
+guests; transport failure pauses after a three-second grace period. The app keeps
+retrying a lost connection while the relay still holds its place: 30 seconds for a
+guest and 110 seconds for the host. The lab CLI stops after five failed polls. A
+closed room, a removed guest or a rejected request ends the Jam at once.
+Host actions publish early, at most twice a second and always in order.
+Explicit leave permanently disables that follower.
 Seeking is limited to ready matching generations and a three-second correction
 cooldown. It is approximate synchronization, not sample-accurate audio.
 

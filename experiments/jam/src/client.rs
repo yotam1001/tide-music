@@ -97,6 +97,8 @@ impl Client {
         let mut response = self.agent.run(request).map_err(|error| match error {
             ureq::Error::StatusCode(404 | 401 | 403) => Error::Unavailable,
             ureq::Error::StatusCode(429 | 409) => Error::Limited,
+            // The relay understood and refused: asking again cannot help.
+            ureq::Error::StatusCode(400 | 405 | 413 | 415 | 422) => Error::Invalid,
             _ => Error::Transport,
         })?;
         if !response.status().is_success() {

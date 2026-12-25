@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Jams: guests hear the host's skips, seeks and pauses sooner, most of all on
+  slow connections.
+- Jams survive short connection drops. The host's room stays open for almost two
+  minutes and guests keep their place for 30 seconds, instead of the Jam ending
+  after a few failed attempts.
+
 ## 1.0.0 - 2026-12-22
 
 - Tide has a new look. Home, Library, artist pages, Jams and Settings are
