@@ -577,6 +577,11 @@ impl PlaybackHandle {
         validate_source(source).is_ok_and(|source| self.preparation.is_ready(&source.source))
     }
 
+    /// Whether the extraction last requested for this track is still running.
+    pub fn next_is_preparing(&self, source: &str) -> bool {
+        validate_source(source).is_ok_and(|source| self.preparation.is_running(&source.source))
+    }
+
     /// Report the playing position at mpv's full rate, as Jams need to keep
     /// listeners within a few hundred milliseconds. Otherwise the position is
     /// sampled only as often as the timeline needs, which saves CPU.

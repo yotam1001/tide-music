@@ -2767,6 +2767,84 @@ fn likely_choice(s: &State, u: &AppWindow) -> Option<String> {
     }
 }
 
+/// Startup work comes first: wait this long with nothing else going on.
+const RESTORED_SETTLE: Duration = Duration::from_secs(1);
+
+/// Prepares the song restored from the last session before Play is pressed.
+/// Costs at most one extraction per launch, whether it works or fails; the
+/// finished stream then stays available until it expires.
+#[derive(Debug, PartialEq)]
+enum RestoredPreparation {
+    Waiting(Option<(String, Instant)>),
+    Running(String),
+    Done,
+}
+
+impl RestoredPreparation {
+    /// `quiet` is false while a likely click or account request comes first.
+    /// `running` tells whether the extraction for a song has yet to finish.
+    fn poll(
+        &mut self,
+        song: Option<&str>,
+        guess: Option<&str>,
+        quiet: bool,
+        running: impl Fn(&str) -> bool,
+        now: Instant,
+    ) -> Option<String> {
+        match self {
+            Self::Waiting(since) => {
+                let song = song.filter(|_| quiet && guess.is_none());
+                if since.as_ref().map(|(source, _)| source.as_str()) != song {
+                    *since = song.map(|source| (source.to_owned(), now));
+                }
+                let (source, _) = since
+                    .as_ref()
+                    .filter(|(_, since)| now.duration_since(*since) >= RESTORED_SETTLE)?;
+                let source = source.clone();
+                *self = Self::Running(source.clone());
+                Some(source)
+            }
+            Self::Running(source)
+                if song == Some(source.as_str())
+                    && guess.is_none_or(|guess| guess == source)
+                    && running(source) =>
+            {
+                Some(source.clone())
+            }
+            _ => {
+                *self = Self::Done;
+                None
+            }
+        }
+    }
+}
+
+/// Extraction can renew an account's cookies, so a session that is unverified,
+/// being replaced or rejected must not be used. Play would refuse it anyway.
+fn restored_account_ready(signed_in: bool, verified: bool, changing: bool, failed: bool) -> bool {
+    !changing && !failed && (!signed_in || verified)
+}
+
+/// The selected YouTube song while nothing has been played since launch.
+fn restored_song(s: &State) -> Option<&str> {
+    if s.active_playback || s.generation != 0 || !local_controls_allowed(s) {
+        return None;
+    }
+    let source = restored_source(&s.settings.queue)?;
+    restored_account_ready(
+        s.saved_connection.is_some() || s.provider.as_ref().is_some_and(|p| p.is_connected()),
+        s.account_verified,
+        s.pending_saved_connection.is_some(),
+        s.rejected_saved_connection.is_some() || s.account_error,
+    )
+    .then_some(source)
+}
+
+fn restored_source(queue: &Queue) -> Option<&str> {
+    let source = queue.tracks.get(queue.current?)?.source.as_str();
+    is_youtube_source(source).then_some(source)
+}
+
 fn preparation_eligible(active: bool, generation: u64, p: &tide_core::PlaybackSnapshot) -> bool {
     // EOF is a handoff: the queue timer still needs to consume the prepared
     // next stream. Clearing it here makes timer ordering trigger extraction again.
@@ -5565,6 +5643,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         let weak = ui.as_weak();
         let mut likely: Option<(String, Instant)> = None;
+        let automated = test_mode
+            || state.borrow().settings.transient
+            || connection_smoke.is_some()
+            || smoke_autoplay
+            || smoke_early_skip
+            || listening_seconds.is_some();
+        let mut restored = if automated {
+            RestoredPreparation::Done
+        } else {
+            RestoredPreparation::Waiting(None)
+        };
         preparation_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
@@ -5602,6 +5691,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .as_ref()
                     .filter(|(_, since)| LIKELY_WINDOW.contains(&since.elapsed()))
                     .map(|(source, _)| source.as_str());
+                let resume = if restored == RestoredPreparation::Done {
+                    None
+                } else {
+                    restored.poll(
+                        restored_song(&s),
+                        guess,
+                        s.library_worker.is_none(),
+                        |source| engine.next_is_preparing(source),
+                        Instant::now(),
+                    )
+                };
                 // While a skipped-to song loads, leave the preparation of the
                 // one after it running: the next press may want it.
                 if s.active_playback
@@ -5618,7 +5718,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .flatten()
                     .find(|source| !engine.next_is_prepared(source))
                     .or(next)
-                    .or(guess);
+                    .or(guess)
+                    .or(resume.as_deref());
                 let _ = engine.prepare_next(wanted);
             },
         );
@@ -7996,6 +8097,99 @@ mod tests {
             album: String::new(),
             source: source.into(),
         }
+    }
+
+    #[test]
+    fn a_restored_song_is_prepared_once_after_startup_settles() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (running, stopped) = (|_: &str| true, |_: &str| false);
+        let settled = || {
+            let mut restored = RestoredPreparation::Waiting(None);
+            assert_eq!(
+                restored.poll(Some("song"), None, true, stopped, at(0)),
+                None
+            );
+            assert_eq!(
+                restored.poll(Some("song"), None, true, stopped, at(999)),
+                None
+            );
+            assert_eq!(
+                restored
+                    .poll(Some("song"), None, true, stopped, at(1000))
+                    .as_deref(),
+                Some("song")
+            );
+            restored
+        };
+        // A slow extraction keeps its request, so pressing Play can join it.
+        // Once it ends, in a stream or a failure, nothing asks again.
+        let mut restored = settled();
+        for (still, wanted) in [(true, Some("song")), (false, None), (true, None)] {
+            assert_eq!(
+                restored
+                    .poll(Some("song"), None, true, |_| still, at(90_000))
+                    .as_deref(),
+                wanted
+            );
+        }
+        // An account request that starts later does not cancel it.
+        assert!(settled()
+            .poll(Some("song"), None, false, running, at(1250))
+            .is_some());
+        // Playing, clearing or replacing the song, or a likely click, ends it
+        // for this launch.
+        for (song, guess) in [
+            (None, None),
+            (Some("other"), None),
+            (Some("song"), Some("click")),
+        ] {
+            let mut restored = settled();
+            assert_eq!(restored.poll(song, guess, true, running, at(1250)), None);
+            assert_eq!(restored, RestoredPreparation::Done);
+        }
+    }
+
+    #[test]
+    fn only_a_youtube_song_and_a_verified_account_are_prepared_at_launch() {
+        let (signed_in, verified) = (true, true);
+        assert!(restored_account_ready(false, false, false, false));
+        assert!(restored_account_ready(signed_in, verified, false, false));
+        assert!(!restored_account_ready(signed_in, false, false, false));
+        assert!(!restored_account_ready(signed_in, verified, true, false));
+        assert!(!restored_account_ready(signed_in, verified, false, true));
+        assert!(!restored_account_ready(false, false, false, true));
+
+        let youtube = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+        let mut queue = Queue {
+            tracks: vec![track("C:/Music/local.flac"), track(youtube)],
+            current: Some(1),
+        };
+        assert_eq!(restored_source(&queue), Some(youtube));
+        for current in [Some(0), Some(2), None] {
+            queue.current = current;
+            assert_eq!(restored_source(&queue), None);
+        }
+    }
+
+    #[test]
+    fn a_restored_song_waits_for_a_stable_choice_and_a_quiet_moment() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut restored = RestoredPreparation::Waiting(None);
+        let mut poll =
+            |song, guess, quiet, ms| restored.poll(song, guess, quiet, |_: &str| true, at(ms));
+        assert_eq!(poll(Some("first"), None, true, 0), None);
+        // Each interruption starts the wait again.
+        assert_eq!(poll(Some("second"), None, true, 900), None);
+        assert_eq!(poll(Some("second"), Some("click"), true, 1900), None);
+        assert_eq!(poll(Some("second"), None, false, 2900), None);
+        assert_eq!(poll(None, None, true, 3900), None);
+        assert_eq!(poll(Some("second"), None, true, 4900), None);
+        assert_eq!(
+            poll(Some("second"), None, true, 5900).as_deref(),
+            Some("second")
+        );
     }
 
     #[test]
