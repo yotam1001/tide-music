@@ -19,6 +19,8 @@ use tokio::sync::{mpsc, watch};
 use url::Url;
 
 mod audio_options;
+#[cfg(any(windows, unix))]
+mod capture;
 use audio_options::FADE_IN_SECONDS;
 pub use audio_options::{fade_gain, AudioOptions, EQUALIZER_PRESETS, SILENT_GAIN_DB};
 mod cookie_updates;
@@ -297,6 +299,21 @@ impl PlaybackHandle {
         self.preparation.take_cached(&validated.source)
     }
 
+    /// Take over the songs `other` can go back to without extracting them
+    /// again, when this engine replaces it after a crossfade.
+    #[cfg(any(windows, unix))]
+    pub fn inherit_streams(&self, other: &PlaybackHandle) {
+        // Addresses belong to the account that extracted them.
+        if self.runtimes.cookies == other.runtimes.cookies
+            && self.runtimes.account_index == other.runtimes.account_index
+        {
+            self.preparation.inherit(&other.preparation);
+        }
+    }
+
+    #[cfg(not(any(windows, unix)))]
+    pub fn inherit_streams(&self, _: &PlaybackHandle) {}
+
     /// Applies locally, including for Jam guests. Options survive worker recovery.
     pub fn configure_audio(&self, options: AudioOptions) -> Result<(), String> {
         if !options.valid() {
@@ -368,6 +385,8 @@ impl PlaybackHandle {
         let epoch = next_epoch(self.supersede_epoch.load(Ordering::Acquire));
         let (prepared, promised) = if let Some(stream) = supplied_prepared {
             self.preparation.clear();
+            self.preparation
+                .keep(validated.source.clone(), stream.clone());
             (Some(stream), None)
         } else {
             match self.preparation.take_for(&validated.source) {
@@ -1081,6 +1100,10 @@ struct PlayerState {
     requests: HashMap<i64, RequestPurpose>,
     prepared_fallback: Option<PendingLoad>,
     last_load_used_ytdl: bool,
+    /// The address mpv's extractor found, being read back.
+    capture: Option<capture::Capture>,
+    /// When mpv was given an address that has played before.
+    replay_since: Option<Instant>,
 }
 
 #[cfg(any(windows, unix))]
@@ -1172,6 +1195,7 @@ async fn run_worker(
     let mut player: Option<RunningPlayer> = None;
     let mut retired_players: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut state = PlayerState::default();
+    let mut capture_requests = capture::Requests::default();
     let mut track: Option<recovery::Track> = None;
     let mut next_session_id = 1_u64;
     let mut watchdog = tokio::time::interval(Duration::from_millis(250));
@@ -1400,6 +1424,14 @@ async fn run_worker(
                                 let current = track.as_ref().is_some_and(|track|
                                     track.load.generation == generation && track.load.epoch == epoch);
                                 if !current { continue; }
+                                if state.capture.as_mut().is_some_and(|capture| capture.accept(&message)) {
+                                    if let Some(capture) = state.capture.take_if(|capture| capture.complete()) {
+                                        if let Some((source, stream)) = capture.finish() {
+                                            preparation.keep(source, stream.played());
+                                        }
+                                    }
+                                    continue;
+                                }
                                 let active = active_is_current(&state, generation, epoch);
                                 let event = message.get("event").and_then(Value::as_str);
                                 if event == Some("log-message") {
@@ -1474,12 +1506,7 @@ async fn run_worker(
                             if let Some(mut fallback) = inline_fallback {
                                 if let (Some(current), Some(running)) = (track.as_mut(), player.as_mut()) {
                                     current.load.prepared = None;
-                                    if let Some(canonical) = runtimes.cookies.as_deref() {
-                                        if let Some(copy) = running._cookie_copy.as_mut() {
-                                            let _ = copy.refresh_from(canonical);
-                                        }
-                                    }
-                                    fault = begin_load_at(running, &mut state, &mut fallback, current.position).await.is_err();
+                                    fault = begin_original_at(&runtimes, running, &mut state, &mut fallback, current.position).await.is_err();
                                 } else {
                                     fault = true;
                                 }
@@ -1505,7 +1532,21 @@ async fn run_worker(
                                         if let Some(copy) = &mut running._cookie_copy {
                                             copy.publish_update(running.account_index, &running.cookie_updates);
                                         }
+                                        // Going back to this song should not extract it again.
+                                        if let Some(source) = track.as_ref().map(|track| track.load.source.as_str())
+                                            .filter(|source| validate_source(source).is_ok_and(|s| s.is_youtube)) {
+                                            let capture = capture_requests.capture(source);
+                                            for (command, id) in capture.commands() {
+                                                if send_ipc_command(&mut running.writer, command, Some(id)).await.is_err() {
+                                                    fault = true;
+                                                    break;
+                                                }
+                                            }
+                                            state.capture = Some(capture);
+                                        }
                                     }
+                                } else if let Some(track) = track.as_ref().filter(|_| !fault) {
+                                    preparation.mark_played(&track.load.source);
                                 }
                                 notify_wake(&wake_callback);
                             } else if ended_now {
@@ -1630,6 +1671,16 @@ async fn run_worker(
                             }
                             Err(_) => { fault = true; }
                         }
+                    } else if let Some(mut fallback) = take_stalled_replay(&mut state, now) {
+                        preparation.forget(&fallback.source);
+                        current.load.prepared = None;
+                        // The extraction gets the full loading time.
+                        current.session_started(now);
+                        fault = match player.as_mut() {
+                            Some(running) => begin_original_at(&runtimes, running, &mut state,
+                                &mut fallback, current.position).await.is_err(),
+                            None => true,
+                        };
                     } else {
                         fault = current.timed_out(accepted.paused, now);
                     }
@@ -2277,6 +2328,12 @@ async fn begin_load_at(
         None,
     )
     .await?;
+    state.capture = None;
+    state.replay_since = load
+        .prepared
+        .as_ref()
+        .is_some_and(PreparedStream::has_played)
+        .then(Instant::now);
     let mut command = if let Some(prepared) = &load.prepared {
         state.last_load_used_ytdl = false;
         state.prepared_fallback = Some(PendingLoad {
@@ -2314,6 +2371,23 @@ async fn begin_load_at(
         return Err(error);
     }
     Ok(())
+}
+
+/// Load a song's own page after its prepared address failed.
+#[cfg(any(windows, unix))]
+async fn begin_original_at(
+    runtimes: &RuntimePaths,
+    player: &mut RunningPlayer,
+    state: &mut PlayerState,
+    load: &mut PendingLoad,
+    position: f64,
+) -> io::Result<()> {
+    if let (Some(canonical), Some(copy)) =
+        (runtimes.cookies.as_deref(), player._cookie_copy.as_mut())
+    {
+        let _ = copy.refresh_from(canonical);
+    }
+    begin_load_at(player, state, load, position).await
 }
 
 #[cfg(any(windows, unix))]
@@ -2489,6 +2563,27 @@ fn take_prepared_fallback(
     (rejected_request || failed_entry)
         .then(|| state.prepared_fallback.take())
         .flatten()
+}
+
+/// How long an address that has played before may take to open again. Without
+/// this, a server that accepts the connection and then says nothing would hold
+/// the song for the whole loading timeout, where an extraction might not.
+#[cfg(any(windows, unix))]
+const REPLAY_OPEN_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Give up on such an address once. Only after mpv has reported this file's
+/// start, so that report cannot be taken for the next load's.
+#[cfg(any(windows, unix))]
+fn take_stalled_replay(state: &mut PlayerState, now: Instant) -> Option<PendingLoad> {
+    let since = state.replay_since?;
+    if now.duration_since(since) < REPLAY_OPEN_TIMEOUT
+        || state.awaiting_start.is_some()
+        || state.active_entry_id.is_none()
+    {
+        return None;
+    }
+    state.replay_since = None;
+    state.prepared_fallback.take()
 }
 
 #[cfg(any(windows, unix))]
@@ -3165,10 +3260,14 @@ mod tests {
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
+        // Media addresses containing this are refused from then on.
+        let refused = Arc::new(Mutex::new("/expired".to_owned()));
+        let server_refused = Arc::clone(&refused);
         thread::spawn(move || {
             for client in listener.incoming() {
                 let Ok(mut client) = client else { break };
                 let wav = wav.clone();
+                let refused = Arc::clone(&server_refused);
                 thread::spawn(move || {
                     let mut request = Vec::new();
                     let mut byte = [0_u8];
@@ -3177,7 +3276,11 @@ mod tests {
                         request.push(byte[0]);
                     }
                     let request = String::from_utf8_lossy(&request);
-                    if request.lines().next().unwrap_or("").contains("/expired")
+                    if request
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .contains(refused.lock().unwrap().as_str())
                         || request.starts_with("CONNECT")
                     {
                         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -3238,8 +3341,31 @@ mod tests {
                 .map(str::to_owned)
                 .collect()
         };
-        let mut generation = 0;
+        // Wait for sound: milliseconds, retries, and the pages extracted.
         let mut seen = 0;
+        let mut play = |step: &str| {
+            let started = Instant::now();
+            let mut retries = 0;
+            loop {
+                let view = handle.snapshot();
+                retries = retries.max(view.retry_attempt);
+                assert!(view.error.is_none(), "{step}: {:?}", view.error);
+                if !view.loading && view.position > 0.0 {
+                    break;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "{step} timed out"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+            let elapsed = started.elapsed().as_millis();
+            let extracted = calls().split_off(seen);
+            seen += extracted.len();
+            println!("{step}: {elapsed} ms, {retries} retries, extracted {extracted:?}");
+            (retries, extracted)
+        };
+        let mut generation = 0;
         let mut failures = Vec::new();
         // (step, prepared media address, extractions of the song's own page)
         let mut steps = Vec::new();
@@ -3263,7 +3389,6 @@ mod tests {
         for (step, prepared, extractions) in steps {
             generation += 1;
             let page = format!("https://music.youtube.com/watch?v=song{generation}");
-            let started = Instant::now();
             if let Some(url) = prepared {
                 let stream = PreparedStream::over_http(&url);
                 handle
@@ -3276,29 +3401,65 @@ mod tests {
             } else {
                 handle.load_at(page.clone(), generation, 0.0).unwrap();
             }
-            let mut retries = 0;
-            loop {
-                let view = handle.snapshot();
-                retries = retries.max(view.retry_attempt);
-                assert!(view.error.is_none(), "{step}: {:?}", view.error);
-                if !view.loading && view.position > 0.0 {
-                    break;
-                }
-                assert!(
-                    started.elapsed() < Duration::from_secs(20),
-                    "{step} timed out"
-                );
-                thread::sleep(Duration::from_millis(2));
-            }
-            let elapsed = started.elapsed().as_millis();
-            let extracted = calls().split_off(seen);
-            seen += extracted.len();
-            println!("{step}: {elapsed} ms, {retries} retries, extracted {extracted:?}");
+            let (retries, extracted) = play(step);
             if retries != 0 || extracted != vec![page; extractions] {
                 failures.push(format!(
                     "{step}: {retries} retries, extracted {extracted:?}"
                 ));
             }
+        }
+
+        // Going back. The extractor now answers as YouTube does: a media host
+        // and song details, which mpv's script wraps in one `edl://` address.
+        prefetch::PLAIN_MEDIA.store(true, Ordering::Relaxed);
+        for (step, song, media, extractions) in [
+            ("first song", "a", "a1", 1),
+            ("second song", "b", "b1", 1),
+            ("back to the first", "a", "unused", 0),
+            ("first again", "a", "unused", 0),
+            ("forward to the second", "b", "unused", 0),
+            ("clicked while being prepared", "c", "c1", 1),
+            ("back past it", "b", "unused", 0),
+            ("forward to it", "c", "unused", 0),
+            ("first, now refused", "a", "a2", 1),
+            ("first, once more", "a", "unused", 0),
+            ("first after Stop", "a", "a3", 1),
+        ] {
+            generation += 1;
+            let url = format!("http://r1---sn-test.googlevideo.com/videoplayback?id={media}");
+            let download = json!({
+                "format_id": "251", "acodec": "opus", "vcodec": "none", "ext": "webm",
+                "protocol": "https", "url": url, "http_headers": {"User-Agent": "probe"},
+            });
+            let answer = json!({
+                "id": song, "title": "Song", "artist": "Zoë; !new_stream", "description": "a\nb=c,d",
+                "extractor": "youtube", "extractor_key": "Youtube", "duration": 60,
+                "webpage_url": "https://music.youtube.com/watch", "url": url, "acodec": "opus",
+                "vcodec": "none", "http_headers": {"User-Agent": "probe"},
+                "requested_downloads": [download],
+            });
+            fs::write(directory.join("answer.json"), answer.to_string()).unwrap();
+            if media == "a2" {
+                *refused.lock().unwrap() = "id=a1".into();
+            }
+            if step.ends_with("Stop") {
+                handle.send(PlaybackCommand::Stop).unwrap();
+            }
+            let page = format!("https://music.youtube.com/watch?v={song}");
+            if media == "c1" {
+                handle.prepare_next(Some(&page)).unwrap();
+                thread::sleep(Duration::from_millis(100));
+            }
+            handle.load_at(page.clone(), generation, 0.0).unwrap();
+            let (retries, extracted) = play(step);
+            if retries != 0 || extracted != vec![page; extractions] {
+                failures.push(format!(
+                    "{step}: {retries} retries, extracted {extracted:?}"
+                ));
+            }
+            assert_eq!(handle.snapshot().title.as_deref(), Some("Song"), "{step}");
+            // mpv's answers about a song follow its first sound.
+            thread::sleep(Duration::from_millis(200));
         }
         drop(handle);
         // Windows may hold the just-closed mpv.exe for a moment.
@@ -3328,6 +3489,26 @@ mod tests {
         let message = json!({"event":"end-file", "reason":"error", "playlist_entry_id":7});
         assert!(take_prepared_fallback(&mut state, &message, 4, 10).is_none());
         assert!(take_prepared_fallback(&mut state, &message, 3, 9).is_some());
+        // An address that played before is given up once, after a while, and
+        // only once mpv has started on it.
+        let now = Instant::now();
+        let fallback = |source: &str| PendingLoad {
+            source: source.into(),
+            generation: 3,
+            epoch: 9,
+            prepared: None,
+            promised: None,
+        };
+        state.prepared_fallback = Some(fallback("replayed"));
+        assert!(take_stalled_replay(&mut state, now + REPLAY_OPEN_TIMEOUT).is_none());
+        state.replay_since = Some(now);
+        assert!(take_stalled_replay(&mut state, now + REPLAY_OPEN_TIMEOUT / 2).is_none());
+        state.awaiting_start = Some(3);
+        assert!(take_stalled_replay(&mut state, now + REPLAY_OPEN_TIMEOUT).is_none());
+        state.awaiting_start = None;
+        assert!(take_stalled_replay(&mut state, now + REPLAY_OPEN_TIMEOUT)
+            .is_some_and(|load| load.source == "replayed"));
+        assert!(take_stalled_replay(&mut state, now + REPLAY_OPEN_TIMEOUT).is_none());
         assert!(take_prepared_fallback(&mut state, &message, 3, 9).is_none());
     }
 

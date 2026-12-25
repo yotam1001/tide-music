@@ -29,6 +29,17 @@ cancel and join preparation. Each resolver
 owns a kill-on-close process job and, when signed in, an exclusive cookie copy
 in the protected lease directory that is removed after process cleanup.
 
+The last twelve songs' stream addresses stay in memory so that going back to one
+needs no second extraction. They come from preparation, or are read back from
+mpv after its own extractor loaded a song (`capture.rs`); only a single
+`https` media address on YouTube's CDN in a recognised form is kept. An address
+that has already played may be reused by a click for up to an hour, or half the
+time left to its signed expiry if that is shorter. Upcoming songs keep the
+ten-minute limit, because a failure there would interrupt the music. If a reused
+address is refused, or has not opened after eight seconds, Tide forgets it and
+extracts the song once on the same mpv process. Stop, an account change and
+shutdown clear every address.
+
 Preparation selects the same `bestaudio/best` policy as ordinary playback. It
 accepts supported HTTPS YouTube media CDN addresses, preserves required safe
 headers, and never persists signed stream URLs. An unavailable result uses
