@@ -1,6 +1,7 @@
 //! Optional Jam networking worker. It owns capabilities, never the local account
 //! or player. One latest snapshot/event each bounds memory and avoids blocking UI.
 use std::{
+    cell::RefCell,
     collections::VecDeque,
     fs,
     io::Write,
@@ -64,9 +65,77 @@ pub enum Event {
         terminal: bool,
     },
 }
+/// Pause between ordinary updates.
+const CYCLE: Duration = Duration::from_secs(1);
+/// Quiet time after any publish. The relay refuses two within 100 ms.
+const PUBLISH_GAP: Duration = Duration::from_millis(250);
+/// Early publishes start at most this often, however fast the host acts.
+const URGENT_GAP: Duration = Duration::from_millis(500);
+/// A position this far from where playback should be is a seek, not drift.
+const SEEK_MS: u64 = 700;
+/// The relay forgets a silent guest after 30 s and a silent room after 120 s.
+/// Retrying beyond that cannot bring either back.
+const GUEST_PATIENCE: Duration = Duration::from_secs(30);
+const HOST_PATIENCE: Duration = Duration::from_secs(110);
+
 struct Frame {
     timeline: Timeline,
     sampled: Instant,
+    /// Guests should hear about this before the next ordinary update. Kept
+    /// when a newer frame replaces this one, so a burst sends its last state.
+    urgent: bool,
+}
+/// What the previous frame promised, to tell host actions from playing on.
+struct Seen {
+    timeline: Timeline,
+    at: Instant,
+}
+impl Seen {
+    fn acted(&self, next: &Timeline, now: Instant) -> bool {
+        let last = &self.timeline;
+        let mut expected = last.position_ms;
+        if !last.paused && !last.loading {
+            expected = expected.saturating_add((now - self.at).as_millis() as u64);
+        }
+        last.play_id != next.play_id
+            || last.paused != next.paused
+            || last.loading != next.loading
+            || last.index != next.index
+            || expected.abs_diff(next.position_ms) > SEEK_MS
+            || last.queue != next.queue
+    }
+}
+/// Rides out lost connections for as long as the relay keeps our place.
+struct Patience {
+    limit: Duration,
+    good: Instant,
+    failing: bool,
+}
+impl Patience {
+    fn new(limit: Duration) -> Self {
+        Self {
+            limit,
+            good: Instant::now(),
+            failing: false,
+        }
+    }
+    fn succeeded(&mut self) {
+        self.good = Instant::now();
+        self.failing = false;
+    }
+    /// How long to wait before the next attempt, or `None` to give up.
+    fn failed(&mut self, error: Error) -> Option<Duration> {
+        if self.good.elapsed() >= self.limit {
+            return None;
+        }
+        // One dropped connection needs no pause. A busy relay does.
+        let first = !std::mem::replace(&mut self.failing, true);
+        Some(if first && error == Error::Transport {
+            Duration::ZERO
+        } else {
+            CYCLE
+        })
+    }
 }
 struct Shared {
     stop: AtomicBool,
@@ -88,19 +157,43 @@ impl Shared {
             *slot = Some(event);
         }
     }
+    /// Takes the lock the worker waits on, so a wake cannot fall between its
+    /// last check and its sleep. The worker never holds it during a request.
+    fn wake(&self) {
+        let _frame = self.frame.lock();
+        self.wake.notify_all();
+    }
     fn wait(&self) {
-        if let Ok(frame) = self.frame.lock() {
-            let _ = self
-                .wake
-                .wait_timeout_while(frame, Duration::from_secs(1), |_| {
-                    !self.stopped() && !self.dirty.swap(false, Ordering::AcqRel)
-                });
+        let until = Instant::now() + CYCLE;
+        self.wait_until(until, until);
+    }
+    /// Sleep until `until`, a command or leaving. An urgent frame ends the
+    /// sleep too, but not before `urgent_from`.
+    fn wait_until(&self, until: Instant, urgent_from: Instant) {
+        let Ok(mut frame) = self.frame.lock() else {
+            return;
+        };
+        while !self.stopped() && !self.dirty.swap(false, Ordering::AcqRel) {
+            let end = if frame.as_ref().is_some_and(|frame| frame.urgent) {
+                until.min(urgent_from)
+            } else {
+                until
+            };
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            match self.wake.wait_timeout(frame, left) {
+                Ok((next, _)) => frame = next,
+                Err(_) => return,
+            }
         }
     }
 }
 pub struct Session {
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
+    seen: RefCell<Option<Seen>>,
 }
 impl Session {
     pub fn start(start: Start) -> Result<Self, &'static str> {
@@ -158,14 +251,39 @@ impl Session {
         Ok(Self {
             shared,
             worker: Some(worker),
+            seen: RefCell::new(None),
         })
     }
+    /// Called on every UI tick. Only a host action wakes the worker early.
     pub fn publish(&self, timeline: Timeline) {
+        let sampled = Instant::now();
+        let mut seen = self.seen.borrow_mut();
+        let acted = seen
+            .as_ref()
+            .is_some_and(|seen| seen.acted(&timeline, sampled));
+        match seen.as_mut() {
+            // Do not copy a long queue every tick for a moved position.
+            Some(seen) if !acted => {
+                seen.timeline.position_ms = timeline.position_ms;
+                seen.at = sampled;
+            }
+            _ => {
+                *seen = Some(Seen {
+                    timeline: timeline.clone(),
+                    at: sampled,
+                })
+            }
+        }
         if let Ok(mut frame) = self.shared.frame.lock() {
+            let urgent = acted || frame.as_ref().is_some_and(|frame| frame.urgent);
             *frame = Some(Frame {
                 timeline,
-                sampled: Instant::now(),
+                sampled,
+                urgent,
             });
+            if acted {
+                self.shared.wake.notify_all();
+            }
         }
     }
     pub fn take_event(&self) -> Option<Event> {
@@ -186,7 +304,7 @@ impl Session {
         }
         commands.push_back(command);
         self.shared.dirty.store(true, Ordering::Release);
-        self.shared.wake.notify_all();
+        self.shared.wake();
         true
     }
     pub fn enqueue(&self, video: VideoId) -> bool {
@@ -201,7 +319,7 @@ impl Session {
         }
         queue.push_back(video);
         self.shared.dirty.store(true, Ordering::Release);
-        self.shared.wake.notify_all();
+        self.shared.wake();
         true
     }
     pub fn request_skip(&self, skip: Skip) -> bool {
@@ -216,7 +334,7 @@ impl Session {
         }
         *pending = Some(skip);
         self.shared.dirty.store(true, Ordering::Release);
-        self.shared.wake.notify_all();
+        self.shared.wake();
         true
     }
     pub fn take_notice(&self) -> Option<&'static str> {
@@ -224,7 +342,7 @@ impl Session {
     }
     pub fn cancel(&self) {
         self.shared.stop.store(true, Ordering::Release);
-        self.shared.wake.notify_all();
+        self.shared.wake();
     }
     pub fn finished(&self) -> bool {
         self.worker
@@ -321,12 +439,108 @@ fn wake_relay(shared: &Shared, client: &Client) -> Result<bool, &'static str> {
         Err("Jam server did not start in time; retry shortly")
     }
 }
+/// Sends the host's timeline. One worker sends every update in turn with a
+/// rising revision, so guests can never move back to an older state.
+struct Publisher<'a> {
+    shared: &'a Shared,
+    room: &'a Hosted<'a>,
+    timeline: Timeline,
+    sampled: Instant,
+    revision: u64,
+    /// Earliest time for the next publish of any kind.
+    clear: Instant,
+    /// Earliest time for the next early publish.
+    urgent_from: Instant,
+    retry: Instant,
+    patience: Patience,
+}
+impl Publisher<'_> {
+    /// Whether the relay has the latest state. `Err` ends the Jam.
+    fn send(&mut self) -> Result<bool, &'static str> {
+        let mut urgent = false;
+        if let Some(frame) = self
+            .shared
+            .frame
+            .lock()
+            .map_err(|_| "Jam snapshot unavailable")?
+            .take()
+        {
+            self.timeline = frame.timeline;
+            self.sampled = frame.sampled;
+            urgent = frame.urgent;
+        }
+        let mut outgoing = self.timeline.clone();
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or("Jam revision limit reached")?;
+        outgoing.revision = self.revision;
+        let age = self.sampled.elapsed().as_millis() as u64;
+        if age >= 2000 {
+            outgoing.loading = true;
+            outgoing.paused = true;
+        } else if !outgoing.paused && !outgoing.loading {
+            outgoing.position_ms = outgoing
+                .position_ms
+                .saturating_add(age)
+                .min(MAX_POSITION_MS);
+        }
+        let began = Instant::now();
+        let room = &self.room.room;
+        let result = self.room.client.publish(&room.room, &room.host, &outgoing);
+        let now = Instant::now();
+        self.clear = now + PUBLISH_GAP;
+        if urgent {
+            self.urgent_from = began + URGENT_GAP;
+        }
+        match result {
+            Ok(()) => {
+                self.patience.succeeded();
+                Ok(true)
+            }
+            Err(Error::Unavailable | Error::Invalid) => Err("Jam room closed or expired"),
+            Err(error) => {
+                self.retry = now
+                    + self
+                        .patience
+                        .failed(error)
+                        .ok_or("Jam relay unavailable after bounded retries")?;
+                self.shared.event(Event::Problem {
+                    message: "Jam connection interrupted; retrying",
+                    terminal: false,
+                });
+                Ok(false)
+            }
+        }
+    }
+    fn urgent_at(&self) -> Instant {
+        self.clear.max(self.urgent_from)
+    }
+    /// Called between the slower room reads, so a skip never queues behind
+    /// all of them. `Ok(false)` means stop reading: leaving or disconnected.
+    fn send_urgent(&mut self) -> Result<bool, &'static str> {
+        if self.shared.stopped() {
+            return Ok(false);
+        }
+        let waiting = self
+            .shared
+            .frame
+            .lock()
+            .map_err(|_| "Jam snapshot unavailable")?
+            .as_ref()
+            .is_some_and(|frame| frame.urgent);
+        if waiting && Instant::now() >= self.urgent_at() {
+            return self.send();
+        }
+        Ok(true)
+    }
+}
 fn host(
     shared: &Shared,
     endpoint: &str,
     key: Option<&Path>,
     path: Option<&Path>,
-    mut timeline: Timeline,
+    timeline: Timeline,
     shared_mode: bool,
 ) -> Result<(), &'static str> {
     timeline.validate()?;
@@ -374,12 +588,28 @@ fn host(
         write_invite(path, &invitation)?;
     }
     let mut invite_code = display_invite(&client, &room.room.host, &invitation)?;
-    let mut sampled = Instant::now();
-    let mut revision = 0u64;
-    let mut failures = 0;
+    let now = Instant::now();
+    let mut publisher = Publisher {
+        shared,
+        room: &room,
+        timeline,
+        sampled: now,
+        revision: 0,
+        clear: now,
+        urgent_from: now,
+        retry: now,
+        patience: Patience::new(HOST_PATIENCE),
+    };
+    let mut read_at = now;
     let mut pending_admin: Option<(Admin, u8)> = None;
     while !shared.stopped() {
         let command = match pending_admin.take() {
+            // Hold room controls until the relay answers again, instead of
+            // using up their few attempts on a dead connection.
+            pending if publisher.patience.failing => {
+                pending_admin = pending;
+                None
+            }
             Some(command) => Some(command),
             None => shared
                 .admin
@@ -389,6 +619,8 @@ fn host(
                 .map(|command| (command, 0)),
         };
         if let Some((command, attempt)) = command {
+            // Show the outcome without waiting for the next ordinary update.
+            read_at = Instant::now();
             let result = match command {
                 Admin::Admission(open) => client
                     .set_admission(&room.room.room, &room.room.host, open)
@@ -424,72 +656,65 @@ fn host(
                 }
             }
         }
-        if let Some(frame) = shared
-            .frame
-            .lock()
-            .map_err(|_| "Jam snapshot unavailable")?
-            .take()
-        {
-            timeline = frame.timeline;
-            sampled = frame.sampled;
+        // Right after an early publish the relay is current and would refuse
+        // another one.
+        let settled = !publisher.patience.failing && Instant::now() < publisher.clear;
+        if !settled && !publisher.send()? {
+            shared.wait_until(publisher.retry, publisher.urgent_at());
+            continue;
         }
-        let mut outgoing = timeline.clone();
-        revision = revision
-            .checked_add(1)
-            .ok_or("Jam revision limit reached")?;
-        outgoing.revision = revision;
-        let age = sampled.elapsed().as_millis() as u64;
-        if age >= 2000 {
-            outgoing.loading = true;
-            outgoing.paused = true;
-        } else if !outgoing.paused && !outgoing.loading {
-            outgoing.position_ms = outgoing
-                .position_ms
-                .saturating_add(age)
-                .min(MAX_POSITION_MS);
-        }
-        match client.publish(&room.room.room, &room.room.host, &outgoing) {
-            Ok(()) => {
-                failures = 0;
-                // The host poll updates guest count only; no authority comes from it.
-                if !shared.stopped() {
-                    match client.host_view(&room.room.room, &room.room.host) {
-                        Ok(view) => shared.event(Event::Hosting {
-                            guests: view.members.len(),
-                            invite_code: invite_code.clone(),
-                            members: view.members,
-                            open: view.open,
-                            // Older relays do not implement collaborative queues.
-                            // That must not interrupt synchronized playback.
-                            skip: client
-                                .skip_request(&room.room.room, &room.room.host)
-                                .unwrap_or_default(),
-                            requests: client
-                                .requests(&room.room.room, &room.room.host)
-                                .unwrap_or_default(),
-                        }),
-                        Err(_) => shared.event(Event::Problem {
-                            message: "Jam hosted; guest count temporarily unavailable",
-                            terminal: false,
-                        }),
-                    }
-                }
-            }
-            Err(Error::Unavailable | Error::Invalid) => return Err("Jam room closed or expired"),
-            Err(_) => {
-                failures += 1;
-                if failures >= 5 {
-                    return Err("Jam relay unavailable after bounded retries");
-                }
-                shared.event(Event::Problem {
-                    message: "Jam connection interrupted; retrying",
-                    terminal: false,
-                });
+        if Instant::now() >= read_at {
+            if let Some(event) = read_room(&mut publisher, &invite_code)? {
+                shared.event(event);
+                read_at = Instant::now() + CYCLE;
             }
         }
-        shared.wait();
+        let until = if publisher.patience.failing {
+            publisher.retry
+        } else {
+            read_at
+        };
+        shared.wait_until(until, publisher.urgent_at());
     }
     Ok(())
+}
+/// The host reads guests, their skip and their songs. No authority comes from
+/// them. `None` means an early publish failed or the host is leaving.
+fn read_room(
+    publisher: &mut Publisher<'_>,
+    invite_code: &Zeroizing<String>,
+) -> Result<Option<Event>, &'static str> {
+    let client = publisher.room.client;
+    let room = &publisher.room.room;
+    if publisher.shared.stopped() {
+        return Ok(None);
+    }
+    let Ok(view) = client.host_view(&room.room, &room.host) else {
+        return Ok(Some(Event::Problem {
+            message: "Jam hosted; guest count temporarily unavailable",
+            terminal: false,
+        }));
+    };
+    if !publisher.send_urgent()? {
+        return Ok(None);
+    }
+    // Older relays do not implement collaborative queues.
+    // That must not interrupt synchronized playback.
+    let skip = client
+        .skip_request(&room.room, &room.host)
+        .unwrap_or_default();
+    if !publisher.send_urgent()? {
+        return Ok(None);
+    }
+    let requests = client.requests(&room.room, &room.host).unwrap_or_default();
+    Ok(Some(Event::Hosting {
+        guests: view.members.len(),
+        invite_code: invite_code.clone(),
+        members: view.members,
+        open: view.open,
+        skip,
+        requests,
+    }))
 }
 fn guest(shared: &Shared, path: &Path) -> Result<(), &'static str> {
     if !path.to_string_lossy().ends_with(".jam-invite.json") {
@@ -555,7 +780,7 @@ fn follow(shared: &Shared, invite: Invite) -> Result<(), &'static str> {
 fn follow_membership(shared: &Shared, membership: Membership<'_>) -> Result<(), &'static str> {
     let client = membership.client;
     let listener = client.listener_id(&membership.room, &membership.token).ok();
-    let mut failures = 0;
+    let mut patience = Patience::new(GUEST_PATIENCE);
     while !shared.stopped() {
         let skip = shared
             .skip
@@ -590,7 +815,7 @@ fn follow_membership(shared: &Shared, membership: Membership<'_>) -> Result<(), 
         let began = Instant::now();
         match client.poll(&membership.room, &membership.token) {
             Ok(view) => {
-                failures = 0;
+                patience.succeeded();
                 shared.event(Event::View {
                     view,
                     rtt_ms: began.elapsed().as_millis() as u64,
@@ -601,15 +826,17 @@ fn follow_membership(shared: &Shared, membership: Membership<'_>) -> Result<(), 
             Err(Error::Unavailable | Error::Invalid) => {
                 return Err("Jam closed, expired or returned invalid state")
             }
-            Err(_) => {
-                failures += 1;
-                if failures >= 5 {
-                    return Err("Jam disconnected after bounded retries");
-                }
+            Err(error) => {
+                let pause = patience
+                    .failed(error)
+                    .ok_or("Jam disconnected after bounded retries")?;
                 shared.event(Event::Problem {
                     message: "Jam connection interrupted; playback will pause",
                     terminal: false,
                 });
+                if pause.is_zero() {
+                    continue;
+                }
             }
         }
         shared.wait();
@@ -995,6 +1222,308 @@ mod tests {
         });
         end(&session);
         assert!(fixture.removed.load(Ordering::Acquire));
+    }
+
+    /// A relay whose connection can be cut, recording every publish.
+    struct Relay {
+        endpoint: String,
+        mode: Arc<Mutex<Mode>>,
+        published: Arc<Mutex<Vec<(Instant, Timeline)>>>,
+        requests: Arc<Mutex<Vec<String>>>,
+        stop: Arc<AtomicBool>,
+        worker: Option<JoinHandle<()>>,
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mode {
+        Up,
+        Cut,
+        Answer(&'static str),
+    }
+    impl Relay {
+        fn start(read_delay: Duration) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let mut relay = Self {
+                endpoint: format!("http://{}", listener.local_addr().unwrap()),
+                mode: Arc::new(Mutex::new(Mode::Up)),
+                published: Arc::default(),
+                requests: Arc::default(),
+                stop: Arc::default(),
+                worker: None,
+            };
+            let (mode, published) = (relay.mode.clone(), relay.published.clone());
+            let (requests, stop) = (relay.requests.clone(), relay.stop.clone());
+            relay.worker = Some(thread::spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    let Ok((mut socket, _)) = listener.accept() else {
+                        thread::sleep(Duration::from_millis(2));
+                        continue;
+                    };
+                    let mode = *mode.lock().unwrap();
+                    if mode == Mode::Cut {
+                        continue;
+                    }
+                    socket.set_nonblocking(false).unwrap();
+                    socket
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .unwrap();
+                    let (head, body) = request(&mut socket);
+                    let line = head.lines().next().unwrap().to_owned();
+                    requests.lock().unwrap().push(line.clone());
+                    let mut status = "200 OK";
+                    let body = if line.starts_with("POST /v1/rooms HTTP") {
+                        serde_json::to_vec(&Created {
+                            room: room_id().unwrap(),
+                            host: Secret::random().unwrap(),
+                            invite: Secret::random().unwrap(),
+                        })
+                    } else if line.contains("/join HTTP") {
+                        serde_json::to_vec(&Joined {
+                            member: Secret::random().unwrap(),
+                        })
+                    } else if let Mode::Answer(answer) = mode {
+                        status = answer;
+                        Ok(vec![])
+                    } else if line.starts_with("PUT ") && line.contains("/state HTTP") {
+                        let timeline = serde_json::from_slice(&body).unwrap();
+                        published.lock().unwrap().push((Instant::now(), timeline));
+                        Ok(vec![])
+                    } else if line.contains("/members HTTP") {
+                        thread::sleep(read_delay);
+                        serde_json::to_vec(&HostView {
+                            members: vec![1],
+                            open: true,
+                        })
+                    } else if line.contains("/skip HTTP") {
+                        thread::sleep(read_delay);
+                        serde_json::to_vec(&None::<Skip>)
+                    } else if line.contains("/requests HTTP") {
+                        thread::sleep(read_delay);
+                        serde_json::to_vec::<[QueueRequest; 0]>(&[])
+                    } else if line.contains("/state HTTP") {
+                        serde_json::to_vec(&View {
+                            timeline: published.lock().unwrap().last().map(|(_, t)| t.clone()),
+                            age_ms: 0,
+                            members: 1,
+                        })
+                    } else {
+                        Ok(vec![])
+                    }
+                    .unwrap();
+                    let _ = write!(
+                        socket,
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = socket.write_all(&body);
+                }
+            }));
+            relay
+        }
+        fn set(&self, mode: Mode) {
+            *self.mode.lock().unwrap() = mode;
+        }
+        fn host(&self) -> (Session, Zeroizing<String>) {
+            let host = Session::start(Start::HostCode {
+                endpoint: self.endpoint.clone(),
+                timeline: playing(1, 0),
+            })
+            .unwrap();
+            host.publish(playing(1, 0));
+            let code = wait(|| match host.take_event() {
+                Some(Event::Hosting { invite_code, .. }) => Some(invite_code),
+                _ => None,
+            });
+            (host, code)
+        }
+        fn published(&self) -> Vec<(Instant, Timeline)> {
+            self.published.lock().unwrap().clone()
+        }
+        fn count(&self, path: &str) -> usize {
+            let requests = self.requests.lock().unwrap();
+            requests.iter().filter(|line| line.contains(path)).count()
+        }
+    }
+    impl Drop for Relay {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+    fn playing(play_id: u64, position_ms: u64) -> Timeline {
+        Timeline {
+            revision: 1,
+            play_id,
+            queue: vec![VideoId::parse("fixture0001").unwrap()],
+            index: 0,
+            position_ms,
+            paused: false,
+            loading: false,
+        }
+    }
+    #[test]
+    fn a_host_skip_is_published_before_the_remaining_room_reads() {
+        let relay = Relay::start(Duration::from_millis(400));
+        let (host, _) = relay.host();
+        let before = relay.count("/members HTTP");
+        wait(|| (relay.count("/members HTTP") > before).then_some(()));
+        // The relay is inside the member read and two more would follow.
+        thread::sleep(Duration::from_millis(100));
+        relay.requests.lock().unwrap().clear();
+        host.publish(playing(2, 0));
+        wait(|| (relay.published().last()?.1.play_id == 2).then_some(()));
+        let requests = relay.requests.lock().unwrap().clone();
+        assert!(requests[0].starts_with("PUT "), "{requests:?}");
+        end(&host);
+    }
+    #[test]
+    fn a_burst_of_host_changes_is_bounded_ordered_and_ends_on_the_last_state() {
+        let relay = Relay::start(Duration::ZERO);
+        let (host, _) = relay.host();
+        let first = relay.published().len();
+        let began = Instant::now();
+        let mut play = 1;
+        while began.elapsed() < Duration::from_secs(2) {
+            play += 1;
+            host.publish(playing(play, 0));
+            thread::sleep(Duration::from_millis(10));
+        }
+        wait(|| (relay.published().last()?.1.play_id == play).then_some(()));
+        let burst = relay.published().split_off(first);
+        // Early publishes every half second plus at most the ordinary ones.
+        assert!((3..=9).contains(&burst.len()), "{}", burst.len());
+        for pair in burst.windows(2) {
+            assert!(pair[1].1.revision > pair[0].1.revision);
+            assert!(pair[1].1.play_id >= pair[0].1.play_id);
+            assert!(pair[1].0 - pair[0].0 >= Duration::from_millis(150));
+        }
+        end(&host);
+    }
+    #[test]
+    fn ordinary_playback_does_not_publish_early() {
+        let relay = Relay::start(Duration::ZERO);
+        let (host, _) = relay.host();
+        let first = relay.published().len();
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(3) {
+            host.publish(playing(1, began.elapsed().as_millis() as u64));
+            thread::sleep(Duration::from_millis(50));
+        }
+        let sent = relay.published().len() - first;
+        assert!((1..=3).contains(&sent), "{sent}");
+        end(&host);
+    }
+    #[test]
+    fn host_and_guest_survive_a_fast_failing_outage_and_resume() {
+        let relay = Relay::start(Duration::ZERO);
+        let (host, code) = relay.host();
+        let guest = Session::start(Start::GuestCode { code }).unwrap();
+        wait(|| matches!(guest.take_event(), Some(Event::View { .. })).then_some(()));
+        relay.set(Mode::Cut);
+        // Five refused attempts used to end the room after about four seconds.
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(6) {
+            for session in [&host, &guest] {
+                if let Some(Event::Problem { message, terminal }) = session.take_event() {
+                    assert!(!terminal, "{message}");
+                }
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        // A song change and a room control made while away both arrive.
+        host.publish(playing(7, 0));
+        assert!(host.admin(Admin::Admission(false)));
+        thread::sleep(Duration::from_millis(500));
+        relay.set(Mode::Up);
+        wait(|| match guest.take_event() {
+            Some(Event::View { view, .. }) => (view.timeline?.play_id == 7).then_some(()),
+            _ => None,
+        });
+        wait(|| matches!(host.take_event(), Some(Event::Hosting { .. })).then_some(()));
+        wait(|| (relay.count("/admission HTTP") == 1).then_some(()));
+        end(&guest);
+        end(&host);
+        assert_eq!(relay.count("DELETE /v1/rooms/"), 2);
+        let requests = relay.requests.lock().unwrap();
+        assert!(requests.last().unwrap().starts_with("DELETE /v1/rooms/"));
+    }
+    #[test]
+    fn a_definite_answer_ends_the_jam_without_retrying() {
+        for answer in ["404 Not Found", "403 Forbidden", "400 Bad Request"] {
+            let relay = Relay::start(Duration::ZERO);
+            let (host, code) = relay.host();
+            let guest = Session::start(Start::GuestCode { code }).unwrap();
+            wait(|| matches!(guest.take_event(), Some(Event::View { .. })).then_some(()));
+            relay.set(Mode::Answer(answer));
+            let began = Instant::now();
+            while !(host.finished() && guest.finished()) {
+                assert!(
+                    began.elapsed() < Duration::from_secs(4),
+                    "{answer}: host ended {}, guest ended {}, {:?}",
+                    host.finished(),
+                    guest.finished(),
+                    relay.requests.lock().unwrap()
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            for session in [&host, &guest] {
+                assert!(matches!(
+                    session.take_event(),
+                    Some(Event::Problem { terminal: true, .. })
+                ));
+            }
+        }
+    }
+    #[test]
+    fn leaving_during_an_outage_does_not_wait_for_patience() {
+        let relay = Relay::start(Duration::ZERO);
+        let (host, _) = relay.host();
+        relay.set(Mode::Cut);
+        wait(|| matches!(host.take_event(), Some(Event::Problem { .. })).then_some(()));
+        let began = Instant::now();
+        end(&host);
+        assert!(began.elapsed() < Duration::from_secs(1));
+    }
+    #[test]
+    fn patience_retries_once_at_once_then_gives_up_when_the_relay_forgets_us() {
+        let mut patience = Patience::new(Duration::from_millis(80));
+        assert_eq!(patience.failed(Error::Transport), Some(Duration::ZERO));
+        for _ in 0..20 {
+            assert_eq!(patience.failed(Error::Transport), Some(CYCLE));
+        }
+        patience.succeeded();
+        // A busy relay is never hurried.
+        assert_eq!(patience.failed(Error::Limited), Some(CYCLE));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(patience.failed(Error::Transport), None);
+    }
+    #[test]
+    fn only_host_actions_count_as_changes() {
+        let at = Instant::now();
+        let later = at + Duration::from_millis(250);
+        let last = Seen {
+            timeline: playing(1, 10_000),
+            at,
+        };
+        assert!(!last.acted(&playing(1, 10_250), later));
+        // A stall or a late sample is not a seek.
+        assert!(!last.acted(&playing(1, 10_000), later));
+        assert!(last.acted(&playing(1, 15_000), later));
+        assert!(last.acted(&playing(1, 5_000), later));
+        assert!(last.acted(&playing(2, 10_250), later));
+        let mut next = playing(1, 10_250);
+        next.queue.push(VideoId::parse("fixture0002").unwrap());
+        assert!(last.acted(&next, later));
+        let mut paused = playing(1, 10_000);
+        paused.paused = true;
+        assert!(last.acted(&paused, later));
+        let last = Seen {
+            timeline: paused.clone(),
+            at,
+        };
+        assert!(!last.acted(&paused, at + Duration::from_secs(60)));
     }
 
     #[cfg(windows)]
