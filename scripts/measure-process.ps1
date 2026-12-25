@@ -103,6 +103,8 @@ try {
         $taskStage = 'checking_helpers'
         $taskCleanupObservations = @()
         foreach ($taskEntry in $taskObserved.Values) {
+            # Windows closes a console host just after the program that used it.
+            $null = $taskEntry.process.WaitForExit(2000)
             $taskCleanupObservations += @{process_id=$taskEntry.process_id;start_ticks=$taskEntry.start_ticks;name=$taskEntry.name;is_root=($taskEntry.process_id -eq $taskProcess.Id);has_exited=$taskEntry.process.HasExited}
         }
         # The root's exit is checked above. A retained Windows process object is

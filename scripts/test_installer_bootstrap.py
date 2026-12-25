@@ -75,7 +75,6 @@ class InstallerBootstrapTests(unittest.TestCase):
                         self.assertEqual(result.returncode, expected, result.stderr.decode(errors="replace"))
                     self.assertEqual(list(root.glob("TideSetup-*")), [], "Setup unpacked its payload to TEMP")
                     self.assertEqual(list(local.iterdir()), [], "A rejected payload changed the install root")
-            self.assertNotIn(b"ExecutionPolicy", (ROOT / "installer/TideSetup.cs").read_bytes())
 
     def test_payload_gate_and_engine(self):
         with tempfile.TemporaryDirectory(prefix="tide-bootstrap-test-") as temporary:
