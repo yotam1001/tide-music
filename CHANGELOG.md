@@ -4,6 +4,8 @@
 
 - Playing a song Tide had not prepared, right after one it had, starts over a
   second sooner. Its first try always failed before.
+- Going back to a song you played recently, or clicking it again, starts almost
+  at once. Tide used to look its stream up again unless it had prepared it.
 
 ## 1.0.0 - 2026-12-22
 

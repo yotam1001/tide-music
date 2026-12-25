@@ -54,6 +54,8 @@ pub(crate) trait CrossfadeEngine: Sized {
     ) -> Result<(), String> {
         self.load_at(source, generation, position)
     }
+    /// Remember the songs `old` can go back to without extracting them again.
+    fn inherit_streams(&self, _old: &Self) {}
     fn configure_audio(&self, options: tide_playback::AudioOptions) -> Result<(), String>;
     fn retire(self);
 }
@@ -83,6 +85,10 @@ impl CrossfadeEngine for PlaybackHandle {
         prepared: tide_playback::PreparedStream,
     ) -> Result<(), String> {
         PlaybackHandle::load_prepared_at(self, source, generation, position, prepared)
+    }
+
+    fn inherit_streams(&self, old: &Self) {
+        PlaybackHandle::inherit_streams(self, old)
     }
 
     fn configure_audio(&self, options: tide_playback::AudioOptions) -> Result<(), String> {
@@ -436,9 +442,11 @@ impl<E: CrossfadeEngine> Crossfade<E> {
             return false;
         };
         self.phase = Phase::Idle;
-        if let Some(old) = primary.replace(standby) {
+        if let Some(old) = primary.take() {
+            standby.inherit_streams(&old);
             old.retire();
         }
+        *primary = Some(standby);
         self.primary_db = self.standby_db;
         self.standby_db = 0.0;
         self.set_primary_with(settings, primary.as_ref(), 0.0);
@@ -644,6 +652,7 @@ mod tests {
         gain_db: f64,
         stopped: bool,
         retired: bool,
+        inherited: bool,
     }
 
     #[derive(Clone)]
@@ -708,6 +717,11 @@ mod tests {
                 _ => {}
             }
             Ok(())
+        }
+
+        fn inherit_streams(&self, old: &Self) {
+            assert!(!old.state().retired);
+            self.0.borrow_mut().inherited = true;
         }
 
         fn load_at(&self, _source: String, generation: u64, position: f64) -> Result<(), String> {
@@ -930,6 +944,7 @@ mod tests {
         assert!(promoted);
         assert!(primary_probe.state().retired);
         let promoted_engine = primary.as_ref().unwrap();
+        assert!(promoted_engine.state().inherited);
         assert_eq!(promoted_engine.state().snapshot.volume, 0.0);
         assert_eq!(promoted_engine.state().gain_db, 0.0);
         assert_eq!(crossfade.primary_gain_db(), 0.0);
