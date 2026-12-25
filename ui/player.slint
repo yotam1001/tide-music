@@ -28,15 +28,16 @@ export component PlayerBar inherits Rectangle {
     }
     // Playback reports its position a few times a second, which moves the seek
     // line in visible jumps. Between reports this carries it on, half a pixel at
-    // a time; only the line itself repaints.
+    // a time; only the line itself repaints. While another app has focus the line
+    // just follows the reports, once a second, and catches up on return.
     private property <float> smooth-position: 0;
-    private property <float> smooth-lead: ControlMotion.backgrounded ? 1.3 : 0.6;
+    private property <float> smooth-lead: 0.6;
     init => { root.smooth-position = root.position; }
     // Where the seek thumb sits, for pages drawn over the bar's top edge.
     out property <length> thumb-x: root.width * min(1, max(0, root.smooth-position / max(1, root.duration))) - 7px;
     seek-clock := Timer {
-        interval: ControlMotion.backgrounded ? 250ms : clamp(root.duration * 500ms / max(1, root.width / 1px), 33ms, 200ms);
-        running: ControlMotion.enabled && !root.paused && !root.window-minimized && !root.failed && root.duration > 0;
+        interval: clamp(root.duration * 500ms / max(1, root.width / 1px), 33ms, 200ms);
+        running: ControlMotion.enabled && !ControlMotion.backgrounded && !root.paused && !root.window-minimized && !root.failed && root.duration > 0;
         triggered => {
             root.smooth-position = min(root.duration, min(root.position + root.smooth-lead, root.smooth-position + self.interval / 1s));
         }
