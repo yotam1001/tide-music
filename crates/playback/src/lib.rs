@@ -3203,13 +3203,15 @@ mod tests {
         let mut runtimes = RuntimePaths::discover().unwrap();
         runtimes.null_output = true;
         let stub = directory.join(runtime_binary_name("yt-dlp"));
-        let built = env::current_exe().unwrap();
-        let built = built.parent().unwrap().parent().unwrap().join("examples");
-        fs::copy(
-            built.join(format!("yt_dlp_stub{}", env::consts::EXE_SUFFIX)),
-            &stub,
-        )
-        .expect("cargo test builds the stub extractor example");
+        // How deep cargo puts this test binary depends on the cargo version.
+        let example = format!("examples/yt_dlp_stub{}", env::consts::EXE_SUFFIX);
+        let built = env::current_exe()
+            .unwrap()
+            .ancestors()
+            .map(|directory| directory.join(&example))
+            .find(|path| path.is_file())
+            .expect("cargo test builds the stub extractor example");
+        fs::copy(built, &stub).unwrap();
         // Windows looks beside mpv.exe before PATH, where the real extractor may be.
         #[cfg(windows)]
         {
