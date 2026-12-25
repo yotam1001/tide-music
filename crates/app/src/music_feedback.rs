@@ -710,7 +710,7 @@ fn create_playlist(s: &mut State, u: &AppWindow, title: &str) -> bool {
 }
 
 /// Every new message replaces the last one, and with it any Undo.
-fn notice(s: &mut State, u: &AppWindow, text: &str) {
+pub fn notice(s: &mut State, u: &AppWindow, text: &str) {
     s.music_feedback.undo = None;
     u.set_feedback_undo(false);
     u.set_feedback_notice(text.into());
