@@ -62,7 +62,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_CONNECT(self):
         self.server.tunnels += 1
-        host, port = self.path.split(":")
+        # An inspecting proxy answers as the target, with its own certificate.
+        host, port = (self.server.impersonate or self.path).split(":")
         with socket.create_connection((host, int(port)), timeout=5) as upstream:
             self.send_response(200)
             self.end_headers()
@@ -84,6 +85,8 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     tunnels = 0
+    impersonate = None
+    request_queue_size = 128
 
     def handle_error(self, request, client_address):
         pass  # A client that rejects the certificate drops the connection.
@@ -111,6 +114,8 @@ class SharedTlsTests(unittest.TestCase):
             "untrusted root": cls.untrusted,
         }
         cls.plain = cls.serve("plain")
+        cls.inspector = cls.serve("inspector")
+        cls.inspector.impersonate = "127.0.0.1:%d" % cls.untrusted.server_port
 
     @classmethod
     def serve(cls, name, identity=None):
@@ -213,7 +218,7 @@ class SharedTlsTests(unittest.TestCase):
 
         with patch.object(ssl.SSLContext, "load_verify_locations", count):
             first, second = self.session(), self.session()
-            servers = [self.good, self.untrusted] * 20
+            servers = [self.good, self.untrusted, self.good, self.bad["wrong host"]] * 50
 
             def attempt(job):
                 try:
@@ -221,10 +226,10 @@ class SharedTlsTests(unittest.TestCase):
                 except self.requests.exceptions.SSLError:
                     return "rejected"
 
-            with ThreadPoolExecutor(8) as pool:
-                results = list(pool.map(attempt, zip([first, first, second, second] * 10, servers)))
-        self.assertEqual(results, ["ok", "rejected"] * 20)
-        self.assertEqual(len(self.handshakes), 40)
+            with ThreadPoolExecutor(32) as pool:
+                results = list(pool.map(attempt, zip([first, first, second, second] * 50, servers)))
+        self.assertEqual(results, ["ok", "rejected"] * 100)
+        self.assertEqual(len(self.handshakes), 200)
         self.assertEqual(len(loads), 1)
         for handshake in self.handshakes:
             self.assert_shared(handshake)
@@ -240,6 +245,96 @@ class SharedTlsTests(unittest.TestCase):
                 for handshake in self.handshakes:
                     self.assert_shared(handshake, False)
                     self.assertEqual(handshake["ca_certs"], str(self.other_bundle))
+
+    def test_inspecting_proxy_needs_its_authority_in_a_custom_bundle(self):
+        proxies = {"https": self.inspector.url}
+        session = self.session()
+        with self.assertRaises(self.requests.exceptions.SSLError):
+            self.get(session, self.good, proxies=proxies)
+        self.assert_shared(self.handshakes[0])
+        with patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": str(self.other_bundle)}):
+            self.assertEqual(self.get(session, self.good, proxies=proxies), "ok")
+        # The custom authority must not leak into the shared context.
+        with self.assertRaises(self.requests.exceptions.SSLError):
+            self.get(session, self.good, proxies=proxies)
+        self.assertEqual(self.inspector.tunnels, 3)
+
+    def test_a_stalled_handshake_times_out_without_blocking_others(self):
+        session = self.session()
+        with socket.create_server(("127.0.0.1", 0)) as silent, ThreadPoolExecutor(1) as pool:
+            url = "https://127.0.0.1:%d" % silent.getsockname()[1]
+            stalled = pool.submit(session.get, url, timeout=2)
+            for _ in range(5):
+                self.assertEqual(self.get(session, self.good), "ok")
+            self.assertFalse(stalled.done())
+            with self.assertRaises(self.requests.exceptions.Timeout):
+                stalled.result(10)
+        self.assertEqual(self.get(session, self.good), "ok")
+
+    def assert_stock_and_verifying(self, session):
+        self.handshakes.clear()
+        self.assertEqual(self.get(session, self.good), "ok")
+        for server in self.bad.values():
+            with self.assertRaises(self.requests.exceptions.SSLError):
+                self.get(session, server)
+        for handshake in self.handshakes:
+            self.assertEqual(handshake["ca_certs"], str(self.bundle))
+
+    def test_a_context_that_does_not_verify_is_never_used(self):
+        from urllib3.util.ssl_ import create_urllib3_context as build
+
+        def unverified(**options):
+            return build(cert_reqs=ssl.CERT_NONE)
+
+        def any_host(**options):
+            context = build(**options)
+            context.check_hostname = False
+            return context
+
+        for weak in (unverified, any_host):
+            with self.subTest(weak.__name__):
+                with patch("urllib3.util.ssl_.create_urllib3_context", weak):
+                    session = self.session()
+                self.assertIs(type(session.get_adapter(self.good.url)), self.requests.adapters.HTTPAdapter)
+                self.assert_stock_and_verifying(session)
+        # Weakened after setup: the next request leaves it.
+        session = self.session()
+        self.assertEqual(self.get(session, self.good), "ok")
+        youtube_music.shared_tls_context(str(self.bundle)).check_hostname = False
+        self.assert_stock_and_verifying(session)
+
+    def test_unexpected_library_behaviour_uses_the_stock_adapter(self):
+        from urllib3.connectionpool import HTTPSConnectionPool
+        adapter, create = self.requests.adapters.HTTPAdapter, HTTPSConnectionPool._new_conn
+
+        def ignores_context(self, request, verify, proxies=None, cert=None):
+            return self.poolmanager.connection_from_url(request.url)
+
+        def skips_hostname(pool):
+            connection = create(pool)
+            connection.assert_hostname = False
+            return connection
+
+        for owner, name, changed in ((adapter, "get_connection_with_tls_context", ignores_context),
+                                     (HTTPSConnectionPool, "_new_conn", skips_hostname),
+                                     (HTTPSConnectionPool, "_new_conn", None)):
+            with self.subTest(getattr(changed, "__name__", "missing")):
+                with patch.object(owner, name, changed):
+                    session = self.session()
+                self.assertIs(type(session.get_adapter(self.good.url)), adapter)
+                self.assert_stock_and_verifying(session)
+
+    def test_a_bundle_that_loads_fewer_roots_uses_the_stock_adapter(self):
+        root = self.bundle.read_bytes()
+        bundle = self.folder / "partial.pem"
+        for name, content in (("repeated", root * 2), ("unread block", root + root.replace(b" CERTIFICATE", b" OTHER"))):
+            with self.subTest(name), patch("requests.adapters.DEFAULT_CA_BUNDLE_PATH", str(bundle)):
+                bundle.write_bytes(content)
+                session = self.session()
+                self.assertIs(type(session.get_adapter(self.good.url)), self.requests.adapters.HTTPAdapter)
+                self.assertEqual(self.get(session, self.good), "ok")
+                with self.assertRaises(self.requests.exceptions.SSLError):
+                    self.get(session, self.untrusted)
 
     def test_an_unverified_request_cannot_weaken_the_shared_context(self):
         session = self.session()
