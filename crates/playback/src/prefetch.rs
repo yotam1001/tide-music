@@ -713,6 +713,12 @@ impl Drop for CookieCopy {
     }
 }
 
+/// The hosts `parse_stream_at` accepts, as mpv `ytdl_hook-exclude` patterns
+/// (Lua, matched after the scheme): mpv opens these itself and never hands them
+/// to yt-dlp. A per-file `ytdl=no` would do that too, but it unloads the hook
+/// script, and mpv does not wait for it to return before opening the next song.
+pub(super) const DIRECT_MEDIA: &str = "^googlevideo%.com[:/]|^[^/]*%.googlevideo%.com[:/]";
+
 fn parse_stream(bytes: &[u8]) -> Option<PreparedStream> {
     parse_stream_at(bytes, Instant::now(), SystemTime::now())
 }
@@ -736,7 +742,7 @@ fn parse_stream_at(bytes: &[u8], prepared_at: Instant, now: SystemTime) -> Optio
     {
         return None;
     }
-    let mut options = json!({ "ytdl": "no" });
+    let mut options = json!({});
     if let Some(headers) = info.get("http_headers").and_then(Value::as_object) {
         for (name, value) in headers {
             let value = value.as_str()?;
@@ -819,6 +825,16 @@ impl PreparedStream {
     }
     pub(super) fn load_command(&self) -> Value {
         json!(["loadfile", self.url, "replace", -1, self.options])
+    }
+
+    /// A stream accepted by the real parser, then fetched in clear text so a
+    /// loopback proxy can answer for its googlevideo.com address.
+    #[cfg(test)]
+    pub(super) fn over_http(url: &str) -> Self {
+        let info = json!({ "url": url, "acodec": "opus" }).to_string();
+        let mut stream = parse_stream(info.as_bytes()).unwrap();
+        stream.url = stream.url.replacen("https://", "http://", 1);
+        stream
     }
 }
 
@@ -1196,7 +1212,10 @@ mod tests {
             assert!(parse_stream(&serde_json::to_vec(&info).unwrap()).is_none());
         }
         let command = stream().load_command();
-        assert_eq!(command[4]["ytdl"], "no");
+        // Per file, this would unload the extractor the next song needs. That
+        // prepared streams never reach yt-dlp is checked against real mpv in
+        // `prepared_then_cold_probe`.
+        assert!(command[4].get("ytdl").is_none());
         assert_eq!(command[4]["user-agent"], "agent");
         assert_eq!(command[4]["referrer"], "https://www.youtube.com/");
         let account = json!({"url":"https://r1.googlevideo.com/a", "acodec":"opus", "http_headers":{"X-Goog-AuthUser":"1"}});
