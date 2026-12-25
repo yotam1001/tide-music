@@ -42,6 +42,9 @@ const RETRY_AFTER: [Duration; 3] = [
     Duration::from_secs(6),
     Duration::from_secs(15),
 ];
+/// How long after the last failure to test the network again with one cover,
+/// while covers on screen are missing because it was unreachable.
+const PROBE_AFTER: Duration = Duration::from_secs(10);
 /// Small parallelism hides per-image latency on artwork-led pages while
 /// staying a few idle threads and connections.
 const FETCHERS: usize = 6;
@@ -50,9 +53,14 @@ struct Request {
     url: String,
     side: u32,
     generation: u64,
+    /// The refresh pass that last asked for this cover.
+    pass: u64,
+    priority: bool,
 }
 
-// A few background fetches at a time. The current song jumps ahead of list covers.
+// A few background fetches at a time. The current song jumps ahead of list
+// covers. Those follow in the order they were last asked for, so passes run
+// oldest to newest: the newest is what is on screen now, and is served first.
 #[derive(Default)]
 struct RequestQueue {
     items: Mutex<VecDeque<Request>>,
@@ -60,29 +68,55 @@ struct RequestQueue {
 }
 
 impl RequestQueue {
-    fn enqueue(&self, request: Request, priority: bool) -> bool {
+    fn enqueue(&self, request: Request) {
         let mut items = self.items.lock().unwrap();
-        if let Some(index) = items
-            .iter()
-            .position(|item| item.url == request.url && item.side == request.side)
-        {
-            if priority {
-                let existing = items.remove(index).unwrap();
-                items.push_front(existing);
-            }
-            return true;
-        }
-        // Reserve one slot for the playing song even during rapid scrolling.
-        if items.len() >= PENDING_CAPACITY + usize::from(priority) {
-            return false;
-        }
-        if priority {
+        if request.priority {
             items.push_front(request);
         } else {
             items.push_back(request);
         }
         self.wake.notify_one();
-        true
+    }
+
+    /// A queued cover is wanted again: move it up. One being fetched is left.
+    fn renew(&self, url: &str, side: u32, pass: u64, priority: bool) {
+        let mut items = self.items.lock().unwrap();
+        let Some(index) = items
+            .iter()
+            .position(|item| item.url == url && item.side == side)
+        else {
+            return;
+        };
+        if priority || (!items[index].priority && items[index].pass != pass) {
+            let mut request = items.remove(index).unwrap();
+            request.pass = pass;
+            request.priority = priority;
+            if priority {
+                items.push_front(request);
+            } else {
+                items.push_back(request);
+            }
+        }
+    }
+
+    /// Drop the list cover asked for longest ago, unless this pass wants it.
+    fn evict(&self, pass: u64) -> Option<(String, u32)> {
+        let mut items = self.items.lock().unwrap();
+        let index = items.iter().position(|item| !item.priority)?;
+        if items[index].pass == pass {
+            return None;
+        }
+        items.remove(index).map(|item| (item.url, item.side))
+    }
+
+    fn take(items: &mut VecDeque<Request>) -> Option<Request> {
+        if items.front()?.priority {
+            return items.pop_front();
+        }
+        // Top to bottom within the newest pass.
+        let newest = items.back()?.pass;
+        let index = items.iter().position(|item| item.pass == newest)?;
+        items.remove(index)
     }
 
     fn next(&self, stopped: &AtomicBool) -> Option<Request> {
@@ -91,7 +125,7 @@ impl RequestQueue {
             if stopped.load(Ordering::Acquire) {
                 return None;
             }
-            if let Some(request) = items.pop_front() {
+            if let Some(request) = Self::take(&mut items) {
                 return Some(request);
             }
             items = self.wake.wait(items).unwrap();
@@ -105,6 +139,8 @@ struct Completion {
     generation: u64,
     buffer: Option<SharedPixelBuffer<Rgb8Pixel>>,
     tint: Option<[u8; 3]>,
+    /// It failed because the network did, not because there is no such cover.
+    unreachable: bool,
 }
 
 struct Entry {
@@ -116,6 +152,11 @@ struct Entry {
     failures: usize,
     /// The interface was told to ask for this failed cover again.
     recalled: bool,
+    unreachable: bool,
+    /// The network may be back: try this cover again whatever its age.
+    due: bool,
+    /// When another cover's success last made this one due.
+    revived: Option<Instant>,
 }
 
 impl Entry {
@@ -131,8 +172,17 @@ impl Entry {
         self.image.is_none() && self.failures <= RETRY_AFTER.len()
     }
 
+    /// Every timed attempt found the network down. Only a sign that it is back
+    /// starts another, so a long outage does not reload whole pages.
+    fn cut_off(&self) -> bool {
+        self.image.is_none() && self.unreachable && !self.retrying()
+    }
+
     fn retry_due(&self) -> bool {
-        self.image.is_none() && self.stored.elapsed() >= self.retry_after()
+        self.due
+            || (self.image.is_none()
+                && !self.cut_off()
+                && self.stored.elapsed() >= self.retry_after())
     }
 }
 
@@ -257,6 +307,7 @@ impl SyntheticFeed {
                 generation: 0,
                 buffer: Some(buffer),
                 tint,
+                unreachable: false,
             })
             .is_ok()
     }
@@ -270,6 +321,12 @@ pub struct ArtworkCache {
     entries: HashMap<(String, u32), Entry>,
     lru_clock: u64,
     pending: HashSet<(String, u32)>,
+    /// Counts `poll` calls: requests between two of them are one refresh pass.
+    pass: u64,
+    window_shown: bool,
+    /// When a cover was last cut off, and `lru_clock` at the last probe.
+    cut_off_at: Option<Instant>,
+    probe_clock: u64,
     requests: Option<Arc<RequestQueue>>,
     /// Shelf cover size in physical pixels, newest last. Older sizes stay
     /// usable as stand-ins while a resized window loads sharper covers.
@@ -290,6 +347,10 @@ impl ArtworkCache {
             entries: HashMap::with_capacity(CACHE_CAPACITY),
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
+            pass: 0,
+            window_shown: true,
+            cut_off_at: None,
+            probe_clock: 0,
             requests: None,
             loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
             tile_sides: VecDeque::from([SIDE]),
@@ -308,6 +369,10 @@ impl ArtworkCache {
             entries: HashMap::with_capacity(CACHE_CAPACITY),
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
+            pass: 0,
+            window_shown: true,
+            cut_off_at: None,
+            probe_clock: 0,
             requests: None,
             loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
             tile_sides: VecDeque::from([SIDE]),
@@ -351,6 +416,10 @@ impl ArtworkCache {
             entries: HashMap::with_capacity(CACHE_CAPACITY),
             lru_clock: 0,
             pending: HashSet::with_capacity(PENDING_CAPACITY),
+            pass: 0,
+            window_shown: true,
+            cut_off_at: None,
+            probe_clock: 0,
             requests: spawned.then_some(requests),
             loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
             tile_sides: VecDeque::from([SIDE]),
@@ -521,44 +590,85 @@ impl ArtworkCache {
                 return entry.image.clone().unwrap_or_default();
             }
         }
-        let pending = self.pending.contains(&key);
-        if priority && pending {
-            if let Some(requests) = &self.requests {
-                let mut items = requests.items.lock().unwrap();
-                if let Some(index) = items
-                    .iter()
-                    .position(|item| item.url == url && item.side == side)
-                {
-                    let request = items.remove(index).unwrap();
-                    items.push_front(request);
-                }
-            }
+        let Some(requests) = &self.requests else {
+            return Image::default();
+        };
+        if self.pending.contains(&key) {
+            requests.renew(url, side, self.pass, priority);
             return Image::default();
         }
-        if !allowed_url(url)
-            || (!priority && (self.pending.len() >= PENDING_CAPACITY || pending))
-            || (priority && self.pending.len() > PENDING_CAPACITY && !pending)
-        {
+        if !allowed_url(url) {
             return Image::default();
         }
-        let request = Request {
+        // Reserve one slot for the playing song even during rapid scrolling.
+        if self.pending.len() >= PENDING_CAPACITY + usize::from(priority) {
+            // A cover that scrolled away makes room, and can be asked for again.
+            let Some(oldest) = requests.evict(self.pass) else {
+                return Image::default();
+            };
+            self.pending.remove(&oldest);
+        }
+        requests.enqueue(Request {
             url: key.0.clone(),
             side,
             generation: self.generation.load(Ordering::Acquire),
-        };
-        if self
-            .requests
-            .as_ref()
-            .is_some_and(|sender| sender.enqueue(request, priority))
-        {
-            self.pending.insert(key);
-        }
+            pass: self.pass,
+            priority,
+        });
+        self.pending.insert(key);
         Image::default()
     }
 
+    /// Nobody sees covers while the window is hidden or minimized, so the
+    /// network is not tested for them until it returns.
+    pub fn set_window_shown(&mut self, shown: bool) {
+        self.window_shown = shown;
+    }
+
     pub fn poll(&mut self) -> bool {
+        self.pass += 1;
         let completed = !self.poll_completed().is_empty();
-        self.recall_failed() || completed
+        let recalled = self.recall_failed();
+        self.probe() || recalled || completed
+    }
+
+    /// After an outage, let one cover on screen test the network. Its success
+    /// brings back the rest. True when the pages should ask for it.
+    fn probe(&mut self) -> bool {
+        if !self.window_shown
+            || !self.pending.is_empty()
+            || self.cut_off_at.is_none_or(|at| at.elapsed() < PROBE_AFTER)
+        {
+            return false;
+        }
+        // Each probe redraws the pages, so covers they still show have been
+        // asked for since the last one. Take turns: one may be gone for good.
+        let since = self.probe_clock;
+        let Some(entry) = self
+            .entries
+            .values_mut()
+            .filter(|entry| entry.cut_off() && !entry.due && entry.last_used > since)
+            .min_by_key(|entry| (entry.failures, std::cmp::Reverse(entry.last_used)))
+        else {
+            return false;
+        };
+        entry.due = true;
+        self.probe_clock = self.lru_clock;
+        true
+    }
+
+    /// A download worked: covers an outage failed are worth asking for again now.
+    /// At most once a minute each, in case only their own host is unreachable.
+    fn revive_unreachable(&mut self) {
+        for entry in self.entries.values_mut() {
+            if entry.image.is_none()
+                && entry.unreachable
+                && entry.revived.is_none_or(|at| at.elapsed() >= NEGATIVE_TTL)
+            {
+                entry.due = true;
+                entry.revived = Some(Instant::now());
+            }
+        }
     }
 
     /// Whether a failed cover is due another attempt. Pages request covers as
@@ -578,14 +688,25 @@ impl ArtworkCache {
     /// on worker threads) and return the completed URLs for targeted row updates.
     pub fn poll_completed(&mut self) -> Vec<String> {
         let mut completed = Vec::new();
+        let mut reachable = false;
         while let Ok(result) = self.results.try_recv() {
             if result.generation != self.generation.load(Ordering::Acquire) {
                 continue;
             }
             self.pending.remove(&(result.url.clone(), result.side));
             let image = result.buffer.map(Image::from_rgb8);
+            reachable |= image.is_some();
             completed.push(result.url.clone());
-            self.insert_with_tint(result.url, result.side, image, result.tint);
+            self.store(
+                result.url,
+                result.side,
+                image,
+                result.tint,
+                result.unreachable,
+            );
+        }
+        if reachable {
+            self.revive_unreachable();
         }
         completed
     }
@@ -603,18 +724,22 @@ impl ArtworkCache {
 
     #[cfg(test)]
     fn insert(&mut self, url: String, side: u32, image: Option<Image>) {
-        self.insert_with_tint(url, side, image, None);
+        self.store(url, side, image, None, false);
     }
 
-    fn insert_with_tint(
+    fn store(
         &mut self,
         url: String,
         side: u32,
         image: Option<Image>,
         tint: Option<[u8; 3]>,
+        unreachable: bool,
     ) {
         let key = (url, side);
-        let earlier = self.entries.remove(&key).map_or(0, |entry| entry.failures);
+        let (earlier, revived) = self
+            .entries
+            .remove(&key)
+            .map_or((0, None), |entry| (entry.failures, entry.revived));
         let failures = if image.is_some() { 0 } else { earlier + 1 };
         if self.entries.len() == CACHE_CAPACITY {
             if let Some(oldest_key) = self
@@ -627,17 +752,21 @@ impl ArtworkCache {
             }
         }
         let stamp = self.next_stamp();
-        self.entries.insert(
-            key,
-            Entry {
-                image,
-                tint,
-                stored: Instant::now(),
-                last_used: stamp,
-                failures,
-                recalled: false,
-            },
-        );
+        let entry = Entry {
+            image,
+            tint,
+            stored: Instant::now(),
+            last_used: stamp,
+            failures,
+            recalled: false,
+            unreachable,
+            due: false,
+            revived,
+        };
+        if entry.cut_off() {
+            self.cut_off_at = Some(entry.stored);
+        }
+        self.entries.insert(key, entry);
     }
 }
 
@@ -711,13 +840,15 @@ fn worker(
         }
         // Ask for the size that will be drawn; some covers only exist as listed.
         let sized = sized_url(&request.url, request.side);
-        let pixels = fetch(&agent, &sized, request.side).or_else(|| {
-            (sized != request.url)
-                .then(|| fetch(&agent, &request.url, request.side))
-                .flatten()
+        let pixels = fetch(&agent, &sized, request.side).or_else(|failure| {
+            if sized == request.url {
+                return Err(failure);
+            }
+            fetch(&agent, &request.url, request.side)
         });
+        let unreachable = matches!(pixels, Err(Failure::Unreachable));
         let (buffer, tint) = match pixels {
-            Some(pixels) => {
+            Ok(pixels) => {
                 let tint = compute_tint_rgb(&pixels);
                 let buffer = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
                     &pixels,
@@ -726,7 +857,7 @@ fn worker(
                 );
                 (Some(buffer), tint)
             }
-            None => (None, None),
+            Err(_) => (None, None),
         };
         if stopped.load(Ordering::Acquire) {
             break;
@@ -741,6 +872,7 @@ fn worker(
                 generation: request.generation,
                 buffer,
                 tint,
+                unreachable,
             })
             .is_err()
         {
@@ -749,29 +881,45 @@ fn worker(
     }
 }
 
-fn fetch(agent: &ureq::Agent, url: &str, side: u32) -> Option<Vec<u8>> {
+#[derive(Debug, PartialEq)]
+enum Failure {
+    /// No usable answer: offline, timed out, or the server is overloaded.
+    Unreachable,
+    /// The server answered, and there is no picture to show.
+    Unusable,
+}
+
+fn failure(error: ureq::Error) -> Failure {
+    match error {
+        ureq::Error::StatusCode(408 | 429 | 500..) => Failure::Unreachable,
+        ureq::Error::StatusCode(_) | ureq::Error::BodyExceedsLimit(_) => Failure::Unusable,
+        _ => Failure::Unreachable,
+    }
+}
+
+fn fetch(agent: &ureq::Agent, url: &str, side: u32) -> Result<Vec<u8>, Failure> {
     // No cookies, account authorization, Referer, or custom private headers.
     if !allowed_url(url) {
-        return None;
+        return Err(Failure::Unusable);
     }
     // Feed the HTTP library the same canonical URL that passed host validation.
-    let canonical = url::Url::parse(url).ok()?;
-    let mut response = agent.get(canonical.as_str()).call().ok()?;
+    let canonical = url::Url::parse(url).map_err(|_| Failure::Unusable)?;
+    let mut response = agent.get(canonical.as_str()).call().map_err(failure)?;
     if !response.status().is_success()
         || response
             .body()
             .content_length()
             .is_some_and(|size| size > MAX_RESPONSE_BYTES as u64)
     {
-        return None;
+        return Err(Failure::Unusable);
     }
     let bytes = response
         .body_mut()
         .with_config()
         .limit(MAX_RESPONSE_BYTES as u64)
         .read_to_vec()
-        .ok()?;
-    decode_thumbnail(&bytes, side)
+        .map_err(failure)?;
+    decode_thumbnail(&bytes, side).ok_or(Failure::Unusable)
 }
 
 fn decode_thumbnail(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
@@ -1155,6 +1303,183 @@ mod tests {
         assert_eq!(cache.get_or_request(url).size().width, SIDE);
     }
 
+    fn queued(requests: &RequestQueue) -> Vec<String> {
+        let mut items = requests.items.lock().unwrap();
+        std::iter::from_fn(|| RequestQueue::take(&mut items))
+            .map(|item| item.url.rsplit('/').next().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn covers_on_screen_now_download_before_those_scrolled_past() {
+        let mut cache = offline_cache();
+        let requests = Arc::new(RequestQueue::default());
+        cache.requests = Some(requests.clone());
+        let ask = |cache: &mut ArtworkCache, rows: std::ops::Range<usize>| {
+            cache.poll();
+            for row in rows {
+                cache.get_or_request(&format!("https://i.ytimg.com/{row}"));
+            }
+        };
+        ask(&mut cache, 0..4);
+        ask(&mut cache, 10..13);
+        // Scrolled up a little: 10 and 11 are still wanted, 9 is new.
+        ask(&mut cache, 9..12);
+        cache.get_or_request_current("https://i.ytimg.com/playing");
+        // The upcoming-song path must not demote the playing song's cover.
+        cache.poll();
+        cache.prepare_current("https://i.ytimg.com/playing");
+        assert_eq!(
+            queued(&requests),
+            ["playing", "9", "10", "11", "12", "0", "1", "2", "3"]
+        );
+    }
+
+    #[test]
+    fn a_full_queue_drops_the_oldest_cover_which_can_be_asked_for_again() {
+        let mut cache = offline_cache();
+        let requests = Arc::new(RequestQueue::default());
+        cache.requests = Some(requests.clone());
+        let url = |row: usize| format!("https://i.ytimg.com/{row}");
+        for row in 0..PENDING_CAPACITY {
+            cache.get_or_request(&url(row));
+        }
+        cache.poll();
+        cache.get_or_request(&url(500));
+        assert_eq!(cache.pending.len(), PENDING_CAPACITY);
+        assert_eq!(requests.items.lock().unwrap().len(), PENDING_CAPACITY);
+        assert!(!cache.pending.contains(&(url(0), SIDE)));
+        cache.get_or_request(&url(0));
+        assert!(cache.pending.contains(&(url(0), SIDE)));
+        // Song changes on a full queue also stay within the one extra slot.
+        for song in 0..5 {
+            cache.poll();
+            cache.get_or_request_current(&url(1000 + song));
+            assert_eq!(cache.pending.len(), PENDING_CAPACITY + 1);
+        }
+        assert_eq!(cache.pending.len(), requests.items.lock().unwrap().len());
+        assert_eq!(queued(&requests)[..2], ["1004", "1003"]);
+    }
+
+    /// Fail a cover until its timed attempts are used up.
+    fn cut_off(cache: &mut ArtworkCache, url: &str) {
+        for _ in 0..=RETRY_AFTER.len() {
+            cache.store(url.into(), SIDE, None, None, true);
+        }
+    }
+
+    fn long_ago() -> Option<Instant> {
+        Some(Instant::now() - PROBE_AFTER)
+    }
+
+    #[test]
+    fn after_an_outage_one_cover_tests_the_network_and_brings_back_the_rest() {
+        let mut cache = offline_cache();
+        let (sender, receiver) = mpsc::sync_channel(PENDING_CAPACITY);
+        cache.results = receiver;
+        let requests = Arc::new(RequestQueue::default());
+        cache.requests = Some(requests.clone());
+        let urls: Vec<String> = (0..30)
+            .map(|row| format!("https://i.ytimg.com/{row}"))
+            .collect();
+        for url in &urls {
+            cut_off(&mut cache, url);
+        }
+        let show = |cache: &mut ArtworkCache| {
+            for url in &urls {
+                cache.get_or_request(url);
+            }
+            queued(&requests)
+        };
+        let finish = |cache: &mut ArtworkCache, name: &str, works: bool| {
+            sender
+                .send(Completion {
+                    url: format!("https://i.ytimg.com/{name}"),
+                    side: SIDE,
+                    generation: cache.generation.load(Ordering::Acquire),
+                    buffer: works.then(|| SharedPixelBuffer::<Rgb8Pixel>::new(SIDE, SIDE)),
+                    tint: None,
+                    unreachable: !works,
+                })
+                .unwrap();
+        };
+        // However old the failures are, redrawing the page asks for nothing.
+        for entry in cache.entries.values_mut() {
+            entry.stored = Instant::now() - NEGATIVE_TTL;
+        }
+        assert!(show(&mut cache).is_empty());
+        assert!(!cache.poll(), "too soon to test the network");
+        cache.cut_off_at = long_ago();
+        cache.set_window_shown(false);
+        assert!(!cache.poll(), "nobody is looking");
+        cache.set_window_shown(true);
+        // Still offline: one request per interval, by a different cover.
+        let mut tried = HashSet::new();
+        for _ in 0..3 {
+            cache.cut_off_at = long_ago();
+            assert!(cache.poll());
+            let probe = show(&mut cache);
+            assert_eq!(probe.len(), 1);
+            assert!(!cache.poll(), "one at a time");
+            finish(&mut cache, &probe[0], false);
+            assert!(cache.poll());
+            assert!(show(&mut cache).is_empty());
+            assert!(tried.insert(probe[0].clone()));
+        }
+        cache.cut_off_at = long_ago();
+        assert!(cache.poll());
+        let probe = show(&mut cache);
+        finish(&mut cache, &probe[0], true);
+        assert!(cache.poll());
+        let rest = show(&mut cache);
+        assert_eq!(rest.len(), 29);
+        // Only this cover's host is down: others' success is not a loop.
+        finish(&mut cache, &rest[0], false);
+        finish(&mut cache, &rest[1], true);
+        assert!(cache.poll());
+        assert!(show(&mut cache).is_empty());
+        // One still waiting out a timed retry need not wait any longer.
+        cache.store("https://i.ytimg.com/new".into(), SIDE, None, None, true);
+        finish(&mut cache, &rest[2], true);
+        assert!(cache.poll());
+        assert!(cache.entries[&("https://i.ytimg.com/new".to_owned(), SIDE)].retry_due());
+    }
+
+    #[test]
+    fn the_network_is_not_tested_for_covers_that_left_the_screen_or_do_not_exist() {
+        let mut cache = offline_cache();
+        cut_off(&mut cache, "https://i.ytimg.com/gone");
+        cache.cut_off_at = long_ago();
+        assert!(cache.poll());
+        // The page that showed it was closed, so nothing asked for it.
+        assert!((0..20).all(|_| !cache.poll()));
+        cache.clear();
+        for _ in 0..=RETRY_AFTER.len() {
+            cache.insert("https://i.ytimg.com/404".into(), SIDE, None);
+        }
+        cache.cut_off_at = long_ago();
+        cache.revive_unreachable();
+        assert!(!cache.poll());
+        assert!(cache.entries.values().all(|entry| !entry.retry_due()));
+    }
+
+    #[test]
+    fn a_missing_cover_is_told_apart_from_an_unreachable_network() {
+        for status in [301, 403, 404, 410] {
+            assert_eq!(failure(ureq::Error::StatusCode(status)), Failure::Unusable);
+        }
+        assert_eq!(failure(ureq::Error::BodyExceedsLimit(1)), Failure::Unusable);
+        for status in [408, 429, 500, 503] {
+            assert_eq!(
+                failure(ureq::Error::StatusCode(status)),
+                Failure::Unreachable
+            );
+        }
+        for error in [ureq::Error::HostNotFound, ureq::Error::ConnectionFailed] {
+            assert_eq!(failure(error), Failure::Unreachable);
+        }
+    }
+
     #[test]
     fn a_covers_tint_is_its_own_main_colour() {
         let cover = |areas: &[(usize, [u8; 3])]| -> Vec<u8> {
@@ -1192,6 +1517,7 @@ mod tests {
                 generation: 0,
                 buffer: Some(SharedPixelBuffer::<Rgb8Pixel>::new(SIDE, SIDE)),
                 tint: None,
+                unreachable: false,
             })
             .unwrap();
         assert!(!cache.poll());
