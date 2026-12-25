@@ -18,6 +18,13 @@ incremental = false
 debug = 1
 incremental = false
 
+# The interface tests spend their time drawing. These crates rarely change, so
+# they are compiled once and cached.
+[profile.dev.package.i-slint-core]
+opt-level = 2
+[profile.dev.package.i-slint-renderer-software]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

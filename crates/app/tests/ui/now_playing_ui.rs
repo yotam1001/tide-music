@@ -3,11 +3,13 @@
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::{ComponentHandle, PhysicalSize, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 use std::rc::Rc;
-use std::time::Duration;
 use tide_music::{lyrics_effects::Backdrop, AppWindow, ControlMotion};
 
 struct Platform(Rc<MinimalSoftwareWindow>);
 impl slint::platform::Platform for Platform {
+    fn duration_since_start(&self) -> std::time::Duration {
+        crate::support::now()
+    }
     fn create_window_adapter(
         &self,
     ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
@@ -18,6 +20,7 @@ impl slint::platform::Platform for Platform {
 fn render(window: &MinimalSoftwareWindow) -> Vec<Rgb8Pixel> {
     let mut pixels = vec![Rgb8Pixel::default(); 1140 * 800];
     for _ in 0..3 {
+        crate::support::advance_ms(16);
         slint::platform::update_timers_and_animations();
         window.request_redraw();
         window.draw_if_needed(|renderer| {
@@ -47,7 +50,7 @@ fn backdrop_strip(pixels: &[Rgb8Pixel]) -> Vec<Rgb8Pixel> {
 }
 
 fn settle(window: &MinimalSoftwareWindow) -> Vec<Rgb8Pixel> {
-    std::thread::sleep(Duration::from_millis(1100));
+    crate::support::advance_ms(1100);
     backdrop_strip(&render(window))
 }
 

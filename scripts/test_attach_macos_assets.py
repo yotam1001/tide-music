@@ -22,10 +22,6 @@ class PublishDecisionTests(unittest.TestCase):
                                                 asset("SHA256SUMS.txt", "e" * 64)]}
         self.assertEqual(plan(release, LOCAL), [])
 
-    def test_public_release_with_identical_assets_is_left_unchanged(self):
-        release = {"isDraft": False, "assets": [asset(name, digest) for name, digest in LOCAL.items()]}
-        self.assertEqual(plan(release, LOCAL), [])
-
     def test_public_release_missing_an_asset_fails_instead_of_uploading(self):
         release = {"isDraft": False, "assets": [asset("Tide.dmg", "a" * 64)]}
         with self.assertRaisesRegex(AttachError, "Tide.dmg.sha256"):

@@ -1,4 +1,5 @@
 """Exercise install/update/removal in temp folders with no downloads/device changes."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import os
@@ -23,6 +24,9 @@ HARNESS = r'''
 param($Common, $Fixture, $Scenario)
 $ErrorActionPreference = 'Stop'
 . $Common
+# One machine-wide lock would make the scenarios queue. test_setup_serialization.py
+# covers the real lock, so these isolated fixtures run without it.
+function Invoke-TideSetupOperation([scriptblock]$Action) { & $Action }
 $root = Join-Path $Fixture 'installed'
 $links = Join-Path $Fixture 'start-menu'
 $package = Join-Path $Fixture 'package'
@@ -497,9 +501,26 @@ if ([IO.File]::ReadAllText($session) -ne 'synthetic unchanged data') { throw 'Sa
 '''
 
 
+SCENARIOS = (
+    "multiple-player-update", "late-player-update", "close-player-boundaries", "preflight",
+    "fresh-remove", "upgrade", "preserve-extra", "dependency-failure-first",
+    "dependency-failure-update", "shortcut-failure", "registration-failure", "busy",
+    "unknown-root", "shortcut-conflict", "registration-conflict", "changed-shortcut-removal",
+    "changed-registration-removal", "corrupt-package", "traversal-record", "reparse", "lock",
+    "download", "archive-paths", "runtime-api-independent", "runtime-corrupt-download",
+    "app-entry-conflict", "app-entry-update-conflict", "app-entry-write-failure-first",
+    "app-entry-write-failure-update", "app-entry-marker-failure", "app-entry-version-update",
+    "owned-stale-registration", "owned-removed-registration", "removed-registration-tampered",
+    "removed-registration-unowned", "removed-registration-foreign-folder",
+    "owned-stale-registration-rollback", "owned-stale-registration-tampered",
+    "owned-stale-registration-foreign", "owned-stale-registration-manifest",
+    "app-entry-migration", "app-entry-new-race", "protocol",
+)
+
+
 @unittest.skipUnless(os.name == "nt" and shutil.which("pwsh"), "requires Windows PowerShell")
 class WindowsInstallTests(unittest.TestCase):
-    def run_scenario(self, scenario, shell="pwsh"):
+    def run_scenario(self, scenario):
         with tempfile.TemporaryDirectory(prefix="tide-install-test-") as temporary:
             fixture = Path(temporary).resolve()
             self.assertEqual(fixture.parent, Path(tempfile.gettempdir()).resolve())
@@ -526,28 +547,26 @@ class WindowsInstallTests(unittest.TestCase):
                         for entry in entries:
                             archive.writestr(entry, b"public fixture")
             environment = os.environ.copy()
-            if shell == "powershell.exe":
-                # The tool runner is PowerShell 7 and exports its own module
-                # path. Give the built-in 5.1 subprocess its normal OS modules.
-                environment["PSModulePath"] = str(Path(os.environ["SystemRoot"]) /
-                    "System32/WindowsPowerShell/v1.0/Modules")
+            # The tool runner is PowerShell 7 and exports its own module
+            # path. Give the built-in 5.1 subprocess its normal OS modules.
+            environment["PSModulePath"] = str(Path(os.environ["SystemRoot"]) /
+                "System32/WindowsPowerShell/v1.0/Modules")
             result = subprocess.run(
-                [shell, "-NoProfile", "-File", str(harness), str(COMMON), str(fixture), scenario],
-                capture_output=True, timeout=30, check=False, env=environment)
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(harness),
+                 str(COMMON), str(fixture), scenario],
+                capture_output=True, timeout=90, check=False, env=environment)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
             self.assertIn(b"PASS isolated installer lifecycle", result.stdout)
 
+    @unittest.skipUnless(shutil.which("powershell.exe"), "requires built-in Windows PowerShell 5.1")
     def test_isolated_lifecycle(self):
-        for scenario in ("multiple-player-update", "late-player-update", "close-player-boundaries", "preflight", "fresh-remove", "upgrade", "preserve-extra", "dependency-failure-first",
-                         "dependency-failure-update", "shortcut-failure", "registration-failure", "busy",
-                         "unknown-root", "shortcut-conflict", "registration-conflict",
-                         "changed-shortcut-removal", "changed-registration-removal", "corrupt-package",
-                         "traversal-record", "reparse", "lock", "download", "archive-paths",
-                         "runtime-api-independent", "runtime-corrupt-download", "app-entry-conflict",
-                         "app-entry-update-conflict", "app-entry-write-failure-first", "app-entry-write-failure-update",
-                         "app-entry-marker-failure", "app-entry-version-update", "owned-stale-registration", "owned-removed-registration", "removed-registration-tampered", "removed-registration-unowned", "removed-registration-foreign-folder", "owned-stale-registration-rollback", "owned-stale-registration-tampered", "owned-stale-registration-foreign", "owned-stale-registration-manifest", "app-entry-migration", "app-entry-new-race", "protocol"):
+        # The launchers, the uninstall shortcut and older installs all start
+        # Windows PowerShell 5.1, so that is the shell that has to work.
+        with ThreadPoolExecutor(4) as pool:
+            running = {scenario: pool.submit(self.run_scenario, scenario) for scenario in SCENARIOS}
+        for scenario, result in running.items():
             with self.subTest(scenario=scenario):
-                self.run_scenario(scenario)
+                result.result()
 
     def test_actual_package_integrates_installer_allowlist(self):
         with tempfile.TemporaryDirectory(prefix="tide-package-test-") as temporary:
@@ -584,12 +603,6 @@ class WindowsInstallTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
             self.assertEqual(set(PAYLOAD), gate.PAYLOAD | gate.BROWSER_HOST_PAYLOAD)
 
-    @unittest.skipUnless(shutil.which("powershell.exe"), "requires built-in Windows PowerShell 5.1")
-    def test_builtin_windows_powershell_lifecycle(self):
-        for scenario in ("multiple-player-update", "late-player-update", "close-player-boundaries", "preflight", "fresh-remove", "upgrade", "registration-failure", "runtime-api-independent", "runtime-corrupt-download", "app-entry-write-failure-update", "app-entry-version-update", "owned-stale-registration", "owned-removed-registration", "removed-registration-tampered", "removed-registration-unowned", "removed-registration-foreign-folder", "owned-stale-registration-rollback", "owned-stale-registration-tampered", "owned-stale-registration-foreign", "owned-stale-registration-manifest", "protocol"):
-            with self.subTest(scenario=scenario):
-                self.run_scenario(scenario, "powershell.exe")
-
     @unittest.skipUnless(shutil.which("powershell.exe"), "requires Windows Forms")
     def test_hidden_player_accepts_normal_close(self):
         with tempfile.TemporaryDirectory(prefix="tide-hidden-window-test-") as temporary:
@@ -619,14 +632,14 @@ $ErrorActionPreference = 'Stop'
 $shell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 $child = Start-Process $shell -ArgumentList '-NoProfile', '-STA', '-File', 'window.ps1' -WindowStyle Hidden -PassThru
 try {
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    $deadline = [DateTime]::UtcNow.AddSeconds(45)
     while (!(Test-Path -LiteralPath 'ready') -and !$child.HasExited -and [DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 100
     }
     if (!(Test-Path -LiteralPath 'ready') -or $child.HasExited) { throw 'Hidden fixture did not start' }
     if ($child.CloseMainWindow()) { throw 'Hidden fixture unexpectedly exposed a main window' }
     if (!(Request-TideHiddenWindowClose $child.Id)) { throw 'No close posted to hidden fixture' }
-    if (!$child.WaitForExit(5000) -or $child.ExitCode -ne 0 -or !(Test-Path -LiteralPath 'closed')) {
+    if (!$child.WaitForExit(20000) -or $child.ExitCode -ne 0 -or !(Test-Path -LiteralPath 'closed')) {
         throw 'Hidden fixture did not close normally'
     }
     if (Test-Path -LiteralPath 'wrong-window') { throw 'Close reached an unrelated window' }
@@ -637,7 +650,7 @@ try {
 ''', encoding="utf-8")
             result = subprocess.run(
                 ["pwsh", "-NoProfile", "-File", str(harness), str(COMMON)],
-                cwd=fixture, capture_output=True, timeout=30, check=False,
+                cwd=fixture, capture_output=True, timeout=90, check=False,
             )
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 

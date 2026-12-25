@@ -10,8 +10,14 @@ use tide_music::{
     AppWindow, LyricRow,
 };
 
+#[path = "ui/support.rs"]
+mod support;
+
 struct Platform(Rc<MinimalSoftwareWindow>);
 impl slint::platform::Platform for Platform {
+    fn duration_since_start(&self) -> std::time::Duration {
+        support::now()
+    }
     fn create_window_adapter(
         &self,
     ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
@@ -21,6 +27,7 @@ impl slint::platform::Platform for Platform {
 
 fn render(window: &MinimalSoftwareWindow, pixels: &mut [Rgb8Pixel]) {
     for _ in 0..3 {
+        support::advance_ms(16);
         slint::platform::update_timers_and_animations();
         window.request_redraw();
         window.draw_if_needed(|renderer| {
@@ -136,19 +143,19 @@ fn repeated_open_mini_minimize_and_close_release_view_resources() {
         if cycle == 0 {
             ui.set_lyrics_motion_enabled(false);
             ui.set_lyrics_active(25);
-            std::thread::sleep(std::time::Duration::from_millis(450));
+            support::advance_ms(450);
             render(&window, &mut pixels);
             let stopped = pixels.clone();
-            std::thread::sleep(std::time::Duration::from_millis(120));
+            support::advance_ms(120);
             render(&window, &mut pixels);
             assert!(pixels == stopped, "Motion off must stop backdrop movement");
             save_frame(&pixels, "lyrics-effects-open.png");
             ui.set_lyrics_motion_enabled(true);
             ui.set_paused(true);
-            std::thread::sleep(std::time::Duration::from_millis(450));
+            support::advance_ms(450);
             render(&window, &mut pixels);
             let stopped = pixels.clone();
-            std::thread::sleep(std::time::Duration::from_millis(120));
+            support::advance_ms(120);
             render(&window, &mut pixels);
             assert!(
                 pixels == stopped,
@@ -170,7 +177,7 @@ fn repeated_open_mini_minimize_and_close_release_view_resources() {
         assert_eq!(backdrop.borrow().allocated_bytes(), 0);
         // Allow bounded UI property animations to settle before checking that
         // the hidden component contributes no continuously active animation.
-        std::thread::sleep(std::time::Duration::from_millis(450));
+        support::advance_ms(450);
         render(&window, &mut pixels);
         assert!(
             !ui.window().has_active_animations(),

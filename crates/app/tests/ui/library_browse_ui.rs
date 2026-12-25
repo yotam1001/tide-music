@@ -101,7 +101,7 @@ fn library_sections_keep_collection_and_history_actions_at_every_size() {
     ui.on_start_track_radio(move |source, index| *n.borrow_mut() = Some((source, index)));
     ui.show().unwrap();
     for (width, height) in [(1440, 900), (1140, 800), (650, 420)] {
-        for light in [false, true] {
+        for &light in crate::support::themes() {
             ui.set_light_mode(light);
             draw(&window, width, height);
             let padding = if height >= 650 { 28.0 } else { 18.0 };
