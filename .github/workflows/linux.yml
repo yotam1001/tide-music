@@ -1,8 +1,17 @@
 name: Linux checks
 on:
   push:
-    branches: ['linux/**']
+    branches: [main]
+    # Merges that change dependencies refresh the cache every PR starts from.
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '.github/workflows/linux.yml'
   pull_request:
+  schedule:
+    # Weekly: picks up new stable Rust releases and stops GitHub dropping the
+    # cache after seven unused days.
+    - cron: '17 3 * * 5'
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -20,7 +29,10 @@ jobs:
   rust:
     name: Linux Rust checks
     # A release PR only bumps the version; its code passed this on earlier PRs.
-    if: ${{ !startsWith(github.head_ref, 'release/') }}
+    # On main it runs only to save the cache; a release merge has nothing new.
+    if: >-
+      !startsWith(github.head_ref, 'release/') &&
+      !(github.event_name == 'push' && contains(github.event.head_commit.message, '/release/'))
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +44,9 @@ jobs:
         with:
           shared-key: linux-validation
           cache-on-failure: true
+          # Only main saves: pull requests cannot read each other's caches, and
+          # their copies pushed the shared ones out of the 10 GB limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Windows checks cover formatting and the UI tests; the playback smoke covers
       # tide-playback. Only code that differs on Linux is checked here.
       - run: cargo clippy -p tide-music --bins --locked -- -D warnings
@@ -63,7 +78,10 @@ jobs:
   playback-smoke:
     name: Linux playback smoke
     # A release PR only bumps the version; its code passed this on earlier PRs.
-    if: ${{ !startsWith(github.head_ref, 'release/') }}
+    # On main it runs only to save the cache; a release merge has nothing new.
+    if: >-
+      !startsWith(github.head_ref, 'release/') &&
+      !(github.event_name == 'push' && contains(github.event.head_commit.message, '/release/'))
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +90,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux-playback
+          # Only main saves: pull requests cannot read each other's caches, and
+          # their copies pushed the shared ones out of the 10 GB limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Probe the exact mpv and yt-dlp the AppImage ships (runtime.lock.json):
       # a newer mpv rejects a filter configuration that 0.41 accepts.
       - name: Install the pinned bundled runtime
