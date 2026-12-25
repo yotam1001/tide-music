@@ -28,6 +28,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # Before the cache step, which includes this file in its key.
+      - run: mkdir .cargo && cp .github/cargo-ci.toml .cargo/config.toml
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux-validation

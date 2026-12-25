@@ -39,6 +39,8 @@ Publication requires successful **Release validation**, successful applicable Ja
 
 Rust dependency caching stays on GitHub-hosted runners. Incremental builds remain disabled, and this change does not create a local `target` directory or turn on caching of workspace debug binaries. Rust dependency caches may be saved on failure so retries can reuse dependencies; every validation still runs.
 
+The Windows test jobs and the Linux Rust checks copy `.github/cargo-ci.toml` to `.cargo/config.toml`. It drops debug information and lightly optimises dependencies. Panics still report file and line, but backtraces lack line numbers. Windows Clippy skips it: it gained nothing there and doubled the cold time. Release packages use the normal release profile.
+
 ## Measuring improvement
 
 Compare successful runs at similar cache warmth. Measure the wall-clock interval from the first validation job starting to `Release validation` completing, and inspect individual step durations. The graph removes serial waiting and duplicate work; it does not guarantee a fixed runtime on shared runners. Keep queue delays and retries separate from successful validation time.
