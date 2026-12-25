@@ -43,12 +43,23 @@ does not compile Rust. Reports must use a new filename.
 The lyrics screen animates its line emphasis and scroll position, and can move a
 soft album-colour backdrop. It uses the existing native software renderer rather
 than an embedded browser. The background is blurred once from the already loaded
-cover into a 64 by 64 RGBA bitmap (16 KiB of raw pixels), not a full-window blur
-computed on every frame. This raw bitmap size is not a claim about total RAM.
+cover into a 32 by 32 RGBA bitmap (4 KiB of raw pixels), not a full-window blur
+computed on every frame.
+
+The page then paints the window colour, the dimmed cover and the scrim into one
+opaque RGB bitmap, again only when the cover, theme, window tint or page size
+changes. One bitmap pixel covers 16 by 16 screen pixels, or 8 by 8 while the page
+is under 1600 screen pixels on its longer side: about 25 KiB in a maximized 1080p
+window and 45 KiB at 1440p. The renderer copies this bitmap and skips what is
+behind it. Do not put translucent full-page layers back on this page: each one is
+blended over every pixel whenever the backdrop moves or the lyrics scroll.
+`lyrics_backdrop` counts blended pixels to guard this. These raw bitmap sizes are
+not a claim about total RAM.
 
 The screen's Motion toggle disables its transitions and ambient motion. Ambient
 motion also stops while playback is paused. Leaving lyrics, entering Mini,
-minimizing, or opening a covering panel removes the lyrics component, clears its
+minimizing, or opening a covering panel removes the lyrics component and its
+composed bitmap, clears its
 UI image/model owners, releases the controller's lyric vector capacity and
 backdrop, and signals the bounded provider worker to cancel. Hidden native
 windows receive the same cleanup from the controller's visibility check. The

@@ -7,6 +7,7 @@ mod equalizer_ui;
 mod jam_layout;
 mod library_browse_ui;
 mod listening_controls;
+mod lyrics_backdrop;
 mod lyrics_ui;
 mod music_feedback_ui;
 mod now_playing_ui;
