@@ -433,6 +433,13 @@ pub enum Response {
         #[serde(default)]
         total: Option<u64>,
     },
+    /// The first songs of a playlist whose complete `Tracks` reply is still on
+    /// its way. Only `execute_with_partial` reports it; it is never a result.
+    Partial {
+        tracks: Vec<Track>,
+        #[serde(default)]
+        total: Option<u64>,
+    },
     Feedback {
         result: FeedbackResult,
     },
@@ -1328,6 +1335,7 @@ impl Provider {
             cancel.clone(),
             Duration::from_secs(60),
             Reuse::Never,
+            &mut |_| {},
         );
         input.zeroize();
         match result
@@ -1983,6 +1991,17 @@ impl Provider {
 
     #[cfg(any(windows, unix))]
     pub fn execute(&self, request: Request, cancel: Arc<AtomicBool>) -> Result<Response, String> {
+        self.execute_with_partial(request, cancel, None)
+    }
+    /// Like `execute`, and hands `partial` the first songs of a long playlist
+    /// (`Response::Partial`) while the rest still loads.
+    #[cfg(any(windows, unix))]
+    pub fn execute_with_partial(
+        &self,
+        request: Request,
+        cancel: Arc<AtomicBool>,
+        partial: Option<&mut dyn FnMut(Response)>,
+    ) -> Result<Response, String> {
         if let Request::Connect {
             ref database,
             index,
@@ -2001,6 +2020,7 @@ impl Provider {
                 cancel.clone(),
                 Duration::from_secs(600),
                 Reuse::Never,
+                &mut |_| {},
             )?
             .response
             {
@@ -2054,10 +2074,18 @@ impl Provider {
             #[serde(flatten)]
             request: Request,
             headers: &'a BTreeMap<String, String>,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            progressive: bool,
         }
+        let progressive = partial.is_some()
+            && matches!(
+                request,
+                Request::Playlist { page: 0, .. } | Request::Liked { page: 0 }
+            );
         let mut input = serde_json::to_vec(&Payload {
             request,
             headers: &headers,
+            progressive,
         })
         .map_err(|_| "Could not prepare library request")?;
         for header in headers.values_mut() {
@@ -2067,7 +2095,23 @@ impl Provider {
             input.zeroize();
             return Err("Session headers exceed the helper input limit".into());
         }
-        let result = execute_helper(&input, cancel.clone(), timeout, reuse);
+        let mut partial = partial;
+        let result = execute_helper(&input, cancel.clone(), timeout, reuse, &mut |bytes| {
+            let Some(partial) = partial.as_mut() else {
+                return;
+            };
+            let Ok(response @ Response::Partial { .. }) = serde_json::from_slice(bytes) else {
+                return;
+            };
+            // The same account check the complete reply gets.
+            if !cancel.load(Ordering::Acquire)
+                && self
+                    .saved_connection()
+                    .is_ok_and(|current| current.as_ref() == Some(&expected_connection))
+            {
+                partial(response);
+            }
+        });
         input.zeroize();
         let mut reply = result?;
         let _session_lock = SessionWriteLock::acquire(&self.directory).map_err(str::to_string)?;
@@ -2120,6 +2164,15 @@ impl Provider {
     #[cfg(not(any(windows, unix)))]
     pub fn execute(&self, _: Request, _: Arc<AtomicBool>) -> Result<Response, String> {
         Err("Account integration currently requires Windows".into())
+    }
+    #[cfg(not(any(windows, unix)))]
+    pub fn execute_with_partial(
+        &self,
+        request: Request,
+        cancel: Arc<AtomicBool>,
+        _: Option<&mut dyn FnMut(Response)>,
+    ) -> Result<Response, String> {
+        self.execute(request, cancel)
     }
 }
 
@@ -2887,6 +2940,9 @@ const MAX_HELPER_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_WARM_HELPERS: usize = 2;
 #[cfg(any(windows, unix))]
 const WARM_HELPER_IDLE_TTL: Duration = Duration::from_secs(180);
+/// How a line that precedes the reply to the same request starts.
+#[cfg(any(windows, unix))]
+const PARTIAL_REPLY: &[u8] = b"{\"type\": \"partial\",";
 /// How long an abandoned request may keep its worker busy before the worker is
 /// stopped rather than reused.
 #[cfg(any(windows, unix))]
@@ -3000,6 +3056,7 @@ impl WarmHelper {
         input: &[u8],
         cancel: &AtomicBool,
         timeout: Duration,
+        partial: &mut dyn FnMut(&[u8]),
     ) -> Result<Vec<u8>, HelperCallError> {
         let mut payload = Vec::with_capacity(input.len() + 1);
         payload.extend_from_slice(input);
@@ -3025,6 +3082,7 @@ impl WarmHelper {
             let wait = Duration::from_millis(poll_ms).min(remaining);
             poll_ms = (poll_ms * 2).min(25);
             match self.reply_rx.recv_timeout(wait) {
+                Ok(Ok(bytes)) if bytes.starts_with(PARTIAL_REPLY) => partial(&bytes),
                 Ok(Ok(bytes)) => {
                     self.last_used = Instant::now();
                     return Ok(bytes);
@@ -3155,6 +3213,21 @@ fn start_warm_helper_reaper() {
         .is_ok();
 }
 
+/// The reply nobody waits for any more. A partial line is not that reply:
+/// reusing the worker after one would answer the next request with this one's.
+#[cfg(any(windows, unix))]
+fn drain_abandoned(worker: &WarmHelper, wait: Duration) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match worker.reply_rx.recv_timeout(left) {
+            Ok(Ok(bytes)) if bytes.starts_with(PARTIAL_REPLY) => {}
+            Ok(Ok(bytes)) => return Some(bytes),
+            _ => return None,
+        }
+    }
+}
+
 /// Let a cancelled read finish in the background and keep its worker. Typing
 /// cancels a suggestion request per keystroke; stopping the worker each time
 /// would make every following request pay for a new Python process.
@@ -3172,8 +3245,8 @@ fn recycle_abandoned(worker: WarmHelper) {
         .spawn(move || {
             let worker = owned.lock().unwrap_or_else(|p| p.into_inner()).take();
             if let Some(mut worker) = worker {
-                match worker.reply_rx.recv_timeout(ABANDONED_REPLY_WAIT) {
-                    Ok(Ok(mut bytes)) => {
+                match drain_abandoned(&worker, ABANDONED_REPLY_WAIT) {
+                    Some(mut bytes) => {
                         bytes.zeroize();
                         worker.last_used = Instant::now();
                         return_warm_helper(worker);
@@ -3265,6 +3338,7 @@ fn execute_helper(
     cancel: Arc<AtomicBool>,
     timeout: Duration,
     reuse: Reuse,
+    partial: &mut dyn FnMut(&[u8]),
 ) -> Result<HelperReply, String> {
     let (python, helper) = resolve_helper_paths();
     let pooled = reuse != Reuse::Never
@@ -3272,7 +3346,7 @@ fn execute_helper(
         && !input.contains(&b'\n')
         && !input.contains(&b'\r');
     let mut bytes = if pooled {
-        execute_warm(&python, &helper, input, cancel, timeout, reuse)?
+        execute_warm(&python, &helper, input, cancel, timeout, reuse, partial)?
     } else {
         execute_helper_oneshot(&python, &helper, input, cancel, timeout)?
     };
@@ -3306,11 +3380,12 @@ fn execute_warm(
     cancel: Arc<AtomicBool>,
     timeout: Duration,
     reuse: Reuse,
+    partial: &mut dyn FnMut(&[u8]),
 ) -> Result<Vec<u8>, String> {
     let Ok(mut worker) = take_warm_helper(python, helper) else {
         return execute_helper_oneshot(python, helper, input, cancel, timeout);
     };
-    match worker.request(input, &cancel, timeout) {
+    match worker.request(input, &cancel, timeout, partial) {
         Ok(bytes) => {
             return_warm_helper(worker);
             Ok(bytes)
@@ -3772,6 +3847,7 @@ else:
                 cancel,
                 Duration::from_secs(20),
                 reuse,
+                &mut |_| {},
             )
             .map(|bytes| String::from_utf8(bytes).unwrap().trim().to_owned())
         };
@@ -3802,6 +3878,58 @@ else:
         let seen = fs::read_to_string(&log).unwrap();
         assert_eq!(seen.matches("die-read").count(), 2);
         assert_eq!(seen.matches("die-write").count(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn partial_lines_precede_a_reply_and_never_answer_the_next_request() {
+        let python = Path::new(if cfg!(windows) { "python" } else { "python3" });
+        if Command::new(python).arg("--version").output().is_err() {
+            return; // Contributors without Python still have the other tests.
+        }
+        let directory = std::env::temp_dir().join(format!("tide-partial-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let helper = directory.join("stub.py");
+        fs::write(
+            &helper,
+            r#"
+import json, sys, time
+for line in sys.stdin:
+    print(json.dumps({"type": "partial", "tracks": [], "total": 5}), flush=True)
+    time.sleep(0.4)
+    print(line.strip(), flush=True)
+"#,
+        )
+        .unwrap();
+        let mut worker = WarmHelper::spawn(python, &helper).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let reply = worker.request(b"one", &cancel, Duration::from_secs(20), &mut |line| {
+            seen.push(serde_json::from_slice::<Response>(line).unwrap());
+        });
+        assert_eq!(reply.ok().unwrap().trim_ascii(), b"one");
+        assert!(matches!(
+            seen.as_slice(),
+            [Response::Partial { tracks, total: Some(5) }] if tracks.is_empty()
+        ));
+
+        // Leaving the page as soon as its first songs arrive: the worker is
+        // drained past the partial line before it serves anyone else.
+        let abandoned = worker.request(b"two", &cancel, Duration::from_secs(20), &mut |_| {
+            cancel.store(true, Ordering::Release);
+        });
+        assert!(matches!(abandoned, Err(HelperCallError::Cancelled)));
+        cancel.store(false, Ordering::Release);
+        let next = worker.request(b"three", &cancel, Duration::from_secs(20), &mut |_| {});
+        // Without a drain the stale reply is what comes back first.
+        assert_eq!(next.ok().unwrap().trim_ascii(), b"two");
+        assert_eq!(
+            drain_abandoned(&worker, Duration::from_secs(8))
+                .unwrap()
+                .trim_ascii(),
+            b"three"
+        );
+        worker.terminate();
         fs::remove_dir_all(directory).unwrap();
     }
 

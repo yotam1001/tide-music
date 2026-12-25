@@ -537,7 +537,9 @@ export component AppWindow inherits Window {
     in property <[TrackRow]> detail-rows;
     in property <bool> detail-page-stale;
     in property <bool> detail-busy;
-    private property <bool> detail-transport-enabled: root.detail-open && !root.jam-guest && root.browsing-enabled && !root.detail-busy;
+    // Only the first songs are listed: the rest is loading or failed to load.
+    in property <bool> detail-partial;
+    private property <bool> detail-transport-enabled: root.detail-open && !root.jam-guest && root.browsing-enabled && !root.detail-busy && !root.detail-partial;
     out property <bool> detail-play-enabled: root.detail-transport-enabled && root.detail-rows.length > 0;
     out property <bool> detail-shuffle-enabled: root.detail-transport-enabled
         && ((root.previous-page || root.next-page) ? !root.account-busy : root.detail-rows.length > 0);
@@ -1007,7 +1009,9 @@ export component AppWindow inherits Window {
                                         }
                                         Text { text: root.detail-title; color: root.foreground; font-size: !root.detail-cover-visible ? 26px : root.browse-width >= 900px ? 64px : 44px; font-weight: 800; overflow: elide; }
                                         Text {
-                                            text: root.detail-busy ? (root.detail-navigation == "supermix" ? "Finding your mix on YouTube Music…" : "Loading tracks…")
+                                            text: root.detail-busy && root.detail-partial ? "First " + root.detail-rows.length + " songs · loading the rest…"
+                                                : root.detail-busy ? (root.detail-navigation == "supermix" ? "Finding your mix on YouTube Music…" : "Loading tracks…")
+                                                : root.detail-partial && root.detail-filter == "" ? "First " + root.detail-rows.length + " songs · the rest did not load"
                                                 : root.detail-filter != "" ? "" + root.detail-matches.length + " of " + root.detail-rows.length + " songs"
                                                 : "" + root.detail-rows.length + (root.detail-rows.length == 1 ? " song" : " songs") + (root.detail-runtime != "" ? " · " + root.detail-runtime : "");
                                             color: root.secondary; font-size: 13px;
@@ -1109,7 +1113,24 @@ export component AppWindow inherits Window {
                                     // rebuilds every row, which closes menus and stutters.
                                     property <int> total: self.lead + (root.detail-filter == "" ? root.detail-rows.length : root.detail-matches.length);
                                     property <int> lines;
-                                    changed total => { self.lines = self.total; }
+                                    // A new length makes the list start again at a whole row. Undo
+                                    // that one jump, so songs that finish loading move nothing.
+                                    property <length> scroll: root.detail-artwork-y;
+                                    property <length> kept-scroll;
+                                    property <bool> keep-scroll;
+                                    changed total => {
+                                        self.kept-scroll = root.detail-artwork-y;
+                                        self.keep-scroll = root.detail-artwork-y < 0px;
+                                        self.lines = self.total;
+                                    }
+                                    changed scroll => {
+                                        if self.keep-scroll {
+                                            self.keep-scroll = false;
+                                            if self.scroll == ceil(self.kept-scroll / root.detail-row-height) * root.detail-row-height {
+                                                root.detail-artwork-y = self.kept-scroll;
+                                            }
+                                        }
+                                    }
                                     init => { self.lines = self.total; root.detail-artwork-lead = self.lead-height; }
                                     ListView {
                                     y: -detail-body.y - detail-slot.lead-height; height: detail-page.height + detail-slot.lead-height - detail-slot.y; width: parent.width;
@@ -1177,7 +1198,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 } }
-                                if root.detail-filter != "" && root.detail-matches.length == 0 && root.detail-rows.length > 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: "No matching songs"; detail: "Clear the search to see the full list."; }
+                                if root.detail-filter != "" && root.detail-matches.length == 0 && root.detail-rows.length > 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: root.detail-busy && root.detail-partial ? "Still loading songs" : "No matching songs"; detail: root.detail-busy && root.detail-partial ? "Matches appear when the rest of the list arrives." : "Clear the search to see the full list."; }
                                 if root.detail-busy && root.detail-rows.length == 0 && !root.detail-is-artist : VerticalLayout {
                                     vertical-stretch: 1; min-height: 0px; padding-top: root.detail-has-cover ? 40px : 0px;
                                     SkeletonRows { row-height: root.detail-row-height; numbered: root.detail-has-cover; album: root.detail-has-cover; label: "Loading tracks"; }

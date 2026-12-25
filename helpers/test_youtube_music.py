@@ -1119,5 +1119,104 @@ class WarmWorkerTests(unittest.TestCase):
         self.assertEqual(sessions[0].hooks["response"], [])
 
 
+def playlist_replies(total, page=100, owned=True):
+    """The service's reply to each request for a playlist of `total` songs."""
+    def row(index):
+        video = f"{index:011d}"
+        def column(run):
+            return {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [run]}}}
+        return {"musicResponsiveListItemRenderer": {
+            "menu": {"menuRenderer": {"items": [{"menuServiceItemRenderer": {"serviceEndpoint": {
+                "playlistEditEndpoint": {"actions": [
+                    {"setVideoId": f"entry{index}", "removedVideoId": video}]}}}}]}},
+            "flexColumns": [
+                column({"text": f"Song {index}", "navigationEndpoint": {"watchEndpoint": {"videoId": video}}}),
+                column({"text": "Band"})]}}
+
+    def rows(start):
+        items = [row(index) for index in range(start, min(start + page, total))]
+        if start + page < total:
+            items.append({"continuationItemRenderer": {"continuationEndpoint": {
+                "continuationCommand": {"token": str(start + page)}}}})
+        return items
+
+    header = {"musicResponsiveHeaderRenderer": {
+        "title": {"runs": [{"text": "Fixture"}]},
+        "subtitle": {"runs": [{"text": "Playlist"}, {"text": " • "}, {"text": "2026"}]},
+        "secondSubtitle": {"runs": [{"text": f"{total} songs"}, {"text": " • "}, {"text": "9 hours"}]}}}
+    if owned:
+        header = {"musicEditablePlaylistDetailHeaderRenderer": {
+            "playlistId": "PLfixture", "header": header,
+            "editHeader": {"musicPlaylistEditHeaderRenderer": {"privacy": "PRIVATE"}}}}
+
+    def reply(body):
+        if "continuation" in body:
+            return {"onResponseReceivedActions": [{"appendContinuationItemsAction": {
+                "continuationItems": rows(int(body["continuation"]))}}]}
+        return {"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [header]}}}}],
+            "secondaryContents": {"sectionListRenderer": {"contents": [
+                {"musicPlaylistShelfRenderer": {"contents": rows(0)} if total else {}}]}}}}}
+    return reply
+
+
+@unittest.skipUnless(all(importlib.util.find_spec(name) for name in ("requests", "ytmusicapi")),
+                     "needs the packaged helper runtime")
+class PartialPlaylistTests(unittest.TestCase):
+    """The pinned client's own paging, with only its transport replaced."""
+
+    def serve(self, total, request, fail_after=None, owned=True):
+        import youtube_music
+        answer, sent, printed = playlist_replies(total, owned=owned), [], []
+        out = io.StringIO()
+
+        def send(client, endpoint, body, *args):
+            sent.append(body.get("continuation", body.get("browseId")))
+            printed.append(out.getvalue().count("\n"))
+            if fail_after is not None and len(sent) > fail_after:
+                raise ConnectionError("private source")
+            return answer(body)
+
+        line = json.dumps({**request, "headers": {
+            "cookie": "__Secure-3PAPISID=fixture", "x-goog-authuser": "0"}}).encode() + b"\n"
+        with patch("ytmusicapi.YTMusic._send_request", send), patch("sys.stdout", out), \
+                patch("sys.stdin", SimpleNamespace(buffer=io.BytesIO(line))):
+            youtube_music.serve()
+        return out.getvalue().splitlines(), sent, printed
+
+    def test_first_songs_arrive_before_the_second_request_and_cost_no_request(self):
+        for request in ({"action": "playlist", "id": "PLfixture"}, {"action": "liked"}):
+            for owned in (True, False):
+                whole, plain_requests, _ = self.serve(350, request, owned=owned)
+                lines, sent, printed = self.serve(350, {**request, "progressive": True}, owned=owned)
+                self.assertEqual(len(whole), 1)
+                self.assertEqual(lines[1:], whole, "the complete reply must not change")
+                self.assertEqual(sent, plain_requests)
+                self.assertEqual(printed, [0, 1, 1, 1])
+                # The native side recognises the line by exactly this start.
+                self.assertTrue(lines[0].startswith('{"type": "partial",'))
+                first, final = json.loads(lines[0]), json.loads(lines[1])
+                self.assertEqual(first["total"], 350)
+                self.assertEqual(first["tracks"], final["tracks"][:100])
+                self.assertEqual(len(final["tracks"]), 350)
+                self.assertNotIn("headers", lines[0])
+
+    def test_only_a_longer_first_page_is_reported_early(self):
+        playlist = {"action": "playlist", "id": "PLfixture", "progressive": True}
+        for total in (0, 1, 100):
+            lines, sent, _ = self.serve(total, playlist)
+            self.assertEqual((len(lines), len(sent)), (1, 1))
+            self.assertEqual(len(json.loads(lines[0])["tracks"]), total)
+        for request in ({**playlist, "page": 1}, {**playlist, "action": "playlistshuffle"}):
+            lines, _, _ = self.serve(2300, request)
+            self.assertEqual([json.loads(line)["type"] for line in lines], ["tracks"])
+
+    def test_a_connection_lost_after_the_first_songs_still_ends_the_request(self):
+        lines, _, _ = self.serve(350, {"action": "playlist", "id": "PLfixture", "progressive": True}, 2)
+        self.assertEqual([json.loads(line)["type"] for line in lines], ["partial", "error"])
+        self.assertEqual(json.loads(lines[1])["code"], "request")
+        self.assertNotIn("private source", "".join(lines))
+
+
 if __name__ == "__main__":
     unittest.main()
