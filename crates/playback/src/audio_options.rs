@@ -189,7 +189,7 @@ mod tests {
             }]
         );
         assert!(devices(
-            &json!([{"name":format!("{}1", device_prefix()),"description":"x".repeat(513)}])
+            &json!([{"name":format!("{}1", device_prefixes()[0]),"description":"x".repeat(513)}])
         )
         .is_empty());
         assert!(AudioOptions::default().valid());
