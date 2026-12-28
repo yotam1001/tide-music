@@ -293,6 +293,13 @@ pub enum Request {
         index: u32,
     },
     Library,
+    /// The account check and the first page of playlists: the answer Tide needs
+    /// before it may play, without waiting for a large library. Sent as
+    /// "library" with `first_page`, which a helper without it answers in full.
+    #[serde(rename = "library")]
+    LibraryStart,
+    /// The playlists after a `LibraryStart` reply. Never verifies the account.
+    LibraryMore(LibraryRest),
     LibraryAlbums,
     LibraryArtists,
     History,
@@ -394,6 +401,13 @@ pub struct ExploreCategory {
     pub params: String,
 }
 
+/// Where a partly loaded library continues.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LibraryRest {
+    token: String,
+    loaded: u32,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Response {
@@ -424,12 +438,29 @@ pub enum Response {
         account: String,
         playlists: Vec<Playlist>,
         truncated: bool,
+        /// Set only for `LibraryStart`, when more pages exist.
+        #[serde(default)]
+        more: Option<LibraryRest>,
+    },
+    Playlists {
+        playlists: Vec<Playlist>,
+        truncated: bool,
     },
     Tracks {
         tracks: Vec<Track>,
         truncated: bool,
         #[serde(default)]
         playlist: Option<PlaylistDetails>,
+        #[serde(default)]
+        total: Option<u64>,
+    },
+    /// The first songs of a playlist whose complete `Tracks` reply is still on
+    /// its way. Only `execute_with_partial` reports it; it is never a result.
+    Partial {
+        /// The playlist asked for; none for Liked Songs.
+        #[serde(default)]
+        id: Option<String>,
+        tracks: Vec<Track>,
         #[serde(default)]
         total: Option<u64>,
     },
@@ -513,6 +544,7 @@ fn decode_helper_reply(bytes: &[u8]) -> Result<HelperReply, &'static str> {
     if (matches!(
         response,
         Response::Library { .. }
+            | Response::Playlists { .. }
             | Response::Tracks { .. }
             | Response::Home { .. }
             | Response::Browse { .. }
@@ -542,6 +574,18 @@ fn decode_helper_reply(bytes: &[u8]) -> Result<HelperReply, &'static str> {
         response,
         refreshed,
     })
+}
+
+/// The first songs of `playlist`. A damaged line, or one left over from another
+/// playlist, is dropped: the complete reply does not depend on it.
+#[cfg(any(windows, unix, test))]
+fn decode_partial(bytes: &[u8], playlist: Option<&str>) -> Option<Response> {
+    match serde_json::from_slice(bytes) {
+        Ok(Response::Partial { id, tracks, total }) if id.as_deref() == playlist => {
+            Some(Response::Partial { id, tracks, total })
+        }
+        _ => None,
+    }
 }
 
 #[cfg(any(windows, unix, test))]
@@ -1351,6 +1395,7 @@ impl Provider {
             cancel.clone(),
             Duration::from_secs(60),
             Reuse::Never,
+            &mut |_| {},
         );
         input.zeroize();
         match result
@@ -2006,6 +2051,17 @@ impl Provider {
 
     #[cfg(any(windows, unix))]
     pub fn execute(&self, request: Request, cancel: Arc<AtomicBool>) -> Result<Response, String> {
+        self.execute_with_partial(request, cancel, None)
+    }
+    /// Like `execute`, and hands `partial` the first songs of a long playlist
+    /// (`Response::Partial`) while the rest still loads.
+    #[cfg(any(windows, unix))]
+    pub fn execute_with_partial(
+        &self,
+        request: Request,
+        cancel: Arc<AtomicBool>,
+        partial: Option<&mut dyn FnMut(Response)>,
+    ) -> Result<Response, String> {
         if let Request::Connect {
             ref database,
             index,
@@ -2024,6 +2080,7 @@ impl Provider {
                 cancel.clone(),
                 Duration::from_secs(600),
                 Reuse::Never,
+                &mut |_| {},
             )?
             .response
             {
@@ -2077,10 +2134,26 @@ impl Provider {
             #[serde(flatten)]
             request: Request,
             headers: &'a BTreeMap<String, String>,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            progressive: bool,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            first_page: bool,
         }
+        let progressive = partial.is_some()
+            && matches!(
+                request,
+                Request::Playlist { page: 0, .. } | Request::Liked { page: 0 }
+            );
+        let first_page = matches!(request, Request::LibraryStart);
+        let playlist = match &request {
+            Request::Playlist { id, .. } => Some(id.clone()),
+            _ => None,
+        };
         let mut input = serde_json::to_vec(&Payload {
             request,
             headers: &headers,
+            progressive,
+            first_page,
         })
         .map_err(|_| "Could not prepare library request")?;
         for header in headers.values_mut() {
@@ -2090,7 +2163,22 @@ impl Provider {
             input.zeroize();
             return Err("Session headers exceed the helper input limit".into());
         }
-        let result = execute_helper(&input, cancel.clone(), timeout, reuse);
+        let mut partial = partial;
+        let result = execute_helper(&input, cancel.clone(), timeout, reuse, &mut |bytes| {
+            let (Some(partial), Some(response)) =
+                (partial.as_mut(), decode_partial(bytes, playlist.as_deref()))
+            else {
+                return;
+            };
+            // The same account check the complete reply gets.
+            if !cancel.load(Ordering::Acquire)
+                && self
+                    .saved_connection()
+                    .is_ok_and(|current| current.as_ref() == Some(&expected_connection))
+            {
+                partial(response);
+            }
+        });
         input.zeroize();
         let mut reply = result?;
         let _session_lock = SessionWriteLock::acquire(&self.directory).map_err(str::to_string)?;
@@ -2143,6 +2231,15 @@ impl Provider {
     #[cfg(not(any(windows, unix)))]
     pub fn execute(&self, _: Request, _: Arc<AtomicBool>) -> Result<Response, String> {
         Err("Account integration currently requires Windows".into())
+    }
+    #[cfg(not(any(windows, unix)))]
+    pub fn execute_with_partial(
+        &self,
+        request: Request,
+        cancel: Arc<AtomicBool>,
+        _: Option<&mut dyn FnMut(Response)>,
+    ) -> Result<Response, String> {
+        self.execute(request, cancel)
     }
 }
 
@@ -2945,6 +3042,9 @@ const MAX_HELPER_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_WARM_HELPERS: usize = 2;
 #[cfg(any(windows, unix))]
 const WARM_HELPER_IDLE_TTL: Duration = Duration::from_secs(180);
+/// How a line that precedes the reply to the same request starts.
+#[cfg(any(windows, unix))]
+const PARTIAL_REPLY: &[u8] = b"{\"type\": \"partial\",";
 /// How long an abandoned request may keep its worker busy before the worker is
 /// stopped rather than reused.
 #[cfg(any(windows, unix))]
@@ -3054,7 +3154,13 @@ impl WarmHelper {
         input: &[u8],
         cancel: &AtomicBool,
         timeout: Duration,
+        partial: &mut dyn FnMut(&[u8]),
     ) -> Result<Vec<u8>, HelperCallError> {
+        // Something arrived after the last reply: this worker is out of step, and
+        // its next line may not answer the next request.
+        if self.reply_rx.try_recv().is_ok() {
+            return Err(HelperCallError::NotSent);
+        }
         let mut payload = Vec::with_capacity(input.len() + 1);
         payload.extend_from_slice(input);
         payload.push(b'\n');
@@ -3068,6 +3174,7 @@ impl WarmHelper {
         }
         let started = Instant::now();
         let mut poll_ms = 5_u64;
+        let mut reported = false;
         loop {
             if cancel.load(Ordering::Acquire) {
                 return Err(HelperCallError::Cancelled);
@@ -3079,6 +3186,15 @@ impl WarmHelper {
             let wait = Duration::from_millis(poll_ms).min(remaining);
             poll_ms = (poll_ms * 2).min(25);
             match self.reply_rx.recv_timeout(wait) {
+                Ok(Ok(bytes)) if bytes.starts_with(PARTIAL_REPLY) => {
+                    if !std::mem::replace(&mut reported, true) {
+                        partial(&bytes);
+                    }
+                }
+                // A cut-off line is not the reply, which may still follow.
+                Ok(Ok(bytes)) if bytes.starts_with(b"{") && !bytes.trim_ascii().ends_with(b"}") => {
+                    return Err(HelperCallError::BrokenPipe);
+                }
                 Ok(Ok(bytes)) => {
                     self.last_used = Instant::now();
                     return Ok(bytes);
@@ -3209,6 +3325,21 @@ fn start_warm_helper_reaper() {
         .is_ok();
 }
 
+/// The reply nobody waits for any more. A partial line is not that reply:
+/// reusing the worker after one would answer the next request with this one's.
+#[cfg(any(windows, unix))]
+fn drain_abandoned(worker: &WarmHelper, wait: Duration) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match worker.reply_rx.recv_timeout(left) {
+            Ok(Ok(bytes)) if bytes.starts_with(PARTIAL_REPLY) => {}
+            Ok(Ok(bytes)) => return Some(bytes),
+            _ => return None,
+        }
+    }
+}
+
 /// Let a cancelled read finish in the background and keep its worker. Typing
 /// cancels a suggestion request per keystroke; stopping the worker each time
 /// would make every following request pay for a new Python process.
@@ -3226,8 +3357,8 @@ fn recycle_abandoned(worker: WarmHelper) {
         .spawn(move || {
             let worker = owned.lock().unwrap_or_else(|p| p.into_inner()).take();
             if let Some(mut worker) = worker {
-                match worker.reply_rx.recv_timeout(ABANDONED_REPLY_WAIT) {
-                    Ok(Ok(mut bytes)) => {
+                match drain_abandoned(&worker, ABANDONED_REPLY_WAIT) {
+                    Some(mut bytes) => {
                         bytes.zeroize();
                         worker.last_used = Instant::now();
                         return_warm_helper(worker);
@@ -3319,6 +3450,7 @@ fn execute_helper(
     cancel: Arc<AtomicBool>,
     timeout: Duration,
     reuse: Reuse,
+    partial: &mut dyn FnMut(&[u8]),
 ) -> Result<HelperReply, String> {
     let (python, helper) = resolve_helper_paths();
     let pooled = reuse != Reuse::Never
@@ -3326,7 +3458,7 @@ fn execute_helper(
         && !input.contains(&b'\n')
         && !input.contains(&b'\r');
     let mut bytes = if pooled {
-        execute_warm(&python, &helper, input, cancel, timeout, reuse)?
+        execute_warm(&python, &helper, input, cancel, timeout, reuse, partial)?
     } else {
         execute_helper_oneshot(&python, &helper, input, cancel, timeout)?
     };
@@ -3360,11 +3492,12 @@ fn execute_warm(
     cancel: Arc<AtomicBool>,
     timeout: Duration,
     reuse: Reuse,
+    partial: &mut dyn FnMut(&[u8]),
 ) -> Result<Vec<u8>, String> {
     let Ok(mut worker) = take_warm_helper(python, helper) else {
         return execute_helper_oneshot(python, helper, input, cancel, timeout);
     };
-    match worker.request(input, &cancel, timeout) {
+    match worker.request(input, &cancel, timeout, partial) {
         Ok(bytes) => {
             return_warm_helper(worker);
             Ok(bytes)
@@ -3848,6 +3981,7 @@ else:
                 cancel,
                 Duration::from_secs(20),
                 reuse,
+                &mut |_| {},
             )
             .map(|bytes| String::from_utf8(bytes).unwrap().trim().to_owned())
         };
@@ -3878,6 +4012,128 @@ else:
         let seen = fs::read_to_string(&log).unwrap();
         assert_eq!(seen.matches("die-read").count(), 2);
         assert_eq!(seen.matches("die-write").count(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn partial_lines_precede_a_reply_and_never_answer_the_next_request() {
+        let python = Path::new(if cfg!(windows) { "python" } else { "python3" });
+        if Command::new(python).arg("--version").output().is_err() {
+            return; // Contributors without Python still have the other tests.
+        }
+        let directory = std::env::temp_dir().join(format!("tide-partial-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let helper = directory.join("stub.py");
+        fs::write(
+            &helper,
+            r#"
+import json, sys, time
+for line in sys.stdin:
+    print(json.dumps({"type": "partial", "tracks": [], "total": 5}), flush=True)
+    time.sleep(0.4)
+    print(line.strip(), flush=True)
+"#,
+        )
+        .unwrap();
+        let mut worker = WarmHelper::spawn(python, &helper).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let reply = worker.request(b"one", &cancel, Duration::from_secs(20), &mut |line| {
+            seen.push(serde_json::from_slice::<Response>(line).unwrap());
+        });
+        assert_eq!(reply.ok().unwrap().trim_ascii(), b"one");
+        assert!(matches!(
+            seen.as_slice(),
+            [Response::Partial { tracks, total: Some(5), .. }] if tracks.is_empty()
+        ));
+
+        // Leaving the page as soon as its first songs arrive: the worker is
+        // drained past the partial line before it serves anyone else.
+        let abandoned = worker.request(b"two", &cancel, Duration::from_secs(20), &mut |_| {
+            cancel.store(true, Ordering::Release);
+        });
+        assert!(matches!(abandoned, Err(HelperCallError::Cancelled)));
+        cancel.store(false, Ordering::Release);
+        let next = worker.request(b"three", &cancel, Duration::from_secs(20), &mut |_| {});
+        // Without a drain the stale reply is what comes back first.
+        assert_eq!(next.ok().unwrap().trim_ascii(), b"two");
+        assert_eq!(
+            drain_abandoned(&worker, Duration::from_secs(8))
+                .unwrap()
+                .trim_ascii(),
+            b"three"
+        );
+        worker.terminate();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn unexpected_helper_lines_never_become_another_requests_reply() {
+        let line = br#"{"type": "partial", "id": "PLa", "tracks": [], "total": 5}"#;
+        assert!(decode_partial(line, Some("PLa")).is_some());
+        assert!(decode_partial(line, Some("PLb")).is_none());
+        assert!(decode_partial(line, None).is_none(), "not Liked Songs");
+        assert!(decode_partial(&line[..40], Some("PLa")).is_none());
+        assert!(decode_partial(br#"{"type": "partial", "tracks": 1}"#, None).is_none());
+
+        let python = Path::new(if cfg!(windows) { "python" } else { "python3" });
+        if Command::new(python).arg("--version").output().is_err() {
+            return; // Contributors without Python still have the other tests.
+        }
+        let directory = std::env::temp_dir().join(format!("tide-lines-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let helper = directory.join("stub.py");
+        fs::write(
+            &helper,
+            r#"
+import sys
+early = '{"type": "partial", "tracks": []}\n'
+for line in sys.stdin:
+    line = line.strip()
+    reply = '{"for": "%s"}\n' % line
+    sys.stdout.write({"twice": early * 2 + reply, "damaged": early[:30] + "\n" + reply,
+        "cut": '{"type": "par\n' + reply, "huge": early[:-3] + " " * 3000000 + "]}\n" + reply,
+        "late": reply + early}.get(line, reply))
+    sys.stdout.flush()
+"#,
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let ask = |worker: &mut WarmHelper, input: &str, seen: &mut usize| {
+            worker
+                .request(
+                    input.as_bytes(),
+                    &cancel,
+                    Duration::from_secs(20),
+                    &mut |_| *seen += 1,
+                )
+                .map(|bytes| String::from_utf8(bytes).unwrap().trim().to_owned())
+        };
+        // A helper that predates early lines, a repeated and a damaged line: the
+        // reply is the reply, and the worker stays in step.
+        let mut worker = WarmHelper::spawn(python, &helper).unwrap();
+        for (input, reports) in [("plain", 0), ("twice", 1), ("damaged", 1), ("plain", 0)] {
+            let mut seen = 0;
+            let reply = ask(&mut worker, input, &mut seen).ok().unwrap();
+            assert_eq!(reply, format!(r#"{{"for": "{input}"}}"#));
+            assert_eq!(seen, reports, "{input}");
+        }
+        // An early line after its reply: the worker is given up, not trusted.
+        assert!(ask(&mut worker, "late", &mut 0).is_ok());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(matches!(
+            ask(&mut worker, "plain", &mut 0),
+            Err(HelperCallError::NotSent)
+        ));
+        worker.terminate();
+        for input in ["cut", "huge"] {
+            let mut worker = WarmHelper::spawn(python, &helper).unwrap();
+            assert!(matches!(
+                ask(&mut worker, input, &mut 0),
+                Err(HelperCallError::BrokenPipe)
+            ));
+            worker.terminate();
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -3927,6 +4183,49 @@ else:
             br#"{"type":"browse","section":"unknown","cards":[],"truncated":false}"#
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_partly_loaded_library_names_where_it_continues() {
+        assert_eq!(
+            serde_json::to_value(Request::LibraryStart).unwrap(),
+            serde_json::json!({"action":"library"})
+        );
+        let reply = |more: &str| {
+            let json = format!(
+                r#"{{"type":"library","account":"A","playlists":[],"truncated":false{more}}}"#
+            );
+            match decode_helper_reply(json.as_bytes()).unwrap().response {
+                Response::Library { more, .. } => more,
+                _ => panic!("expected a library"),
+            }
+        };
+        assert!(reply("").is_none());
+        let rest = reply(r#","more":{"token":"abc%253D","loaded":25}"#).unwrap();
+        assert_eq!(
+            serde_json::to_value(Request::LibraryMore(rest)).unwrap(),
+            serde_json::json!({"action":"librarymore","token":"abc%253D","loaded":25})
+        );
+        // Fails closed: such a reply never verifies the account.
+        for more in [r#"{"loaded":25}"#, r#"{"token":5,"loaded":25}"#, "7"] {
+            let json = format!(
+                r#"{{"type":"library","account":"A","playlists":[],"truncated":false,"more":{more}}}"#
+            );
+            assert!(decode_helper_reply(json.as_bytes()).is_err());
+        }
+        let reply = decode_helper_reply(
+            br#"{"type":"playlists","playlists":[],"truncated":true,
+            "refreshed_headers":{"cookie":"__Secure-3PAPISID=fresh", "x-goog-authuser":"1"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            reply.response,
+            Response::Playlists {
+                truncated: true,
+                ..
+            }
+        ));
+        assert!(reply.refreshed.0.is_some());
     }
 
     #[test]

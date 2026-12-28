@@ -20,6 +20,19 @@
   keys reach songs you played from search before.
 - Messages such as "Queue limit reached" are visible again.
 - Jam guests can change their own appearance and window settings.
+- If you press Play while Tide is still connecting to your account at startup,
+  the song starts as soon as Tide is connected. Before, the press was lost and
+  Tide showed an error.
+- With many playlists, Tide is ready to play sooner after it opens. It no longer
+  waits for your whole library to load first.
+- Large playlists and Liked Songs show their first songs right away and add the
+  rest when they have loaded. Before, the page stayed empty until every song had
+  arrived. If the connection drops, the first songs stay and Tide offers a retry.
+- Jams: guests hear the host's skips, seeks and pauses sooner, most of all on
+  slow connections.
+- Jams survive short connection drops. The host's room stays open for almost two
+  minutes and guests keep their place for 30 seconds, instead of the Jam ending
+  after a few failed attempts.
 - Playing a song Tide had not prepared, right after one it had, starts over a
   second sooner. Its first try always failed before.
 - Going back to a song you played recently, or clicking it again, starts almost

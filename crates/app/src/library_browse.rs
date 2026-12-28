@@ -41,7 +41,7 @@ pub(super) fn refresh(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<Librar
         .library_browse
         .section
         .map(request)
-        .unwrap_or(Request::Library);
+        .unwrap_or_else(|| library_start::request(s));
     let request = if s.library_browse.section == Some(BrowseSection::Explore) {
         s.library_browse
             .category
@@ -78,7 +78,7 @@ pub(super) fn choose(
     s.library_browse.category = None;
     u.set_explore_category(0);
     u.set_library_section(index);
-    u.set_library_note("".into());
+    library_start::show_note(s, u);
     u.set_library_artwork_y(0.0);
     if let Some(sec) = section {
         if let Some((cards, truncated, cached_at)) = s.library_browse.section_cache.get(&sec) {

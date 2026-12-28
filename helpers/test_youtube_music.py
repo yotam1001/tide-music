@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import os
+import re
 from contextlib import closing
 import json
 import sqlite3
@@ -397,6 +398,103 @@ class ProviderTests(unittest.TestCase):
         result = run(FakeClient(), {"action": "library"})
         self.assertEqual(len(result["playlists"]), MAX_LIBRARY_CARDS)
         self.assertTrue(result["truncated"])
+
+    @staticmethod
+    def paged_library(count, denied=()):
+        """A real client over canned playlist pages of 25, and its request log."""
+        if not all(importlib.util.find_spec(name) for name in ("requests", "ytmusicapi")):
+            raise unittest.SkipTest("needs the provider packages, which the scripts job installs")
+        def item(i):
+            return {"musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": f"List {i}", "navigationEndpoint": {
+                    "browseEndpoint": {"browseId": f"VLPLfixture{i:04}"}}}]},
+                "subtitle": {"runs": [{"text": "Owner"}, {"text": " • "}, {"text": "12 tracks"}]},
+                "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": []}}}}}
+
+        def grid(start):
+            end = min(count, start + 25)
+            page = {"items": [item(i) for i in range(start, end)]}
+            if end < count:
+                page["continuations"] = [{"nextContinuationData": {"continuation": f"page{end}%253D"}}]
+            return page
+
+        client, session = create_client({"cookie": "__Secure-3PAPISID=fixture", "x-goog-authuser": "0"})
+        session.close()
+        seen = []
+
+        def send(endpoint, body, additional=""):
+            page = int(additional.split("ctoken=page")[1].split("%")[0]) if additional else 0
+            seen.append(endpoint if endpoint != "browse" else page)
+            if seen[-1] in denied:
+                raise RuntimeError("Server returned HTTP 401: Unauthorized.")
+            if endpoint == "account/account_menu":
+                return {"actions": [{"openPopupAction": {"popup": {"multiPageMenuRenderer": {"header": {
+                    "activeAccountHeaderRenderer": {"accountName": {"runs": [{"text": "Fixture"}]},
+                                                    "accountPhoto": {"thumbnails": [{"url": "x"}]}}}}}}}]}
+            if additional:
+                return {"continuationContents": {"gridContinuation": grid(page)}}
+            first = grid(0)
+            first["items"].insert(0, {})
+            return {"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {
+                "sectionListRenderer": {"contents": [{"gridRenderer": first}]}}}}]}}}
+
+        client._send_request = send
+        return client, seen
+
+    def test_startup_verifies_after_one_page_and_misses_no_playlist(self):
+        for count, pages in ((1000, 40), (1100, 41), (26, 2)):
+            client, seen = self.paged_library(count)
+            first = run(client, {"action": "library", "first_page": True})
+            self.assertEqual(first["account"], "Fixture")
+            self.assertEqual(len(first["playlists"]), 25)
+            self.assertFalse(first["truncated"])
+            self.assertEqual(sorted(seen, key=str), [0, "account/account_menu"])
+            self.assertEqual(first["more"], {"token": "page25%253D", "loaded": 25})
+            client, more_seen = self.paged_library(count)
+            rest = run(client, {"action": "librarymore", **first["more"]})
+            whole = run(self.paged_library(count)[0], {"action": "library"})
+            self.assertEqual(first["playlists"] + rest["playlists"], whole["playlists"])
+            self.assertEqual(rest["truncated"], whole["truncated"])
+            self.assertEqual(whole["truncated"], count > MAX_LIBRARY_CARDS)
+            # The first page is not read twice, and the account is not asked again.
+            self.assertEqual(more_seen, list(range(25, pages * 25, 25)))
+            self.assertNotIn("more", whole)
+
+    def test_startup_with_a_small_library_adds_no_request(self):
+        for count in (0, 3, 25):
+            client, seen = self.paged_library(count)
+            result = run(client, {"action": "library", "first_page": True})
+            self.assertEqual((len(result["playlists"]), len(seen)), (count, 2))
+            self.assertNotIn("more", result)
+
+    def test_startup_falls_back_to_the_whole_library(self):
+        # An app that does not ask for one page, or a token Tide cannot pass on.
+        client, seen = self.paged_library(60)
+        self.assertEqual(len(run(client, {"action": "library"})["playlists"]), 60)
+        with patch("youtube_music._CONTINUATION_RE", re.compile("never")):
+            client, seen = self.paged_library(60)
+            result = run(client, {"action": "library", "first_page": True})
+        self.assertEqual((len(result["playlists"]), len(seen)), (60, 4))
+        self.assertNotIn("more", result)
+
+    def test_startup_never_verifies_a_rejected_account(self):
+        client, _ = self.paged_library(1000, denied=("account/account_menu",))
+        with self.assertRaises(RuntimeError) as failure:
+            run(client, {"action": "library", "first_page": True})
+        self.assertEqual(verified_request_failure(failure.exception, client), {"type": "error", "code": "session"})
+        # A denied later page does not end a session the account check accepts.
+        client, _ = self.paged_library(1000, denied=(50,))
+        with self.assertRaises(RuntimeError) as failure:
+            run(client, {"action": "librarymore", "token": "page25%253D", "loaded": 25})
+        self.assertEqual(verified_request_failure(failure.exception, client), {"type": "error", "code": "request"})
+
+    def test_library_continuation_rejects_unsafe_input(self):
+        client = MagicMock()
+        for token, loaded in (("a&b=c", 25), ("", 25), (None, 25), ("a" * 4097, 25),
+                              ("ok", -1), ("ok", True), ("ok", MAX_LIBRARY_CARDS + 1), ("ok", "25")):
+            self.assertEqual(run(client, {"action": "librarymore", "token": token, "loaded": loaded}),
+                             {"type": "error", "code": "request"})
+        self.assertEqual(client.mock_calls, [])
 
     def test_supermix_resolves_fresh_account_mix_outside_the_home_display_rows(self):
         shelf = lambda playlist: {"contents": [{"title": "My Supermix", "playlistId": playlist}]}
@@ -1130,6 +1228,106 @@ class WarmWorkerTests(unittest.TestCase):
         self.assertIs(sessions[0], sessions[-1])
         self.assertEqual(len(sessions[0].cookies), 0)
         self.assertEqual(sessions[0].hooks["response"], [])
+
+
+def playlist_replies(total, page=100, owned=True):
+    """The service's reply to each request for a playlist of `total` songs."""
+    def row(index):
+        video = f"{index:011d}"
+        def column(run):
+            return {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [run]}}}
+        return {"musicResponsiveListItemRenderer": {
+            "menu": {"menuRenderer": {"items": [{"menuServiceItemRenderer": {"serviceEndpoint": {
+                "playlistEditEndpoint": {"actions": [
+                    {"setVideoId": f"entry{index}", "removedVideoId": video}]}}}}]}},
+            "flexColumns": [
+                column({"text": f"Song {index}", "navigationEndpoint": {"watchEndpoint": {"videoId": video}}}),
+                column({"text": "Band"})]}}
+
+    def rows(start):
+        items = [row(index) for index in range(start, min(start + page, total))]
+        if start + page < total:
+            items.append({"continuationItemRenderer": {"continuationEndpoint": {
+                "continuationCommand": {"token": str(start + page)}}}})
+        return items
+
+    header = {"musicResponsiveHeaderRenderer": {
+        "title": {"runs": [{"text": "Fixture"}]},
+        "subtitle": {"runs": [{"text": "Playlist"}, {"text": " • "}, {"text": "2026"}]},
+        "secondSubtitle": {"runs": [{"text": f"{total} songs"}, {"text": " • "}, {"text": "9 hours"}]}}}
+    if owned:
+        header = {"musicEditablePlaylistDetailHeaderRenderer": {
+            "playlistId": "PLfixture", "header": header,
+            "editHeader": {"musicPlaylistEditHeaderRenderer": {"privacy": "PRIVATE"}}}}
+
+    def reply(body):
+        if "continuation" in body:
+            return {"onResponseReceivedActions": [{"appendContinuationItemsAction": {
+                "continuationItems": rows(int(body["continuation"]))}}]}
+        return {"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [header]}}}}],
+            "secondaryContents": {"sectionListRenderer": {"contents": [
+                {"musicPlaylistShelfRenderer": {"contents": rows(0)} if total else {}}]}}}}}
+    return reply
+
+
+@unittest.skipUnless(all(importlib.util.find_spec(name) for name in ("requests", "ytmusicapi")),
+                     "needs the packaged helper runtime")
+class PartialPlaylistTests(unittest.TestCase):
+    """The pinned client's own paging, with only its transport replaced."""
+
+    def serve(self, total, request, fail_after=None, owned=True):
+        import youtube_music
+        answer, sent, printed = playlist_replies(total, owned=owned), [], []
+        out = io.StringIO()
+
+        def send(client, endpoint, body, *args):
+            sent.append(body.get("continuation", body.get("browseId")))
+            printed.append(out.getvalue().count("\n"))
+            if fail_after is not None and len(sent) > fail_after:
+                raise ConnectionError("private source")
+            return answer(body)
+
+        line = json.dumps({**request, "headers": {
+            "cookie": "__Secure-3PAPISID=fixture", "x-goog-authuser": "0"}}).encode() + b"\n"
+        with patch("ytmusicapi.YTMusic._send_request", send), patch("sys.stdout", out), \
+                patch("sys.stdin", SimpleNamespace(buffer=io.BytesIO(line))):
+            youtube_music.serve()
+        return out.getvalue().splitlines(), sent, printed
+
+    def test_first_songs_arrive_before_the_second_request_and_cost_no_request(self):
+        for request in ({"action": "playlist", "id": "PLfixture"}, {"action": "liked"}):
+            for owned in (True, False):
+                whole, plain_requests, _ = self.serve(350, request, owned=owned)
+                lines, sent, printed = self.serve(350, {**request, "progressive": True}, owned=owned)
+                self.assertEqual(len(whole), 1)
+                self.assertEqual(lines[1:], whole, "the complete reply must not change")
+                self.assertEqual(sent, plain_requests)
+                self.assertEqual(printed, [0, 1, 1, 1])
+                # The native side recognises the line by exactly this start.
+                self.assertTrue(lines[0].startswith('{"type": "partial",'))
+                first, final = json.loads(lines[0]), json.loads(lines[1])
+                self.assertEqual(first["total"], 350)
+                self.assertEqual(first["id"], request.get("id"))
+                self.assertEqual(first["tracks"], final["tracks"][:100])
+                self.assertEqual(len(final["tracks"]), 350)
+                self.assertNotIn("headers", lines[0])
+
+    def test_only_a_longer_first_page_is_reported_early(self):
+        playlist = {"action": "playlist", "id": "PLfixture", "progressive": True}
+        for total in (0, 1, 100):
+            lines, sent, _ = self.serve(total, playlist)
+            self.assertEqual((len(lines), len(sent)), (1, 1))
+            self.assertEqual(len(json.loads(lines[0])["tracks"]), total)
+        for request in ({**playlist, "page": 1}, {**playlist, "action": "playlistshuffle"}):
+            lines, _, _ = self.serve(2300, request)
+            self.assertEqual([json.loads(line)["type"] for line in lines], ["tracks"])
+
+    def test_a_connection_lost_after_the_first_songs_still_ends_the_request(self):
+        lines, _, _ = self.serve(350, {"action": "playlist", "id": "PLfixture", "progressive": True}, 2)
+        self.assertEqual([json.loads(line)["type"] for line in lines], ["partial", "error"])
+        self.assertEqual(json.loads(lines[1])["code"], "request")
+        self.assertNotIn("private source", "".join(lines))
 
 
 if __name__ == "__main__":
