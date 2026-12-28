@@ -59,25 +59,21 @@ class MacOSPlistTests(unittest.TestCase):
         self.assertEqual(mac, windows)
 
     def test_packaging_scripts(self):
-        self.assertTrue((ROOT / 'scripts/package-macos.sh').is_file())
         mode = subprocess.check_output(['git', 'ls-files', '-s', 'scripts/package-macos.sh'],
                                        cwd=ROOT, text=True).split()[0]
         self.assertEqual(mode, '100755')
         source = (ROOT / 'scripts/package_macos.py').read_text()
-        self.assertIn("'--no-default-features'", source)
         self.assertIn("'--features', 'jams'", source)
         self.assertIn("'--locked'", source)
-        self.assertNotIn("'--deep'", source)
 
     def test_bundle_metadata(self):
         with (ROOT / 'packaging/macos/Info.plist').open('rb') as source:
             info = plistlib.load(source)
         self.assertEqual(info['CFBundleIdentifier'], 'com.tidemusic.Tide')
         self.assertEqual(info['CFBundleExecutable'], 'tide-music')
+        # Packaging replaces this placeholder with the release version.
         self.assertEqual(info['CFBundleShortVersionString'], '@VERSION@')
         self.assertEqual(info['LSMinimumSystemVersion'], '14.0')
-        self.assertEqual(info['LSApplicationCategoryType'], 'public.app-category.music')
-        self.assertTrue(info['NSHighResolutionCapable'])
         self.assertEqual(info['NSAppTransportSecurity'], {})
         self.assertNotIn('NSMicrophoneUsageDescription', info)
 

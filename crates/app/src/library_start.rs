@@ -7,6 +7,7 @@ use tide_provider::{LibraryRest, Request, Response};
 #[derive(Default)]
 pub(super) struct Rest {
     next: Option<LibraryRest>,
+    failed: bool,
     job: Option<Job>,
 }
 struct Job {
@@ -21,6 +22,7 @@ impl Rest {
     /// Forget the missing pages, for example because the account changed.
     pub fn stop(&mut self) -> Option<std::thread::JoinHandle<()>> {
         self.next = None;
+        self.failed = false;
         self.job.take().map(|job| {
             job.cancel.store(true, Ordering::Release);
             job.worker
@@ -180,6 +182,7 @@ fn receive(s: &mut State, u: &AppWindow, result: LibraryResult) {
         Ok(Response::Error { code }) if code == "session" => require_reconnect(s, u),
         _ => {
             let message = "Couldn't load all your playlists. Retry to load the rest.";
+            s.library_rest.failed = true;
             u.set_account_status(message.into());
             if u.get_error_message().is_empty() {
                 s.library_retry = Some((Request::Library, None));
@@ -190,6 +193,25 @@ fn receive(s: &mut State, u: &AppWindow, result: LibraryResult) {
         }
     }
     update_savable(s, u);
+    show_note(s, u);
+}
+
+/// Say on the Library page that its playlists are not all there.
+pub(super) fn show_note(s: &State, u: &AppWindow) {
+    if s.library_browse.section.is_some() || u.get_library_section() != 0 {
+        u.set_library_note("".into());
+        return;
+    }
+    u.set_library_note(
+        if s.library_rest.loading() {
+            "Loading the rest of your playlists…"
+        } else if s.library_rest.failed {
+            "Some playlists didn’t load. Refresh to load them all."
+        } else {
+            ""
+        }
+        .into(),
+    );
 }
 
 /// Playlists the listener created or saved meanwhile are already shown.
@@ -222,19 +244,18 @@ pub(super) fn update_savable(s: &State, u: &AppWindow) {
 }
 
 /// Checks held presses against the real window, player and queue code.
-pub(super) fn smoke(s: &mut State, u: &AppWindow) {
-    let source = s.settings.queue.tracks[0].source.clone();
-    let generation = s.generation;
-    let (verified, status, account) = (
-        s.account_verified,
-        u.get_status_text(),
-        u.get_account_status(),
-    );
+pub(super) fn smoke(state: &RefCell<State>, u: &AppWindow) {
+    let source = state.borrow().settings.queue.tracks[0].source.clone();
+    let generation = state.borrow().generation;
+    let verified = state.borrow().account_verified;
+    let (status, account) = (u.get_status_text(), u.get_account_status());
     assert!(
-        !hold_play(s, u, &source, 0.0),
+        !hold_play(&mut state.borrow_mut(), u, &source, 0.0),
         "a press was held without an account check in flight"
     );
-    let press = |s: &mut State| {
+    let press = || {
+        let s = &mut *state.borrow_mut();
+        u.set_error_message("".into());
         s.library_worker = Some(std::thread::spawn(|| {}));
         s.library_action = LibraryAction::Replace;
         s.library_request = Some(Request::LibraryStart);
@@ -243,32 +264,38 @@ pub(super) fn smoke(s: &mut State, u: &AppWindow) {
         assert!(!u.get_paused() && u.get_error_message().is_empty());
         assert!(u.get_playback_hint().starts_with("Connecting"));
     };
-    let gone = |s: &State, why: &str| {
+    let gone = |why: &str| {
+        let s = state.borrow();
         assert!(s.waiting_play.is_none(), "{why} kept a held press");
-        assert!(u.get_paused() && u.get_playback_hint().is_empty());
-        assert!(s.generation == generation && !s.active_playback);
+        assert!(u.get_paused() && u.get_playback_hint().is_empty(), "{why}");
+        assert!(s.generation == generation && !s.active_playback, "{why}");
     };
-    press(s);
-    send(s, u, PlaybackCommand::SetPaused(true));
-    gone(s, "Pause");
-    press(s);
-    advance_playback_intent(s, u);
-    gone(s, "a queue change");
-    press(s);
-    library_failure(s, u, false);
-    gone(s, "a failed check");
+    // The same path as media keys and global shortcuts.
+    for (action, why) in [(1, "Pause key"), (2, "Play/Pause key"), (5, "Stop key")] {
+        press();
+        u.invoke_media_command(action, 0.0);
+        gone(why);
+    }
+    press();
+    u.invoke_toggle_repeat();
+    u.invoke_toggle_repeat();
+    assert!(state.borrow().waiting_play.is_some(), "Repeat dropped it");
+    advance_playback_intent(&mut state.borrow_mut(), u);
+    gone("a queue change");
+    press();
+    library_failure(&mut state.borrow_mut(), u, false);
+    gone("a failed check");
     assert!(u.get_error_message().starts_with("Open Account settings"));
-    u.set_error_message("".into());
-    press(s);
-    library_failure(s, u, true);
-    gone(s, "a rejected session");
+    press();
+    library_failure(&mut state.borrow_mut(), u, true);
+    gone("a rejected session");
     assert!(u.get_error_message().starts_with("Reconnect"));
     // Another song took the held one's place without a transport command.
-    u.set_error_message("".into());
-    press(s);
-    s.waiting_play = Some("another song".into());
-    play_held(s, u);
-    gone(s, "a different current song");
+    press();
+    state.borrow_mut().waiting_play = Some("another song".into());
+    play_held(&mut state.borrow_mut(), u);
+    gone("a different current song");
+    let s = &mut *state.borrow_mut();
     s.library_worker.take();
     s.library_request = None;
     s.account_error = false;

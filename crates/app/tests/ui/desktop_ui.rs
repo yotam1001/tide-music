@@ -162,7 +162,7 @@ fn sidebar_home_transport_and_keyboard_shortcuts_keep_their_actions() {
         u.set_repeat_enabled(!u.get_repeat_enabled());
     });
     ui.show().unwrap();
-    for light in [false, true] {
+    for &light in crate::support::themes() {
         ui.set_light_mode(light);
         ui.set_lyrics_open(false);
         ui.set_queue_open(false);

@@ -5,6 +5,7 @@ use tide_core::Artist;
 pub(super) struct Origin {
     page_request: Option<tide_provider::Request>,
     page_refresh: PlaylistPageRefresh,
+    partial: bool,
     previous_page: bool,
     next_page: bool,
     playlist: Option<tide_provider::PlaylistDetails>,
@@ -122,6 +123,7 @@ pub(super) fn back_from_release(s: &mut State, u: &AppWindow) -> bool {
     s.artist_origin = back.origin;
     s.artist_page = back.page;
     s.detail_tracks = back.tracks;
+    set_detail_partial(s, u, false);
     music_feedback::set_playlist(s, u, None, None);
     s.detail_cover_url = back.collection_cover_url;
     u.set_detail_has_cover(back.collection_has_cover);
@@ -201,6 +203,7 @@ pub(super) fn open(
         s.artist_origin = Some(Origin {
             page_request: s.detail_playlist_page.take(),
             page_refresh: s.detail_playlist_refresh,
+            partial: s.detail_partial,
             previous_page: u.get_previous_page(),
             next_page: u.get_next_page(),
             playlist,
@@ -220,6 +223,7 @@ pub(super) fn open(
     }
     s.artist_page = Page::default();
     set_playlist_page_refresh(s, u, PlaylistPageRefresh::Current);
+    set_detail_partial(s, u, false);
     s.detail_tracks.clear();
     u.set_detail_open(true);
     u.set_detail_is_artist(true);
@@ -315,6 +319,7 @@ pub(super) fn back(s: &mut State, u: &AppWindow) {
     if let Some(origin) = s.artist_origin.take() {
         s.detail_playlist_page = origin.page_request;
         set_playlist_page_refresh(s, u, origin.page_refresh);
+        set_detail_partial(s, u, origin.partial);
         u.set_previous_page(origin.previous_page);
         u.set_next_page(origin.next_page);
         s.detail_tracks = origin.tracks;

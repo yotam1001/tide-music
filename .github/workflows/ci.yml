@@ -9,6 +9,10 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  # Failures print the file and line without debug info, and builds are faster.
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
 jobs:
   fast-checks:
     name: Scripts, privacy and browser checks
@@ -37,8 +41,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows-validation
+          # Only main's caches reach other pull requests; PR copies just fill the quota.
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --lib --bins --locked --features tide-music/experimental-jams,tide-provider/native-login -- -D warnings
+  pull-request-tests:
+    name: Pull request tests
+    # Separate from Clippy: neither can reuse the other's build.
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-validation
+          # Only main's caches reach other pull requests; PR copies just fill the quota.
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo test --workspace --locked --features tide-music/experimental-jams,tide-provider/native-login
   checks:
     name: Native checks on main
@@ -56,9 +75,13 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        id: cache
         with:
           shared-key: windows-validation
           cache-on-failure: true
+      # Fill the cache with exactly what the PR test job builds.
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --workspace --locked --features tide-music/experimental-jams,tide-provider/native-login --no-run
       # Tests and formatting run on the PR. Clippy here also warms the PR cache.
       - run: cargo clippy --workspace --lib --bins --locked --features tide-music/experimental-jams,tide-provider/native-login -- -D warnings
       - name: Reject private pipe input without blocking guest cancellation

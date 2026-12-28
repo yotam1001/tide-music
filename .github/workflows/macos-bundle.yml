@@ -1,22 +1,12 @@
 name: macOS bundle
-# Only packaging changes need a bundle on the PR (~20 minutes). Every release
-# tag still builds, signs and verifies both DMGs in macos-release.yml.
+# Started by hand; pull requests do not test the Mac. Every release tag still
+# builds, signs and verifies both DMGs in macos-release.yml.
 on:
   push:
     branches: ['mac/**']
-  pull_request:
-    paths:
-      - 'packaging/macos/**'
-      - 'scripts/package-macos.sh'
-      - 'scripts/package_macos.py'
-      - 'scripts/test_package_macos.py'
-      - 'scripts/verify_macos.py'
-      - 'scripts/check_macos_dmg.py'
-      - '.github/workflows/macos-bundle.yml'
-      - '.github/workflows/macos-release.yml'
   workflow_dispatch:
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -27,11 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PRs build arm64 only; macos-release.yml builds and verifies both
-        # DMGs from the tag before anything ships.
-        include: ${{ fromJSON(github.event_name == 'pull_request'
-          && '[{"arch":"arm64","runner":"macos-latest"}]'
-          || '[{"arch":"arm64","runner":"macos-latest"},{"arch":"x86_64","runner":"macos-15-intel"}]') }}
+        include:
+          - { arch: arm64, runner: macos-latest }
+          - { arch: x86_64, runner: macos-15-intel }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

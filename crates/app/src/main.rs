@@ -47,6 +47,7 @@ mod output_recovery;
 mod performance;
 mod platform;
 mod playback_feedback;
+mod playlist_loading;
 mod radio;
 mod scroll_stress;
 mod search_results;
@@ -55,6 +56,10 @@ mod settings_store;
 mod shortcut_capture;
 mod system_artwork;
 mod updater;
+use playlist_loading::{
+    loading_rest, offer_rest, page_note, play_chosen, playable_tracks, set_detail_partial,
+    show_partial_playlist, wait_for_rest, PendingPlay,
+};
 use tide_music::*;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -346,6 +351,11 @@ struct State {
     detail_tracks: Vec<Track>,
     detail_playlist_page: Option<tide_provider::Request>,
     detail_playlist_refresh: PlaylistPageRefresh,
+    /// `detail_tracks` is only the start of the open playlist: the rest is
+    /// still loading, or failed to load. Never act on it as the whole list.
+    detail_partial: bool,
+    /// What the listener asked to play before the list was complete.
+    detail_play_when_complete: Option<PendingPlay>,
     related_tracks: Vec<Track>,
     detail_cover_url: Option<String>,
     /// The playlist or album shown in detail, for "Save to library".
@@ -605,6 +615,7 @@ fn request_library_view(
             let loading_page = loading_detail_page(s);
             if loading_page
                 && s.queued_library_request.is_none()
+                && u.get_detail_open()
                 && s.library_request
                     .as_ref()
                     .is_some_and(|current| same_page(current, &request))
@@ -774,6 +785,7 @@ fn request_library_view(
         );
         s.detail_playlist_page = None;
         set_playlist_page_refresh(s, u, PlaylistPageRefresh::Current);
+        set_detail_partial(s, u, false);
         u.set_previous_page(false);
         u.set_next_page(false);
         s.detail_tracks.clear();
@@ -802,7 +814,13 @@ fn request_library_view(
         .into(),
     );
     s.library_worker = Some(std::thread::spawn(move || {
-        let _ = tx.try_send(provider.execute(request, cancel));
+        // The channel holds both replies: the next request starts only after
+        // this one's final reply was received.
+        let mut partial = |response| {
+            let _ = tx.try_send(Ok(response));
+        };
+        let result = provider.execute_with_partial(request, cancel, Some(&mut partial));
+        let _ = tx.try_send(result);
     }));
 }
 
@@ -1080,7 +1098,14 @@ fn library_failure(s: &mut State, u: &AppWindow, authentication: bool) {
         s.account_error = false;
         u.set_error_is_account(false);
         u.set_error_retryable(s.library_retry.is_some());
-        u.set_error_message(content_failure_message(s.library_request.as_ref()).into());
+        let rest_failed = s.detail_partial
+            && matches!((&s.library_request, &s.detail_playlist_page),
+                (Some(request), Some(shown)) if same_page(request, shown));
+        if rest_failed {
+            offer_rest(s, u);
+        } else {
+            u.set_error_message(content_failure_message(s.library_request.as_ref()).into());
+        }
     }
     u.set_account_status("Request failed; check your connection and retry".into());
 }
@@ -1253,6 +1278,7 @@ fn stage_saved_connection(
     s.recommendations.clear();
     s.discovery.clear();
     s.detail_tracks.clear();
+    set_detail_partial(s, u, false);
     s.detail_playlist_page = None;
     set_playlist_page_refresh(s, u, PlaylistPageRefresh::Current);
     s.detail_cover_url = None;
@@ -1455,6 +1481,7 @@ fn configure_account_playback(s: &mut State, u: &AppWindow) -> bool {
     s.radio_resume_when_ready = false;
     s.radio_requests.reset();
     s.detail_tracks.clear();
+    set_detail_partial(s, u, false);
     s.detail_playlist_page = None;
     set_playlist_page_refresh(s, u, PlaylistPageRefresh::Current);
     s.detail_cover_url = None;
@@ -2252,6 +2279,25 @@ fn start_tracks(
     }
 }
 fn start_detail_tracks(s: &mut State, u: &AppWindow, index: usize, shuffle: bool) {
+    #[cfg(feature = "experimental-jams")]
+    let whole_list = !jam::following(s); // A guest only suggests the one song.
+    #[cfg(not(feature = "experimental-jams"))]
+    let whole_list = true;
+    if s.detail_partial && whole_list {
+        // The queue is the whole playlist, so it starts once that is here.
+        if !loading_rest(s) {
+            offer_rest(s, u);
+        } else if let Some(track) = s.detail_tracks.get(index).filter(|_| !shuffle) {
+            let text = format!("“{}” starts when all songs have loaded.", track.title);
+            s.detail_play_when_complete = Some(PendingPlay {
+                index,
+                source: track.source.clone(),
+                intent: s.playback_intent,
+            });
+            music_feedback::notice(s, u, &text);
+        }
+        return;
+    }
     let tracks = s.detail_tracks.clone();
     let context = if u.get_detail_navigation() == "liked" {
         Some("LM".to_owned())
@@ -3620,6 +3666,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         detail_tracks: Vec::new(),
         detail_playlist_page: None,
         detail_playlist_refresh: PlaylistPageRefresh::Current,
+        detail_partial: false,
+        detail_play_when_complete: None,
         related_tracks: Vec::new(),
         detail_cover_url: None,
         detail_save_target: None,
@@ -4429,7 +4477,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 5 => i.and_then(|index| library_browse::song(&s, index)),
                 _ => None,
             };
-            if let Some(track) = track {
+            if let Some(track) = track.filter(|_| !wait_for_rest(&mut s, &u)) {
                 artists::open(&mut s, &u, &tx, track);
             }
         });
@@ -4599,6 +4647,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => None,
                 });
                 if let Some(track) = track {
+                    if wait_for_rest(&mut s, &u) {
+                        return;
+                    }
                     if s.library_worker.is_some() {
                         u.set_status_text(
                             "Wait for the current music request, then try radio again".into(),
@@ -5860,7 +5911,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     save(&s.settings);
                     last_volume_save = Instant::now();
                 }
+                if loading_rest(&s) && !u.get_detail_open() {
+                    // The listener left: the rest of that playlist is not needed.
+                    s.library_cancel.store(true, Ordering::Release);
+                }
                 while let Ok(result) = library_rx.try_recv() {
+                    if let Ok(tide_provider::Response::Partial { tracks, total, .. }) = result {
+                        show_partial_playlist(&mut s, &u, playable_tracks(tracks), total);
+                        continue;
+                    }
                     u.set_home_refreshing(false);
                     if let Some(worker) = s.library_worker.take() {
                         let _ = worker.join();
@@ -5885,6 +5944,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     u.set_account_busy(false);
                     u.set_detail_busy(false);
+                    let chosen = s.detail_play_when_complete.take();
+                    if s.detail_partial
+                        && result.is_err()
+                        && s.library_cancel.load(Ordering::Acquire)
+                        && s.queued_library_request.is_none()
+                    {
+                        // Cancelled because its page was left; not a failure.
+                        if u.get_account_status() == FETCHING_MUSIC {
+                            u.set_account_status("".into());
+                        }
+                        continue;
+                    }
                     let playback_session_updated = sync_playback_cookies(&mut s);
                     if !s.library_action.shuffle_is_current(s.playback_intent) {
                         if u.get_account_status() == FETCHING_MUSIC {
@@ -5966,6 +6037,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             refresh_library_models(&s, &u);
                             u.set_account_status(library_start::library_status(truncated, more.is_some()).into());
                             s.library_rest.continue_from(more);
+                            library_start::show_note(&s, &u);
                             s.command_error = None;
                             if let Some((generation, source, position, paused)) = s.connection_resume.take() {
                                 let unchanged = generation == s.generation && s.settings.queue.current
@@ -5977,7 +6049,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             }
                             library_start::play_held(&mut s, &u);
+                            // A page opened meanwhile still opens, after Home.
+                            let page = s.queued_library_request.take();
                             request_library(&mut s, &u, &library_tx, tide_provider::Request::Home);
+                            s.queued_library_request = page;
                         }
                         Ok(tide_provider::Response::Explore { cards, categories, categories_available, truncated }) => {
                             library_browse::receive_explore(&mut s, &u, &library_tx, cards, categories, categories_available, truncated);
@@ -6016,22 +6091,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         Ok(tide_provider::Response::Tracks { tracks, truncated, playlist, total }) => {
-                            let tracks: Vec<Track> = tracks
-                                .into_iter()
-                                .take(tide_core::MAX_QUEUE_TRACKS)
-                                .filter(|t| {
-                                    t.source
-                                        .strip_prefix("https://www.youtube.com/watch?v=")
-                                        .is_some_and(|id| {
-                                            id.len() == 11
-                                                && id.bytes().all(|c| {
-                                                    c.is_ascii_alphanumeric()
-                                                        || c == b'-'
-                                                        || c == b'_'
-                                                })
-                                        })
-                                })
-                                .collect();
+                            let tracks = playable_tracks(tracks);
                             if let LibraryAction::Radio {
                                 seed,
                                 generation,
@@ -6109,20 +6169,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     // Pending means another write finished after this fetch began.
                                     if s.detail_playlist_refresh == PlaylistPageRefresh::RefreshRequested {
                                         set_playlist_page_refresh(&mut s, &u, PlaylistPageRefresh::Current);
-                                    } else {
+                                    } else if !s.detail_partial {
+                                        // The rest of a list joins the rows in place.
                                         u.set_detail_artwork_y(0.0);
                                     }
                                     u.set_previous_page(page > 0);
                                     u.set_next_page(truncated);
                                     s.detail_playlist_page = s.library_request.clone();
                                     if page > 0 || truncated {
-                                        let total = total.map(|n| format!(" · {n} tracks in collection")).unwrap_or_default();
-                                        u.set_detail_note(format!("Page {}{total}", u64::from(page) + 1).into());
+                                        u.set_detail_note(page_note(page, total).into());
                                     } else {
                                         u.set_detail_note("".into());
                                     }
                                 }
                                 s.detail_tracks = tracks;
+                                set_detail_partial(&mut s, &u, false);
                                 music_feedback::set_playlist(&mut s, &u, playlist, playlist_id.as_deref());
                                 u.set_detail_busy(false);
                                 refresh_content_models(&s, &u);
@@ -6134,6 +6195,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     }
                                     .into(),
                                 );
+                                if let Some(chosen) = chosen {
+                                    play_chosen(&mut s, &u, chosen);
+                                }
                                 continue;
                             }
                             if tracks.is_empty() {
@@ -6216,7 +6280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             );
                             u.set_account_status(error.into());
                         }
-                        Ok(tide_provider::Response::Session { .. } | tide_provider::Response::Playlists { .. } | tide_provider::Response::Feedback { .. } | tide_provider::Response::Lyrics { .. } | tide_provider::Response::Search { .. } | tide_provider::Response::Suggestions { .. }) | Err(_) => {
+                        Ok(tide_provider::Response::Session { .. } | tide_provider::Response::Playlists { .. } | tide_provider::Response::Partial { .. } | tide_provider::Response::Feedback { .. } | tide_provider::Response::Lyrics { .. } | tide_provider::Response::Search { .. } | tide_provider::Response::Suggestions { .. }) | Err(_) => {
                             library_failure(&mut s, &u, false);
                         }
                     }
@@ -6904,8 +6968,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 s.engine = engine;
                 s.command_error = None;
                 ui.set_error_message("".into());
-                library_start::smoke(&mut s, &ui);
             }
+            library_start::smoke(&state, &ui);
             ui.set_search_open(true);
             ui.set_library_open(false);
             ui.invoke_select_search_track(1);
@@ -7020,6 +7084,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(state.borrow().settings.queue.tracks[1].title, title);
             ui.invoke_remove_queue_track(1);
             assert_eq!(state.borrow().settings.queue.tracks.len(), 4);
+            playlist_loading::verify(&mut state.borrow_mut(), &ui);
             {
                 let mut s = state.borrow_mut();
                 send(&mut s, &ui, PlaybackCommand::Stop);

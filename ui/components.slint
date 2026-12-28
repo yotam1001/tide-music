@@ -492,6 +492,7 @@ export component SongRow inherits Rectangle {
     callback radio();
     callback artist();
     private property <bool> menu-active: false;
+    out property <bool> menu-open: song-menu.is-open;
     height: root.featured ? LayoutMetrics.home-spotlight-height : root.tile-mode ? LayoutMetrics.library-tile-height : root.ranked ? LayoutMetrics.artist-track-height : root.removable ? LayoutMetrics.queue-row-height : root.collection-row ? LayoutMetrics.collection-row-height : LayoutMetrics.browse-row-height;
     opacity: root.dragging ? 0.55 : 1;
     changed drag-in-progress => { if root.drag-in-progress && root.menu-active { root.menu-active = false; song-menu.close(); } }

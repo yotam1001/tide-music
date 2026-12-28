@@ -77,7 +77,7 @@ pub(super) fn choose(
     s.library_browse.category = None;
     u.set_explore_category(0);
     u.set_library_section(index);
-    u.set_library_note("".into());
+    library_start::show_note(s, u);
     u.set_library_artwork_y(0.0);
     if let Some(sec) = section {
         if let Some((cards, truncated, cached_at)) = s.library_browse.section_cache.get(&sec) {

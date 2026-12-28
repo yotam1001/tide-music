@@ -7,6 +7,9 @@
   Tide showed an error.
 - With many playlists, Tide is ready to play sooner after it opens. It no longer
   waits for your whole library to load first.
+- Large playlists and Liked Songs show their first songs right away and add the
+  rest when they have loaded. Before, the page stayed empty until every song had
+  arrived. If the connection drops, the first songs stay and Tide offers a retry.
 
 ## 1.0.0 - 2026-12-22
 
