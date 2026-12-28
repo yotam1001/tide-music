@@ -10,6 +10,8 @@
   keys reach songs you played from search before.
 - Messages such as "Queue limit reached" are visible again.
 - Jam guests can change their own appearance and window settings.
+- Playing a song Tide had not prepared, right after one it had, starts over a
+  second sooner. Its first try always failed before.
 
 ## 1.0.0 - 2026-12-22
 
