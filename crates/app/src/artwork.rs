@@ -45,6 +45,10 @@ const RETRY_AFTER: [Duration; 3] = [
 /// How long after the last failure to test the network again with one cover,
 /// while covers on screen are missing because it was unreachable.
 const PROBE_AFTER: Duration = Duration::from_secs(10);
+/// How long the first attempt waits for an answer on an open connection, so a
+/// stalled one is replaced early. The second has the whole request time, for
+/// links that are only slow.
+const FIRST_ANSWER: Duration = Duration::from_secs(3);
 /// Small parallelism hides per-image latency on artwork-led pages while
 /// staying a few idle threads and connections.
 const FETCHERS: usize = 6;
@@ -324,8 +328,7 @@ pub struct ArtworkCache {
     /// Counts `poll` calls: requests between two of them are one refresh pass.
     pass: u64,
     window_shown: bool,
-    /// When a cover was last cut off, and `lru_clock` at the last probe.
-    cut_off_at: Option<Instant>,
+    /// `lru_clock` at the last probe.
     probe_clock: u64,
     requests: Option<Arc<RequestQueue>>,
     /// Shelf cover size in physical pixels, newest last. Older sizes stay
@@ -349,7 +352,6 @@ impl ArtworkCache {
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             pass: 0,
             window_shown: true,
-            cut_off_at: None,
             probe_clock: 0,
             requests: None,
             loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
@@ -371,7 +373,6 @@ impl ArtworkCache {
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             pass: 0,
             window_shown: true,
-            cut_off_at: None,
             probe_clock: 0,
             requests: None,
             loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
@@ -418,7 +419,6 @@ impl ArtworkCache {
             pending: HashSet::with_capacity(PENDING_CAPACITY),
             pass: 0,
             window_shown: true,
-            cut_off_at: None,
             probe_clock: 0,
             requests: spawned.then_some(requests),
             loading: Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1)),
@@ -635,10 +635,12 @@ impl ArtworkCache {
     /// After an outage, let one cover on screen test the network. Its success
     /// brings back the rest. True when the pages should ask for it.
     fn probe(&mut self) -> bool {
-        if !self.window_shown
-            || !self.pending.is_empty()
-            || self.cut_off_at.is_none_or(|at| at.elapsed() < PROBE_AFTER)
-        {
+        if !self.window_shown || !self.pending.is_empty() {
+            return false;
+        }
+        let cut_off = self.entries.values().filter(|entry| entry.cut_off());
+        let last_failure = cut_off.map(|entry| entry.stored).max();
+        if last_failure.is_none_or(|at| at.elapsed() < PROBE_AFTER) {
             return false;
         }
         // Each probe redraws the pages, so covers they still show have been
@@ -752,21 +754,20 @@ impl ArtworkCache {
             }
         }
         let stamp = self.next_stamp();
-        let entry = Entry {
-            image,
-            tint,
-            stored: Instant::now(),
-            last_used: stamp,
-            failures,
-            recalled: false,
-            unreachable,
-            due: false,
-            revived,
-        };
-        if entry.cut_off() {
-            self.cut_off_at = Some(entry.stored);
-        }
-        self.entries.insert(key, entry);
+        self.entries.insert(
+            key,
+            Entry {
+                image,
+                tint,
+                stored: Instant::now(),
+                last_used: stamp,
+                failures,
+                recalled: false,
+                unreachable,
+                due: false,
+                revived,
+            },
+        );
     }
 }
 
@@ -840,12 +841,12 @@ fn worker(
         }
         // Ask for the size that will be drawn; some covers only exist as listed.
         let sized = sized_url(&request.url, request.side);
-        let pixels = fetch(&agent, &sized, request.side).or_else(|failure| {
-            if sized == request.url {
-                return Err(failure);
-            }
-            fetch(&agent, &request.url, request.side)
-        });
+        let pixels = if sized == request.url {
+            fetch(&agent, &sized, request.side, None)
+        } else {
+            fetch(&agent, &sized, request.side, Some(FIRST_ANSWER))
+                .or_else(|_| fetch(&agent, &request.url, request.side, None))
+        };
         let unreachable = matches!(pixels, Err(Failure::Unreachable));
         let (buffer, tint) = match pixels {
             Ok(pixels) => {
@@ -897,14 +898,25 @@ fn failure(error: ureq::Error) -> Failure {
     }
 }
 
-fn fetch(agent: &ureq::Agent, url: &str, side: u32) -> Result<Vec<u8>, Failure> {
+fn fetch(
+    agent: &ureq::Agent,
+    url: &str,
+    side: u32,
+    answer_within: Option<Duration>,
+) -> Result<Vec<u8>, Failure> {
     // No cookies, account authorization, Referer, or custom private headers.
     if !allowed_url(url) {
         return Err(Failure::Unusable);
     }
     // Feed the HTTP library the same canonical URL that passed host validation.
     let canonical = url::Url::parse(url).map_err(|_| Failure::Unusable)?;
-    let mut response = agent.get(canonical.as_str()).call().map_err(failure)?;
+    let mut response = agent
+        .get(canonical.as_str())
+        .config()
+        .timeout_recv_response(answer_within)
+        .build()
+        .call()
+        .map_err(failure)?;
     if !response.status().is_success()
         || response
             .body()
@@ -1368,8 +1380,10 @@ mod tests {
         }
     }
 
-    fn long_ago() -> Option<Instant> {
-        Some(Instant::now() - PROBE_AFTER)
+    fn wait_for_probe(cache: &mut ArtworkCache) {
+        for entry in cache.entries.values_mut() {
+            entry.stored = Instant::now() - PROBE_AFTER;
+        }
     }
 
     #[test]
@@ -1403,20 +1417,20 @@ mod tests {
                 })
                 .unwrap();
         };
+        assert!(!cache.poll(), "too soon to test the network");
         // However old the failures are, redrawing the page asks for nothing.
         for entry in cache.entries.values_mut() {
             entry.stored = Instant::now() - NEGATIVE_TTL;
         }
         assert!(show(&mut cache).is_empty());
-        assert!(!cache.poll(), "too soon to test the network");
-        cache.cut_off_at = long_ago();
+        wait_for_probe(&mut cache);
         cache.set_window_shown(false);
         assert!(!cache.poll(), "nobody is looking");
         cache.set_window_shown(true);
         // Still offline: one request per interval, by a different cover.
         let mut tried = HashSet::new();
         for _ in 0..3 {
-            cache.cut_off_at = long_ago();
+            wait_for_probe(&mut cache);
             assert!(cache.poll());
             let probe = show(&mut cache);
             assert_eq!(probe.len(), 1);
@@ -1426,7 +1440,7 @@ mod tests {
             assert!(show(&mut cache).is_empty());
             assert!(tried.insert(probe[0].clone()));
         }
-        cache.cut_off_at = long_ago();
+        wait_for_probe(&mut cache);
         assert!(cache.poll());
         let probe = show(&mut cache);
         finish(&mut cache, &probe[0], true);
@@ -1449,7 +1463,7 @@ mod tests {
     fn the_network_is_not_tested_for_covers_that_left_the_screen_or_do_not_exist() {
         let mut cache = offline_cache();
         cut_off(&mut cache, "https://i.ytimg.com/gone");
-        cache.cut_off_at = long_ago();
+        wait_for_probe(&mut cache);
         assert!(cache.poll());
         // The page that showed it was closed, so nothing asked for it.
         assert!((0..20).all(|_| !cache.poll()));
@@ -1457,7 +1471,7 @@ mod tests {
         for _ in 0..=RETRY_AFTER.len() {
             cache.insert("https://i.ytimg.com/404".into(), SIDE, None);
         }
-        cache.cut_off_at = long_ago();
+        wait_for_probe(&mut cache);
         cache.revive_unreachable();
         assert!(!cache.poll());
         assert!(cache.entries.values().all(|entry| !entry.retry_due()));
