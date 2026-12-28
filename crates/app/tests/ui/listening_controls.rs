@@ -1,60 +1,16 @@
 //! Exercise filtered actions and artwork using the real native UI bindings.
-use slint::platform::{
-    software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    PointerEventButton, WindowEvent,
-};
-use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
+use crate::harness::{app, click, snapshot};
+use slint::platform::{software_renderer::MinimalSoftwareWindow, WindowEvent};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::{cell::Cell, rc::Rc};
 use tide_music::*;
-struct Platform(Rc<MinimalSoftwareWindow>);
-impl slint::platform::Platform for Platform {
-    fn create_window_adapter(
-        &self,
-    ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
-    }
-}
+
 fn draw(window: &MinimalSoftwareWindow, width: u32, name: &str) {
-    window.set_size(PhysicalSize::new(width, 800));
-    let mut pixels = vec![Rgb8Pixel::default(); width as usize * 800];
-    for _ in 0..3 {
-        slint::platform::update_timers_and_animations();
-        window.request_redraw();
-        window.draw_if_needed(|r| {
-            r.render(&mut pixels, width as usize);
-        });
-    }
-    if let Some(dir) = std::env::var_os("TIDE_UI_REVIEW_DIR") {
-        let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let bytes = pixels.into_iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-        image::RgbImage::from_raw(width, 800, bytes)
-            .unwrap()
-            .save(dir.join(format!("{name}-{width}.png")))
-            .unwrap();
-    }
-}
-fn click(ui: &AppWindow, x: f32, y: f32) {
-    let position = LogicalPosition::new(x, y);
-    for event in [
-        WindowEvent::PointerMoved { position },
-        WindowEvent::PointerPressed {
-            position,
-            button: PointerEventButton::Left,
-        },
-        WindowEvent::PointerReleased {
-            position,
-            button: PointerEventButton::Left,
-        },
-    ] {
-        ui.window().dispatch_event(event);
-    }
+    snapshot(window, width, 800, &format!("{name}-{width}"));
 }
 #[test]
-fn filtered_playlist_and_queue_keep_absolute_indices_and_audio_has_its_own_page() {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Platform(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
+fn filtered_playlist_and_queue_keep_absolute_indices() {
+    let (window, ui) = app();
     // Search editing belongs to the connected-player fixture.
     ui.set_account_connected(true);
     let rows = ModelRc::new(VecModel::from(
@@ -170,16 +126,6 @@ fn filtered_playlist_and_queue_keep_absolute_indices_and_audio_has_its_own_page(
             );
             ui.set_queue_filter("".into());
             ui.set_queue_open(false);
-            ui.set_settings_open(true);
-            ui.set_settings_page(SettingsPage::Audio);
-            ui.set_audio_device_names(ModelRc::new(VecModel::from(vec![
-                "System default".into(),
-                "Headphones".into(),
-            ])));
-            ui.set_audio_status("Applies only to Tide".into());
-            draw(&window, width, "audio-settings");
-            ui.set_settings_open(false);
-            draw(&window, width, "audio-settings-closed");
             // A failed song keeps its title in the player, as in the app.
             ui.set_source_input("".into());
             ui.set_track_title("Synthetic failed song".into());

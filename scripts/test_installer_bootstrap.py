@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -76,6 +77,27 @@ class InstallerBootstrapTests(unittest.TestCase):
                     self.assertEqual(list(root.glob("TideSetup-*")), [], "Setup unpacked its payload to TEMP")
                     self.assertEqual(list(local.iterdir()), [], "A rejected payload changed the install root")
 
+    def test_failed_build_leaves_no_staging_files(self):
+        with tempfile.TemporaryDirectory(prefix="tide-build-test-") as temporary:
+            root = Path(temporary).resolve()
+            for name in ("scripts/build-installer.ps1", "scripts/install-common.ps1", "Cargo.toml",
+                         "ui/assets/tide.ico", "installer/app.manifest", "installer/InstallEngine.cs"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, root / name)
+            (root / "installer/TideSetup.cs").write_text("not C#", encoding="utf-8")
+            (root / "scripts/check-preview-package.py").write_text("", encoding="utf-8")
+            package = root / "package.zip"
+            package.write_bytes(b"fixture, never opened")
+            for _ in range(2):  # The second build used to stop at the first one's leftovers.
+                result = subprocess.run(
+                    [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                     str(root / "scripts/build-installer.ps1"), "-Package", str(package)],
+                    capture_output=True, text=True, timeout=60,
+                    env=dict(os.environ, PSModulePath=str(POWERSHELL.parent / "Modules")))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Installer compilation failed", result.stderr)
+                self.assertEqual(list((root / "dist").iterdir()), [])
+
     def test_payload_gate_and_engine(self):
         with tempfile.TemporaryDirectory(prefix="tide-bootstrap-test-") as temporary:
             output = compile_tests(Path(temporary))
@@ -100,8 +122,7 @@ class InstallerBootstrapTests(unittest.TestCase):
         script = (
             f". '{ROOT / 'scripts/install-common.ps1'}'\n"
             f"$links = Get-TideShortcuts '{release}' '{install_root}'\n"
-            "$shortcuts = @{}; foreach ($name in $links.Keys) { $shortcuts[$name] = $links[$name] }\n"
-            f"@{{ registration = Get-TideUninstallRegistration '{release}' '{install_root}' '1.2.3'; links = $shortcuts;"
+            f"@{{ registration = Get-TideUninstallRegistration '{release}' '{install_root}' '1.2.3'; links = $links;"
             " payload = @(Get-TidePayloadNames -BrowserHost -NativeLogin) } | ConvertTo-Json -Depth 5 -Compress\n"
         )
         result = subprocess.run([str(POWERSHELL), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"],

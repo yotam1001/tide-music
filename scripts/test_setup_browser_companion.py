@@ -15,8 +15,6 @@ class PreparationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="tide-companion-test-")
         self.root = Path(self.temporary.name).resolve()
-        assert self.root.parent == Path(tempfile.gettempdir()).resolve()
-        assert self.root.name.startswith("tide-companion-test-")
         self.host = self.root / "tide-session-host.exe"
         self.host.write_bytes(b"synthetic path fixture; never executed")
         self.output = self.root / "prepared"

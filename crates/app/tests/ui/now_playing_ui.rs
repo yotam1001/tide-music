@@ -1,45 +1,12 @@
 //! Native render check of Now Playing's backdrop, with synthetic artwork and
 //! no account: a static, seamless gradient that never moves.
-use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::{ComponentHandle, PhysicalSize, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
-use std::rc::Rc;
-use tide_music::{lyrics_effects::Backdrop, AppWindow, ControlMotion};
-
-struct Platform(Rc<MinimalSoftwareWindow>);
-impl slint::platform::Platform for Platform {
-    fn duration_since_start(&self) -> std::time::Duration {
-        crate::support::now()
-    }
-    fn create_window_adapter(
-        &self,
-    ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
-    }
-}
+use crate::harness::{snapshot, stepped_app};
+use slint::platform::software_renderer::MinimalSoftwareWindow;
+use slint::{ComponentHandle, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
+use tide_music::{lyrics_effects::Backdrop, ControlMotion};
 
 fn render(window: &MinimalSoftwareWindow) -> Vec<Rgb8Pixel> {
-    let mut pixels = vec![Rgb8Pixel::default(); 1140 * 800];
-    for _ in 0..3 {
-        crate::support::advance_ms(16);
-        slint::platform::update_timers_and_animations();
-        window.request_redraw();
-        window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, 1140);
-        });
-    }
-    if let Some(dir) = std::env::var_os("TIDE_UI_REVIEW_DIR") {
-        let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        image::RgbImage::from_raw(
-            1140,
-            800,
-            pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect(),
-        )
-        .unwrap()
-        .save(dir.join("now-playing-ambient.png"))
-        .unwrap();
-    }
-    pixels
+    snapshot(window, 1140, 800, "now-playing-ambient")
 }
 
 /// A strip left of the cover, below the close button: backdrop only.
@@ -56,11 +23,8 @@ fn settle(window: &MinimalSoftwareWindow) -> Vec<Rgb8Pixel> {
 
 #[test]
 fn backdrop_is_static_and_seamless_while_playing() {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Platform(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
+    let (window, ui) = stepped_app();
     ui.show().unwrap();
-    window.set_size(PhysicalSize::new(1140, 800));
     let mut cover = SharedPixelBuffer::<Rgba8Pixel>::new(96, 96);
     for (i, pixel) in cover.make_mut_slice().iter_mut().enumerate() {
         let (x, y) = (i % 96, i / 96);

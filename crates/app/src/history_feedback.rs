@@ -31,6 +31,21 @@ impl Listening {
         if p.generation != generation || !p.position.is_finite() || !p.duration.is_finite() {
             return None;
         }
+        // Recovering playback (a new output device, Retry, a reconnected account)
+        // reloads the song where it stopped. That is still the same listen, so
+        // it must not be sent a second time.
+        if let Some(run) = self
+            .run
+            .as_mut()
+            .filter(|r| r.submitted && r.video == video && r.generation != generation)
+        {
+            if p.loading {
+                return None;
+            }
+            if p.position > 1.0 {
+                run.generation = generation;
+            }
+        }
         if self
             .run
             .as_ref()
@@ -146,6 +161,31 @@ mod tests {
             .observe(2, "K4DyBUG242c", &replay, start + Duration::from_secs(33))
             .is_none());
         assert_eq!(history.run.as_ref().unwrap().seconds, 0.0);
+    }
+    #[test]
+    fn recovering_the_same_song_does_not_submit_it_again() {
+        let start = Instant::now();
+        let mut history = Listening::default();
+        let listen = |history: &mut Listening, generation, range: std::ops::Range<u64>| {
+            range.fold(false, |ready, second| {
+                let mut p = snapshot(second as f64);
+                p.generation = generation;
+                let at = start + Duration::from_secs(second);
+                ready | history.observe(generation, "K4DyBUG242c", &p, at).is_some()
+            })
+        };
+        assert!(listen(&mut history, 1, 0..40));
+        history.submitted(1);
+        let mut loading = snapshot(0.0);
+        loading.generation = 2;
+        loading.loading = true;
+        history.observe(2, "K4DyBUG242c", &loading, start + Duration::from_secs(40));
+        assert!(
+            !listen(&mut history, 2, 40..90),
+            "one listen, one submission"
+        );
+        // Starting the song over is a new listen.
+        assert!(listen(&mut history, 3, 0..40));
     }
     #[test]
     fn seeks_paused_buffering_sleep_and_frozen_end_do_not_fake_listening() {

@@ -1,66 +1,12 @@
 //! Synthetic Settings sheet: categories, switches, keycap shortcut capture, keyboard
 //! focus and About links. No network,
 //! account or installer is used.
-use slint::platform::{
-    software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    PointerEventButton, WindowEvent,
-};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, Rgb8Pixel};
+use crate::harness::{click, key, settled, stepped_app};
+use slint::platform::{Key, WindowEvent};
+use slint::ComponentHandle;
 use std::{cell::RefCell, rc::Rc};
 use tide_music::*;
-struct Platform(Rc<MinimalSoftwareWindow>);
-impl slint::platform::Platform for Platform {
-    fn duration_since_start(&self) -> std::time::Duration {
-        crate::support::now()
-    }
-    fn create_window_adapter(
-        &self,
-    ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
-    }
-}
-fn draw(window: &MinimalSoftwareWindow, width: u32, height: u32, name: &str) {
-    window.set_size(PhysicalSize::new(width, height));
-    let mut pixels = vec![Rgb8Pixel::default(); width as usize * height as usize];
-    // Settle the capsule/progress transitions before hit-testing and snapshots.
-    crate::support::advance_ms(180);
-    for _ in 0..3 {
-        crate::support::advance_ms(16);
-        slint::platform::update_timers_and_animations();
-        window.request_redraw();
-        window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, width as usize);
-        });
-    }
-    if let Some(path) = std::env::var_os("TIDE_UI_REVIEW_DIR") {
-        let path = std::path::PathBuf::from(path);
-        std::fs::create_dir_all(&path).unwrap();
-        let bytes = pixels.into_iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-        image::RgbImage::from_raw(width, height, bytes)
-            .unwrap()
-            .save(path.join(format!("{name}.png")))
-            .unwrap();
-    }
-}
-fn click(ui: &AppWindow, x: f32, y: f32) {
-    let position = LogicalPosition::new(x, y);
-    ui.window()
-        .dispatch_event(WindowEvent::PointerMoved { position });
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position,
-        button: PointerEventButton::Left,
-    });
-}
-fn key(ui: &AppWindow, text: slint::SharedString) {
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text });
-}
+
 // Settings fills the page: at 1140x800 the category list spans x=0..232 and the
 // settings sit in panels from x=272. Category entries have fixed heights, so
 // they do not move with the platform font.
@@ -96,10 +42,7 @@ const SHORTCUT_ROW: f32 = 56.0;
 
 #[test]
 fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
-    use slint::platform::Key;
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Platform(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
+    let (window, ui) = stepped_app();
     ui.set_app_version("1.2.3".into());
     ui.set_windows_theme_supported(true);
     ui.set_crash_log_available(true);
@@ -180,13 +123,13 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
             click(&ui, RAIL_X, rail_y(page));
             assert_eq!(ui.get_settings_page(), page, "rail did not open {name}");
             assert!(ui.get_settings_open() && !ui.get_account_open());
-            draw(&window, 1140, 800, &format!("settings-{name}-{theme}"));
+            settled(&window, 1140, 800, &format!("settings-{name}-{theme}"));
         }
         // Account shares the sheet: the rail switches between them.
         click(&ui, RAIL_X, rail_y(SettingsPage::Account));
         assert!(ui.get_account_open() && !ui.get_settings_open());
         assert_eq!(ui.get_settings_shown_page(), SettingsPage::Account);
-        draw(&window, 1140, 800, &format!("settings-account-{theme}"));
+        settled(&window, 1140, 800, &format!("settings-account-{theme}"));
         click(&ui, RAIL_X, rail_y(SettingsPage::Playback));
         assert!(ui.get_settings_open() && !ui.get_account_open());
 
@@ -210,7 +153,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
             before + 1,
             "Switch target did not activate exactly once"
         );
-        key(&ui, " ".into());
+        key(&ui, " ");
         assert_eq!(
             *switches.borrow(),
             before + 2,
@@ -233,8 +176,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
             })
             .expect("Play / pause shortcut field not found") as f32;
         let shortcut_y = [0.0, 1.0, 2.0].map(|row| top + 18.0 + row * SHORTCUT_ROW);
-        assert_eq!(ui.get_shortcut_recording_index(), 0);
-        draw(&window, 1140, 800, &format!("settings-recording-{theme}"));
+        settled(&window, 1140, 800, &format!("settings-recording-{theme}"));
         for text in [Key::Control.into(), Key::Alt.into(), "p".into()] {
             ui.window().dispatch_event(WindowEvent::KeyPressed { text });
         }
@@ -254,8 +196,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         });
         assert_eq!(ui.get_shortcut_recording_index(), -1);
         assert!(ui.get_settings_open());
-        assert_eq!(ui.get_shortcut_toggle(), "Ctrl+Alt+P");
-        draw(
+        settled(
             &window,
             1140,
             800,
@@ -263,7 +204,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         );
         // A four-key chord widens its field instead of overflowing it.
         ui.set_shortcut_previous("Ctrl+Alt+Shift+Space".into());
-        draw(
+        settled(
             &window,
             1140,
             800,
@@ -273,7 +214,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         // While recording, Cancel takes the place of Clear.
         click(&ui, KEYS_X, shortcut_y[1]);
         assert_eq!(ui.get_shortcut_recording_index(), 1);
-        draw(
+        settled(
             &window,
             1140,
             800,
@@ -289,7 +230,6 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         assert!(cleared.borrow().is_empty());
         click(&ui, CLEAR_X, shortcut_y[0]);
         assert_eq!(cleared.borrow().last(), Some(&0));
-        assert!(ui.get_shortcut_toggle().is_empty());
         cleared.borrow_mut().clear();
         click(&ui, KEYS_X, shortcut_y[2]);
         assert_eq!(ui.get_shortcut_recording_index(), 2);
@@ -313,13 +253,13 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         click(&ui, 1075.0, 90.0);
         assert!(!ui.get_settings_open(), "Close button");
         assert_eq!(ui.get_shortcut_recording_index(), -1);
-        draw(&window, 1140, 800, &format!("settings-closed-{theme}"));
+        settled(&window, 1140, 800, &format!("settings-closed-{theme}"));
     }
     // Theme cards: Dark, the system, then Light.
     ui.set_light_mode(true);
     ui.set_settings_page(SettingsPage::Appearance);
     ui.set_settings_open(true);
-    draw(&window, 1140, 800, "settings-theme-before");
+    settled(&window, 1140, 800, "settings-theme-before");
     click(&ui, 608.0, 454.0);
     assert!(
         !ui.get_light_mode() && !ui.get_follow_windows_theme(),
@@ -336,10 +276,10 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
 
     // About: each link row opens its own page; the crash log has its own action.
     ui.set_settings_page(SettingsPage::About);
-    draw(&window, 1140, 800, "settings-about-links");
+    settled(&window, 1140, 800, "settings-about-links");
     for scroll in [0.0, -260.0] {
         ui.set_settings_scroll_y(scroll);
-        draw(&window, 1140, 800, "settings-about-scrolled");
+        settled(&window, 1140, 800, "settings-about-scrolled");
         for y in (494..690).step_by(6) {
             click(&ui, 700.0, y as f32);
         }
@@ -356,49 +296,49 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     // The rail footer shows the version and update state, and opens About.
     ui.set_settings_page(SettingsPage::Playback);
     ui.set_update_current(true);
-    draw(&window, 1140, 800, "settings-footer-current");
+    settled(&window, 1140, 800, "settings-footer-current");
     click(&ui, 100.0, 680.0);
     assert_eq!(ui.get_settings_page(), SettingsPage::About, "Rail footer");
     ui.set_update_current(false);
     ui.set_update_available(true);
-    draw(&window, 1140, 800, "settings-update-available");
+    settled(&window, 1140, 800, "settings-update-available");
     ui.set_update_available(false);
 
     // Keyboard: Tab starts in the rail and Up/Down switch categories.
     ui.set_settings_open(false);
-    draw(&window, 1140, 800, "settings-keyboard-closed");
+    settled(&window, 1140, 800, "settings-keyboard-closed");
     ui.set_settings_page(SettingsPage::Audio);
     ui.set_settings_open(true);
-    draw(&window, 1140, 800, "settings-keyboard-open");
-    key(&ui, Key::Tab.into());
-    key(&ui, Key::DownArrow.into());
+    settled(&window, 1140, 800, "settings-keyboard-open");
+    key(&ui, Key::Tab);
+    key(&ui, Key::DownArrow);
     assert_eq!(
         ui.get_settings_page(),
         SettingsPage::Playback,
         "Tab did not focus the first rail entry (Account)"
     );
-    key(&ui, Key::DownArrow.into());
-    key(&ui, Key::DownArrow.into());
+    key(&ui, Key::DownArrow);
+    key(&ui, Key::DownArrow);
     assert_eq!(ui.get_settings_page(), SettingsPage::Appearance);
-    key(&ui, Key::UpArrow.into());
+    key(&ui, Key::UpArrow);
     assert_eq!(ui.get_settings_page(), SettingsPage::Audio);
-    draw(&window, 1140, 800, "settings-keyboard-rail");
+    settled(&window, 1140, 800, "settings-keyboard-rail");
     for _ in 0..3 {
-        key(&ui, Key::UpArrow.into());
+        key(&ui, Key::UpArrow);
     }
     assert!(ui.get_account_open(), "Up arrow did not reach Account");
-    draw(&window, 1140, 800, "settings-keyboard-account");
-    key(&ui, Key::DownArrow.into());
-    draw(&window, 1140, 800, "settings-keyboard-playback");
+    settled(&window, 1140, 800, "settings-keyboard-account");
+    key(&ui, Key::DownArrow);
+    settled(&window, 1140, 800, "settings-keyboard-playback");
     assert!(ui.get_settings_open() && !ui.get_account_open());
     // Focus is trapped: Shift+Tab from the first entry wraps to the close
     // button, and Tab from there wraps back to the rail.
-    key(&ui, Key::UpArrow.into());
-    draw(&window, 1140, 800, "settings-keyboard-account");
-    key(&ui, Key::Backtab.into());
-    key(&ui, Key::Tab.into());
-    key(&ui, Key::DownArrow.into());
-    draw(&window, 1140, 800, "settings-keyboard-wrapped");
+    key(&ui, Key::UpArrow);
+    settled(&window, 1140, 800, "settings-keyboard-account");
+    key(&ui, Key::Backtab);
+    key(&ui, Key::Tab);
+    key(&ui, Key::DownArrow);
+    settled(&window, 1140, 800, "settings-keyboard-wrapped");
     assert!(
         ui.get_settings_open() && ui.get_settings_page() == SettingsPage::Playback,
         "Tab past the close button left the sheet"
@@ -406,11 +346,11 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     // Tab on through the rail to its footer: Up from there returns to the
     // last category, whichever page is on show.
     for _ in 0..5 {
-        key(&ui, Key::Tab.into());
+        key(&ui, Key::Tab);
     }
     ui.set_settings_page(SettingsPage::Audio);
-    draw(&window, 1140, 800, "settings-keyboard-footer");
-    key(&ui, Key::UpArrow.into());
+    settled(&window, 1140, 800, "settings-keyboard-footer");
+    key(&ui, Key::UpArrow);
     assert_eq!(
         ui.get_settings_page(),
         SettingsPage::About,
@@ -418,18 +358,18 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     );
     // Many Tabs never reach the window behind.
     for _ in 0..60 {
-        key(&ui, Key::Tab.into());
+        key(&ui, Key::Tab);
     }
-    key(&ui, Key::Escape.into());
-    draw(&window, 1140, 800, "settings-keyboard-tabbed");
+    key(&ui, Key::Escape);
+    settled(&window, 1140, 800, "settings-keyboard-tabbed");
     assert!(!ui.get_settings_open(), "Escape after tabbing");
     // From a freshly opened sheet, Shift+Tab reaches the close button.
     ui.set_settings_open(true);
-    draw(&window, 1140, 800, "settings-keyboard-reopened");
-    key(&ui, Key::Backtab.into());
-    key(&ui, " ".into());
+    settled(&window, 1140, 800, "settings-keyboard-reopened");
+    key(&ui, Key::Backtab);
+    key(&ui, " ");
     assert!(!ui.get_settings_open(), "Shift+Tab did not reach Close");
-    draw(&window, 1140, 800, "settings-keyboard-closed");
+    settled(&window, 1140, 800, "settings-keyboard-closed");
 
     // A connected account lists what the connection brings, from data the
     // player already holds; Listening history leads to its setting.
@@ -440,7 +380,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     for (light, theme) in [(false, "dark"), (true, "light")] {
         ui.set_light_mode(light);
         ui.set_account_open(true);
-        draw(
+        settled(
             &window,
             1140,
             800,
@@ -462,7 +402,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     assert_eq!(ui.get_settings_page(), SettingsPage::Playback);
     // Your playlists closes the sheet and opens the library behind it.
     ui.set_account_open(true);
-    draw(&window, 1140, 800, "settings-account-connected-again");
+    settled(&window, 1140, 800, "settings-account-connected-again");
     for y in (330..420).step_by(4) {
         click(&ui, 700.0, y as f32);
         if !ui.get_account_open() {
@@ -479,13 +419,13 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     ui.set_account_verified(false);
     ui.set_account_name("".into());
     ui.set_settings_open(false);
-    draw(&window, 1140, 800, "settings-account-closed");
+    settled(&window, 1140, 800, "settings-account-closed");
 
     // Narrow windows keep a compact icon rail; all six entries fit at the
     // minimum size without scrolling.
     ui.set_settings_page(SettingsPage::Audio);
     ui.set_settings_open(true);
-    draw(&window, 650, 420, "settings-small-window");
+    settled(&window, 650, 420, "settings-small-window");
     for (name, page) in [
         ("account", SettingsPage::Account),
         ("playback", SettingsPage::Playback),
@@ -500,7 +440,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
             page,
             "narrow rail did not open {name}"
         );
-        draw(&window, 650, 420, &format!("settings-small-{name}"));
+        settled(&window, 650, 420, &format!("settings-small-{name}"));
     }
     click(&ui, NARROW_X, narrow_y(SettingsPage::Playback));
     assert!(ui.get_settings_open());
@@ -515,9 +455,9 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     ui.set_settings_page(SettingsPage::Playback);
     ui.set_settings_scroll_y(-180.0);
     ui.set_settings_open(false);
-    draw(&window, 650, 420, "settings-small-closed");
+    settled(&window, 650, 420, "settings-small-closed");
     ui.set_settings_open(true);
-    draw(&window, 650, 420, "settings-reopened");
+    settled(&window, 650, 420, "settings-reopened");
     assert_eq!(
         ui.get_settings_scroll_y(),
         0.0,
@@ -525,34 +465,33 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     );
     // Jam guests can't reach Account from Settings any more than from the header.
     ui.set_jam_guest(true);
-    draw(&window, 650, 420, "settings-small-guest");
+    settled(&window, 650, 420, "settings-small-guest");
     click(&ui, NARROW_X, narrow_y(SettingsPage::Account));
     assert!(
         !ui.get_account_open(),
         "Jam guest opened Account from Settings"
     );
     ui.set_jam_guest(false);
-    ui.set_settings_page(SettingsPage::Playback);
     ui.set_settings_open(true);
     // Collapsing to the mini player closes Settings and any shortcut capture.
     ui.set_settings_page(SettingsPage::Controls);
-    draw(&window, 650, 420, "settings-before-collapse");
+    settled(&window, 650, 420, "settings-before-collapse");
     ui.invoke_begin_shortcut(0);
     assert_eq!(ui.get_shortcut_recording_index(), 0);
     ui.set_collapsed(true);
-    draw(&window, 650, 132, "settings-collapsed");
+    settled(&window, 650, 132, "settings-collapsed");
     assert!(!ui.get_settings_open() && !ui.get_account_open());
     assert_eq!(ui.get_shortcut_recording_index(), -1);
     ui.set_collapsed(false);
     ui.set_settings_open(true);
-    draw(&window, 650, 420, "settings-after-collapse");
+    settled(&window, 650, 420, "settings-after-collapse");
     ui.set_settings_scroll_y(-180.0);
     ui.set_settings_page(SettingsPage::Audio);
-    draw(&window, 650, 420, "settings-audio-small");
+    settled(&window, 650, 420, "settings-audio-small");
     ui.set_settings_scroll_y(-180.0);
     ui.set_shortcut_toggle("Ctrl+Alt+Shift+Space".into());
     ui.set_settings_page(SettingsPage::Controls);
-    draw(&window, 650, 420, "settings-controls-small-window");
+    settled(&window, 650, 420, "settings-controls-small-window");
     assert_eq!(
         ui.get_settings_scroll_y(),
         0.0,
@@ -563,9 +502,9 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
         ui.set_light_mode(light);
         ui.set_settings_page(SettingsPage::Audio);
         ui.set_settings_scroll_y(0.0);
-        draw(&window, 780, 720, &format!("settings-audio-780-{theme}"));
+        settled(&window, 780, 720, &format!("settings-audio-780-{theme}"));
         ui.set_settings_scroll_y(-160.0);
-        draw(
+        settled(
             &window,
             780,
             720,

@@ -101,15 +101,18 @@ fn incomplete_or_invalid_private_relay_configuration_fails_before_listening() {
         "https://jam.example.test",
     ]);
     rejected(&["relay", "--port", "0", "--create-key-file", path]);
-    rejected(&[
-        "relay",
-        "--port",
-        "0",
-        "--public-endpoint",
-        "https://jam.example.test",
-        "--create-key-file",
-        path,
-    ]);
+    let rejects_endpoint = |endpoint: &str| {
+        rejected(&[
+            "relay",
+            "--port",
+            "0",
+            "--public-endpoint",
+            endpoint,
+            "--create-key-file",
+            path,
+        ])
+    };
+    rejects_endpoint("https://jam.example.test");
     for data in [
         "".to_owned(),
         "bad".into(),
@@ -117,26 +120,10 @@ fn incomplete_or_invalid_private_relay_configuration_fails_before_listening() {
         "a".repeat(64) + "extra",
     ] {
         fs::write(path, data).unwrap();
-        rejected(&[
-            "relay",
-            "--port",
-            "0",
-            "--public-endpoint",
-            "https://jam.example.test",
-            "--create-key-file",
-            path,
-        ]);
+        rejects_endpoint("https://jam.example.test");
     }
     fs::write(path, "a".repeat(64)).unwrap();
-    rejected(&[
-        "relay",
-        "--port",
-        "0",
-        "--public-endpoint",
-        "http://127.0.0.1:1234",
-        "--create-key-file",
-        path,
-    ]);
+    rejects_endpoint("http://127.0.0.1:1234");
     rejected(&[
         "host",
         "--endpoint",
