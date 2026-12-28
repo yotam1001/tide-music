@@ -1,16 +1,20 @@
 //! One-time notices in the corner: a crash notice after Tide closed
-//! unexpectedly, and a single request to star Tide on GitHub.
+//! unexpectedly, a first-run Discord activity opt-in, and a single request
+//! to star Tide on GitHub.
 use super::*;
 
 pub const STAR_URL: &str = "https://github.com/yotam1001/tide-music";
 /// Ask only after Tide has been opened a few times, and a while into a session.
 const STAR_AFTER_LAUNCHES: u32 = 3;
 const STAR_DELAY: Duration = Duration::from_secs(90);
+/// Offer opt-in Discord activity shortly after the very first launch.
+const DISCORD_DELAY: Duration = Duration::from_secs(6);
 
 /// Matches the `app-prompt` values in `ui/main.slint`.
 pub const NONE: i32 = 0;
 pub const STAR: i32 = 1;
 pub const CRASH: i32 = 2;
+pub const DISCORD: i32 = 3;
 
 fn crash_log_path() -> Option<PathBuf> {
     Some(settings_path()?.parent()?.join("crash.log"))
@@ -34,6 +38,10 @@ pub fn unseen_crash(stamp: Option<u64>, seen: u64) -> bool {
 
 pub fn star_due(launches: u32, done: bool) -> bool {
     !done && launches >= STAR_AFTER_LAUNCHES
+}
+
+pub fn discord_due(launches: u32, done: bool, already_enabled: bool) -> bool {
+    !done && !already_enabled && launches == 1
 }
 
 fn reveal_crash_log() -> Result<(), String> {
@@ -69,6 +77,7 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow, enabled: bool) {
         });
     }
     {
+        let state = state.clone();
         let weak = ui.as_weak();
         ui.on_app_prompt_answer(move |accepted| {
             let Some(u) = weak.upgrade() else { return };
@@ -80,6 +89,16 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow, enabled: bool) {
             let result = match prompt {
                 STAR => crate::platform::open_web_page(STAR_URL),
                 CRASH => reveal_crash_log(),
+                DISCORD => {
+                    let mut s = state.borrow_mut();
+                    s.settings.discord_application_id = default_discord_application_id();
+                    u.set_discord_application_id(s.settings.discord_application_id.clone().into());
+                    s.settings.discord_presence = true;
+                    u.set_discord_presence_enabled(true);
+                    s.settings.discord_prompt_done = true;
+                    save(&s.settings);
+                    Ok(())
+                }
                 _ => Ok(()),
             };
             if let Err(error) = result {
@@ -104,6 +123,30 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow, enabled: bool) {
         return;
     }
     save(&s.settings);
+    if discord_due(
+        s.settings.launches,
+        s.settings.discord_prompt_done,
+        s.settings.discord_presence,
+    ) {
+        drop(s);
+        let state = state.clone();
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(DISCORD_DELAY, move || {
+            let Some(u) = weak.upgrade() else { return };
+            if u.get_app_prompt() != NONE {
+                return;
+            }
+            let mut s = state.borrow_mut();
+            if s.settings.discord_prompt_done || s.settings.discord_presence {
+                return;
+            }
+            // Mark it before showing, so it never comes back.
+            s.settings.discord_prompt_done = true;
+            save(&s.settings);
+            u.set_app_prompt(DISCORD);
+        });
+        return;
+    }
     if !star_due(s.settings.launches, s.settings.star_prompt_done) {
         return;
     }
@@ -137,6 +180,14 @@ mod tests {
         assert!(star_due(3, false));
         assert!(star_due(40, false));
         assert!(!star_due(40, true));
+    }
+
+    #[test]
+    fn discord_prompt_shows_once_on_first_launch_when_off() {
+        assert!(discord_due(1, false, false));
+        assert!(!discord_due(1, true, false));
+        assert!(!discord_due(1, false, true));
+        assert!(!discord_due(2, false, false));
     }
 
     #[test]
