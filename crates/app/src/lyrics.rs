@@ -183,6 +183,7 @@ fn clear(ui: &AppWindow) {
 }
 
 pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
+    tide_music::lyrics_effects::install(ui);
     let runtime = Rc::new(RefCell::new(Runtime::default()));
     {
         let runtime = runtime.clone();

@@ -14,7 +14,14 @@ use zeroize::Zeroizing;
 const FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 const RETRY_DELAY: Duration = Duration::from_secs(20);
-const RECENT_CAPACITY: usize = 6;
+/// How long a song that has already played may reuse its address when clicked.
+/// The clock starts when the address is found, up to a song before it plays, so
+/// ten minutes can end before going back even once. Twenty cover about the last
+/// three songs, of the six hours or so that YouTube signs an address for.
+const REPLAY_FOR: Duration = Duration::from_secs(20 * 60);
+/// Songs mpv extracted itself are kept too, so this is twice the number that
+/// was enough when only prepared songs were. An entry is about 2 KB.
+const RECENT_CAPACITY: usize = 12;
 #[cfg(any(windows, unix))]
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(45);
 /// Failing for this long points at the connection, not at the song.
@@ -40,7 +47,11 @@ pub struct PreparedStream {
     options: Value,
     prepared_at: Instant,
     fresh_for: Duration,
+    /// Longest reuse after it has played once; never shorter than `fresh_for`.
+    replay_for: Duration,
     safe_until: Option<SystemTime>,
+    /// mpv has opened this address before.
+    played: bool,
 }
 
 struct State {
@@ -51,6 +62,7 @@ struct State {
     /// An extraction a load is now waiting for. While it runs, requests for
     /// another upcoming song wait in `deferred`: only one resolver ever exists.
     promoted: Option<u64>,
+    promoted_source: Option<String>,
     promoted_result: Option<(u64, Option<PreparedStream>)>,
     deferred: Option<Option<String>>,
     epoch: u64,
@@ -64,8 +76,8 @@ impl State {
     }
 
     fn remember(&mut self, source: String, stream: PreparedStream) {
-        self.recent.retain(|(k, s)| k != &source && s.is_fresh());
-        if stream.is_fresh() {
+        self.recent.retain(|(k, s)| k != &source && s.is_usable());
+        if stream.is_usable() {
             if self.recent.len() >= RECENT_CAPACITY {
                 self.recent.pop_front();
             }
@@ -73,10 +85,22 @@ impl State {
         }
     }
 
-    fn take_recent(&mut self, source: &str) -> Option<PreparedStream> {
-        let pos = self.recent.iter().position(|(k, _)| k == source)?;
-        let (_, stream) = self.recent.remove(pos)?;
-        stream.is_fresh().then_some(stream)
+    /// For a song that plays next by itself. An older address waits for a
+    /// click instead: if it failed here, the music would pause.
+    fn take_fresh(&mut self, source: &str) -> Option<PreparedStream> {
+        self.take_recent(source, PreparedStream::is_fresh)
+    }
+
+    fn take_recent(
+        &mut self,
+        source: &str,
+        accept: fn(&PreparedStream) -> bool,
+    ) -> Option<PreparedStream> {
+        let pos = self
+            .recent
+            .iter()
+            .position(|(k, s)| k == source && accept(s))?;
+        self.recent.remove(pos).map(|(_, stream)| stream)
     }
 }
 
@@ -95,6 +119,8 @@ pub(super) struct Preparation {
     requests: watch::Sender<Request>,
     promoted_notify: Notify,
     failed_slowly: AtomicBool,
+    /// The one resolver is running, even if nobody waits for its song anymore.
+    resolving: AtomicBool,
 }
 
 impl Preparation {
@@ -108,6 +134,7 @@ impl Preparation {
                     recent: VecDeque::with_capacity(RECENT_CAPACITY),
                     retry_after: None,
                     promoted: None,
+                    promoted_source: None,
                     promoted_result: None,
                     deferred: None,
                     epoch: 0,
@@ -117,6 +144,7 @@ impl Preparation {
                 requests,
                 promoted_notify: Notify::new(),
                 failed_slowly: AtomicBool::new(false),
+                resolving: AtomicBool::new(false),
             }),
             receiver,
         )
@@ -157,7 +185,7 @@ impl Preparation {
         }
         state.stash_ready();
         if let Some(ref target) = source {
-            if let Some(cached) = state.take_recent(target) {
+            if let Some(cached) = state.take_fresh(target) {
                 state.source = source;
                 state.ready = Some(cached);
                 state.retry_after = None;
@@ -188,6 +216,7 @@ impl Preparation {
         }
         // Also stops an extraction a stopped load was waiting for.
         let waiting = state.promoted.take().is_some();
+        state.promoted_source = None;
         state.promoted_result = None;
         state.deferred = None;
         state.ready = None;
@@ -215,6 +244,7 @@ impl Preparation {
         state.recent.clear();
         state.retry_after = None;
         state.promoted = None;
+        state.promoted_source = None;
         state.promoted_result = None;
         state.deferred = None;
         self.requests.send_replace(Request::default());
@@ -225,6 +255,43 @@ impl Preparation {
     pub(super) fn forget(&self, source: &str) {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         state.recent.retain(|(key, _)| key != source);
+    }
+
+    /// Keep the stream a song was just loaded with. The caller has checked
+    /// that no Stop, account change or newer song came in between.
+    pub(super) fn keep(&self, source: String, stream: PreparedStream) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.closed.load(Ordering::Acquire) {
+            state.remember(source, stream);
+        }
+    }
+
+    /// mpv opened this song's address, so a later click may reuse it for longer.
+    pub(super) fn mark_played(&self, source: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        for (key, stream) in &mut state.recent {
+            stream.played |= key == source;
+        }
+    }
+
+    /// Take over the songs another engine for the same account remembers.
+    pub(super) fn inherit(&self, other: &Self) {
+        let mut inherited = {
+            let mut state = other.state.lock().unwrap_or_else(|p| p.into_inner());
+            std::mem::take(&mut state.recent)
+        };
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        // This engine's own songs are newer, so they go last and win.
+        for (source, stream) in std::mem::take(&mut state.recent) {
+            inherited.retain(|(key, _)| key != &source);
+            inherited.push_back((source, stream));
+        }
+        for (source, stream) in inherited {
+            state.remember(source, stream);
+        }
     }
 
     /// Take a ready stream without disturbing an unrelated in-flight extraction
@@ -240,7 +307,7 @@ impl Preparation {
                 return Some(stream);
             }
         }
-        state.take_recent(source)
+        state.take_fresh(source)
     }
 
     /// Hand a load the matching prepared stream. A matching extraction that is
@@ -249,6 +316,7 @@ impl Preparation {
     pub(super) fn take_for(&self, source: &str) -> Taken {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         state.promoted = None;
+        state.promoted_source = None;
         state.promoted_result = None;
         state.deferred = None;
         let matching = state.source.as_deref() == Some(source);
@@ -258,7 +326,7 @@ impl Preparation {
             && !self.closed.load(Ordering::Acquire)
         {
             let token = self.token.load(Ordering::Acquire);
-            state.source = None;
+            state.promoted_source = state.source.take();
             state.promoted = Some(token);
             return Taken::InFlight(token);
         }
@@ -273,17 +341,18 @@ impl Preparation {
             && state.retry_after.is_none()
             && !self.closed.load(Ordering::Acquire)
         {
-            if let Some(stream) = state.take_recent(source) {
+            if let Some(stream) = state.take_recent(source, PreparedStream::is_usable) {
                 state.remember(source.to_owned(), stream.clone());
                 return Taken::Ready(stream);
             }
         }
-        let result = if matching {
+        let ready = if matching {
             state.ready.take().filter(PreparedStream::is_fresh)
         } else {
             state.stash_ready();
-            state.take_recent(source)
+            None
         };
+        let result = ready.or_else(|| state.take_recent(source, PreparedStream::is_usable));
         // Going back to a song just played should not extract it again.
         if let Some(stream) = &result {
             state.remember(source.to_owned(), stream.clone());
@@ -299,6 +368,32 @@ impl Preparation {
         });
         self.promoted_notify.notify_waiters();
         result.map_or(Taken::None, Taken::Ready)
+    }
+
+    /// Whether an extraction asked for now would start at once.
+    pub(super) fn is_idle(&self) -> bool {
+        !self.resolving.load(Ordering::Acquire)
+    }
+
+    /// Extract a loading song again, as if it had been clicked while that ran.
+    pub(super) fn refresh(&self, source: &str) -> Option<u64> {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        state.stash_ready();
+        state.source = None;
+        state.retry_after = None;
+        let token = self.token.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        state.promoted = Some(token);
+        state.promoted_source = Some(source.to_owned());
+        state.promoted_result = None;
+        self.requests.send_replace(Request {
+            source: Some(source.to_owned()),
+            token,
+            epoch: state.epoch,
+        });
+        Some(token)
     }
 
     /// The promoted extraction's result once it finished: `Some(None)` means
@@ -386,6 +481,10 @@ impl Preparation {
         }
         if state.promoted == Some(token) {
             state.promoted = None;
+            let source = state.promoted_source.take();
+            if let (Some(source), Some(stream)) = (source, &stream) {
+                state.remember(source, stream.clone());
+            }
             let failed = stream.is_none();
             state.promoted_result = Some((token, stream));
             let deferred = state.deferred.take();
@@ -455,7 +554,9 @@ async fn run_with_resolver<F, Fut>(
         if request.source.is_some() && preparation.current(request.token) {
             let token = request.token;
             // Await cleanup before starting another resolver: only one exists.
+            preparation.resolving.store(true, Ordering::Release);
             let stream = resolver(request.clone()).await;
+            preparation.resolving.store(false, Ordering::Release);
             if preparation.current(token) {
                 preparation.complete(token, stream, Instant::now());
             } else if let Some(stream) = stream {
@@ -741,7 +842,7 @@ impl Drop for CookieCopy {
 /// script, and mpv does not wait for it to return before opening the next song.
 pub(super) const DIRECT_MEDIA: &str = "^googlevideo%.com[:/]|^[^/]*%.googlevideo%.com[:/]";
 
-fn parse_stream(bytes: &[u8]) -> Option<PreparedStream> {
+pub(super) fn parse_stream(bytes: &[u8]) -> Option<PreparedStream> {
     parse_stream_at(bytes, Instant::now(), SystemTime::now())
 }
 
@@ -753,12 +854,21 @@ fn parse_stream_at(bytes: &[u8], prepared_at: Instant, now: SystemTime) -> Optio
     // Restrict pre-resolution to YouTube's media CDN. Unsupported transports
     // or formats continue through mpv's mature extractor hook instead.
     let host = parsed.host_str()?;
-    if parsed.scheme() != "https"
+    #[cfg(test)]
+    let plain = PLAIN_MEDIA.load(Ordering::Relaxed) && parsed.scheme() == "http";
+    #[cfg(not(test))]
+    let plain = false;
+    if !(parsed.scheme() == "https" || plain)
         || !(host == "googlevideo.com" || host.ends_with(".googlevideo.com"))
     {
         return None;
     }
     let (fresh_for, safe_until) = stream_lifetime(&parsed, now)?;
+    // Without a signed deadline there is nothing to justify a longer reuse. A
+    // song may also play for a while, so stop halfway to the deadline.
+    let replay_for = safe_until
+        .and_then(|deadline| deadline.duration_since(now).ok())
+        .map_or(fresh_for, |left| fresh_for.max(REPLAY_FOR.min(left / 2)));
     if info.get("acodec").and_then(Value::as_str)? == "none"
         || info.get("requested_formats").is_some_and(Value::is_array)
     {
@@ -803,7 +913,9 @@ fn parse_stream_at(bytes: &[u8], prepared_at: Instant, now: SystemTime) -> Optio
         options,
         prepared_at,
         fresh_for,
+        replay_for,
         safe_until,
+        played: false,
     })
 }
 
@@ -845,6 +957,29 @@ impl PreparedStream {
         now.saturating_duration_since(self.prepared_at) < self.fresh_for
             && self.safe_until.is_none_or(|deadline| wall_time < deadline)
     }
+
+    /// Whether a click may use it: fresh, or played before and not too old.
+    fn is_usable(&self) -> bool {
+        self.is_usable_at(Instant::now(), SystemTime::now())
+    }
+
+    fn is_usable_at(&self, now: Instant, wall_time: SystemTime) -> bool {
+        self.is_fresh_at(now, wall_time)
+            || self.played
+                && now.saturating_duration_since(self.prepared_at) < self.replay_for
+                && self.safe_until.is_none_or(|deadline| wall_time < deadline)
+    }
+
+    /// mpv has opened this address before, so it should open quickly again.
+    pub(super) fn has_played(&self) -> bool {
+        self.played
+    }
+
+    pub(super) fn played(mut self) -> Self {
+        self.played = true;
+        self
+    }
+
     pub(super) fn load_command(&self) -> Value {
         json!(["loadfile", self.url, "replace", -1, self.options])
     }
@@ -860,6 +995,10 @@ impl PreparedStream {
         stream
     }
 }
+
+/// Lets the real-mpv probe answer for media addresses over plain HTTP.
+#[cfg(test)]
+pub(super) static PLAIN_MEDIA: AtomicBool = AtomicBool::new(false);
 
 #[cfg(test)]
 mod tests {
@@ -1042,6 +1181,138 @@ mod tests {
         preparation.complete(token, Some(stream()), Instant::now());
         preparation.clear();
         assert!(!preparation.is_ready("next"));
+    }
+
+    fn expiring(seconds: u64) -> PreparedStream {
+        let until = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + seconds;
+        parse_stream(
+            json!({"url": format!("https://r1.googlevideo.com/videoplayback?expire={until}"), "acodec": "opus"})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_song_clicked_during_its_extraction_is_remembered() {
+        let (preparation, _requests) = Preparation::new();
+        preparation.set(Some("song".into()));
+        let Taken::InFlight(token) = preparation.take_for("song") else {
+            panic!("expected a promoted extraction");
+        };
+        preparation.complete(token, Some(stream()), Instant::now());
+        assert!(preparation.promoted_result(token).flatten().is_some());
+        assert!(preparation.take_for("song").is_some());
+        // Not when the account changed while it ran.
+        preparation.set(Some("late".into()));
+        let Taken::InFlight(token) = preparation.take_for("late") else {
+            panic!("expected a promoted extraction");
+        };
+        preparation.clear();
+        preparation.complete(token, Some(stream()), Instant::now());
+        assert!(preparation.take_for("late").is_none());
+    }
+
+    #[test]
+    fn a_played_song_may_be_clicked_for_longer_but_is_prepared_again() {
+        let six_hours = 6 * 60 * 60;
+        // Whether it may be played next by itself, and whether by a click.
+        let after = |stream: PreparedStream, minutes: u64| {
+            let later = Duration::from_secs(minutes * 60);
+            let (now, wall_time) = (stream.prepared_at + later, SystemTime::now() + later);
+            (
+                stream.is_fresh_at(now, wall_time),
+                stream.is_usable_at(now, wall_time),
+            )
+        };
+        assert_eq!(after(expiring(six_hours).played(), 9), (true, true));
+        assert_eq!(after(expiring(six_hours).played(), 19), (false, true));
+        assert_eq!(after(expiring(six_hours).played(), 21), (false, false));
+        // Never opened by mpv, or without a signed deadline: ten minutes.
+        assert_eq!(after(expiring(six_hours), 11), (false, false));
+        assert_eq!(after(stream().played(), 11), (false, false));
+        // The app and a crossfade see only the first, a click the second.
+        let (preparation, _requests) = Preparation::new();
+        let mut old = expiring(six_hours).played();
+        old.prepared_at = Instant::now() - FRESH_FOR;
+        preparation.keep("song".into(), old);
+        assert!(!preparation.is_ready("song"));
+        assert!(preparation.take_cached("song").is_none());
+        assert!(preparation.take_for("song").is_some());
+        // Half of what is left when that is shorter.
+        assert_eq!(expiring(30 * 60 + 30).replay_for.as_secs() / 60, 14);
+        let short = expiring(5 * 60);
+        assert_eq!(short.replay_for, short.fresh_for);
+        // A forward clock correction still ends it at once.
+        let stream = expiring(six_hours).played();
+        assert!(!stream.is_usable_at(
+            Instant::now(),
+            SystemTime::now() + Duration::from_secs(six_hours)
+        ));
+    }
+
+    #[test]
+    fn refreshing_a_loading_song_promises_its_result_and_keeps_ready_ones() {
+        let (preparation, requests) = Preparation::new();
+        preparation.set(Some("next".into()));
+        let token = requests.borrow().token;
+        preparation.complete(token, Some(stream()), Instant::now());
+        let token = preparation.refresh("song").unwrap();
+        assert_eq!(requests.borrow().source.as_deref(), Some("song"));
+        // The queue's request waits for it.
+        preparation.set(Some("next".into()));
+        assert!(preparation.current(token));
+        preparation.complete(token, Some(stream()), Instant::now());
+        assert!(preparation.promoted_result(token).flatten().is_some());
+        assert!(preparation.is_ready("song") && preparation.is_ready("next"));
+        preparation.close();
+        assert!(preparation.refresh("song").is_none());
+    }
+
+    #[test]
+    fn asking_for_a_new_extraction_keeps_the_older_address_for_a_click() {
+        let (preparation, requests) = Preparation::new();
+        let mut old = expiring(6 * 60 * 60).played();
+        old.prepared_at = Instant::now() - FRESH_FOR;
+        preparation.keep("song".into(), old);
+        preparation.set(Some("song".into()));
+        let token = requests.borrow().token;
+        assert_eq!(requests.borrow().source.as_deref(), Some("song"));
+        preparation.complete(token, None, Instant::now());
+        assert!(preparation.take_for("song").is_some());
+        // Opening marks only that song.
+        preparation.keep("other".into(), expiring(6 * 60 * 60));
+        preparation.mark_played("other");
+        let state = preparation.state.lock().unwrap();
+        assert!(state.recent.iter().all(|(_, stream)| stream.played));
+    }
+
+    #[test]
+    fn remembered_songs_are_bounded_and_move_to_a_new_engine_once() {
+        let (old, _requests) = Preparation::new();
+        for song in 0..200 {
+            old.keep(format!("song{song}"), stream().played());
+        }
+        assert_eq!(old.state.lock().unwrap().recent.len(), RECENT_CAPACITY);
+        assert!(!old.is_ready("song0"));
+        let (new, _requests) = Preparation::new();
+        new.keep("playing".into(), stream().played());
+        new.keep("song199".into(), stream().played());
+        new.inherit(&old);
+        assert_eq!(new.state.lock().unwrap().recent.len(), RECENT_CAPACITY);
+        assert!(["playing", "song199", "song198"]
+            .iter()
+            .all(|s| new.is_ready(s)));
+        assert!(!old.is_ready("song198"));
+        // A closed engine neither keeps nor inherits.
+        new.close();
+        new.keep("late".into(), stream());
+        new.inherit(&old);
+        assert!(new.state.lock().unwrap().recent.is_empty());
     }
 
     #[test]

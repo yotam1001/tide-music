@@ -93,6 +93,7 @@ fn repeated_open_mini_minimize_and_close_release_view_resources() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Platform(window.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
+    tide_music::lyrics_effects::install(&ui);
     ui.show().unwrap();
     window.set_size(PhysicalSize::new(1140, 800));
     let backdrop = Rc::new(RefCell::new(Backdrop::default()));
