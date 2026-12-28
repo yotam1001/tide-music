@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Windows: new sign-ins through Tide's Google sign-in window no longer expire
-  within hours (disables Chromium device-bound sessions on the temporary
-  sign-in browser). Existing bound sessions need one new sign-in.
+- Windows: sign-ins made in Tide's Google window should no longer expire within
+  hours. If yours keeps expiring, sign in once more after updating.
+- The song you left off on starts much faster when you press Play after opening
+  Tide. Tide gets it ready once, shortly after launch.
 - Linux: the browser companion and Zen can connect your account, and Settings
   lists PipeWire and PulseAudio outputs.
 - Linux: a cover that arrives late no longer resets the desktop's song position.
@@ -21,10 +22,32 @@
   keys reach songs you played from search before.
 - Messages such as "Queue limit reached" are visible again.
 - Jam guests can change their own appearance and window settings.
+- If you press Play while Tide is still connecting to your account at startup,
+  the song starts as soon as Tide is connected. Before, the press was lost and
+  Tide showed an error.
+- With many playlists, Tide is ready to play sooner after it opens. It no longer
+  waits for your whole library to load first.
+- Large playlists and Liked Songs show their first songs right away and add the
+  rest when they have loaded. Before, the page stayed empty until every song had
+  arrived. If the connection drops, the first songs stay and Tide offers a retry.
+- Jams: guests hear the host's skips, seeks and pauses sooner, most of all on
+  slow connections.
+- Jams survive short connection drops. The host's room stays open for almost two
+  minutes and guests keep their place for 30 seconds, instead of the Jam ending
+  after a few failed attempts.
 - Playing a song Tide had not prepared, right after one it had, starts over a
   second sooner. Its first try always failed before.
 - Going back to a song you played recently, or clicking it again, starts almost
   at once. Tide used to look its stream up again unless it had prepared it.
+- Covers on screen load before ones you have scrolled past, and they come back
+  by themselves after the connection has been down.
+- The first search suggestions, Home and Explore load sooner after Tide has been
+  idle.
+- Tide uses much less processor time when hidden in the tray, while the queue or
+  Now Playing is open, on the lyrics page and behind other apps.
+- The first time it opens, Tide offers to show what you play on Discord. This
+  stays off unless you turn it on.
+- Tide's list of trusted security certificates is up to date.
 
 ## 1.0.0 - 2026-12-22
 

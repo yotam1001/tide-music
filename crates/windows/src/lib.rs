@@ -8,9 +8,13 @@
 
 #[cfg(windows)]
 mod audio_output;
+#[cfg(windows)]
+mod moment;
 pub mod shortcuts;
 #[cfg(windows)]
 pub use audio_output::OutputWatcher;
+#[cfg(windows)]
+pub use moment::suits_optional_work;
 
 use std::ffi::c_void;
 

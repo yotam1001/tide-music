@@ -596,6 +596,11 @@ impl PlaybackHandle {
         validate_source(source).is_ok_and(|source| self.preparation.is_ready(&source.source))
     }
 
+    /// Whether the extraction last requested for this track is still running.
+    pub fn next_is_preparing(&self, source: &str) -> bool {
+        validate_source(source).is_ok_and(|source| self.preparation.is_running(&source.source))
+    }
+
     /// Report the playing position at mpv's full rate, as Jams need to keep
     /// listeners within a few hundred milliseconds. Otherwise the position is
     /// sampled only as often as the timeline needs, which saves CPU.
@@ -1606,6 +1611,9 @@ async fn run_worker(
                 match outcome {
                     // Stopped, replaced or shutting down: never send this load.
                     None => preparation.abandon(token),
+                    // This load has just waited out a failed attempt: count it as
+                    // one, as if mpv's own extractor had made it.
+                    Some(None) if preparation.failed_slowly() => fault = true,
                     Some(stream) => {
                         // A failure or timeout falls back to mpv's own extractor.
                         if stream.is_none() { preparation.abandon(token); }

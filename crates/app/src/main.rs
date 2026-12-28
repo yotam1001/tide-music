@@ -33,6 +33,7 @@ mod jam;
 #[cfg(feature = "experimental-jams")]
 mod jam_session;
 mod library_browse;
+mod library_start;
 mod library_view;
 mod listening;
 mod lyrics;
@@ -46,6 +47,7 @@ mod output_recovery;
 mod performance;
 mod platform;
 mod playback_feedback;
+mod playlist_loading;
 mod radio;
 mod scroll_stress;
 mod search_results;
@@ -54,6 +56,10 @@ mod settings_store;
 mod shortcut_capture;
 mod system_artwork;
 mod updater;
+use playlist_loading::{
+    loading_rest, offer_rest, page_note, play_chosen, playable_tracks, set_detail_partial,
+    show_partial_playlist, wait_for_rest, PendingPlay,
+};
 use tide_music::*;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -327,6 +333,8 @@ struct State {
     rejected_saved_connection: Option<Option<tide_provider::SavedConnection>>,
     connection_retry: connection::AdoptionRetry,
     connection_resume: Option<(u64, String, f64, bool)>,
+    /// The song a Play press chose while the saved account was being verified.
+    waiting_play: Option<String>,
     connection_probe: bool,
     cookie_lease: Option<tide_provider::CookieLease>,
     pending_cookie_updates: std::collections::VecDeque<tide_playback::CookieUpdate>,
@@ -338,12 +346,18 @@ struct State {
     queued_library_request: Option<tide_provider::Request>,
     library_cancel: Arc<AtomicBool>,
     library_playlists: Vec<tide_provider::Playlist>,
+    library_rest: library_start::Rest,
     library_browse: library_browse::Browse,
     recommendations: Vec<tide_provider::Card>,
     discovery: discovery::Discovery,
     detail_tracks: Vec<Track>,
     detail_playlist_page: Option<tide_provider::Request>,
     detail_playlist_refresh: PlaylistPageRefresh,
+    /// `detail_tracks` is only the start of the open playlist: the rest is
+    /// still loading, or failed to load. Never act on it as the whole list.
+    detail_partial: bool,
+    /// What the listener asked to play before the list was complete.
+    detail_play_when_complete: Option<PendingPlay>,
     related_tracks: Vec<Track>,
     detail_cover_url: Option<String>,
     /// The playlist or album shown in detail, for "Save to library".
@@ -579,6 +593,7 @@ fn request_library_view(
         && !matches!(
             &request,
             tide_provider::Request::Library
+                | tide_provider::Request::LibraryStart
                 | tide_provider::Request::LibraryAlbums
                 | tide_provider::Request::LibraryArtists
                 | tide_provider::Request::History
@@ -602,6 +617,7 @@ fn request_library_view(
             let loading_page = loading_detail_page(s);
             if loading_page
                 && s.queued_library_request.is_none()
+                && u.get_detail_open()
                 && s.library_request
                     .as_ref()
                     .is_some_and(|current| same_page(current, &request))
@@ -730,12 +746,7 @@ fn request_library_view(
             _ => None,
         };
         u.set_detail_saved(false);
-        // Playlists already in the library (own or saved) need no Save button.
-        let in_library = s
-            .detail_save_target
-            .as_ref()
-            .is_some_and(|id| s.library_playlists.iter().any(|p| &p.id == id));
-        u.set_detail_savable(s.detail_save_target.is_some() && !in_library);
+        library_start::update_savable(s, u);
         let cover_id = match &request {
             tide_provider::Request::Playlist { id, .. } | tide_provider::Request::Album { id } => {
                 Some(id.as_str())
@@ -776,6 +787,7 @@ fn request_library_view(
         );
         s.detail_playlist_page = None;
         set_playlist_page_refresh(s, u, PlaylistPageRefresh::Current);
+        set_detail_partial(s, u, false);
         u.set_previous_page(false);
         u.set_next_page(false);
         s.detail_tracks.clear();
@@ -804,7 +816,13 @@ fn request_library_view(
         .into(),
     );
     s.library_worker = Some(std::thread::spawn(move || {
-        let _ = tx.try_send(provider.execute(request, cancel));
+        // The channel holds both replies: the next request starts only after
+        // this one's final reply was received.
+        let mut partial = |response| {
+            let _ = tx.try_send(Ok(response));
+        };
+        let result = provider.execute_with_partial(request, cancel, Some(&mut partial));
+        let _ = tx.try_send(result);
     }));
 }
 
@@ -826,6 +844,7 @@ fn is_navigation(request: &tide_provider::Request) -> bool {
     matches!(
         request,
         Library
+            | LibraryStart
             | LibraryAlbums
             | LibraryArtists
             | History
@@ -999,6 +1018,7 @@ fn request_radio(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<LibraryResu
 fn require_reconnect(s: &mut State, u: &AppWindow) {
     tide_playback::session_trace("YouTube rejected the session");
     s.library_retry = None;
+    s.library_rest.stop();
     s.account_verified = false;
     s.radio_resume_when_ready = false;
     s.account_error = true;
@@ -1033,8 +1053,15 @@ fn library_failure(s: &mut State, u: &AppWindow, authentication: bool) {
         );
         return;
     }
+    // A held Play press ends with the account check it was waiting for.
+    let waited = library_start::drop_play(s, u);
     if authentication {
         require_reconnect(s, u);
+        return;
+    }
+    if waited {
+        library_start::report_unverified(s, u);
+        u.set_account_status("Request failed; check your connection and retry".into());
         return;
     }
     if let LibraryAction::Radio { generation, .. } = &s.library_action {
@@ -1073,7 +1100,14 @@ fn library_failure(s: &mut State, u: &AppWindow, authentication: bool) {
         s.account_error = false;
         u.set_error_is_account(false);
         u.set_error_retryable(s.library_retry.is_some());
-        u.set_error_message(content_failure_message(s.library_request.as_ref()).into());
+        let rest_failed = s.detail_partial
+            && matches!((&s.library_request, &s.detail_playlist_page),
+                (Some(request), Some(shown)) if same_page(request, shown));
+        if rest_failed {
+            offer_rest(s, u);
+        } else {
+            u.set_error_message(content_failure_message(s.library_request.as_ref()).into());
+        }
     }
     u.set_account_status("Request failed; check your connection and retry".into());
 }
@@ -1085,7 +1119,7 @@ fn content_failure_message(request: Option<&tide_provider::Request>) -> &'static
         Some(tide_provider::Request::Home) => {
             "Couldn't refresh Home recommendations. Retry to refresh them."
         }
-        Some(tide_provider::Request::Library) => {
+        Some(tide_provider::Request::Library | tide_provider::Request::LibraryStart) => {
             "Couldn't refresh your Library. Retry to refresh it."
         }
         Some(tide_provider::Request::LibraryAlbums) => {
@@ -1119,6 +1153,7 @@ fn content_failure_message(request: Option<&tide_provider::Request>) -> &'static
 fn content_retry_request(request: &tide_provider::Request) -> Option<tide_provider::Request> {
     match request {
         tide_provider::Request::Library
+        | tide_provider::Request::LibraryStart
         | tide_provider::Request::LibraryAlbums
         | tide_provider::Request::LibraryArtists
         | tide_provider::Request::History
@@ -1232,6 +1267,8 @@ fn stage_saved_connection(
     jam::account_changing(s, u);
     s.rejected_saved_connection = None;
     s.connection_retry = connection::AdoptionRetry::new();
+    library_start::drop_play(s, u);
+    s.library_rest.stop();
     s.library_cancel.store(true, Ordering::Release);
     s.queued_library_request = None;
     s.pending_saved_connection = Some(saved.clone());
@@ -1245,6 +1282,7 @@ fn stage_saved_connection(
     s.recommendations.clear();
     s.discovery.clear();
     s.detail_tracks.clear();
+    set_detail_partial(s, u, false);
     s.detail_playlist_page = None;
     set_playlist_page_refresh(s, u, PlaylistPageRefresh::Current);
     s.detail_cover_url = None;
@@ -1407,7 +1445,7 @@ fn adopt_saved_connection(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<Li
             .map_or(0, |connection| connection.account_index as i32),
     );
     if saved.is_some() {
-        request_library(s, u, tx, tide_provider::Request::Library);
+        request_library(s, u, tx, tide_provider::Request::LibraryStart);
     } else {
         s.connection_resume = None;
         u.set_account_status("Disconnected · the saved session was removed".into());
@@ -1417,6 +1455,8 @@ fn adopt_saved_connection(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<Li
 fn configure_account_playback(s: &mut State, u: &AppWindow) -> bool {
     #[cfg(feature = "experimental-jams")]
     jam::account_changing(s, u);
+    library_start::drop_play(s, u);
+    s.library_rest.stop();
     s.discovery.clear();
     let connection = s
         .provider
@@ -1445,6 +1485,7 @@ fn configure_account_playback(s: &mut State, u: &AppWindow) -> bool {
     s.radio_resume_when_ready = false;
     s.radio_requests.reset();
     s.detail_tracks.clear();
+    set_detail_partial(s, u, false);
     s.detail_playlist_page = None;
     set_playlist_page_refresh(s, u, PlaylistPageRefresh::Current);
     s.detail_cover_url = None;
@@ -2261,6 +2302,25 @@ fn start_tracks(
     }
 }
 fn start_detail_tracks(s: &mut State, u: &AppWindow, index: usize, shuffle: bool) {
+    #[cfg(feature = "experimental-jams")]
+    let whole_list = !jam::following(s); // A guest only suggests the one song.
+    #[cfg(not(feature = "experimental-jams"))]
+    let whole_list = true;
+    if s.detail_partial && whole_list {
+        // The queue is the whole playlist, so it starts once that is here.
+        if !loading_rest(s) {
+            offer_rest(s, u);
+        } else if let Some(track) = s.detail_tracks.get(index).filter(|_| !shuffle) {
+            let text = format!("“{}” starts when all songs have loaded.", track.title);
+            s.detail_play_when_complete = Some(PendingPlay {
+                index,
+                source: track.source.clone(),
+                intent: s.playback_intent,
+            });
+            music_feedback::notice(s, u, &text);
+        }
+        return;
+    }
     let tracks = s.detail_tracks.clone();
     let context = if u.get_detail_navigation() == "liked" {
         Some("LM".to_owned())
@@ -2791,6 +2851,86 @@ fn likely_choice(s: &State, u: &AppWindow) -> Option<String> {
     }
 }
 
+/// Startup work comes first: wait this long with nothing else going on.
+const RESTORED_SETTLE: Duration = Duration::from_secs(1);
+
+/// Prepares the song restored from the last session before Play is pressed.
+/// Costs at most one extraction per launch, whether it works or fails; the
+/// finished stream then stays available until it expires.
+#[derive(Debug, PartialEq)]
+enum RestoredPreparation {
+    Waiting(Option<(String, Instant)>),
+    Running(String),
+    Done,
+}
+
+impl RestoredPreparation {
+    /// `quiet` is false while Tide is out of sight or an account request runs.
+    /// A bad moment for the PC skips the song for this launch.
+    /// `running` tells whether the extraction for a song has yet to finish.
+    fn poll(
+        &mut self,
+        song: Option<&str>,
+        guess: Option<&str>,
+        quiet: bool,
+        good_moment: impl Fn() -> bool,
+        running: impl Fn(&str) -> bool,
+        now: Instant,
+    ) -> Option<String> {
+        match self {
+            Self::Waiting(since) => {
+                let song = song.filter(|_| quiet && guess.is_none());
+                if since.as_ref().map(|(source, _)| source.as_str()) != song {
+                    *since = song.map(|source| (source.to_owned(), now));
+                }
+                let (source, _) = since
+                    .as_ref()
+                    .filter(|(_, since)| now.duration_since(*since) >= RESTORED_SETTLE)?;
+                let wanted = good_moment().then(|| source.clone());
+                *self = wanted.clone().map_or(Self::Done, Self::Running);
+                wanted
+            }
+            Self::Running(source)
+                if song == Some(source.as_str())
+                    && guess.is_none_or(|guess| guess == source)
+                    && running(source) =>
+            {
+                Some(source.clone())
+            }
+            _ => {
+                *self = Self::Done;
+                None
+            }
+        }
+    }
+}
+
+/// Extraction can renew an account's cookies, so a session that is unverified,
+/// being replaced or rejected must not be used. Play would refuse it anyway.
+fn restored_account_ready(signed_in: bool, verified: bool, changing: bool, failed: bool) -> bool {
+    !changing && !failed && (!signed_in || verified)
+}
+
+/// The selected YouTube song while nothing has been played since launch.
+fn restored_song(s: &State) -> Option<&str> {
+    if s.active_playback || s.generation != 0 || !local_controls_allowed(s) {
+        return None;
+    }
+    let source = restored_source(&s.settings.queue)?;
+    restored_account_ready(
+        s.saved_connection.is_some() || s.provider.as_ref().is_some_and(|p| p.is_connected()),
+        s.account_verified,
+        s.pending_saved_connection.is_some(),
+        s.rejected_saved_connection.is_some() || s.account_error,
+    )
+    .then_some(source)
+}
+
+fn restored_source(queue: &Queue) -> Option<&str> {
+    let source = queue.tracks.get(queue.current?)?.source.as_str();
+    is_youtube_source(source).then_some(source)
+}
+
 fn preparation_eligible(active: bool, generation: u64, p: &tide_core::PlaybackSnapshot) -> bool {
     // EOF is a handoff: the queue timer still needs to consume the prepared
     // next stream. Clearing it here makes timer ordering trigger extraction again.
@@ -2832,6 +2972,7 @@ fn second_queue_index(s: &State, next: usize) -> Option<usize> {
 // Queue and transport changes can supersede a shuffle without loading a new engine generation.
 fn advance_playback_intent(state: &mut State, ui: &AppWindow) {
     state.playback_intent = state.playback_intent.wrapping_add(1);
+    library_start::drop_play(state, ui);
     if state
         .library_retry
         .as_ref()
@@ -3054,13 +3195,10 @@ fn play_at(state: &mut State, ui: &AppWindow, position: f64) -> bool {
         && state.provider.as_ref().is_some_and(|p| p.is_connected())
         && !state.account_verified
     {
-        state.account_error = true;
-        ui.set_error_is_account(true);
-        report_error(
-            state,
-            ui,
-            "Open Account settings to verify or reconnect YouTube Music".into(),
-        );
+        if library_start::hold_play(state, ui, &source, position) {
+            return true;
+        }
+        library_start::report_unverified(state, ui);
         return false;
     }
     let engine = &state.engine;
@@ -3613,6 +3751,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rejected_saved_connection: None,
         connection_retry: connection::AdoptionRetry::new(),
         connection_resume: None,
+        waiting_play: None,
         connection_probe: connection_smoke.is_some(),
         provider,
         cookie_lease,
@@ -3624,12 +3763,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         queued_library_request: None,
         library_cancel: Arc::new(AtomicBool::new(false)),
         library_playlists: Vec::new(),
+        library_rest: library_start::Rest::default(),
         library_browse: library_browse::Browse::default(),
         recommendations: Vec::new(),
         discovery: discovery::Discovery::default(),
         detail_tracks: Vec::new(),
         detail_playlist_page: None,
         detail_playlist_refresh: PlaylistPageRefresh::Current,
+        detail_partial: false,
+        detail_play_when_complete: None,
         related_tracks: Vec::new(),
         detail_cover_url: None,
         detail_save_target: None,
@@ -3897,7 +4039,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &mut state.borrow_mut(),
             &ui,
             &library_tx,
-            tide_provider::Request::Library,
+            tide_provider::Request::LibraryStart,
         );
     }
     if let Some(index) = startup_account.filter(|_| !test_mode) {
@@ -4201,6 +4343,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             picker_busy.cancel_account();
             if let Some(u) = weak.upgrade() {
                 let mut s = state.borrow_mut();
+                library_start::drop_play(&mut s, &u);
                 if s.library_worker.is_some() {
                     return;
                 }
@@ -4454,7 +4597,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 6 => i.and_then(|index| search_results::song(&s, index)),
                 _ => None,
             };
-            if let Some(track) = track {
+            if let Some(track) = track.filter(|_| !wait_for_rest(&mut s, &u)) {
                 artists::open(&mut s, &u, &tx, track);
             }
         });
@@ -4626,6 +4769,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => None,
                 });
                 if let Some(track) = track {
+                    if wait_for_rest(&mut s, &u) {
+                        return;
+                    }
                     if s.library_worker.is_some() {
                         music_feedback::notice(
                             &mut s,
@@ -4997,6 +5143,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         u.set_sleep_label(sleep_label(s.sleep_timer, now).into());
     });
     bind!(on_toggle_pause, |s, u| {
+        if library_start::drop_play(&mut s, &u) {
+            return;
+        }
         if s.connection_resume.is_none() && !s.active_playback && s.settings.queue.current.is_some()
         {
             resume_or_play(&mut s, &u);
@@ -5639,6 +5788,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         let weak = ui.as_weak();
         let mut likely: Option<(String, Instant)> = None;
+        let automated = test_mode
+            || state.borrow().settings.transient
+            || connection_smoke.is_some()
+            || smoke_autoplay
+            || smoke_early_skip
+            || listening_seconds.is_some();
+        let mut restored = if automated {
+            RestoredPreparation::Done
+        } else {
+            RestoredPreparation::Waiting(None)
+        };
         preparation_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
@@ -5676,6 +5836,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .as_ref()
                     .filter(|(_, since)| LIKELY_WINDOW.contains(&since.elapsed()))
                     .map(|(source, _)| source.as_str());
+                let resume = if restored == RestoredPreparation::Done {
+                    None
+                } else {
+                    let in_sight = weak.upgrade().is_some_and(|u| {
+                        let window = u.window();
+                        window.is_visible() && !window.is_minimized()
+                    });
+                    restored.poll(
+                        restored_song(&s),
+                        guess,
+                        in_sight && s.library_worker.is_none(),
+                        platform::suits_optional_work,
+                        |source| engine.next_is_preparing(source),
+                        Instant::now(),
+                    )
+                };
                 // While a skipped-to song loads, leave the preparation of the
                 // one after it running: the next press may want it.
                 if s.active_playback
@@ -5692,7 +5868,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .flatten()
                     .find(|source| !engine.next_is_prepared(source))
                     .or(next)
-                    .or(guess);
+                    .or(guess)
+                    .or(resume.as_deref());
                 let _ = engine.prepare_next(wanted);
             },
         );
@@ -5849,7 +6026,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     (!p.paused && !p.ended, p.position, p.duration)
                 } else {
-                    (false, u.get_position() as f64, u.get_duration() as f64)
+                    // Pressing Pause on a media key can take back a held Play.
+                    let waiting = s.waiting_play.is_some();
+                    (waiting, u.get_position() as f64, u.get_duration() as f64)
                 };
                 if let Some(session) = media.borrow_mut().as_mut() {
                     #[cfg(native_shell)]
@@ -5922,7 +6101,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     save(&s.settings);
                     last_volume_save = Instant::now();
                 }
+                if loading_rest(&s) && !u.get_detail_open() {
+                    // The listener left: the rest of that playlist is not needed.
+                    s.library_cancel.store(true, Ordering::Release);
+                }
                 while let Ok(result) = library_rx.try_recv() {
+                    if let Ok(tide_provider::Response::Partial { tracks, total, .. }) = result {
+                        show_partial_playlist(&mut s, &u, playable_tracks(tracks), total);
+                        continue;
+                    }
                     u.set_home_refreshing(false);
                     if let Some(worker) = s.library_worker.take() {
                         let _ = worker.join();
@@ -5947,6 +6134,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     u.set_account_busy(false);
                     u.set_detail_busy(false);
+                    let chosen = s.detail_play_when_complete.take();
+                    if s.detail_partial
+                        && result.is_err()
+                        && s.library_cancel.load(Ordering::Acquire)
+                        && s.queued_library_request.is_none()
+                    {
+                        // Cancelled because its page was left; not a failure.
+                        if u.get_account_status() == FETCHING_MUSIC {
+                            u.set_account_status("".into());
+                        }
+                        continue;
+                    }
                     let playback_session_updated = sync_playback_cookies(&mut s);
                     if u.get_account_status() == FETCHING_MUSIC {
                         u.set_account_status("".into());
@@ -6014,6 +6213,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             account,
                             playlists,
                             truncated,
+                            more,
                         }) => {
                             s.account_verified = true;
                             u.set_account_verified(true);
@@ -6029,14 +6229,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             u.set_account_name(account.into());
                             refresh_library_models(&s, &u);
-                            u.set_account_status(
-                                if truncated {
-                                    "Signed-in account verified · showing the first 1,000 playlists"
-                                } else {
-                                    "Signed-in account verified · playlists refreshed"
-                                }
-                                .into(),
-                            );
+                            u.set_account_status(library_start::library_status(truncated, more.is_some()).into());
+                            s.library_rest.continue_from(more);
+                            library_start::show_note(&s, &u);
                             s.command_error = None;
                             if let Some((generation, source, position, paused)) = s.connection_resume.take() {
                                 let unchanged = generation == s.generation && s.settings.queue.current
@@ -6047,6 +6242,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     send(&mut s, &u, PlaybackCommand::SetPaused(paused));
                                 }
                             }
+                            library_start::play_held(&mut s, &u);
                             // Starting Home clears the queue, so keep a page the
                             // listener chose while the Library was loading.
                             let chosen = s.queued_library_request.take();
@@ -6095,22 +6291,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         Ok(tide_provider::Response::Tracks { tracks, truncated, playlist, total }) => {
-                            let tracks: Vec<Track> = tracks
-                                .into_iter()
-                                .take(tide_core::MAX_QUEUE_TRACKS)
-                                .filter(|t| {
-                                    t.source
-                                        .strip_prefix("https://www.youtube.com/watch?v=")
-                                        .is_some_and(|id| {
-                                            id.len() == 11
-                                                && id.bytes().all(|c| {
-                                                    c.is_ascii_alphanumeric()
-                                                        || c == b'-'
-                                                        || c == b'_'
-                                                })
-                                        })
-                                })
-                                .collect();
+                            let tracks = playable_tracks(tracks);
                             if let LibraryAction::Radio {
                                 seed,
                                 generation,
@@ -6188,20 +6369,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     // Pending means another write finished after this fetch began.
                                     if s.detail_playlist_refresh == PlaylistPageRefresh::RefreshRequested {
                                         set_playlist_page_refresh(&mut s, &u, PlaylistPageRefresh::Current);
-                                    } else {
+                                    } else if !s.detail_partial {
+                                        // The rest of a list joins the rows in place.
                                         u.set_detail_artwork_y(0.0);
                                     }
                                     u.set_previous_page(page > 0);
                                     u.set_next_page(truncated);
                                     s.detail_playlist_page = s.library_request.clone();
                                     if page > 0 || truncated {
-                                        let total = total.map(|n| format!(" · {n} tracks in collection")).unwrap_or_default();
-                                        u.set_detail_note(format!("Page {}{total}", u64::from(page) + 1).into());
+                                        u.set_detail_note(page_note(page, total).into());
                                     } else {
                                         u.set_detail_note("".into());
                                     }
                                 }
                                 s.detail_tracks = tracks;
+                                set_detail_partial(&mut s, &u, false);
                                 music_feedback::set_playlist(&mut s, &u, playlist, playlist_id.as_deref());
                                 u.set_detail_busy(false);
                                 refresh_content_models(&s, &u);
@@ -6213,6 +6395,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     }
                                     .into(),
                                 );
+                                if let Some(chosen) = chosen {
+                                    play_chosen(&mut s, &u, chosen);
+                                }
                                 continue;
                             }
                             if tracks.is_empty() {
@@ -6295,7 +6480,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             );
                             u.set_account_status(error.into());
                         }
-                        Ok(tide_provider::Response::Session { .. } | tide_provider::Response::Feedback { .. } | tide_provider::Response::Lyrics { .. } | tide_provider::Response::Search { .. } | tide_provider::Response::Suggestions { .. }) | Err(_) => {
+                        Ok(tide_provider::Response::Session { .. } | tide_provider::Response::Playlists { .. } | tide_provider::Response::Partial { .. } | tide_provider::Response::Feedback { .. } | tide_provider::Response::Lyrics { .. } | tide_provider::Response::Search { .. } | tide_provider::Response::Suggestions { .. }) | Err(_) => {
                             library_failure(&mut s, &u, false);
                         }
                     }
@@ -6310,6 +6495,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 #[cfg(feature = "experimental-jams")]
                 jam::tick(&mut s, &u, &library_tx);
+                library_start::tick(&mut s, &u);
                 music_feedback::tick(&mut s, &u);
                 if s.detail_playlist_refresh == PlaylistPageRefresh::Pending
                     && s.library_worker.is_none()
@@ -6989,6 +7175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 s.command_error = None;
                 ui.set_error_message("".into());
             }
+            library_start::smoke(&state, &ui);
             ui.set_search_open(true);
             ui.set_library_open(false);
             ui.invoke_select_search_track(1);
@@ -7103,6 +7290,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(state.borrow().settings.queue.tracks[1].title, title);
             ui.invoke_remove_queue_track(1);
             assert_eq!(state.borrow().settings.queue.tracks.len(), 4);
+            playlist_loading::verify(&mut state.borrow_mut(), &ui);
             {
                 let mut s = state.borrow_mut();
                 send(&mut s, &ui, PlaybackCommand::Stop);
@@ -7694,6 +7882,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(worker) = s.library_worker.take() {
         let _ = worker.join();
     }
+    if let Some(worker) = s.library_rest.stop() {
+        let _ = worker.join();
+    }
     if let Some(worker) = s.search_worker.take() {
         let _ = worker.join();
     }
@@ -8100,6 +8291,100 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_song_is_prepared_once_after_startup_settles() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let good = || true;
+        let settled = || {
+            let mut restored = RestoredPreparation::Waiting(None);
+            for (ms, wanted) in [(0, None), (999, None), (1000, Some("song"))] {
+                let asked = restored.poll(Some("song"), None, true, good, |_| false, at(ms));
+                assert_eq!(asked.as_deref(), wanted);
+            }
+            restored
+        };
+        // A slow extraction keeps its request, so pressing Play can join it.
+        // Once it ends, in a stream or a failure, nothing asks again.
+        let mut restored = settled();
+        for (still, wanted) in [(true, Some("song")), (false, None), (true, None)] {
+            let asked = restored.poll(Some("song"), None, true, good, |_| still, at(90_000));
+            assert_eq!(asked.as_deref(), wanted);
+        }
+        // An account request or minimizing later does not cancel it.
+        assert!(settled()
+            .poll(Some("song"), None, false, good, |_| true, at(1250))
+            .is_some());
+        // Playing, clearing or replacing the song, or a likely click, ends it
+        // for this launch.
+        for (song, guess) in [
+            (None, None),
+            (Some("other"), None),
+            (Some("song"), Some("click")),
+        ] {
+            let mut restored = settled();
+            assert_eq!(
+                restored.poll(song, guess, true, good, |_| true, at(1250)),
+                None
+            );
+            assert_eq!(restored, RestoredPreparation::Done);
+        }
+    }
+
+    #[test]
+    fn a_bad_moment_skips_the_restored_song_for_this_launch() {
+        let start = Instant::now();
+        let mut restored = RestoredPreparation::Waiting(None);
+        for (ms, good) in [(0, true), (1000, false), (9000, true)] {
+            let now = start + Duration::from_millis(ms);
+            let asked = restored.poll(Some("song"), None, true, || good, |_| true, now);
+            assert_eq!(asked, None);
+            assert_eq!(restored == RestoredPreparation::Done, ms >= 1000);
+        }
+    }
+
+    #[test]
+    fn only_a_youtube_song_and_a_verified_account_are_prepared_at_launch() {
+        let (signed_in, verified) = (true, true);
+        assert!(restored_account_ready(false, false, false, false));
+        assert!(restored_account_ready(signed_in, verified, false, false));
+        assert!(!restored_account_ready(signed_in, false, false, false));
+        assert!(!restored_account_ready(signed_in, verified, true, false));
+        assert!(!restored_account_ready(signed_in, verified, false, true));
+        assert!(!restored_account_ready(false, false, false, true));
+
+        let youtube = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+        let mut queue = Queue {
+            tracks: vec![track("C:/Music/local.flac"), track(youtube)],
+            current: Some(1),
+        };
+        assert_eq!(restored_source(&queue), Some(youtube));
+        for current in [Some(0), Some(2), None] {
+            queue.current = current;
+            assert_eq!(restored_source(&queue), None);
+        }
+    }
+
+    #[test]
+    fn a_restored_song_waits_for_a_stable_choice_and_a_quiet_moment() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut restored = RestoredPreparation::Waiting(None);
+        let mut poll =
+            |song, guess, quiet, ms| restored.poll(song, guess, quiet, || true, |_| true, at(ms));
+        assert_eq!(poll(Some("first"), None, true, 0), None);
+        // Each interruption starts the wait again.
+        assert_eq!(poll(Some("second"), None, true, 900), None);
+        assert_eq!(poll(Some("second"), Some("click"), true, 1900), None);
+        assert_eq!(poll(Some("second"), None, false, 2900), None);
+        assert_eq!(poll(None, None, true, 3900), None);
+        assert_eq!(poll(Some("second"), None, true, 4900), None);
+        assert_eq!(
+            poll(Some("second"), None, true, 5900).as_deref(),
+            Some("second")
+        );
+    }
+
+    #[test]
     fn preparation_survives_eof_until_queue_handoff_but_not_stop_or_failure() {
         let mut p = tide_core::PlaybackSnapshot {
             generation: 7,
@@ -8181,6 +8466,7 @@ mod tests {
         use tide_provider::Request;
         for request in [
             Request::Library,
+            Request::LibraryStart,
             Request::Home,
             Request::Liked { page: 0 },
             Request::Supermix,

@@ -348,6 +348,7 @@ _COOKIE_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _LYRICS_BROWSE_RE = re.compile(r"MPLYt[A-Za-z0-9_=\-]{1,500}")
 _ALBUM_ID_RE = re.compile(r"MPRE[A-Za-z0-9_-]{4,156}")
 _ARTIST_ID_RE = re.compile(r"UC[A-Za-z0-9_-]{22}")
+_CONTINUATION_RE = re.compile(r"[A-Za-z0-9_.%=-]{1,4096}")
 
 
 def verifies_certificates(context):
@@ -993,8 +994,44 @@ def playlist_context(playlist, data):
     return {"id": playlist, "editable": data.get("owned") is True, "entries": entries}
 
 
-def read_playlist(client, request):
-    """Return one bounded view or a bounded uniform sample of playable entries."""
+def fetch_with_opening(client, fetch, limit, opening):
+    """fetch(limit), also passing the first page to opening() if more follow.
+
+    The first page is reported just before the second is requested. It is
+    parsed from the reply already received, so this sends no extra request, and
+    a playlist that fits one page is only ever returned whole.
+    """
+    send = client._send_request
+    first = []
+
+    def observed(endpoint, body, *args):
+        if len(first) == 1 and "continuation" in body:
+            replay = iter(first[:])
+            first.append(None)  # Report once.
+            client._send_request = lambda *_: next(replay)
+            try:
+                opening(fetch(0))
+            except Exception:
+                pass  # Only a preview: the complete reply still follows.
+            finally:
+                client._send_request = observed
+        response = send(endpoint, body, *args)
+        if not first:
+            first.append(response)
+        return response
+
+    client._send_request = observed
+    try:
+        return fetch(limit)
+    finally:
+        del client._send_request
+
+
+def read_playlist(client, request, partial=None):
+    """Return one bounded view or a bounded uniform sample of playable entries.
+
+    partial, when given, receives the first songs of a longer first page early.
+    """
     action = request["action"]
     shuffle = action == "playlistshuffle"
     playlist = None
@@ -1008,8 +1045,18 @@ def read_playlist(client, request):
     start = page * MAX_TRACKS
     end = start + MAX_TRACKS
     limit = None if shuffle else end + 1
-    data = (client.get_playlist(playlist, limit=limit) if playlist
-            else client.get_liked_songs(limit=limit))
+
+    def fetch(limit):
+        return (client.get_playlist(playlist, limit=limit) if playlist
+                else client.get_liked_songs(limit=limit))
+
+    def opening(data):
+        total = data.get("trackCount")
+        partial({"type": "partial", "id": playlist, "tracks": tracks(data["tracks"]),
+                 "total": total if type(total) is int else None})
+
+    data = (fetch_with_opening(client, fetch, limit, opening)
+            if partial and not shuffle and page == 0 else fetch(limit))
     items = data.get("tracks", [])
     if shuffle:
         import random
@@ -1434,7 +1481,45 @@ def mood_params(value):
     return isinstance(value, str) and 1 <= len(value) <= 2048 and all(33 <= ord(c) < 127 for c in value)
 
 
-def run(client, request):
+def library_playlists(playlists, limit):
+    return {"playlists": [{"id": identifier(p.get("playlistId")), "title": clean(p.get("title")),
+                           "subtitle": playlist_count_label(p.get("count")),
+                           "artwork_url": artwork_url(p), "owned": p.get("owned") is True}
+                          for p in playlists[:limit] if isinstance(p, dict) and identifier(p.get("playlistId"))],
+            "truncated": len(playlists) > limit}
+
+
+def stop_after_first_page(client):
+    """Keep this client's playlist listing to one page; returns a list that
+    receives the token of the next page, if there is one."""
+    rest = []
+    send = getattr(client, "_send_request", None)
+
+    def first_page(endpoint, body, additional=""):
+        if body.get("browseId") == "FEmusic_liked_playlists" and additional:
+            # Kept exactly as sent: the token is already escaped for a URL.
+            token = additional.removeprefix("&ctoken=").partition("&")[0]
+            if _CONTINUATION_RE.fullmatch(token):
+                rest.append(token)
+                return {}  # ytmusicapi stops at a reply without a next page.
+        return send(endpoint, body, additional)
+
+    if send:
+        client._send_request = first_page
+    return rest
+
+
+def remaining_playlists(client, token, limit):
+    from ytmusicapi.continuations import get_continuations
+    from ytmusicapi.parsers.browsing import parse_content_list, parse_playlist
+    body = {"browseId": "FEmusic_liked_playlists"}
+    return get_continuations(
+        {"continuations": [{"nextContinuationData": {"continuation": token}}]}, "gridContinuation", limit,
+        lambda additional: client._send_request("browse", body, additional),
+        lambda items: parse_content_list(items, parse_playlist))
+
+
+def run(client, request, partial=None):
     if request.get("action") == "lyrics":
         return lyrics(client, request.get("video_id"), request.get("allow_external", True) is True)
     action = request["action"]
@@ -1669,17 +1754,26 @@ def run(client, request):
                 "releases": releases}
     if action == "library":
         from concurrent.futures import ThreadPoolExecutor
+        # Startup needs the account answer, not every playlist: with "first_page"
+        # the reply holds that page and a token for the rest, read by "librarymore".
+        rest = stop_after_first_page(client) if request.get("first_page") is True else []
         with ThreadPoolExecutor(max_workers=2) as pool:
             info_future = pool.submit(client.get_account_info)
             playlists_future = pool.submit(client.get_library_playlists, limit=MAX_LIBRARY_CARDS + 1)
             info = info_future.result()
             playlists = playlists_future.result()
-        return {"type": "library", "account": clean(info.get("accountName") or info.get("name") or "YouTube Music"),
-                "playlists": [{"id": identifier(p.get("playlistId")), "title": clean(p.get("title")),
-                               "subtitle": playlist_count_label(p.get("count")),
-                               "artwork_url": artwork_url(p), "owned": p.get("owned") is True}
-                              for p in playlists[:MAX_LIBRARY_CARDS] if isinstance(p, dict) and identifier(p.get("playlistId"))],
-                "truncated": len(playlists) > MAX_LIBRARY_CARDS}
+        result = {"type": "library", "account": clean(info.get("accountName") or info.get("name") or "YouTube Music"),
+                  **library_playlists(playlists, MAX_LIBRARY_CARDS)}
+        if rest and not result["truncated"]:
+            result["more"] = {"token": rest[0], "loaded": len(playlists)}
+        return result
+    if action == "librarymore":
+        token, loaded = request.get("token"), request.get("loaded")
+        if (not isinstance(token, str) or not _CONTINUATION_RE.fullmatch(token)
+                or type(loaded) is not int or not 0 <= loaded <= MAX_LIBRARY_CARDS):
+            return {"type": "error", "code": "request"}
+        room = MAX_LIBRARY_CARDS - loaded
+        return {"type": "playlists", **library_playlists(remaining_playlists(client, token, room + 1), room)}
     if action == "supermix":
         # Resolve this account's dynamic mix on demand, independently of Home's
         # small display pool. Never substitute another mix or a public playlist.
@@ -1737,7 +1831,7 @@ def run(client, request):
         except Exception as error:
             return verified_request_failure(error, client)
     if action in ("playlist", "liked", "playlistshuffle"):
-        return read_playlist(client, request)
+        return read_playlist(client, request, partial)
     if action == "home":
         # Keep every shelf in provider order; the app picks from each one.
         # The API may overshoot its row limit; cap our output too.
@@ -1807,7 +1901,7 @@ def home_cards(client, listening):
     return {"type": "home", "cards": cards}
 
 
-def dispatch_request(request, reusable_session=None):
+def dispatch_request(request, reusable_session=None, partial=None):
     if request.get("action") == "verify_import":
         headers = session_headers(request.get("headers", {}))
         return verify_candidate(headers)
@@ -1828,7 +1922,7 @@ def dispatch_request(request, reusable_session=None):
         session._tide_request_timeout = 20
     try:
         try:
-            result = run(client, request)
+            result = run(client, request, partial) if partial else run(client, request)
         except Exception as error:
             result = verified_request_failure(error, client)
         updated = getattr(session, "_tide_refreshed_headers", None)
@@ -1844,10 +1938,16 @@ def dispatch_request(request, reusable_session=None):
             session._tide_refreshed_headers = None
 
 
+def write_reply(reply):
+    sys.stdout.write(json.dumps(reply, ensure_ascii=True) + "\n")
+    sys.stdout.flush()
+
+
 def serve():
     """Persistent worker, one JSON request per line: keeps imports and TLS warm.
 
-    Account headers arrive with each request and are dropped after it.
+    Account headers arrive with each request and are dropped after it. A request
+    marked progressive may get one {"type": "partial"} line before its reply.
     """
     try:
         import requests  # noqa: F401
@@ -1867,7 +1967,8 @@ def serve():
                 if len(raw) > MAX_INPUT + 1:
                     raise ValueError("input limit")
                 request = json.loads(raw)
-                result = dispatch_request(request, reusable_session=session)
+                partial = write_reply if request.pop("progressive", False) is True else None
+                result = dispatch_request(request, session, partial)
             except ImportError:
                 result = {"type": "error", "code": "runtime"}
             except Exception as error:
