@@ -9,11 +9,12 @@ use windows::Win32::{
             Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
         },
         WindowsAndMessaging::{
-            AppendMenuW, CopyIcon, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW,
-            SendMessageW, SetForegroundWindow, ShowWindow, TrackPopupMenu, HICON as TrayIcon,
-            ICON_SMALL, MF_STRING, SC_CLOSE, SW_HIDE, SW_MINIMIZE, SW_RESTORE, TPM_NONOTIFY,
-            TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_GETICON, WM_LBUTTONUP,
-            WM_RBUTTONUP, WM_SYSCOMMAND,
+            AppendMenuW, CopyIcon, CreatePopupMenu, DestroyMenu, GetCursorPos, IsWindowVisible,
+            KillTimer, PostMessageW, SendMessageW, SetForegroundWindow, SetTimer, ShowWindow,
+            TrackPopupMenu, HICON as TrayIcon, ICON_SMALL, MF_STRING, SC_CLOSE, SW_HIDE,
+            SW_MINIMIZE, SW_RESTORE, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+            WM_CLOSE, WM_GETICON, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SHOWWINDOW,
+            WM_SYSCOMMAND, WM_TIMER,
         },
     },
 };
@@ -66,6 +67,15 @@ pub(super) fn app_light_theme() -> Option<bool> {
     light_theme_setting(w!("AppsUseLightTheme"))
 }
 const SUBCLASS: usize = 0x5449_4445;
+// Slint repeats a requested redraw at the display's refresh rate until it is drawn,
+// but Windows never sends WM_PAINT to a hidden window, so one change would keep the
+// UI thread awake for as long as Tide stays in the tray. Slint's own hide() has the
+// same loop. While hidden, deliver the paint ourselves: quickly at first, because
+// hiding itself changes a few things, then ever more rarely, because anything may
+// ask for a redraw later (a new song or cover).
+const HIDDEN_PAINT: usize = 0x5449_4446;
+const FIRST_HIDDEN_PAINT_MS: u32 = 100;
+const MAX_HIDDEN_PAINT_MS: u32 = 2000;
 const PREVIOUS: u32 = 0x7101;
 const TOGGLE: u32 = 0x7102;
 const NEXT: u32 = 0x7103;
@@ -92,6 +102,7 @@ struct State {
     close_to_tray: Cell<bool>,
     tray_added: Cell<bool>,
     tray_created: u32,
+    hidden_paint_ms: Cell<u32>,
 }
 impl State {
     fn publish(&self, hwnd: HWND) {
@@ -305,6 +316,7 @@ impl Taskbar {
             close_to_tray: Cell::new(false),
             tray_added: Cell::new(false),
             tray_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+            hidden_paint_ms: Cell::new(FIRST_HIDDEN_PAINT_MS),
         });
         // The Rc address is stable. Each dispatched message retains it across reentrant calls.
         if !unsafe {
@@ -340,6 +352,9 @@ impl Drop for Taskbar {
     fn drop(&mut self) {
         if let Some(state) = self.state.take() {
             state.remove_tray(self.hwnd);
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), HIDDEN_PAINT);
+            }
             if state.alive.get()
                 && !unsafe { RemoveWindowSubclass(self.hwnd, Some(procedure), SUBCLASS) }.as_bool()
             {
@@ -371,6 +386,28 @@ unsafe extern "system" fn procedure(
         unsafe {
             let _ = RemoveWindowSubclass(hwnd, Some(procedure), SUBCLASS);
         }
+    } else if message == WM_SHOWWINDOW {
+        unsafe {
+            if wp.0 == 0 {
+                state.hidden_paint_ms.set(FIRST_HIDDEN_PAINT_MS);
+                SetTimer(Some(hwnd), HIDDEN_PAINT, FIRST_HIDDEN_PAINT_MS, None);
+            } else {
+                let _ = KillTimer(Some(hwnd), HIDDEN_PAINT);
+            }
+        }
+    } else if message == WM_TIMER && wp.0 == HIDDEN_PAINT {
+        unsafe {
+            if IsWindowVisible(hwnd).as_bool() {
+                let _ = KillTimer(Some(hwnd), HIDDEN_PAINT);
+            } else {
+                // Posted, not sent: winit only draws from its own message loop.
+                let _ = PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0));
+                let next = (state.hidden_paint_ms.get() * 2).min(MAX_HIDDEN_PAINT_MS);
+                state.hidden_paint_ms.set(next);
+                SetTimer(Some(hwnd), HIDDEN_PAINT, next, None);
+            }
+        }
+        return LRESULT(0);
     } else if message == WM_SYSCOMMAND
         && (wp.0 & 0xfff0) as u32 == SC_CLOSE
         && state.close_to_tray.get()
@@ -457,6 +494,94 @@ fn icon_pixels(kind: usize, light: bool) -> ([u8; 32], [u8; 1024]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_hidden_window_still_gets_its_pending_paint() {
+        use std::time::{Duration, Instant};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, MSG, PM_REMOVE,
+            SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        };
+        // Stands in for the toolkit's own window procedure, below Tide's.
+        unsafe extern "system" fn count_paints(
+            hwnd: HWND,
+            message: u32,
+            wp: WPARAM,
+            lp: LPARAM,
+            _: usize,
+            data: usize,
+        ) -> LRESULT {
+            unsafe {
+                if message == WM_PAINT {
+                    let paints = &*(data as *const Cell<u32>);
+                    paints.set(paints.get() + 1);
+                }
+                DefSubclassProc(hwnd, message, wp, lp)
+            }
+        }
+        let pump = |until: &dyn Fn() -> bool, limit: Duration| {
+            let deadline = Instant::now() + limit;
+            let mut message = MSG::default();
+            while !until() && Instant::now() < deadline {
+                unsafe {
+                    while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&message);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let paints = Cell::new(0u32);
+        let _apartment = crate::native::Apartment::initialize().unwrap();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!("Tide hidden paint fixture"),
+                WS_POPUP,
+                -4000,
+                -4000,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        assert!(unsafe {
+            SetWindowSubclass(hwnd, Some(count_paints), 1, &paints as *const _ as usize)
+        }
+        .as_bool());
+        let taskbar = Taskbar::attach(hwnd, |_| {}, false).unwrap();
+        for cycle in 0..3 {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            pump(&|| false, Duration::from_millis(150));
+            assert!(
+                unsafe { KillTimer(Some(hwnd), HIDDEN_PAINT) }.is_err(),
+                "a visible window needs no paint timer (cycle {cycle})"
+            );
+            paints.set(0);
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            pump(&|| paints.get() > 0, Duration::from_secs(5));
+            assert_eq!(paints.get(), 1, "hidden paint missing (cycle {cycle})");
+        }
+        // Later changes are covered too, but rarely enough to cost nothing.
+        pump(&|| paints.get() > 1, Duration::from_secs(10));
+        assert_eq!(paints.get(), 2);
+        drop(taskbar);
+        assert!(
+            unsafe { KillTimer(Some(hwnd), HIDDEN_PAINT) }.is_err(),
+            "detaching must stop the paint timer"
+        );
+        unsafe {
+            DestroyWindow(hwnd).unwrap();
+        }
+    }
     #[test]
     fn callback_can_detach_its_own_controls() {
         use std::cell::RefCell;
