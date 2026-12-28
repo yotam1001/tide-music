@@ -118,6 +118,7 @@ struct Settings {
     /// How many times Tide has been opened, for the one-time star request.
     launches: u32,
     star_prompt_done: bool,
+    discord_prompt_done: bool,
     /// Time of the last crash log the listener was told about.
     crash_seen: u64,
     /// macOS: show a banner when the song changes. Off by default.
@@ -165,6 +166,7 @@ impl Default for Settings {
             animations: true,
             launches: 0,
             star_prompt_done: false,
+            discord_prompt_done: false,
             crash_seen: 0,
             notify_song_change: false,
             trackpad_swipe: true,
@@ -1860,6 +1862,7 @@ fn restore_settings(value: serde_json::Value) -> Settings {
         animations,
         launches,
         star_prompt_done,
+        discord_prompt_done,
         crash_seen,
         notify_song_change,
         trackpad_swipe,
