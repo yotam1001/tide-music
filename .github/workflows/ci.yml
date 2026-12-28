@@ -40,7 +40,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: windows-validation
+          shared-key: windows-clippy
           # Only main's caches reach other pull requests; PR copies just fill the quota.
           save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo fmt --all -- --check
@@ -55,10 +55,33 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: windows-validation
+          shared-key: windows-tests
           # Only main's caches reach other pull requests; PR copies just fill the quota.
           save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo test --workspace --locked --features tide-music/experimental-jams,tide-provider/native-login
+  # The three jobs below build different things, so each has its own runner and
+  # cache. The first two save the caches that the PR jobs above read.
+  clippy:
+    name: Clippy on main
+    # Runs after feature merges. A release merge only bumps the version, and
+    # release_tide.py requires this run to be green on main before merging it.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       !(startsWith(github.event.head_commit.message, 'Merge pull request #') &&
+         contains(github.event.head_commit.message, '/release/')))
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-clippy
+          cache-on-failure: true
+      # Clippy already ran on the PR; here it warms the PR cache.
+      - run: cargo clippy --workspace --lib --bins --locked --features tide-music/experimental-jams,tide-provider/native-login -- -D warnings
   checks:
     name: Native checks on main
     # Runs after feature merges. A release merge only bumps the version, and
@@ -72,26 +95,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-        id: cache
         with:
-          shared-key: windows-validation
+          shared-key: windows-tests
           cache-on-failure: true
-      # Fill the cache with exactly what the PR test job builds.
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: cargo test --workspace --locked --features tide-music/experimental-jams,tide-provider/native-login --no-run
-      # Tests and formatting run on the PR. Clippy here also warms the PR cache.
-      - run: cargo clippy --workspace --lib --bins --locked --features tide-music/experimental-jams,tide-provider/native-login -- -D warnings
       - name: Reject private pipe input without blocking guest cancellation
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force .local | Out-Null
-          cargo test -p tide-music --bin tide-music --locked --features experimental-jams,tide-provider/native-login --no-run --message-format=json | Set-Content .local/jam-pipe-build.jsonl -Encoding utf8
+          # The same build as the PR tests, so the cache saved here fits them. A
+          # narrower build picks other dependency features and compiles Slint again.
+          cargo test --workspace --locked --features tide-music/experimental-jams,tide-provider/native-login --no-run --message-format=json | Set-Content .local/jam-pipe-build.jsonl -Encoding utf8
           if ($LASTEXITCODE -ne 0) { throw 'Private file probe build failed' }
           python experiments/jam/check-private-pipe.py --cargo-artifacts .local/jam-pipe-build.jsonl
           if ($LASTEXITCODE -ne 0) { throw 'Private file cancellation probe failed' }
+  ownership:
+    name: Jam isolation and ownership on main
+    # Runs after feature merges. A release merge only bumps the version, and
+    # release_tide.py requires this run to be green on main before merging it.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       !(startsWith(github.event.head_commit.message, 'Merge pull request #') &&
+         contains(github.event.head_commit.message, '/release/')))
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-ownership
+          cache-on-failure: true
       - name: Verify optional transport isolation and callback ownership without a desktop window
         shell: pwsh
         run: |
@@ -274,17 +308,19 @@ jobs:
     name: Release validation
     # Runs whenever packaging ran; release_tide.py requires this job to pass.
     if: ${{ always() && needs.preview.result != 'skipped' }}
-    needs: [fast-checks, checks, preview, installed-preview]
+    needs: [fast-checks, clippy, checks, ownership, preview, installed-preview]
     runs-on: ubuntu-latest
     steps:
       - name: Require all validations
         env:
           FAST_RESULT: ${{ needs.fast-checks.result }}
+          CLIPPY_RESULT: ${{ needs.clippy.result }}
           RUST_RESULT: ${{ needs.checks.result }}
+          OWNERSHIP_RESULT: ${{ needs.ownership.result }}
           INSTALL_RESULT: ${{ needs.installed-preview.result }}
         run: |
-          # Release merges skip these two; manual runs must pass them.
-          for result in "$FAST_RESULT" "$RUST_RESULT"; do
+          # Release merges skip these four; manual runs must pass them.
+          for result in "$FAST_RESULT" "$CLIPPY_RESULT" "$RUST_RESULT" "$OWNERSHIP_RESULT"; do
             test "$result" = success || test "$result" = skipped
           done
           test "$INSTALL_RESULT" = success

@@ -15,9 +15,10 @@ const FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 const RETRY_DELAY: Duration = Duration::from_secs(20);
 /// How long a song that has already played may reuse its address when clicked.
-/// YouTube signs addresses for about six hours. An hour covers going back
-/// through a listening session and stays far from that deadline.
-const REPLAY_FOR: Duration = Duration::from_secs(60 * 60);
+/// The clock starts when the address is found, up to a song before it plays, so
+/// ten minutes can end before going back even once. Twenty cover about the last
+/// three songs, of the six hours or so that YouTube signs an address for.
+const REPLAY_FOR: Duration = Duration::from_secs(20 * 60);
 /// Songs mpv extracted itself are kept too, so this is twice the number that
 /// was enough when only prepared songs were. An entry is about 2 KB.
 const RECENT_CAPACITY: usize = 12;
@@ -114,6 +115,8 @@ pub(super) struct Preparation {
     closed: AtomicBool,
     requests: watch::Sender<Request>,
     promoted_notify: Notify,
+    /// The one resolver is running, even if nobody waits for its song anymore.
+    resolving: AtomicBool,
 }
 
 impl Preparation {
@@ -136,6 +139,7 @@ impl Preparation {
                 closed: AtomicBool::new(false),
                 requests,
                 promoted_notify: Notify::new(),
+                resolving: AtomicBool::new(false),
             }),
             receiver,
         )
@@ -361,6 +365,32 @@ impl Preparation {
         result.map_or(Taken::None, Taken::Ready)
     }
 
+    /// Whether an extraction asked for now would start at once.
+    pub(super) fn is_idle(&self) -> bool {
+        !self.resolving.load(Ordering::Acquire)
+    }
+
+    /// Extract a loading song again, as if it had been clicked while that ran.
+    pub(super) fn refresh(&self, source: &str) -> Option<u64> {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        state.stash_ready();
+        state.source = None;
+        state.retry_after = None;
+        let token = self.token.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        state.promoted = Some(token);
+        state.promoted_source = Some(source.to_owned());
+        state.promoted_result = None;
+        self.requests.send_replace(Request {
+            source: Some(source.to_owned()),
+            token,
+            epoch: state.epoch,
+        });
+        Some(token)
+    }
+
     /// The promoted extraction's result once it finished: `Some(None)` means
     /// it failed and the load should use the ordinary extractor.
     pub(super) fn promoted_result(&self, token: u64) -> Option<Option<PreparedStream>> {
@@ -505,7 +535,9 @@ async fn run_with_resolver<F, Fut>(
         if request.source.is_some() && preparation.current(request.token) {
             let token = request.token;
             // Await cleanup before starting another resolver: only one exists.
+            preparation.resolving.store(true, Ordering::Release);
             let stream = resolver(request.clone()).await;
+            preparation.resolving.store(false, Ordering::Release);
             if preparation.current(token) {
                 preparation.complete(token, stream, Instant::now());
             } else if let Some(stream) = stream {
@@ -934,7 +966,8 @@ impl PreparedStream {
     /// loopback proxy can answer for its googlevideo.com address.
     #[cfg(test)]
     pub(super) fn over_http(url: &str) -> Self {
-        let info = json!({ "url": url, "acodec": "opus" }).to_string();
+        let headers = json!({ "User-Agent": "prepared-agent" });
+        let info = json!({ "url": url, "acodec": "opus", "http_headers": headers }).to_string();
         let mut stream = parse_stream(info.as_bytes()).unwrap();
         stream.url = stream.url.replacen("https://", "http://", 1);
         stream
@@ -1149,8 +1182,8 @@ mod tests {
             )
         };
         assert_eq!(after(expiring(six_hours).played(), 9), (true, true));
-        assert_eq!(after(expiring(six_hours).played(), 59), (false, true));
-        assert_eq!(after(expiring(six_hours).played(), 61), (false, false));
+        assert_eq!(after(expiring(six_hours).played(), 19), (false, true));
+        assert_eq!(after(expiring(six_hours).played(), 21), (false, false));
         // Never opened by mpv, or without a signed deadline: ten minutes.
         assert_eq!(after(expiring(six_hours), 11), (false, false));
         assert_eq!(after(stream().played(), 11), (false, false));
@@ -1163,7 +1196,7 @@ mod tests {
         assert!(preparation.take_cached("song").is_none());
         assert!(preparation.take_for("song").is_some());
         // Half of what is left when that is shorter.
-        assert_eq!(expiring(60 * 60 + 30).replay_for.as_secs() / 60, 29);
+        assert_eq!(expiring(30 * 60 + 30).replay_for.as_secs() / 60, 14);
         let short = expiring(5 * 60);
         assert_eq!(short.replay_for, short.fresh_for);
         // A forward clock correction still ends it at once.
@@ -1172,6 +1205,24 @@ mod tests {
             Instant::now(),
             SystemTime::now() + Duration::from_secs(six_hours)
         ));
+    }
+
+    #[test]
+    fn refreshing_a_loading_song_promises_its_result_and_keeps_ready_ones() {
+        let (preparation, requests) = Preparation::new();
+        preparation.set(Some("next".into()));
+        let token = requests.borrow().token;
+        preparation.complete(token, Some(stream()), Instant::now());
+        let token = preparation.refresh("song").unwrap();
+        assert_eq!(requests.borrow().source.as_deref(), Some("song"));
+        // The queue's request waits for it.
+        preparation.set(Some("next".into()));
+        assert!(preparation.current(token));
+        preparation.complete(token, Some(stream()), Instant::now());
+        assert!(preparation.promoted_result(token).flatten().is_some());
+        assert!(preparation.is_ready("song") && preparation.is_ready("next"));
+        preparation.close();
+        assert!(preparation.refresh("song").is_none());
     }
 
     #[test]

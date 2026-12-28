@@ -25,6 +25,7 @@ flowchart LR
 - Pull requests do not test the Mac. Start **macOS checks** (and **macOS bundle** for packaging changes) by hand once in a while, ideally before a release. The release tag always builds and verifies both DMGs, so a Mac build failure can first appear there, while the release is still a draft. If GitHub cancels a job after 15 minutes with "not acquired by Runner", it had no free Mac: rerun it.
 - PRs build the Linux packages, and install the `.deb` on clean Ubuntu and Debian systems, only when Linux packaging files change (`linux-package.yml`). The release tag always builds both packages and installs the `.deb` once.
 - On Windows and Linux, Clippy and the tests are separate parallel jobs, because neither can reuse the other's build.
+- After a feature merge, Clippy, the private-input probe, and the Jam isolation and ownership checks run side by side on `main`. The first two save the caches that PRs read, so they must build with the same commands as the PR jobs.
 - Linux Rust and playback checks run on feature PRs, limited to code that differs on Linux. Release PRs and changes to Markdown, `docs/` or `video/` skip them. Confirm they passed on the PRs being shipped.
 - Interface tests share one program, `cargo test -p tide-music --test ui`. Animations follow a clock the test moves (`tests/ui/support.rs`), never real sleeps. `lyrics_effects` stays separate because it measures the memory of its whole process.
 - The Homebrew developer build and the audit of published Mac downloads run only when **macOS checks** is started manually.

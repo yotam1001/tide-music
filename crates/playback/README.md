@@ -33,11 +33,12 @@ The last twelve songs' stream addresses stay in memory so that going back to one
 needs no second extraction. They come from preparation, or are read back from
 mpv after its own extractor loaded a song (`capture.rs`); only a single
 `https` media address on YouTube's CDN in a recognised form is kept. An address
-that has already played may be reused by a click for up to an hour, or half the
+that has already played may be reused by a click for up to twenty minutes, or half the
 time left to its signed expiry if that is shorter. Upcoming songs keep the
 ten-minute limit, because a failure there would interrupt the music. If a reused
-address is refused, or has not opened after eight seconds, Tide forgets it and
-extracts the song once on the same mpv process. Stop, an account change and
+address is refused, Tide forgets it and extracts the song once on the same mpv
+process. If it has not opened after 1.5 seconds, Tide extracts a new one
+alongside and uses whichever is ready first. Stop, an account change and
 shutdown clear every address.
 
 Preparation selects the same `bestaudio/best` policy as ordinary playback. It
