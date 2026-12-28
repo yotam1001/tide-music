@@ -20,6 +20,11 @@
   keys reach songs you played from search before.
 - Messages such as "Queue limit reached" are visible again.
 - Jam guests can change their own appearance and window settings.
+- If you press Play while Tide is still connecting to your account at startup,
+  the song starts as soon as Tide is connected. Before, the press was lost and
+  Tide showed an error.
+- With many playlists, Tide is ready to play sooner after it opens. It no longer
+  waits for your whole library to load first.
 - Large playlists and Liked Songs show their first songs right away and add the
   rest when they have loaded. Before, the page stayed empty until every song had
   arrived. If the connection drops, the first songs stay and Tide offers a retry.
