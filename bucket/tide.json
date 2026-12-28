@@ -1,0 +1,49 @@
+{
+    "version": "1.0.0",
+    "description": "Native Windows music player built for low RAM use.",
+    "homepage": "https://tide-music-links.netlify.app/",
+    "license": "MIT",
+    "notes": [
+        "Tide installs per-user under %LOCALAPPDATA%\\TideMusic and includes its own in-app updater.",
+        "Run 'scoop uninstall tide' to remove Tide while keeping your saved preferences and session."
+    ],
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/yotam1001/tide-music/releases/download/v1.0.0/TideSetup.exe",
+            "hash": "cdab9fa43fe88191b98f3287f7c0e631f94aee26e73c07645d3460028d3930ac"
+        }
+    },
+    "installer": {
+        "script": [
+            "$setup = Join-Path $dir 'TideSetup.exe'",
+            "$proc = Start-Process -FilePath $setup -ArgumentList '--silent' -Wait -PassThru -NoNewWindow",
+            "if ($proc.ExitCode -ne 0) { throw \"TideSetup.exe failed with exit code $($proc.ExitCode).\" }",
+            "Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue"
+        ]
+    },
+    "uninstaller": {
+        "script": [
+            "$key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TideMusic'",
+            "if (Test-Path $key) {",
+            "    $entry = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue",
+            "    if ($entry -and $entry.InstallLocation) {",
+            "        $script = Get-ChildItem -Path $entry.InstallLocation -Filter 'install-windows.ps1' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1",
+            "        if ($script) {",
+            "            $proc = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe') -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script.FullName, '-Mode', 'Uninstall', '-InstallRoot', $entry.InstallLocation) -Wait -PassThru -NoNewWindow",
+            "            if ($proc.ExitCode -ne 0) { throw \"Tide uninstaller failed with exit code $($proc.ExitCode).\" }",
+            "        }",
+            "    }",
+            "}"
+        ]
+    },
+    "checkver": {
+        "github": "https://github.com/yotam1001/tide-music"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/yotam1001/tide-music/releases/download/v$version/TideSetup.exe"
+            }
+        }
+    }
+}

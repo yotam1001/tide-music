@@ -222,7 +222,8 @@
         return false;
       }
       if (message.action === "cancel") {
-        clear(status.state === "sending" ? "native_cancelled" : "cancelled");
+        // A connection check sends no session, so nothing can have been saved.
+        clear({ importing: "native_cancelled", checking_host: "check_cancelled" }[status.code] || "cancelled");
         sendResponse(snapshot());
       }
       else if (message.action === "status") sendResponse(snapshot());

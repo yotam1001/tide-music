@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     region: frankfurt
-    branch: codex/jam-feasibility
+    branch: main
     dockerfilePath: ./experiments/jam/render/Dockerfile
     dockerContext: .
     healthCheckPath: /healthz

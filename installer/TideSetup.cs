@@ -216,7 +216,7 @@ namespace TideSetup {
             Controls.AddRange(new Control[] { brand, logo, heading, description, status, progress, action, close, connect, errorDetails });
             heading.Text = "Music ready for your next game";
             description.Text = "Install Tide and its playback tools for your Windows account. No administrator access is needed.\n\nYour existing account and preferences stay in place when updating.";
-            status.Text = preview ? "Installer preview · no changes will be made" : "Windows x64 · internet required · unsigned preview";
+            status.Text = preview ? "Installer preview · no changes will be made" : "Windows x64 · internet required";
             action.Text = "Install Tide"; action.Click += delegate { if (completed) OpenTide(false); else Install(); };
             close.Click += delegate { Close(); };
             FormClosing += delegate(object sender, FormClosingEventArgs args) { if (busy) { args.Cancel = true; MessageBox.Show(this, "Setup is still working. Please wait for it to finish before closing.", "Tide Setup"); } };
@@ -275,11 +275,14 @@ namespace TideSetup {
             try { using (var player = StartPlayer(installed, account)) { } Close(); }
             catch (Exception error) {
                 RevealUpdateError();
-                heading.Text = "Update installed; Tide couldn't reopen";
-                status.Text = "Your new version is installed. Choose Open Tide to retry.";
+                heading.Text = OpenFailure(update != null);
+                status.Text = update != null ? "Your new version is installed. Choose Open Tide to retry." : "Tide is installed. Choose Open Tide to retry.";
                 action.Text = "Open Tide"; action.Enabled = true;
                 errorDetails.Text = error.Message; errorDetails.Visible = true; errorDetails.BringToFront();
             }
+        }
+        internal static string OpenFailure(bool updating) {
+            return updating ? "Update installed; Tide couldn't reopen" : "Tide is installed but couldn't open";
         }
         internal static Process StartPlayer(string executable, bool account, int settleMilliseconds = 1000) {
             var player = Process.Start(new ProcessStartInfo {

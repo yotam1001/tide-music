@@ -247,6 +247,9 @@ def zen_profiles_root():
         return (Path(os.environ["APPDATA"]) / "zen" / "Profiles").resolve(strict=True)
     if sys.platform == "darwin":
         return (Path.home() / "Library" / "Application Support" / "zen" / "Profiles").resolve(strict=True)
+    if sys.platform.startswith("linux"):
+        # Profiles sit directly in this folder.
+        return (Path.home() / ".zen").resolve(strict=True)
     raise ValueError("invalid selected profile")
 
 
@@ -990,8 +993,44 @@ def playlist_context(playlist, data):
     return {"id": playlist, "editable": data.get("owned") is True, "entries": entries}
 
 
-def read_playlist(client, request):
-    """Return one bounded view or a bounded uniform sample of playable entries."""
+def fetch_with_opening(client, fetch, limit, opening):
+    """fetch(limit), also passing the first page to opening() if more follow.
+
+    The first page is reported just before the second is requested. It is
+    parsed from the reply already received, so this sends no extra request, and
+    a playlist that fits one page is only ever returned whole.
+    """
+    send = client._send_request
+    first = []
+
+    def observed(endpoint, body, *args):
+        if len(first) == 1 and "continuation" in body:
+            replay = iter(first[:])
+            first.append(None)  # Report once.
+            client._send_request = lambda *_: next(replay)
+            try:
+                opening(fetch(0))
+            except Exception:
+                pass  # Only a preview: the complete reply still follows.
+            finally:
+                client._send_request = observed
+        response = send(endpoint, body, *args)
+        if not first:
+            first.append(response)
+        return response
+
+    client._send_request = observed
+    try:
+        return fetch(limit)
+    finally:
+        del client._send_request
+
+
+def read_playlist(client, request, partial=None):
+    """Return one bounded view or a bounded uniform sample of playable entries.
+
+    partial, when given, receives the first songs of a longer first page early.
+    """
     action = request["action"]
     shuffle = action == "playlistshuffle"
     playlist = None
@@ -1005,8 +1044,18 @@ def read_playlist(client, request):
     start = page * MAX_TRACKS
     end = start + MAX_TRACKS
     limit = None if shuffle else end + 1
-    data = (client.get_playlist(playlist, limit=limit) if playlist
-            else client.get_liked_songs(limit=limit))
+
+    def fetch(limit):
+        return (client.get_playlist(playlist, limit=limit) if playlist
+                else client.get_liked_songs(limit=limit))
+
+    def opening(data):
+        total = data.get("trackCount")
+        partial({"type": "partial", "id": playlist, "tracks": tracks(data["tracks"]),
+                 "total": total if type(total) is int else None})
+
+    data = (fetch_with_opening(client, fetch, limit, opening)
+            if partial and not shuffle and page == 0 else fetch(limit))
     items = data.get("tracks", [])
     if shuffle:
         import random
@@ -1265,6 +1314,12 @@ def word_timed_lines(raw, duration):
     return result
 
 
+def tide_user_agent():
+    version = os.environ.get("TIDE_APP_VERSION", "")
+    known = len(version) <= 40 and re.fullmatch(r"[0-9A-Za-z.+-]+", version)
+    return ("Tide/" + version if known else "Tide") + " (https://github.com/yotam1001/tide-music)"
+
+
 def lrclib_lyrics(watch, video):
     """Public metadata only: NEVER use the authenticated YouTube session here."""
     from urllib.request import Request, urlopen
@@ -1280,7 +1335,7 @@ def lrclib_lyrics(watch, video):
         return None
     def lookup(endpoint, params):
         request = Request("https://lrclib.net/api/" + endpoint + "?" + urlencode(params),
-                          headers={"User-Agent": "Tide/0.4.10 (https://github.com/yotam1001/tide-music)"})
+                          headers={"User-Agent": tide_user_agent()})
         # A separate standard-library request carries no Google cookies/headers.
         with urlopen(request, timeout=3) as response:
             raw = response.read(256_001)
@@ -1425,7 +1480,7 @@ def mood_params(value):
     return isinstance(value, str) and 1 <= len(value) <= 2048 and all(33 <= ord(c) < 127 for c in value)
 
 
-def run(client, request):
+def run(client, request, partial=None):
     if request.get("action") == "lyrics":
         return lyrics(client, request.get("video_id"), request.get("allow_external", True) is True)
     action = request["action"]
@@ -1728,7 +1783,7 @@ def run(client, request):
         except Exception as error:
             return verified_request_failure(error, client)
     if action in ("playlist", "liked", "playlistshuffle"):
-        return read_playlist(client, request)
+        return read_playlist(client, request, partial)
     if action == "home":
         # Keep every shelf in provider order; the app picks from each one.
         # The API may overshoot its row limit; cap our output too.
@@ -1798,7 +1853,7 @@ def home_cards(client, listening):
     return {"type": "home", "cards": cards}
 
 
-def dispatch_request(request, reusable_session=None):
+def dispatch_request(request, reusable_session=None, partial=None):
     if request.get("action") == "verify_import":
         headers = session_headers(request.get("headers", {}))
         return verify_candidate(headers)
@@ -1819,7 +1874,7 @@ def dispatch_request(request, reusable_session=None):
         session._tide_request_timeout = 20
     try:
         try:
-            result = run(client, request)
+            result = run(client, request, partial) if partial else run(client, request)
         except Exception as error:
             result = verified_request_failure(error, client)
         updated = getattr(session, "_tide_refreshed_headers", None)
@@ -1835,10 +1890,16 @@ def dispatch_request(request, reusable_session=None):
             session._tide_refreshed_headers = None
 
 
+def write_reply(reply):
+    sys.stdout.write(json.dumps(reply, ensure_ascii=True) + "\n")
+    sys.stdout.flush()
+
+
 def serve():
     """Persistent worker, one JSON request per line: keeps imports and TLS warm.
 
-    Account headers arrive with each request and are dropped after it.
+    Account headers arrive with each request and are dropped after it. A request
+    marked progressive may get one {"type": "partial"} line before its reply.
     """
     try:
         import requests  # noqa: F401
@@ -1858,15 +1919,36 @@ def serve():
                 if len(raw) > MAX_INPUT + 1:
                     raise ValueError("input limit")
                 request = json.loads(raw)
-                result = dispatch_request(request, reusable_session=session)
+                partial = write_reply if request.pop("progressive", False) is True else None
+                result = dispatch_request(request, session, partial)
             except ImportError:
                 result = {"type": "error", "code": "runtime"}
             except Exception as error:
                 result = request_failure(error)
-            sys.stdout.write(json.dumps(result, ensure_ascii=True) + "\n")
-            sys.stdout.flush()
+            write_reply(result)
     finally:
         session.close()
+
+
+def write_reply(result):
+    """Write one JSON line as UTF-8, whatever encoding the pipe defaults to.
+
+    ASCII escapes make a page of non-Latin titles up to three times larger,
+    past the size limit Tide sets for a reply.
+    """
+    text = json.dumps(result, ensure_ascii=False)
+    try:
+        data = text.encode("utf-8")
+    except UnicodeEncodeError:  # A lone surrogate is only valid when escaped.
+        text = json.dumps(result, ensure_ascii=True)
+        data = text.encode("ascii")
+    binary = getattr(sys.stdout, "buffer", None)
+    if binary is None:
+        sys.stdout.write(text + "\n")
+    else:
+        sys.stdout.flush()
+        binary.write(data + b"\n")
+    sys.stdout.flush()
 
 
 def main():
@@ -1879,7 +1961,7 @@ def main():
             raise ValueError("input limit")
         request = json.loads(raw)
         result = dispatch_request(request)
-        print(json.dumps(result, ensure_ascii=True))
+        write_reply(result)
     except ImportError:
         print('{"type":"error","code":"runtime"}')
     except Exception as error:

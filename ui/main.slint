@@ -9,6 +9,7 @@ import { LyricsPage } from "lyrics.slint";
 
 export { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, HomeBrowseRow, MenuAction } from "model.slint";
 export { ControlMotion, Theme, LayoutMetrics } from "theme.slint";
+export { LyricsBackdrop } from "lyrics.slint";
 export { SettingsPage } from "settings.slint";
 export { SongActions } from "components.slint";
 
@@ -206,6 +207,15 @@ export component AppWindow inherits Window {
         && (root.search-suggestions.length > 0 || root.suggested-picks.length > 0)
         && !root.collapsed && !root.lyrics-open && !root.settings-open && !root.account-open
         && !root.jam-open && !root.update-panel-open;
+    private property <int> suggestion-count: root.suggested-picks.length + root.search-suggestions.length;
+    // The rows moved under the highlight, so it no longer marks what was chosen.
+    changed suggested-picks => { root.suggestion-index = -1; }
+    changed search-suggestions => { root.suggestion-index = -1; }
+    function play-suggested-pick(pick: int) {
+        root.suggestions-open = false;
+        app-focus.focus();
+        root.play-recent-pick(pick);
+    }
     function select-suggestion(value: string) {
         root.suggestions-open = false;
         root.source-input = value;
@@ -271,7 +281,7 @@ export component AppWindow inherits Window {
     callback undo-feedback();
     callback rate-song(int);
     callback dismiss-feedback();
-    // One-time corner notice: 0 none, 1 star on GitHub, 2 crash log.
+    // One-time corner notice: 0 none, 1 star on GitHub, 2 crash log, 3 Discord opt-in.
     in-out property <int> app-prompt: 0;
     in property <bool> crash-log-available;
     callback app-prompt-answer(bool);
@@ -537,7 +547,9 @@ export component AppWindow inherits Window {
     in property <[TrackRow]> detail-rows;
     in property <bool> detail-page-stale;
     in property <bool> detail-busy;
-    private property <bool> detail-transport-enabled: root.detail-open && !root.jam-guest && root.browsing-enabled && !root.detail-busy;
+    // Only the first songs are listed: the rest is loading or failed to load.
+    in property <bool> detail-partial;
+    private property <bool> detail-transport-enabled: root.detail-open && !root.jam-guest && root.browsing-enabled && !root.detail-busy && !root.detail-partial;
     out property <bool> detail-play-enabled: root.detail-transport-enabled && root.detail-rows.length > 0;
     out property <bool> detail-shuffle-enabled: root.detail-transport-enabled
         && ((root.previous-page || root.next-page) ? !root.account-busy : root.detail-rows.length > 0);
@@ -610,6 +622,8 @@ export component AppWindow inherits Window {
     callback queue-detail-track(int, bool);
     callback queue-search-track(int, bool);
     callback queue-recommendation(int, bool);
+    // A song card in the All search view, whose menu uses source 6.
+    callback queue-search-card(int, bool);
     callback requeue-track(int, bool);
     callback reorder-queue-track(int, int);
     callback start-track-radio(int, int);
@@ -701,16 +715,18 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if root.search-field-focused && root.suggestions-visible {
+                // One index over both lists: matching picks first, then suggestions.
                 if event.text == Key.DownArrow {
-                    root.suggestion-index = (root.suggestion-index + 1) < root.search-suggestions.length ? root.suggestion-index + 1 : 0;
+                    root.suggestion-index = (root.suggestion-index + 1) < root.suggestion-count ? root.suggestion-index + 1 : 0;
                     return accept;
                 }
                 if event.text == Key.UpArrow {
-                    root.suggestion-index = root.suggestion-index > 0 ? root.suggestion-index - 1 : root.search-suggestions.length - 1;
+                    root.suggestion-index = root.suggestion-index > 0 ? root.suggestion-index - 1 : root.suggestion-count - 1;
                     return accept;
                 }
-                if event.text == Key.Return && root.suggestion-index >= 0 && root.suggestion-index < root.search-suggestions.length {
-                    root.select-suggestion(root.search-suggestions[root.suggestion-index]);
+                if event.text == Key.Return && root.suggestion-index >= 0 && root.suggestion-index < root.suggestion-count {
+                    if root.suggestion-index < root.suggested-picks.length { root.play-suggested-pick(root.suggested-picks[root.suggestion-index]); }
+                    else { root.select-suggestion(root.search-suggestions[root.suggestion-index - root.suggested-picks.length]); }
                     return accept;
                 }
             }
@@ -1007,7 +1023,9 @@ export component AppWindow inherits Window {
                                         }
                                         Text { text: root.detail-title; color: root.foreground; font-size: !root.detail-cover-visible ? 26px : root.browse-width >= 900px ? 64px : 44px; font-weight: 800; overflow: elide; }
                                         Text {
-                                            text: root.detail-busy ? (root.detail-navigation == "supermix" ? "Finding your mix on YouTube Music…" : "Loading tracks…")
+                                            text: root.detail-busy && root.detail-partial ? "First " + root.detail-rows.length + " songs · loading the rest…"
+                                                : root.detail-busy ? (root.detail-navigation == "supermix" ? "Finding your mix on YouTube Music…" : "Loading tracks…")
+                                                : root.detail-partial && root.detail-filter == "" ? "First " + root.detail-rows.length + " songs · the rest did not load"
                                                 : root.detail-filter != "" ? "" + root.detail-matches.length + " of " + root.detail-rows.length + " songs"
                                                 : "" + root.detail-rows.length + (root.detail-rows.length == 1 ? " song" : " songs") + (root.detail-runtime != "" ? " · " + root.detail-runtime : "");
                                             color: root.secondary; font-size: 13px;
@@ -1109,7 +1127,30 @@ export component AppWindow inherits Window {
                                     // rebuilds every row, which closes menus and stutters.
                                     property <int> total: self.lead + (root.detail-filter == "" ? root.detail-rows.length : root.detail-matches.length);
                                     property <int> lines;
-                                    changed total => { self.lines = self.total; }
+                                    // A new length makes the list start again at a whole row. Undo
+                                    // that one jump, so songs that finish loading move nothing.
+                                    property <length> scroll: root.detail-artwork-y;
+                                    property <length> kept-scroll;
+                                    property <bool> keep-scroll;
+                                    // New songs wait for an open song menu, which the rebuild
+                                    // would close. Scrolling ends the wait.
+                                    property <int> menu-row: -1;
+                                    function show-total() {
+                                        self.kept-scroll = root.detail-artwork-y;
+                                        self.keep-scroll = root.detail-artwork-y < 0px;
+                                        self.lines = self.total;
+                                    }
+                                    changed total => { if self.menu-row < 0 || self.total < self.lines { self.show-total(); } }
+                                    changed menu-row => { if self.menu-row < 0 && self.lines != self.total { self.show-total(); } }
+                                    changed scroll => {
+                                        self.menu-row = -1;
+                                        if self.keep-scroll {
+                                            self.keep-scroll = false;
+                                            if self.scroll == ceil(self.kept-scroll / root.detail-row-height) * root.detail-row-height {
+                                                root.detail-artwork-y = self.kept-scroll;
+                                            }
+                                        }
+                                    }
                                     init => { self.lines = self.total; root.detail-artwork-lead = self.lead-height; }
                                     ListView {
                                     y: -detail-body.y - detail-slot.lead-height; height: detail-page.height + detail-slot.lead-height - detail-slot.y; width: parent.width;
@@ -1120,6 +1161,7 @@ export component AppWindow inherits Window {
                                         property <int> visible-index: line - detail-slot.lead;
                                         height: root.detail-row-height;
                                         if self.visible-index >= 0 : SongRow { width: parent.width; height: parent.height;
+                                        changed menu-open => { if self.menu-open { detail-slot.menu-row = self.source-index; } else if detail-slot.menu-row == self.source-index { detail-slot.menu-row = -1; } }
                                         private property <int> source-index: root.detail-filter == "" ? parent.visible-index : root.detail-matches[parent.visible-index]; collection-row: root.detail-has-cover && !root.detail-is-artist; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; playlist-removable: !root.detail-page-stale && !root.detail-busy && root.detail-editable && self.source-index < root.detail-editable-entries.length && root.detail-editable-entries[self.source-index]; enabled: root.browsing-enabled; track: root.detail-rows[self.source-index]; index: self.source-index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-detail-track(self.source-index); } queue(next) => { root.queue-detail-track(self.source-index, next); } radio => { root.start-track-radio(1, self.source-index); } artist => { root.open-artist(1, self.source-index); } add-playlist => { root.add-to-playlist(1, self.source-index); } remove-playlist => { root.remove-playlist-song(self.source-index); } } }
                                 } }
                                 if root.detail-is-artist && (root.detail-rows.length > 0 || root.artist-releases.length > 0) : artist-slot := Rectangle {
@@ -1177,7 +1219,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 } }
-                                if root.detail-filter != "" && root.detail-matches.length == 0 && root.detail-rows.length > 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: "No matching songs"; detail: "Clear the search to see the full list."; }
+                                if root.detail-filter != "" && root.detail-matches.length == 0 && root.detail-rows.length > 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: root.detail-busy && root.detail-partial ? "Still loading songs" : "No matching songs"; detail: root.detail-busy && root.detail-partial ? "Matches appear when the rest of the list arrives." : "Clear the search to see the full list."; }
                                 if root.detail-busy && root.detail-rows.length == 0 && !root.detail-is-artist : VerticalLayout {
                                     vertical-stretch: 1; min-height: 0px; padding-top: root.detail-has-cover ? 40px : 0px;
                                     SkeletonRows { row-height: root.detail-row-height; numbered: root.detail-has-cover; album: root.detail-has-cover; label: "Loading tracks"; }
@@ -1345,7 +1387,9 @@ export component AppWindow inherits Window {
                                         HomeCard {
                                             height: LayoutMetrics.browse-row-height; quick: true; item: search-card-row.card; source-index: search-card-row.card-index;
                                             light-mode: root.light-mode; enabled: root.browsing-enabled && !root.account-busy;
-                                            select => { root.select-search-card(search-card-row.card-index); }
+                                            shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
+                                            select => { root.select-search-card(search-card-row.card-index); } queue(index, next) => { root.queue-search-card(index, next); }
+                                            radio(index) => { root.start-track-radio(6, index); } artist(index) => { root.open-artist(6, index); } add-playlist(index) => { root.add-to-playlist(6, index); }
                                         }
                                     } }
                                 } }
@@ -2053,7 +2097,7 @@ export component AppWindow inherits Window {
                             HorizontalLayout { height: 32px; Text { horizontal-stretch: 1; text: "Choose an artist"; font-weight: 600; color: root.foreground; } LibraryButton { width: 30px; height: 30px; caption: "×"; label: "Cancel artist selection"; light-mode: root.light-mode; clicked => { root.back-detail(); } } }
                             ScrollView { horizontal-scrollbar-policy: always-off; vertical-stretch: 1;
                                 VerticalLayout { spacing: 8px; alignment: start;
-                                    for artist[index] in root.artist-choices : LibraryButton { height: 40px; caption: artist.name; label: "Open artist " + artist.name; active: root.artist-choice-index == index; light-mode: root.light-mode; clicked => { root.choose-artist(index); } }
+                                    for artist[index] in root.artist-choices : LibraryButton { height: 40px; icon-kind: ""; caption: artist.name; label: "Open artist " + artist.name; active: root.artist-choice-index == index; light-mode: root.light-mode; clicked => { root.choose-artist(index); } }
                                 }
                             }
                         }
@@ -2242,7 +2286,7 @@ export component AppWindow inherits Window {
                                     Rectangle { height: 1px; background: root.outline; }
                                     Text { text: "Got an invite?"; font-size: 17px; font-weight: 600; color: root.foreground; }
                                     HorizontalLayout { height: 38px; spacing: 8px;
-                                        LineEdit { horizontal-stretch: 1; min-width: 0px; text <=> root.jam-code-input; placeholder-text: "Invite code"; accessible-label: "Guest Jam invite code"; }
+                                        LineEdit { horizontal-stretch: 1; min-width: 0px; text <=> root.jam-code-input; placeholder-text: "Invite code"; accessible-label: "Guest Jam invite code"; accepted => { root.jam-join-code(); } }
                                         LibraryButton { width: 96px; height: 38px; quiet: false; light-mode: root.light-mode; caption: "Join Jam"; label: "Join using the pasted private invite code"; clicked => { root.jam-join-code(); } }
                                     }
                                 }
@@ -2329,6 +2373,7 @@ export component AppWindow inherits Window {
                 volume-locked: root.bit-perfect;
                 expand => {
                     if root.settings-open || root.account-open { root.settings-open = false; root.account-open = false; root.now-playing-open = true; }
+                    else if root.lyrics-open { root.lyrics-open = false; root.now-playing-open = true; }
                     else { root.now-playing-open = !root.now-playing-open; }
                 }
                 now-playing-open: root.now-playing-open;
@@ -2379,6 +2424,8 @@ export component AppWindow inherits Window {
                 mini => { root.collapse-player(); }
                 toggle-queue => {
                     if root.settings-open || root.account-open { root.settings-open = false; root.account-open = false; root.queue-open = true; }
+                    // On a wide window the queue is a column underneath Now Playing.
+                    else if root.wide && root.now-playing-presented { root.now-playing-open = false; root.queue-open = true; }
                     else { root.queue-open = !root.queue-open; }
                 }
             }
@@ -2429,15 +2476,16 @@ export component AppWindow inherits Window {
                 border-radius: 9px; border-width: 1px; border-color: root.outline; background: root.surface;
                 VerticalLayout {
                     padding: 8px;
-                    for pick in root.suggested-picks : LibraryButton {
+                    for pick[index] in root.suggested-picks : LibraryButton {
+                        active: index == root.suggestion-index;
                         height: 36px; light-mode: root.light-mode; caption: root.recent-picks[pick]; label: "Play " + root.recent-picks[pick];
                         caption-start: true; leading-icon: "M 7 4 L 20 12 L 7 20 Z";
-                        clicked => { root.suggestions-open = false; app-focus.focus(); root.play-recent-pick(pick); }
+                        clicked => { root.play-suggested-pick(pick); }
                     }
                     for suggestion[index] in root.search-suggestions : LibraryButton {
                         height: 36px; light-mode: root.light-mode; caption: suggestion; label: "Search for " + suggestion;
                         caption-start: true; leading-icon: "M 10.5 3 A 7.5 7.5 0 1 0 10.5 18 A 7.5 7.5 0 1 0 10.5 3 Z M 16 16 L 22 22";
-                        active: index == root.suggestion-index;
+                        active: root.suggested-picks.length + index == root.suggestion-index;
                         clicked => { root.select-suggestion(suggestion); }
                     }
                 }
@@ -2690,7 +2738,7 @@ export component AppWindow inherits Window {
                                         LibraryButton { width: 112px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.companion-setup-available && root.companion-setup-open ? "Hide" : "Set up"; label: "Open browser companion setup or connection guide"; enabled: !root.account-busy && !root.native-login-busy; clicked => { if root.companion-setup-available { root.companion-setup-open = !root.companion-setup-open; } else { root.open-account-help(); } } }
                                     }
                                     if root.companion-setup-available && root.companion-setup-open : SettingBlock {
-                                        separator: root.native-login-available;
+                                        separator: root.zen-available || root.native-login-available;
                                         detail: "Sign in to YouTube Music in your browser, load Tide’s companion extension, then connect that browser here. On Safari or extension-restricted accounts, use Session file below with Copy as cURL.";
                                         if root.companion-registered-summary != "" : Text { text: root.companion-registered-summary; color: root.secondary; font-size: 12px; wrap: word-wrap; }
                                         ComboBox {
@@ -2721,7 +2769,7 @@ export component AppWindow inherits Window {
                                         if root.companion-setup-status != "" : Text { text: root.companion-setup-status; color: root.secondary; font-size: 12px; wrap: word-wrap; accessible-live-region: polite; }
                                     }
                                     SettingRow {
-                                        separator: root.native-login-available || (root.companion-setup-available && root.companion-setup-open);
+                                        separator: root.zen-available || root.native-login-available || (root.companion-setup-available && root.companion-setup-open);
                                         title: "Advanced options";
                                         detail: "Use a different Google account or import a saved session.";
                                         LibraryButton { width: 112px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.advanced-open ? "Hide" : "Show"; label: root.advanced-open ? "Hide advanced account options" : "Show advanced account options"; clicked => { root.advanced-open = !root.advanced-open; } }
@@ -3118,7 +3166,7 @@ export component AppWindow inherits Window {
                         min-height: 32px; spacing: 8px; cross-axis-alignment: center;
                         Text { horizontal-stretch: 1; text: root.update-phase == 2 ? "Tide reopens right where you left off." : root.update-available || root.update-phase == 1 ? "Music keeps playing." : "Tide checks GitHub for stable releases only."; color: root.secondary; font-size: 11px; wrap: word-wrap; }
                         if root.update-version != "" : LibraryButton { width: 92px; height: 32px; light-mode: root.light-mode; caption: "What's new"; label: "Open the release notes for Tide " + root.update-version + " in your browser"; clicked => { root.open-update-notes(); } }
-                        LibraryButton { width: 70px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.update-phase == 1 ? "Hide" : "Later"; label: root.update-phase == 1 ? "Hide this window; the download continues" : "Close updates and keep listening"; clicked => { root.update-panel-open = false; } }
+                        if root.update-available || root.update-phase != 0 : LibraryButton { width: 70px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.update-phase == 1 ? "Hide" : "Later"; label: root.update-phase == 1 ? "Hide this window; the download continues" : "Close updates and keep listening"; clicked => { root.update-panel-open = false; } }
                     }
                 }
             }
@@ -3221,17 +3269,28 @@ export component AppWindow inherits Window {
                         width: 20px; height: 20px; viewbox-width: 24; viewbox-height: 24;
                         commands: root.app-prompt == 1
                             ? "M 12 2 L 15.1 8.3 L 22 9.3 L 17 14.1 L 18.2 21 L 12 17.8 L 5.8 21 L 7 14.1 L 2 9.3 L 8.9 8.3 Z"
-                            : "M 12 3 L 22 20 L 2 20 Z M 12 9 L 12 14 M 12 16.5 L 12 17.5";
+                            : root.app-prompt == 3
+                                ? "M 4 14 A 8 8 0 0 1 20 14 M 4 14 L 4 19 A 2 2 0 0 0 6 21 L 7 21 L 7 14 Z M 20 14 L 20 19 A 2 2 0 0 1 18 21 L 17 21 L 17 14 Z"
+                                : "M 12 3 L 22 20 L 2 20 Z M 12 9 L 12 14 M 12 16.5 L 12 17.5";
                         fill: root.app-prompt == 1 ? Theme.accent : transparent;
                         stroke: root.app-prompt == 1 ? transparent : Theme.accent; stroke-width: 2px;
                     }
                     VerticalLayout {
                         horizontal-stretch: 1; spacing: 3px;
-                        Text { text: root.app-prompt == 1 ? "Enjoying Tide?" : "Tide closed unexpectedly"; color: root.foreground; font-size: 14px; font-weight: 700; wrap: word-wrap; }
+                        Text {
+                            text: root.app-prompt == 1
+                                ? "Enjoying Tide?"
+                                : root.app-prompt == 3
+                                    ? "Show listening on Discord?"
+                                    : "Tide closed unexpectedly";
+                            color: root.foreground; font-size: 14px; font-weight: 700; wrap: word-wrap;
+                        }
                         Text {
                             text: root.app-prompt == 1
                                 ? "Tide is free and open source. A star on GitHub helps other people find it."
-                                : "A crash log was saved on this PC. Attaching it to a bug report helps fix the problem. Review it before sharing.";
+                                : root.app-prompt == 3
+                                    ? "Share the song title and artist on your Discord profile while Tide plays. Off by default; change anytime in Settings."
+                                    : "A crash log was saved on this PC. Attaching it to a bug report helps fix the problem. Review it before sharing.";
                             color: root.secondary; font-size: 12px; wrap: word-wrap; accessible-live-region: polite;
                         }
                     }
@@ -3240,7 +3299,20 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     height: 32px; spacing: 8px; alignment: end;
                     LibraryButton { width: 84px; height: 32px; light-mode: root.light-mode; caption: "Not now"; label: "Dismiss this message"; clicked => { root.app-prompt-answer(false); } }
-                    LibraryButton { width: 140px; height: 32px; quiet: false; active: true; light-mode: root.light-mode; caption: root.app-prompt == 1 ? "Star on GitHub" : "Open crash log"; label: root.app-prompt == 1 ? "Open Tide on GitHub to star it" : "Show the crash log file in its folder"; clicked => { root.app-prompt-answer(true); } }
+                    LibraryButton {
+                        width: 140px; height: 32px; quiet: false; active: true; light-mode: root.light-mode;
+                        caption: root.app-prompt == 1
+                            ? "Star on GitHub"
+                            : root.app-prompt == 3
+                                ? "Turn on"
+                                : "Open crash log";
+                        label: root.app-prompt == 1
+                            ? "Open Tide on GitHub to star it"
+                            : root.app-prompt == 3
+                                ? "Turn on Discord activity"
+                                : "Show the crash log file in its folder";
+                        clicked => { root.app-prompt-answer(true); }
+                    }
                 }
             }
         }

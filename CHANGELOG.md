@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- The song you left off on starts much faster when you press Play after opening
+  Tide. Tide gets it ready once, shortly after launch.
+- Linux: the browser companion and Zen can connect your account, and Settings
+  lists PipeWire and PulseAudio outputs.
+- Linux: a cover that arrives late no longer resets the desktop's song position.
+- Windows: the tray icon brings a maximized window to the front without
+  shrinking it.
+- Mac: Mini player in the Dock menu shows Tide when it is hidden, and Help opens
+  the guide.
+- Long playlists with Hebrew, Cyrillic or Japanese titles load.
+- Searching again while a search is loading no longer freezes the window.
+- Tide keeps a sign-in YouTube renewed while a crossfade or a Jam was ending.
+- Artists, moods, Library sections and pages you click while something else is
+  loading now open instead of being ignored.
+- Songs in All search results have a working menu and artist link, and the arrow
+  keys reach songs you played from search before.
+- Messages such as "Queue limit reached" are visible again.
+- Jam guests can change their own appearance and window settings.
+- Large playlists and Liked Songs show their first songs right away and add the
+  rest when they have loaded. Before, the page stayed empty until every song had
+  arrived. If the connection drops, the first songs stay and Tide offers a retry.
 - Jams: guests hear the host's skips, seeks and pauses sooner, most of all on
   slow connections.
 - Jams survive short connection drops. The host's room stays open for almost two
@@ -9,6 +30,8 @@
   after a few failed attempts.
 - Playing a song Tide had not prepared, right after one it had, starts over a
   second sooner. Its first try always failed before.
+- Going back to a song you played recently, or clicking it again, starts almost
+  at once. Tide used to look its stream up again unless it had prepared it.
 
 ## 1.0.0 - 2026-12-22
 

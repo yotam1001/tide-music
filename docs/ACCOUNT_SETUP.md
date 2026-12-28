@@ -12,7 +12,8 @@ Google handles sign-in; Tide does not capture your password or require an API ke
 4. Choose **Connect this profile** at the bottom of the window.
 
 Tide verifies the connection and saves the session encrypted for your user account
-(Windows DPAPI on Windows, AES-GCM with a login Keychain key on macOS).
+(Windows DPAPI on Windows, AES-GCM with a login Keychain key on macOS,
+AES-GCM with a desktop keyring key on Linux).
 The temporary browser closes and its private profile is removed. You do not need
 to keep a browser open while listening. A cancelled or failed verification keeps
 your existing saved connection. If the window cannot open or Google declines
@@ -109,8 +110,8 @@ Likes and playlist edits happen only through their explicit controls. Optional
 listening-history feedback is off by default; enable it in Settings to send new
 qualified playback to your selected account. See [the controls](USING_TIDE.md).
 
-Saved sign-in data is encrypted for your OS user (Windows DPAPI or macOS
-Keychain-backed AES-GCM). Temporary scoped cookie files used for playback are
+Saved sign-in data is encrypted for your OS user (Windows DPAPI, or
+AES-GCM with a key in the macOS Keychain or Linux keyring). Temporary scoped cookie files used for playback are
 plaintext while they exist; see
 [privacy details](https://github.com/yotam1001/tide-music/blob/main/PRIVACY.md).
 Never share session files, cookies, cURL commands, or request headers.

@@ -124,12 +124,15 @@ impl GrabbedShortcuts {
     pub(super) fn apply(&mut self, chords: [Option<Chord>; 3]) -> Result<(), String> {
         let previous = std::mem::take(&mut *self.grabs.lock().map_err(|_| "Shortcut state")?);
         self.ungrab(&previous);
-        let mut added: Vec<Grab> = Vec::new();
+        // Find every key first: a missing one must not leave others grabbed.
+        let mut wanted: Vec<Grab> = Vec::new();
         for (slot, chord) in chords.iter().enumerate() {
-            let Some(chord) = chord else {
-                continue;
-            };
-            let grab = (self.keycode(chord.keysym())?, chord.x11_mask(), slot);
+            if let Some(chord) = chord {
+                wanted.push((self.keycode(chord.keysym())?, chord.x11_mask(), slot));
+            }
+        }
+        let mut added: Vec<Grab> = Vec::new();
+        for grab in wanted {
             for lock in LOCK_VARIANTS {
                 let result = self
                     .conn

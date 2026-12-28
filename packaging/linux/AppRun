@@ -10,4 +10,9 @@ for name in LD_LIBRARY_PATH LD_PRELOAD PYTHONHOME PYTHONPATH; do
     fi
 done
 unset PYTHONHOME PYTHONPATH
+# The browser companion's launcher asks for the session host instead.
+if [ -n "${TIDE_SESSION_HOST-}" ]; then
+    unset TIDE_SESSION_HOST
+    exec "$HERE/usr/bin/tide-session-host" "$@"
+fi
 exec "$HERE/usr/bin/tide-music" "$@"

@@ -433,6 +433,16 @@ pub enum Response {
         #[serde(default)]
         total: Option<u64>,
     },
+    /// The first songs of a playlist whose complete `Tracks` reply is still on
+    /// its way. Only `execute_with_partial` reports it; it is never a result.
+    Partial {
+        /// The playlist asked for; none for Liked Songs.
+        #[serde(default)]
+        id: Option<String>,
+        tracks: Vec<Track>,
+        #[serde(default)]
+        total: Option<u64>,
+    },
     Feedback {
         result: FeedbackResult,
     },
@@ -544,6 +554,18 @@ fn decode_helper_reply(bytes: &[u8]) -> Result<HelperReply, &'static str> {
     })
 }
 
+/// The first songs of `playlist`. A damaged line, or one left over from another
+/// playlist, is dropped: the complete reply does not depend on it.
+#[cfg(any(windows, unix, test))]
+fn decode_partial(bytes: &[u8], playlist: Option<&str>) -> Option<Response> {
+    match serde_json::from_slice(bytes) {
+        Ok(Response::Partial { id, tracks, total }) if id.as_deref() == playlist => {
+            Some(Response::Partial { id, tracks, total })
+        }
+        _ => None,
+    }
+}
+
 #[cfg(any(windows, unix, test))]
 fn zeroize_json(value: &mut serde_json::Value) {
     match value {
@@ -559,6 +581,12 @@ trait SessionKeyStore: Send + Sync {
     fn load_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str>;
     fn load_or_create_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, &'static str>;
     fn delete_key(&self) -> Result<(), &'static str>;
+    /// A second key that may have sealed the session instead of `load_key`'s.
+    fn load_other_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
+        Ok(None)
+    }
+    /// The other key opened the session: make it the only one.
+    fn keep_other_key(&self, _key: &[u8; 32]) {}
 }
 
 #[cfg(target_os = "macos")]
@@ -807,6 +835,21 @@ impl LinuxKeyStore {
         }
     }
 
+    fn store_in_keyring(key: &[u8; 32]) -> Option<Result<(), &'static str>> {
+        Self::with_keyring(|collection| {
+            collection
+                .create_item(
+                    "Tide Music account session key",
+                    std::collections::HashMap::from(SECRET_ATTRIBUTES),
+                    key,
+                    true,
+                    "application/octet-stream",
+                )
+                .map(drop)
+                .map_err(|_| "Could not store the account session key in your keyring")
+        })
+    }
+
     fn key_file() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_DATA_HOME")
             .filter(|dir| !dir.is_empty())
@@ -880,19 +923,7 @@ impl SessionKeyStore for LinuxKeyStore {
         SystemRandom::new()
             .fill(&mut *key)
             .map_err(|_| "Could not generate account session key")?;
-        let stored = Self::with_keyring(|collection| {
-            collection
-                .create_item(
-                    "Tide Music account session key",
-                    std::collections::HashMap::from(SECRET_ATTRIBUTES),
-                    &*key,
-                    true,
-                    "application/octet-stream",
-                )
-                .map(drop)
-                .map_err(|_| "Could not store the account session key in your keyring")
-        });
-        match stored {
+        match Self::store_in_keyring(&key) {
             Some(result) => result?,
             None => Self::write_key_file(&key)?,
         }
@@ -920,6 +951,20 @@ impl SessionKeyStore for LinuxKeyStore {
             }
         }
         Ok(())
+    }
+
+    /// Signing in while the keyring was away stored a newer key in the file.
+    fn load_other_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
+        Self::read_key_file()
+    }
+
+    fn keep_other_key(&self, key: &[u8; 32]) {
+        // Keep the file unless the keyring now really holds the same key.
+        if matches!(Self::store_in_keyring(key), Some(Ok(()))) {
+            if let Some(path) = Self::key_file() {
+                let _ = fs::remove_file(path);
+            }
+        }
     }
 }
 
@@ -1328,6 +1373,7 @@ impl Provider {
             cancel.clone(),
             Duration::from_secs(60),
             Reuse::Never,
+            &mut |_| {},
         );
         input.zeroize();
         match result
@@ -1983,6 +2029,17 @@ impl Provider {
 
     #[cfg(any(windows, unix))]
     pub fn execute(&self, request: Request, cancel: Arc<AtomicBool>) -> Result<Response, String> {
+        self.execute_with_partial(request, cancel, None)
+    }
+    /// Like `execute`, and hands `partial` the first songs of a long playlist
+    /// (`Response::Partial`) while the rest still loads.
+    #[cfg(any(windows, unix))]
+    pub fn execute_with_partial(
+        &self,
+        request: Request,
+        cancel: Arc<AtomicBool>,
+        partial: Option<&mut dyn FnMut(Response)>,
+    ) -> Result<Response, String> {
         if let Request::Connect {
             ref database,
             index,
@@ -2001,6 +2058,7 @@ impl Provider {
                 cancel.clone(),
                 Duration::from_secs(600),
                 Reuse::Never,
+                &mut |_| {},
             )?
             .response
             {
@@ -2054,10 +2112,22 @@ impl Provider {
             #[serde(flatten)]
             request: Request,
             headers: &'a BTreeMap<String, String>,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            progressive: bool,
         }
+        let progressive = partial.is_some()
+            && matches!(
+                request,
+                Request::Playlist { page: 0, .. } | Request::Liked { page: 0 }
+            );
+        let playlist = match &request {
+            Request::Playlist { id, .. } => Some(id.clone()),
+            _ => None,
+        };
         let mut input = serde_json::to_vec(&Payload {
             request,
             headers: &headers,
+            progressive,
         })
         .map_err(|_| "Could not prepare library request")?;
         for header in headers.values_mut() {
@@ -2067,7 +2137,22 @@ impl Provider {
             input.zeroize();
             return Err("Session headers exceed the helper input limit".into());
         }
-        let result = execute_helper(&input, cancel.clone(), timeout, reuse);
+        let mut partial = partial;
+        let result = execute_helper(&input, cancel.clone(), timeout, reuse, &mut |bytes| {
+            let (Some(partial), Some(response)) =
+                (partial.as_mut(), decode_partial(bytes, playlist.as_deref()))
+            else {
+                return;
+            };
+            // The same account check the complete reply gets.
+            if !cancel.load(Ordering::Acquire)
+                && self
+                    .saved_connection()
+                    .is_ok_and(|current| current.as_ref() == Some(&expected_connection))
+            {
+                partial(response);
+            }
+        });
         input.zeroize();
         let mut reply = result?;
         let _session_lock = SessionWriteLock::acquire(&self.directory).map_err(str::to_string)?;
@@ -2121,6 +2206,15 @@ impl Provider {
     pub fn execute(&self, _: Request, _: Arc<AtomicBool>) -> Result<Response, String> {
         Err("Account integration currently requires Windows".into())
     }
+    #[cfg(not(any(windows, unix)))]
+    pub fn execute_with_partial(
+        &self,
+        request: Request,
+        cancel: Arc<AtomicBool>,
+        _: Option<&mut dyn FnMut(Response)>,
+    ) -> Result<Response, String> {
+        self.execute(request, cancel)
+    }
 }
 
 // Never delete another running Tide instance's lease. A crash is reaped on the
@@ -2144,7 +2238,11 @@ fn remove_stale_leases(directory: &Path) {
             name.strip_prefix("login-")
         } else {
             name.strip_prefix("playback-")
-                .and_then(|s| s.strip_suffix(".txt"))
+                // `.pending` is a copy a crash left before its final rename.
+                .and_then(|s| {
+                    s.strip_suffix(".txt")
+                        .or_else(|| s.strip_suffix(".pending"))
+                })
         }) else {
             continue;
         };
@@ -2203,7 +2301,11 @@ fn remove_stale_leases(directory: &Path) {
             name.strip_prefix("login-")
         } else {
             name.strip_prefix("playback-")
-                .and_then(|s| s.strip_suffix(".txt"))
+                // `.pending` is a copy a crash left before its final rename.
+                .and_then(|s| {
+                    s.strip_suffix(".txt")
+                        .or_else(|| s.strip_suffix(".pending"))
+                })
         }) else {
             continue;
         };
@@ -2388,6 +2490,25 @@ fn tokenize_curl_posix(text: &str) -> Result<ZeroizedTokens, &'static str> {
                                 if let Ok(byte) = u8::from_str_radix(&hex, 16) {
                                     current.push(byte as char);
                                 }
+                            }
+                            // Chrome writes characters such as `!` as \u0021.
+                            'u' | 'U' => {
+                                let most = if esc == 'u' { 4 } else { 8 };
+                                let mut hex = String::with_capacity(most);
+                                while hex.len() < most {
+                                    let Some(&digit) =
+                                        chars.peek().filter(|digit| digit.is_ascii_hexdigit())
+                                    else {
+                                        break;
+                                    };
+                                    hex.push(digit);
+                                    chars.next();
+                                }
+                                let character = u32::from_str_radix(&hex, 16)
+                                    .ok()
+                                    .and_then(char::from_u32)
+                                    .ok_or("Session cURL command has an invalid character")?;
+                                current.push(character);
                             }
                             other => current.push(other),
                         }
@@ -2753,6 +2874,11 @@ fn cookie_jar(cookie: &str) -> Result<String, &'static str> {
         {
             return Err("Session cookie is malformed");
         }
+        // An empty cookie carries nothing, but a jar holding one is refused as
+        // a whole, which would stop every later sign-in renewal.
+        if value.is_empty() {
+            continue;
+        }
         jar.push_str(".youtube.com\tTRUE\t/\tTRUE\t0\t");
         jar.push_str(name);
         jar.push('\t');
@@ -2785,6 +2911,9 @@ impl Drop for ScopedCookies {
 }
 #[cfg(any(windows, unix, test))]
 fn same_authentication_cookies(before: &str, current: &str) -> bool {
+    if before == current {
+        return true;
+    }
     let (Ok(before), Ok(current)) = (
         scoped_header_cookies(before),
         scoped_header_cookies(current),
@@ -2887,6 +3016,9 @@ const MAX_HELPER_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_WARM_HELPERS: usize = 2;
 #[cfg(any(windows, unix))]
 const WARM_HELPER_IDLE_TTL: Duration = Duration::from_secs(180);
+/// How a line that precedes the reply to the same request starts.
+#[cfg(any(windows, unix))]
+const PARTIAL_REPLY: &[u8] = b"{\"type\": \"partial\",";
 /// How long an abandoned request may keep its worker busy before the worker is
 /// stopped rather than reused.
 #[cfg(any(windows, unix))]
@@ -2912,16 +3044,12 @@ impl WarmHelper {
             .arg("-B")
             .arg(helper)
             .arg("--serve")
+            .env("TIDE_APP_VERSION", env!("CARGO_PKG_VERSION"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = tide_playback::OwnedProcess::spawn(&mut command).map_err(|_| {
-            if cfg!(windows) {
-                "Account helper unavailable. Run scripts/setup-provider.ps1"
-            } else {
-                "Account helper unavailable. Reinstall Tide, or run scripts/setup-provider-macos.sh in a checkout"
-            }
-        })?;
+        let mut child =
+            tide_playback::OwnedProcess::spawn(&mut command).map_err(|_| HELPER_UNAVAILABLE)?;
         let stdin = child
             .take_stdin()
             .ok_or("Account helper input unavailable")?;
@@ -3000,7 +3128,13 @@ impl WarmHelper {
         input: &[u8],
         cancel: &AtomicBool,
         timeout: Duration,
+        partial: &mut dyn FnMut(&[u8]),
     ) -> Result<Vec<u8>, HelperCallError> {
+        // Something arrived after the last reply: this worker is out of step, and
+        // its next line may not answer the next request.
+        if self.reply_rx.try_recv().is_ok() {
+            return Err(HelperCallError::NotSent);
+        }
         let mut payload = Vec::with_capacity(input.len() + 1);
         payload.extend_from_slice(input);
         payload.push(b'\n');
@@ -3014,6 +3148,7 @@ impl WarmHelper {
         }
         let started = Instant::now();
         let mut poll_ms = 5_u64;
+        let mut reported = false;
         loop {
             if cancel.load(Ordering::Acquire) {
                 return Err(HelperCallError::Cancelled);
@@ -3025,6 +3160,15 @@ impl WarmHelper {
             let wait = Duration::from_millis(poll_ms).min(remaining);
             poll_ms = (poll_ms * 2).min(25);
             match self.reply_rx.recv_timeout(wait) {
+                Ok(Ok(bytes)) if bytes.starts_with(PARTIAL_REPLY) => {
+                    if !std::mem::replace(&mut reported, true) {
+                        partial(&bytes);
+                    }
+                }
+                // A cut-off line is not the reply, which may still follow.
+                Ok(Ok(bytes)) if bytes.starts_with(b"{") && !bytes.trim_ascii().ends_with(b"}") => {
+                    return Err(HelperCallError::BrokenPipe);
+                }
                 Ok(Ok(bytes)) => {
                     self.last_used = Instant::now();
                     return Ok(bytes);
@@ -3155,6 +3299,21 @@ fn start_warm_helper_reaper() {
         .is_ok();
 }
 
+/// The reply nobody waits for any more. A partial line is not that reply:
+/// reusing the worker after one would answer the next request with this one's.
+#[cfg(any(windows, unix))]
+fn drain_abandoned(worker: &WarmHelper, wait: Duration) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match worker.reply_rx.recv_timeout(left) {
+            Ok(Ok(bytes)) if bytes.starts_with(PARTIAL_REPLY) => {}
+            Ok(Ok(bytes)) => return Some(bytes),
+            _ => return None,
+        }
+    }
+}
+
 /// Let a cancelled read finish in the background and keep its worker. Typing
 /// cancels a suggestion request per keystroke; stopping the worker each time
 /// would make every following request pay for a new Python process.
@@ -3172,8 +3331,8 @@ fn recycle_abandoned(worker: WarmHelper) {
         .spawn(move || {
             let worker = owned.lock().unwrap_or_else(|p| p.into_inner()).take();
             if let Some(mut worker) = worker {
-                match worker.reply_rx.recv_timeout(ABANDONED_REPLY_WAIT) {
-                    Ok(Ok(mut bytes)) => {
+                match drain_abandoned(&worker, ABANDONED_REPLY_WAIT) {
+                    Some(mut bytes) => {
                         bytes.zeroize();
                         worker.last_used = Instant::now();
                         return_warm_helper(worker);
@@ -3265,6 +3424,7 @@ fn execute_helper(
     cancel: Arc<AtomicBool>,
     timeout: Duration,
     reuse: Reuse,
+    partial: &mut dyn FnMut(&[u8]),
 ) -> Result<HelperReply, String> {
     let (python, helper) = resolve_helper_paths();
     let pooled = reuse != Reuse::Never
@@ -3272,7 +3432,7 @@ fn execute_helper(
         && !input.contains(&b'\n')
         && !input.contains(&b'\r');
     let mut bytes = if pooled {
-        execute_warm(&python, &helper, input, cancel, timeout, reuse)?
+        execute_warm(&python, &helper, input, cancel, timeout, reuse, partial)?
     } else {
         execute_helper_oneshot(&python, &helper, input, cancel, timeout)?
     };
@@ -3306,11 +3466,12 @@ fn execute_warm(
     cancel: Arc<AtomicBool>,
     timeout: Duration,
     reuse: Reuse,
+    partial: &mut dyn FnMut(&[u8]),
 ) -> Result<Vec<u8>, String> {
     let Ok(mut worker) = take_warm_helper(python, helper) else {
         return execute_helper_oneshot(python, helper, input, cancel, timeout);
     };
-    match worker.request(input, &cancel, timeout) {
+    match worker.request(input, &cancel, timeout, partial) {
         Ok(bytes) => {
             return_warm_helper(worker);
             Ok(bytes)
@@ -3339,6 +3500,15 @@ fn execute_warm(
 }
 
 #[cfg(any(windows, unix))]
+const HELPER_UNAVAILABLE: &str = if cfg!(windows) {
+    "Account helper unavailable. Run scripts/setup-provider.ps1"
+} else if cfg!(target_os = "macos") {
+    "Account helper unavailable. Reinstall Tide, or run scripts/setup-provider-macos.sh in a checkout"
+} else {
+    "Account helper unavailable. Reinstall Tide"
+};
+
+#[cfg(any(windows, unix))]
 fn execute_helper_oneshot(
     python: &Path,
     helper: &Path,
@@ -3352,17 +3522,12 @@ fn execute_helper_oneshot(
         // The macOS bundled interpreter and its libraries are sealed resources.
         .arg("-B")
         .arg(helper)
+        .env("TIDE_APP_VERSION", env!("CARGO_PKG_VERSION"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = tide_playback::OwnedProcess::spawn(&mut command)
-        .map_err(|_| {
-            if cfg!(windows) {
-                "Account helper unavailable. Run scripts/setup-provider.ps1"
-            } else {
-                "Account helper unavailable. Reinstall Tide, or run scripts/setup-provider-macos.sh in a checkout"
-            }
-        })?;
+    let mut child =
+        tide_playback::OwnedProcess::spawn(&mut command).map_err(|_| HELPER_UNAVAILABLE)?;
     let mut stdin = child
         .take_stdin()
         .ok_or("Account helper input unavailable")?;
@@ -3424,10 +3589,18 @@ fn execute_helper_oneshot(
 #[cfg(any(windows, unix))]
 fn map_helper_reply(reply: HelperReply) -> Result<HelperReply, String> {
     let response: Result<Response, String> = match reply.response {
-        Response::Error { code } if code == "lyrics_unavailable" => Ok(Response::Error { code }),
+        // The app explains these itself, and an error here would also discard a
+        // sign-in renewed by the same reply.
+        Response::Error { code }
+            if code == "lyrics_unavailable" || code.starts_with("feedback_") =>
+        {
+            Ok(Response::Error { code })
+        }
         Response::Error { code } if code == "runtime" => {
             Err(if cfg!(windows) {
                 "Install the optional account helper with scripts/setup-provider.ps1"
+            } else if cfg!(target_os = "linux") {
+                "The account helper is incomplete. Reinstall Tide"
             } else {
                 "The account helper is incomplete. Reinstall Tide, or run scripts/setup-provider-macos.sh in a checkout"
             }
@@ -3713,21 +3886,31 @@ fn unseal_bytes(key_store: &dyn SessionKeyStore, sealed: &[u8]) -> Result<Vec<u8
         return Err("Saved session format is unsupported. Reconnect your account");
     }
     let (nonce_bytes, ciphertext) = rest.split_at(NONCE_LEN);
-    let nonce = Nonce::try_assume_unique_for_key(nonce_bytes)
-        .map_err(|_| "Saved session nonce is invalid")?;
+    let open = |key_bytes: &[u8; 32]| -> Result<Option<Vec<u8>>, &'static str> {
+        let nonce = Nonce::try_assume_unique_for_key(nonce_bytes)
+            .map_err(|_| "Saved session nonce is invalid")?;
+        let unbound = UnboundKey::new(&AES_256_GCM, key_bytes)
+            .map_err(|_| "Could not initialize session cipher")?;
+        let mut buffer = zeroize::Zeroizing::new(ciphertext.to_vec());
+        Ok(LessSafeKey::new(unbound)
+            .open_in_place(nonce, Aad::from(header), &mut buffer)
+            .ok()
+            .map(|plaintext| plaintext.to_vec()))
+    };
 
-    let key_bytes = key_store
+    let key = key_store
         .load_key()?
-        .ok_or("Account session key is missing from Keychain. Reconnect your account")?;
-    let unbound = UnboundKey::new(&AES_256_GCM, &*key_bytes)
-        .map_err(|_| "Could not initialize session cipher")?;
-    let key = LessSafeKey::new(unbound);
-
-    let mut buffer = zeroize::Zeroizing::new(ciphertext.to_vec());
-    let plaintext = key
-        .open_in_place(nonce, Aad::from(header), &mut buffer)
-        .map_err(|_| "macOS could not unlock the saved session. Reconnect your account")?;
-    Ok(plaintext.to_vec())
+        .ok_or("Account session key is missing. Reconnect your account")?;
+    if let Some(plaintext) = open(&key)? {
+        return Ok(plaintext);
+    }
+    if let Some(other) = key_store.load_other_key()? {
+        if let Some(plaintext) = open(&other)? {
+            key_store.keep_other_key(&other);
+            return Ok(plaintext);
+        }
+    }
+    Err("Could not unlock the saved session. Reconnect your account")
 }
 
 #[cfg(test)]
@@ -3772,6 +3955,7 @@ else:
                 cancel,
                 Duration::from_secs(20),
                 reuse,
+                &mut |_| {},
             )
             .map(|bytes| String::from_utf8(bytes).unwrap().trim().to_owned())
         };
@@ -3802,6 +3986,128 @@ else:
         let seen = fs::read_to_string(&log).unwrap();
         assert_eq!(seen.matches("die-read").count(), 2);
         assert_eq!(seen.matches("die-write").count(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn partial_lines_precede_a_reply_and_never_answer_the_next_request() {
+        let python = Path::new(if cfg!(windows) { "python" } else { "python3" });
+        if Command::new(python).arg("--version").output().is_err() {
+            return; // Contributors without Python still have the other tests.
+        }
+        let directory = std::env::temp_dir().join(format!("tide-partial-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let helper = directory.join("stub.py");
+        fs::write(
+            &helper,
+            r#"
+import json, sys, time
+for line in sys.stdin:
+    print(json.dumps({"type": "partial", "tracks": [], "total": 5}), flush=True)
+    time.sleep(0.4)
+    print(line.strip(), flush=True)
+"#,
+        )
+        .unwrap();
+        let mut worker = WarmHelper::spawn(python, &helper).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let reply = worker.request(b"one", &cancel, Duration::from_secs(20), &mut |line| {
+            seen.push(serde_json::from_slice::<Response>(line).unwrap());
+        });
+        assert_eq!(reply.ok().unwrap().trim_ascii(), b"one");
+        assert!(matches!(
+            seen.as_slice(),
+            [Response::Partial { tracks, total: Some(5), .. }] if tracks.is_empty()
+        ));
+
+        // Leaving the page as soon as its first songs arrive: the worker is
+        // drained past the partial line before it serves anyone else.
+        let abandoned = worker.request(b"two", &cancel, Duration::from_secs(20), &mut |_| {
+            cancel.store(true, Ordering::Release);
+        });
+        assert!(matches!(abandoned, Err(HelperCallError::Cancelled)));
+        cancel.store(false, Ordering::Release);
+        let next = worker.request(b"three", &cancel, Duration::from_secs(20), &mut |_| {});
+        // Without a drain the stale reply is what comes back first.
+        assert_eq!(next.ok().unwrap().trim_ascii(), b"two");
+        assert_eq!(
+            drain_abandoned(&worker, Duration::from_secs(8))
+                .unwrap()
+                .trim_ascii(),
+            b"three"
+        );
+        worker.terminate();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn unexpected_helper_lines_never_become_another_requests_reply() {
+        let line = br#"{"type": "partial", "id": "PLa", "tracks": [], "total": 5}"#;
+        assert!(decode_partial(line, Some("PLa")).is_some());
+        assert!(decode_partial(line, Some("PLb")).is_none());
+        assert!(decode_partial(line, None).is_none(), "not Liked Songs");
+        assert!(decode_partial(&line[..40], Some("PLa")).is_none());
+        assert!(decode_partial(br#"{"type": "partial", "tracks": 1}"#, None).is_none());
+
+        let python = Path::new(if cfg!(windows) { "python" } else { "python3" });
+        if Command::new(python).arg("--version").output().is_err() {
+            return; // Contributors without Python still have the other tests.
+        }
+        let directory = std::env::temp_dir().join(format!("tide-lines-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let helper = directory.join("stub.py");
+        fs::write(
+            &helper,
+            r#"
+import sys
+early = '{"type": "partial", "tracks": []}\n'
+for line in sys.stdin:
+    line = line.strip()
+    reply = '{"for": "%s"}\n' % line
+    sys.stdout.write({"twice": early * 2 + reply, "damaged": early[:30] + "\n" + reply,
+        "cut": '{"type": "par\n' + reply, "huge": early[:-3] + " " * 3000000 + "]}\n" + reply,
+        "late": reply + early}.get(line, reply))
+    sys.stdout.flush()
+"#,
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let ask = |worker: &mut WarmHelper, input: &str, seen: &mut usize| {
+            worker
+                .request(
+                    input.as_bytes(),
+                    &cancel,
+                    Duration::from_secs(20),
+                    &mut |_| *seen += 1,
+                )
+                .map(|bytes| String::from_utf8(bytes).unwrap().trim().to_owned())
+        };
+        // A helper that predates early lines, a repeated and a damaged line: the
+        // reply is the reply, and the worker stays in step.
+        let mut worker = WarmHelper::spawn(python, &helper).unwrap();
+        for (input, reports) in [("plain", 0), ("twice", 1), ("damaged", 1), ("plain", 0)] {
+            let mut seen = 0;
+            let reply = ask(&mut worker, input, &mut seen).ok().unwrap();
+            assert_eq!(reply, format!(r#"{{"for": "{input}"}}"#));
+            assert_eq!(seen, reports, "{input}");
+        }
+        // An early line after its reply: the worker is given up, not trusted.
+        assert!(ask(&mut worker, "late", &mut 0).is_ok());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(matches!(
+            ask(&mut worker, "plain", &mut 0),
+            Err(HelperCallError::NotSent)
+        ));
+        worker.terminate();
+        for input in ["cut", "huge"] {
+            let mut worker = WarmHelper::spawn(python, &helper).unwrap();
+            assert!(matches!(
+                ask(&mut worker, input, &mut 0),
+                Err(HelperCallError::BrokenPipe)
+            ));
+            worker.terminate();
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -4552,6 +4858,28 @@ else:
             lyrics.refreshed.0.is_some(),
             "Optional lyrics failures must retain refreshed cookies"
         );
+        // Both must also survive the step that turns codes into messages.
+        for code in ["feedback_entry_changed", "feedback_unconfirmed"] {
+            let bytes = format!(
+                r#"{{"type":"error","code":"{code}","refreshed_headers":{{"cookie":"__Secure-3PAPISID=fresh", "x-goog-authuser":"1"}}}}"#
+            );
+            let reply = map_helper_reply(decode_helper_reply(bytes.as_bytes()).unwrap()).unwrap();
+            assert!(matches!(reply.response, Response::Error { code: kept } if kept == code));
+            assert!(reply.refreshed.0.is_some());
+        }
+    }
+    #[test]
+    fn an_empty_cookie_does_not_block_the_rest_of_the_session() {
+        let cookies = scoped_header_cookies("__Secure-3PAPISID=x; FOO=; SID=y").unwrap();
+        assert_eq!(cookies.0.len(), 2);
+        assert!(same_authentication_cookies(
+            "__Secure-3PAPISID=x; FOO=",
+            "__Secure-3PAPISID=x; FOO="
+        ));
+        assert!(!same_authentication_cookies(
+            "__Secure-3PAPISID=x; FOO=",
+            "__Secure-3PAPISID=y; FOO="
+        ));
     }
 
     #[cfg(windows)]
@@ -4728,6 +5056,8 @@ else:
             Err(SessionImportError::Cancelled)
         );
         assert!(!provider.is_connected());
+        let pending = directory.join("playback-4294967295-2.pending");
+        fs::write(&pending, b"fixture").unwrap();
         let stale = directory.join("playback-4294967295-1.txt");
         fs::write(&stale, b"public fixture").unwrap();
         let stale_copy = directory.join("playback-4294967295-1797944494921761700-28.txt");
@@ -4737,6 +5067,7 @@ else:
         remove_stale_leases(&directory);
         assert!(!stale.exists());
         assert!(!stale_copy.exists());
+        assert!(!pending.exists());
         assert!(active.exists());
         let stale_profile = directory.join("login-4294967295-1");
         fs::create_dir(&stale_profile).unwrap();
@@ -4840,6 +5171,42 @@ else:
         assert!(!file.exists());
     }
 
+    /// A keyring that still holds an old key beside a newer key file.
+    #[cfg(unix)]
+    #[derive(Default)]
+    struct TwoKeys(std::sync::Mutex<(Option<[u8; 32]>, Option<[u8; 32]>)>);
+    #[cfg(unix)]
+    impl SessionKeyStore for TwoKeys {
+        fn load_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
+            let keys = self.0.lock().unwrap();
+            Ok(keys.0.or(keys.1).map(zeroize::Zeroizing::new))
+        }
+        fn load_or_create_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, &'static str> {
+            self.load_key()?.ok_or("No key")
+        }
+        fn delete_key(&self) -> Result<(), &'static str> {
+            Ok(())
+        }
+        fn load_other_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
+            Ok(self.0.lock().unwrap().1.map(zeroize::Zeroizing::new))
+        }
+        fn keep_other_key(&self, key: &[u8; 32]) {
+            *self.0.lock().unwrap() = (Some(*key), None);
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_session_sealed_with_the_key_file_opens_despite_an_older_keyring_key() {
+        let store = TwoKeys::default();
+        *store.0.lock().unwrap() = (None, Some([2; 32]));
+        let sealed = seal_bytes(&store, b"session").unwrap();
+        store.0.lock().unwrap().0 = Some([1; 32]);
+        assert_eq!(unseal_bytes(&store, &sealed).unwrap(), b"session");
+        assert_eq!(*store.0.lock().unwrap(), (Some([2; 32]), None));
+        assert_eq!(unseal_bytes(&store, &sealed).unwrap(), b"session");
+        store.0.lock().unwrap().0 = Some([3; 32]);
+        assert!(unseal_bytes(&store, &sealed).is_err());
+    }
     #[cfg(unix)]
     impl SessionKeyStore for InMemoryKeyStore {
         fn load_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
@@ -5003,6 +5370,8 @@ else:
         assert!(!lease_path.exists());
 
         // Stale PID (including u32::MAX which must not signal -1) is reaped; current PID is kept.
+        let pending = directory.join("playback-4294967295-2.pending");
+        fs::write(&pending, b"fixture").unwrap();
         let stale = directory.join("playback-4294967295-1.txt");
         fs::write(&stale, b"stale").unwrap();
         let stale_copy = directory.join("playback-4294967295-1797944494921761700-28.txt");
@@ -5012,6 +5381,7 @@ else:
         remove_stale_leases(&directory);
         assert!(!stale.exists());
         assert!(!stale_copy.exists());
+        assert!(!pending.exists());
         assert!(active.exists());
 
         provider.disconnect().unwrap();
@@ -5194,6 +5564,17 @@ else:
         let parsed = parse_headers(safari_curl).unwrap();
         assert_eq!(parsed["cookie"], "__Secure-3PAPISID=safari; SID=sid123");
         assert_eq!(parsed["x-goog-authuser"], "1");
+
+        // Chrome's bash format escapes `!` as four hex digits.
+        let escaped = br"curl 'https://music.youtube.com/' -H 'X-Goog-AuthUser: 1' -b $'__Secure-3PAPISID=x; A=a\u0021b'";
+        assert_eq!(
+            parse_headers(escaped).unwrap()["cookie"],
+            "__Secure-3PAPISID=x; A=a!b"
+        );
+        for broken in [r"\u", r"\ud800"] {
+            let command = format!("curl 'https://music.youtube.com/' -H 'X-Goog-AuthUser: 1' -b $'__Secure-3PAPISID=x; A={broken}'");
+            assert!(parse_headers(command.as_bytes()).is_err());
+        }
         assert_eq!(parsed["x-goog-visitor-id"], "Cgt12345");
         assert_eq!(
             parsed["user-agent"],
