@@ -5,3 +5,4 @@
 slint::include_modules!();
 
 pub mod lyrics_effects;
+pub mod reply_wake;

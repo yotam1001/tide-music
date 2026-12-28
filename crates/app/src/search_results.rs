@@ -282,6 +282,7 @@ pub(super) fn start(s: &mut State, ui: &AppWindow, tx: &Sender, query: String, i
     let tx = tx.clone();
     s.search_worker = Some(std::thread::spawn(move || {
         let _ = tx.try_send((generation, fetch(query, kind, None, provider, cancel)));
+        tide_music::reply_wake::reply();
     }));
 }
 fn offer_more(s: &mut State, ui: &AppWindow, next: Option<String>) {
@@ -318,6 +319,7 @@ fn show_more(s: &mut State, ui: &AppWindow, tx: &Sender) {
     s.search_worker = Some(std::thread::spawn(move || {
         let result = fetch(query, kind, Some(next), Some(provider), cancel);
         let _ = tx.try_send((generation, result));
+        tide_music::reply_wake::reply();
     }));
 }
 /// Shows a finished page: a new search replaces the results, and a page asked

@@ -879,6 +879,7 @@ fn worker(
         {
             break;
         }
+        tide_music::reply_wake::cover();
     }
 }
 
