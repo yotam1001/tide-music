@@ -38,7 +38,9 @@ The last command merges after the checks pass and publishes the verified
 release as Latest. Link the PR in your harness if it supports PR tracking.
 Use `--wait` where the harness can wait in-process, or resume using the stage
 printed when CI is pending. Use `--date YYYY-MM-DD` to set the changelog date
-explicitly and `--pin <tracked-file>` for additional active version pins.
+explicitly and `--pin <tracked-file>` for additional active version pins. Use
+`--keep <tracked-file>` for reviewed mentions of the previous version that must
+not change, such as the Scoop manifest of the published installer.
 
 The signing subprocess uses the existing DPAPI key under `LOCALAPPDATA`.
 Override that environment variable for the invocation if the key store lives
