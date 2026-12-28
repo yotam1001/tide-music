@@ -247,6 +247,9 @@ def zen_profiles_root():
         return (Path(os.environ["APPDATA"]) / "zen" / "Profiles").resolve(strict=True)
     if sys.platform == "darwin":
         return (Path.home() / "Library" / "Application Support" / "zen" / "Profiles").resolve(strict=True)
+    if sys.platform.startswith("linux"):
+        # Profiles sit directly in this folder.
+        return (Path.home() / ".zen").resolve(strict=True)
     raise ValueError("invalid selected profile")
 
 
@@ -1312,6 +1315,12 @@ def word_timed_lines(raw, duration):
     return result
 
 
+def tide_user_agent():
+    version = os.environ.get("TIDE_APP_VERSION", "")
+    known = len(version) <= 40 and re.fullmatch(r"[0-9A-Za-z.+-]+", version)
+    return ("Tide/" + version if known else "Tide") + " (https://github.com/yotam1001/tide-music)"
+
+
 def lrclib_lyrics(watch, video):
     """Public metadata only: NEVER use the authenticated YouTube session here."""
     from urllib.request import Request, urlopen
@@ -1327,7 +1336,7 @@ def lrclib_lyrics(watch, video):
         return None
     def lookup(endpoint, params):
         request = Request("https://lrclib.net/api/" + endpoint + "?" + urlencode(params),
-                          headers={"User-Agent": "Tide/0.4.10 (https://github.com/yotam1001/tide-music)"})
+                          headers={"User-Agent": tide_user_agent()})
         # A separate standard-library request carries no Google cookies/headers.
         with urlopen(request, timeout=3) as response:
             raw = response.read(256_001)
@@ -1969,6 +1978,27 @@ def serve():
         session.close()
 
 
+def write_reply(result):
+    """Write one JSON line as UTF-8, whatever encoding the pipe defaults to.
+
+    ASCII escapes make a page of non-Latin titles up to three times larger,
+    past the size limit Tide sets for a reply.
+    """
+    text = json.dumps(result, ensure_ascii=False)
+    try:
+        data = text.encode("utf-8")
+    except UnicodeEncodeError:  # A lone surrogate is only valid when escaped.
+        text = json.dumps(result, ensure_ascii=True)
+        data = text.encode("ascii")
+    binary = getattr(sys.stdout, "buffer", None)
+    if binary is None:
+        sys.stdout.write(text + "\n")
+    else:
+        sys.stdout.flush()
+        binary.write(data + b"\n")
+    sys.stdout.flush()
+
+
 def main():
     if "--serve" in sys.argv[1:]:
         serve()
@@ -1979,7 +2009,7 @@ def main():
             raise ValueError("input limit")
         request = json.loads(raw)
         result = dispatch_request(request)
-        print(json.dumps(result, ensure_ascii=True))
+        write_reply(result)
     except ImportError:
         print('{"type":"error","code":"runtime"}')
     except Exception as error:

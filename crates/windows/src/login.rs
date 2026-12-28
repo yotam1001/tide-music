@@ -26,6 +26,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 const CONNECT: usize = 101;
 const TIMER: usize = 1;
+/// How long the browser may take to confirm that it has exited.
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
 const FINISH: u32 = WM_APP + 17;
 const MAX_HEADERS: usize = 65536;
 const START: &str = "https://accounts.google.com/ServiceLogin?continue=https://music.youtube.com/";
@@ -47,7 +49,11 @@ struct State {
     music: bool,
     reading: bool,
     closing: bool,
+    /// WebView2 is still starting, so there is no browser to close yet.
+    starting: bool,
     exited: bool,
+    /// A controller that arrived after the window was closed is shutting down.
+    browser_closing: bool,
     failed: bool,
     failure: Option<String>,
     deadline: Option<Instant>,
@@ -177,6 +183,7 @@ fn run_window(profile: &Path, probe: bool) -> Result<(), String> {
             status,
             button,
             deadline: Some(Instant::now() + Duration::from_secs(8 * 60)),
+            starting: true,
             ..Default::default()
         }
     });
@@ -188,13 +195,30 @@ fn run_window(profile: &Path, probe: bool) -> Result<(), String> {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }
     }
-    if let Err(error) = create_webview(hwnd, profile, probe) {
-        STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            state.failed = true;
-            state.failure = Some(error);
-        });
-        begin_close();
+    let created = create_webview(hwnd, profile, probe);
+    let cancelled = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.starting = false;
+        // Closed before a browser existed: there is no exit to wait for.
+        if state.closing && state.controller.is_none() && !state.browser_closing {
+            state.exited = true;
+        }
+        state.closing
+    });
+    if let Err(error) = created {
+        if !cancelled {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.failed = true;
+                state.failure = Some(error);
+            });
+            begin_close();
+        }
+    }
+    // Waiting for WebView2 runs its own message loop, which would have taken
+    // the quit message of a window destroyed meanwhile.
+    if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        return Ok(());
     }
     if probe {
         begin_close();
@@ -239,6 +263,9 @@ fn create_webview(hwnd: HWND, profile: &Path, probe: bool) -> Result<(), String>
     )
     .map_err(|_| "WebView2 environment could not start".to_owned())?;
     let environment = rx.recv().map_err(fail)?.ok_or_else(|| fail(()))?;
+    if STATE.with(|state| state.borrow().closing) {
+        return Ok(());
+    }
     let mut token = 0;
     unsafe {
         environment
@@ -276,6 +303,15 @@ fn create_webview(hwnd: HWND, profile: &Path, probe: bool) -> Result<(), String>
     )
     .map_err(|_| "WebView2 controller could not start".to_owned())?;
     let controller = rx.recv().map_err(fail)?.ok_or_else(|| fail(()))?;
+    if STATE.with(|state| state.borrow().closing) {
+        STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.browser_closing = true;
+            state.deadline = Some(Instant::now() + SHUTDOWN_LIMIT);
+        });
+        unsafe { controller.Close() }.map_err(fail)?;
+        return Ok(());
+    }
     unsafe { controller.SetIsVisible(!probe) }.map_err(fail)?;
     let webview = unsafe { controller.CoreWebView2() }.map_err(fail)?;
     STATE.with(|state| {
@@ -676,16 +712,29 @@ fn post_finish() {
     }
 }
 fn begin_close() {
+    let mut hide = false;
     let controller = STATE.with(|state| {
         let mut state = state.borrow_mut();
         if state.closing {
             return None;
         }
         state.closing = true;
-        state.deadline = Some(Instant::now() + Duration::from_secs(5));
+        // While WebView2 starts there is nothing to close: `create_webview`
+        // stops at its next step, and the limit starts once it has a browser.
+        if state.starting && state.controller.is_none() {
+            hide = true;
+        } else {
+            state.deadline = Some(Instant::now() + SHUTDOWN_LIMIT);
+        }
         state.webview = None;
         state.controller.take()
     });
+    if hide {
+        let hwnd = STATE.with(|state| state.borrow().hwnd);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
     if let Some(controller) = controller {
         unsafe {
             let _ = controller.Close();

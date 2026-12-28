@@ -264,14 +264,14 @@ fn stop_confirmed(s: &mut State) {
     if let Some(engine) = &s.engine {
         let _ = engine.prepare_next(None);
         if engine.send(PlaybackCommand::Stop).is_err() {
-            s.pending_cookie_updates
-                .extend(engine.take_cookie_updates());
-            drop(s.engine.take());
+            if let Some(engine) = s.engine.take() {
+                s.pending_cookie_updates.extend(engine.finish());
+            }
         }
     }
     s.active_playback = false;
 }
-fn restore_engine(s: &mut State) -> Result<(), &'static str> {
+fn restore_engine(s: &mut State, u: &AppWindow) -> Result<(), &'static str> {
     if s.engine.is_none() {
         let engine = tide_playback::start_with_account(
             s.cookie_lease.as_ref().map(|lease| lease.path().to_owned()),
@@ -280,12 +280,14 @@ fn restore_engine(s: &mut State) -> Result<(), &'static str> {
                 .map_or(0, |connection| connection.account_index),
         )
         .map_err(|_| "Playback stopped safely; restart Tide to restore its runtime")?;
-        engine
-            .send(PlaybackCommand::SetVolume(
-                s.settings.volume.unwrap_or(70.0),
-            ))
-            .map_err(|_| "Playback stopped safely; restart Tide to restore its runtime")?;
         s.engine = Some(engine);
+        // Same as after an account change: output, equalizer and exact mode too.
+        audio_settings::apply(s, u);
+        let volume = s.settings.volume.unwrap_or(70.0);
+        if !send(s, u, PlaybackCommand::SetVolume(volume)) {
+            s.engine = None;
+            return Err("Playback stopped safely; restart Tide to restore its runtime");
+        }
     }
     Ok(())
 }
@@ -301,7 +303,7 @@ fn pause_guest(s: &mut State, u: &AppWindow) {
 }
 fn begin_guest(s: &mut State, u: &AppWindow) -> Result<(), &'static str> {
     stop_confirmed(s);
-    restore_engine(s)?;
+    restore_engine(s, u)?;
     if s.volume_save_pending {
         save(&s.settings);
         s.volume_save_pending = false;
@@ -327,7 +329,12 @@ fn begin_guest(s: &mut State, u: &AppWindow) -> Result<(), &'static str> {
     refresh(u, s);
     Ok(())
 }
+fn can_skip(s: &State) -> bool {
+    next_queue_index(s).is_some()
+        || (s.settings.autoplay && s.account_verified && current_video_id(s).is_some())
+}
 pub fn leave(s: &mut State, u: &AppWindow, message: &str) {
+    s.jam.accepted_skip = 0;
     if let Some(session) = s.jam.session.take() {
         session.cancel();
         s.jam.retiring = Some(session);
@@ -347,8 +354,8 @@ pub fn leave(s: &mut State, u: &AppWindow, message: &str) {
         u.set_paused(true);
         refresh(u, s);
         save(&s.settings);
-        if let Err(error) = restore_engine(s) {
-            u.set_status_text(error.into());
+        if let Err(error) = restore_engine(s, u) {
+            music_feedback::notice(s, u, error);
         }
     }
     s.jam.follower = None;
@@ -836,6 +843,9 @@ pub fn tick(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<LibraryResult>) 
             if let Some(skip) = skip {
                 if skip.play_id != s.jam.accepted_skip
                     && host_timeline(s).is_ok_and(|timeline| skip.matches(&timeline))
+                    // With nothing to skip to, keep the request open: a guest may
+                    // add a song and press Next again during this same play.
+                    && can_skip(s)
                 {
                     s.jam.accepted_skip = skip.play_id;
                     next_track(s, u, tx);

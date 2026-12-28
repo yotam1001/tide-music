@@ -48,6 +48,15 @@ class MacOSPlistTests(unittest.TestCase):
                      'yt-dlp-LICENSE.txt', 'mpv-Copyright.txt', 'FFmpeg-LICENSE.md', 'Deno-LICENSE.md']:
             self.assertTrue((ROOT / 'packaging/macos/licenses' / name).is_file())
 
+    def test_notices_name_every_bundled_runtime(self):
+        lock = json.loads((ROOT / 'packaging/macos/runtime.lock.json').read_text())
+        notices = (ROOT / 'packaging/macos/THIRD_PARTY_NOTICES.md').read_text(encoding='utf-8')
+        self.assertIn(f"Deno {lock['deno']['arm64']['version']}", notices)
+        self.assertIn(f"CPython {lock['python']['arm64']['version']}", notices)
+        for wheel in lock['helper_wheels']:
+            name = wheel['url'].rsplit('/', 1)[1].split('-')[0]
+            self.assertIn(name, notices.replace('-', '_').replace('ruamel.yaml', 'ruamel_yaml'))
+
     def test_helper_wheels_match_windows_pins(self):
         # The Mac bundle must ship exactly the account-helper wheels Windows trusts.
         import re

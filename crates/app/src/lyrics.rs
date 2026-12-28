@@ -183,6 +183,7 @@ fn clear(ui: &AppWindow) {
 }
 
 pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
+    tide_music::lyrics_effects::install(ui);
     let runtime = Rc::new(RefCell::new(Runtime::default()));
     {
         let runtime = runtime.clone();
@@ -204,6 +205,8 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
             if r.worker.is_none() {
                 r.attempted = false;
                 r.lines = Vec::new();
+                // `clear` drops the page's backdrop; publish it again.
+                r.backdrop.clear();
                 if let Some(ui) = weak.upgrade() {
                     clear(&ui);
                 }

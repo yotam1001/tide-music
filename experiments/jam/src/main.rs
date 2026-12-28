@@ -181,7 +181,7 @@ fn host(args: &[String], seconds: u64, mute: bool) -> Result<(), String> {
         .map(VideoId::parse)
         .collect::<Result<_, _>>()?;
     if queue.is_empty() || queue.len() > MAX_QUEUE {
-        return Err("Provide between 1 and 100 YouTube IDs".into());
+        return Err(format!("Provide between 1 and {MAX_QUEUE} YouTube IDs"));
     }
     let path_text = arg(args, "--invite-file")?;
     let path = invite_path(&path_text)?;

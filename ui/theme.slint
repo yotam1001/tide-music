@@ -308,8 +308,9 @@ export component TideButton inherits Rectangle {
     callback clicked;
     forward-focus: control;
 
-    in property <string> icon-kind:
-        root.caption == "⏮" ? "previous" : root.caption == "⏭" ? "next"
+    // A row's caption is the listener's text ("..." can be a song), never an icon.
+    in property <string> icon-kind: root.caption-start || root.leading-icon != "" ? ""
+        : root.caption == "⏮" ? "previous" : root.caption == "⏭" ? "next"
         : root.caption == "▶" ? "play" : root.caption == "Ⅱ" ? "pause"
         : root.caption == "↻" ? "repeat" : root.caption == "⌄" ? "collapse"
         : root.caption == "↗" ? "expand" : root.caption == "☼" ? "sun" : root.caption == "☾" ? "moon" : root.caption == "◐" ? "mode"

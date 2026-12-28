@@ -116,19 +116,19 @@ impl AudioOptions {
     }
 }
 fn valid_device_name(name: &str) -> bool {
-    let prefix = device_prefix();
-    name.starts_with(prefix)
-        && name.len() > prefix.len()
+    device_prefixes()
+        .iter()
+        .any(|prefix| name.len() > prefix.len() && name.starts_with(prefix))
         && name.len() <= 512
         && !name.chars().any(char::is_control)
 }
 
 pub(crate) fn devices(value: &Value) -> Vec<AudioDevice> {
-    value
+    let mut devices: Vec<AudioDevice> = value
         .as_array()
         .into_iter()
         .flatten()
-        .take(64)
+        .take(1024)
         .filter_map(|entry| {
             let name = entry.get("name")?.as_str()?;
             if name == "auto" || !valid_device_name(name) {
@@ -146,15 +146,26 @@ pub(crate) fn devices(value: &Value) -> Vec<AudioDevice> {
                 description: description.into(),
             })
         })
-        .collect()
+        .collect();
+    // mpv lists one output once per driver; offer only the preferred driver's.
+    if let Some(prefix) = device_prefixes().iter().find(|prefix| {
+        devices
+            .iter()
+            .any(|device| device.name.starts_with(*prefix))
+    }) {
+        devices.retain(|device| device.name.starts_with(prefix));
+    }
+    devices.truncate(64);
+    devices
 }
-fn device_prefix() -> &'static str {
+/// Output drivers whose devices can be chosen, in order of preference.
+fn device_prefixes() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
-        "coreaudio/"
+        &["coreaudio/"]
     } else if cfg!(windows) {
-        "wasapi/"
+        &["wasapi/"]
     } else {
-        "alsa/"
+        &["pipewire/", "pulse/", "alsa/"]
     }
 }
 #[cfg(test)]
@@ -166,17 +177,21 @@ mod tests {
         let value = json!([{"name":"wasapi/123", "description":"Headphones"},
             {"name":"auto","description":"Default"}, {"name":"https://host","description":"bad"},
             {"name":"wasapi/abc\n", "description":"bad"}]);
-        let value =
-            serde_json::from_str::<Value>(&value.to_string().replace("wasapi/", device_prefix()))
-                .unwrap();
+        let value = serde_json::from_str::<Value>(
+            &value.to_string().replace("wasapi/", device_prefixes()[0]),
+        )
+        .unwrap();
         assert_eq!(
             devices(&value),
             vec![AudioDevice {
-                name: format!("{}123", device_prefix()),
+                name: format!("{}123", device_prefixes()[0]),
                 description: "Headphones".into()
             }]
         );
-        assert!(devices(&json!([{"name":"wasapi/1","description":"x".repeat(513)}])).is_empty());
+        assert!(devices(
+            &json!([{"name":format!("{}1", device_prefixes()[0]),"description":"x".repeat(513)}])
+        )
+        .is_empty());
         assert!(AudioOptions::default().valid());
         assert!(AudioOptions::default().filter().is_empty());
         assert!(AudioOptions {
@@ -185,6 +200,24 @@ mod tests {
         }
         .filter()
         .contains("dynaudnorm"));
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_sound_servers_outputs_are_offered_once_and_a_saved_alsa_one_still_works() {
+        let mut listed: Vec<Value> = (0..100)
+            .map(|n| json!({"name": format!("alsa/pcm{n}"), "description": "PCM"}))
+            .collect();
+        listed.push(json!({"name": "pulse/headset", "description": "Headset"}));
+        listed.push(json!({"name": "pipewire/headset", "description": "Headset"}));
+        let names = |listed: &[Value]| -> Vec<String> {
+            let devices = devices(&Value::from(listed.to_vec()));
+            devices.into_iter().map(|device| device.name).collect()
+        };
+        assert_eq!(names(&listed), ["pipewire/headset"]);
+        assert_eq!(names(&listed[..101]), ["pulse/headset"]);
+        assert_eq!(names(&listed[..100]).len(), 64);
+        assert!(valid_device_name("alsa/hw:0,0"));
+        assert!(!valid_device_name("pipewire/"));
     }
     #[test]
     fn bit_perfect_bypasses_every_effect() {

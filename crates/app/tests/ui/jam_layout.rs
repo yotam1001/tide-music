@@ -1,50 +1,13 @@
 //! In-memory native rendering/input only: no desktop window or account is used.
-use slint::platform::{
-    software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    PointerEventButton, WindowEvent,
-};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, Rgb8Pixel};
+use crate::harness::{app, click, draw, key, snapshot};
+use slint::platform::WindowEvent;
+use slint::{ComponentHandle, Rgb8Pixel};
 use std::{cell::Cell, rc::Rc};
 use tide_music::*;
-struct TestPlatform(Rc<MinimalSoftwareWindow>);
-impl slint::platform::Platform for TestPlatform {
-    fn create_window_adapter(
-        &self,
-    ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
-    }
-}
-fn draw(window: &MinimalSoftwareWindow, width: u32, height: u32) -> Vec<Rgb8Pixel> {
-    window.set_size(PhysicalSize::new(width, height));
-    let mut pixels = vec![Rgb8Pixel::default(); width as usize * height as usize];
-    for _ in 0..3 {
-        slint::platform::update_timers_and_animations();
-        window.request_redraw();
-        window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, width as usize);
-        });
-    }
-    pixels
-}
-fn click(ui: &AppWindow, x: f32, y: f32) {
-    let position = LogicalPosition::new(x, y);
-    ui.window()
-        .dispatch_event(WindowEvent::PointerMoved { position });
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position,
-        button: PointerEventButton::Left,
-    });
-}
+
 #[test]
 fn guest_mini_keeps_leave_and_volume_reachable_and_blocks_transport() {
-    // draw() allocates fresh pixels; partial repaint requires a retained buffer.
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
+    let (window, ui) = app();
     ui.set_jam_available(true);
     ui.set_jam_active(true);
     ui.set_jam_guest(true);
@@ -77,19 +40,7 @@ fn guest_mini_keeps_leave_and_volume_reachable_and_blocks_transport() {
         }
     });
     ui.show().unwrap(); // MinimalSoftwareWindow has no native desktop surface.
-    let initial = draw(&window, 700, 166);
-    if let Some(path) = std::env::var_os("TIDE_JAM_LAYOUT_DIR") {
-        let path = std::path::PathBuf::from(path);
-        std::fs::create_dir_all(&path).unwrap();
-        let bytes: Vec<u8> = initial
-            .iter()
-            .flat_map(|pixel| [pixel.r, pixel.g, pixel.b])
-            .collect();
-        image::RgbImage::from_raw(700, 166, bytes)
-            .unwrap()
-            .save(path.join("initial-mini.png"))
-            .unwrap();
-    }
+    snapshot(&window, 700, 166, "jam-initial-mini");
     for x in [295.0, 350.0, 403.0] {
         click(&ui, x, 66.0);
     }
@@ -106,10 +57,6 @@ fn guest_mini_keeps_leave_and_volume_reachable_and_blocks_transport() {
         "Guest volume is inaccessible in mini mode"
     );
 
-    let export = std::env::var_os("TIDE_JAM_LAYOUT_DIR").map(std::path::PathBuf::from);
-    if let Some(path) = &export {
-        std::fs::create_dir_all(path).unwrap();
-    }
     for (name, width, height, light, mini, active, guest) in [
         ("host-dark", 1140, 800, false, false, true, false),
         ("guest-light", 780, 720, true, false, true, true),
@@ -158,18 +105,8 @@ fn guest_mini_keeps_leave_and_volume_reachable_and_blocks_transport() {
         };
         ui.set_jam_members(slint::ModelRc::new(slint::VecModel::from(members)));
         ui.set_jam_open(!mini);
-        let pixels = draw(&window, width, height);
+        let pixels = snapshot(&window, width, height, &format!("jam-{name}"));
         assert!(pixels.iter().any(|pixel| pixel != &Rgb8Pixel::default()));
-        if let Some(path) = &export {
-            let bytes: Vec<u8> = pixels
-                .iter()
-                .flat_map(|pixel| [pixel.r, pixel.g, pixel.b])
-                .collect();
-            image::RgbImage::from_raw(width, height, bytes)
-                .unwrap()
-                .save(path.join(format!("{name}.png")))
-                .unwrap();
-        }
     }
     // The Jam action must not push Account or Settings outside the minimum
     // supported window. Exercise the visible controls, not only the pixels.
@@ -207,10 +144,7 @@ fn guest_mini_keeps_leave_and_volume_reachable_and_blocks_transport() {
     ui.set_source_input("".into());
     draw(&window, 1140, 800);
     click(&ui, 300.0, 32.0);
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: "a".into() });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text: "a".into() });
+    key(&ui, "a");
     assert_eq!(
         ui.get_source_input().as_str(),
         "a",

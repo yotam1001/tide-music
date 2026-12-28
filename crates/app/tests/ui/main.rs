@@ -4,13 +4,16 @@
 mod browse_tiles;
 mod desktop_ui;
 mod equalizer_ui;
+mod harness;
 mod jam_layout;
 mod library_browse_ui;
 mod listening_controls;
+mod lyrics_backdrop;
 mod lyrics_ui;
 mod music_feedback_ui;
 mod now_playing_ui;
 mod playlist_loading_ui;
+mod search_suggestions_ui;
 mod settings_ui;
 mod song_menu_identity;
 mod support;

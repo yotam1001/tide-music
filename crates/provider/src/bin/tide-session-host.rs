@@ -148,7 +148,9 @@ fn macos_policy(home: &Path, exe_dir: &Path) -> io::Result<Policy> {
     } else {
         home.join(".local/share/TideMusic")
     };
-    for dir in user_dir.ancestors() {
+    // Registration checks the same folders. Those above the home folder belong
+    // to the system, where /home may well be a link to another disk.
+    for dir in user_dir.ancestors().take_while(|dir| dir.starts_with(home)) {
         match std::fs::symlink_metadata(dir) {
             Ok(info) if !info.is_dir() => {
                 return Err(io::Error::new(

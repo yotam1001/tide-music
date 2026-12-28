@@ -5,8 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # One group per commit on main: a later merge must not cancel or replace the
+  # run that release_tide.py looks up for the release commit.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
@@ -140,6 +142,9 @@ jobs:
           $env:TIDE_RUNTIME_DIR = (Join-Path $PWD '.local/jam-native-runtime')
           cargo test -p tide-playback --locked native_audio_preferences_probe -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Native normalization and audio configuration probe failed' }
+          # The probe copies this example; cargo test does not leave it where it looks.
+          cargo build -p tide-playback --locked --example yt_dlp_stub
+          if ($LASTEXITCODE -ne 0) { throw 'Stub extractor build failed' }
           cargo test -p tide-playback --locked prepared_then_cold_probe -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Prepared-then-unprepared playback probe failed' }
           cargo run -p tide-music --locked --features experimental-jams -- --smoke-jam-ownership

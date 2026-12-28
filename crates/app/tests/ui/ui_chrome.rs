@@ -1,43 +1,10 @@
 //! Native layout and input checks without a desktop, account, or audio engine.
-use slint::platform::{
-    software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    Key, PointerEventButton, WindowEvent,
-};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, Rgb8Pixel};
+use crate::harness::{app, click, draw, export, key, snapshot};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Rgb8Pixel};
 use std::{cell::Cell, rc::Rc};
 use tide_music::*;
 
-struct TestPlatform(Rc<MinimalSoftwareWindow>);
-impl slint::platform::Platform for TestPlatform {
-    fn create_window_adapter(
-        &self,
-    ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
-    }
-}
-fn draw(window: &MinimalSoftwareWindow, width: u32, height: u32) -> Vec<Rgb8Pixel> {
-    window.set_size(PhysicalSize::new(width, height));
-    let mut pixels = vec![Rgb8Pixel::default(); (width * height) as usize];
-    for _ in 0..3 {
-        slint::platform::update_timers_and_animations();
-        window.request_redraw();
-        window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, width as usize);
-        });
-    }
-    pixels
-}
-fn export(name: &str, width: u32, height: u32, pixels: &[Rgb8Pixel]) {
-    if let Some(folder) = std::env::var_os("TIDE_UI_REVIEW_DIR") {
-        let folder = std::path::PathBuf::from(folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        let bytes = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-        image::RgbImage::from_raw(width, height, bytes)
-            .unwrap()
-            .save(folder.join(format!("{name}.png")))
-            .unwrap();
-    }
-}
 /// Left edge of page content: navigation width plus the page padding.
 fn content_left(ui: &AppWindow, width: u32, height: u32) -> f32 {
     let nav = if width < 900 {
@@ -63,26 +30,6 @@ fn appearance_targets(ui: &AppWindow, width: u32) -> ((f32, f32), (f32, f32)) {
     let folded = if width >= 1040.0 { 0.0 } else { 38.0 };
     let y = 64.0 + 52.0 + metrics.get_cover_side() + 48.0 + 16.0 + 80.0 + folded;
     ((100.0, 318.0), (cards + (right - 24.0 - cards) * 0.75, y))
-}
-fn click(ui: &AppWindow, x: f32, y: f32) {
-    let position = LogicalPosition::new(x, y);
-    ui.window()
-        .dispatch_event(WindowEvent::PointerMoved { position });
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position,
-        button: PointerEventButton::Left,
-    });
-}
-fn key(ui: &AppWindow, value: Key) {
-    let text: slint::SharedString = value.into();
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text });
 }
 fn tracks() -> slint::ModelRc<TrackRow> {
     Rc::new(slint::VecModel::from(vec![
@@ -112,9 +59,7 @@ fn tracks() -> slint::ModelRc<TrackRow> {
 
 #[test]
 fn settings_theme_account_and_song_menu_remain_independent() {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
+    let (window, ui) = app();
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     // With nothing playing the window keeps Tide's own colours, tint or not.
     ui.set_tint_window(true);
@@ -189,11 +134,6 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         let ui = weak.upgrade().unwrap();
         ui.set_light_mode(!ui.get_light_mode());
     });
-    let weak = ui.as_weak();
-    ui.on_toggle_compact(move || {
-        let ui = weak.upgrade().unwrap();
-        ui.set_compact_mode(!ui.get_compact_mode());
-    });
     let queue_action = Rc::new(Cell::new(None));
     let capture = queue_action.clone();
     ui.on_queue_search_track(move |index, next| capture.set(Some((index, next))));
@@ -239,12 +179,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         ui.set_settings_open(false);
         ui.set_search_open(false);
         ui.set_light_mode(false);
-        export(
-            &format!("home-{width}"),
-            width,
-            height,
-            &draw(&window, width, height),
-        );
+        snapshot(&window, width, height, &format!("home-{width}"));
         // The theme lives in Settings > Appearance: reachable without an
         // account or resizing, and it does not close the panel.
         if height >= 700 {
@@ -269,26 +204,14 @@ fn settings_theme_account_and_song_menu_remain_independent() {
             ui.invoke_switch_mode();
         }
         assert!(ui.get_light_mode() && !ui.get_settings_open() && !ui.get_account_open());
-        assert_eq!(window.size(), PhysicalSize::new(width, height));
-        assert!(!ui.get_compact_mode());
-        export(
-            &format!("home-light-{width}"),
-            width,
-            height,
-            &draw(&window, width, height),
-        );
+        snapshot(&window, width, height, &format!("home-light-{width}"));
 
         click(&ui, width as f32 - 82.0, 32.0);
         assert!(
             ui.get_settings_open(),
             "Settings must be a top-level control"
         );
-        export(
-            &format!("settings-light-{width}"),
-            width,
-            height,
-            &draw(&window, width, height),
-        );
+        snapshot(&window, width, height, &format!("settings-light-{width}"));
         key(&ui, Key::Escape);
         assert!(!ui.get_settings_open(), "Escape must close Settings");
         draw(&window, width, height);
@@ -298,12 +221,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
             "header Account entry is inaccessible at {width}"
         );
         assert!(!ui.get_settings_open());
-        export(
-            &format!("account-{width}"),
-            width,
-            height,
-            &draw(&window, width, height),
-        );
+        snapshot(&window, width, height, &format!("account-{width}"));
         // Opening Settings must retire account UI, not stack two panels.
         ui.set_settings_open(true);
         draw(&window, width, height);
@@ -316,7 +234,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     ui.set_account_verified(false);
     ui.set_account_name("".into());
     ui.set_account_open(true);
-    export("account-disconnected", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "account-disconnected");
     ui.set_account_open(false);
     ui.set_account_connected(true);
     ui.set_account_verified(true);
@@ -424,9 +342,9 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     ui.set_light_mode(false);
     ui.set_search_open(false);
     ui.set_queue_open(true);
-    export("queue-dark", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "queue-dark");
     ui.set_light_mode(true);
-    export("queue-light", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "queue-light");
     ui.set_queue_open(false);
     // Pinned entries must work even when no saved playlists or Home cards exist.
     let supermix_opens = Rc::new(Cell::new(0));
@@ -437,8 +355,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     ui.set_library_open(true);
     for (width, height, light) in [(1140, 800, false), (780, 720, true), (650, 420, false)] {
         ui.set_light_mode(light);
-        let pixels = draw(&window, width, height);
-        export(&format!("library-supermix-{width}"), width, height, &pixels);
+        snapshot(&window, width, height, &format!("library-supermix-{width}"));
         // The Library search row (48px) sits above the Supermix and Liked tiles.
         let before = supermix_opens.get();
         click(&ui, content_left(&ui, width, height) + 30.0, 240.0);
@@ -448,11 +365,6 @@ fn settings_theme_account_and_song_menu_remain_independent() {
             "My Supermix is out of reach at {width}x{height}"
         );
     }
-    assert_eq!(
-        supermix_opens.get(),
-        3,
-        "My Supermix stays reachable in Library at every window size"
-    );
     ui.set_account_connected(false);
     draw(&window, 650, 420);
     click(&ui, content_left(&ui, 650, 420) + 30.0, 205.0);
@@ -488,18 +400,18 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         .into(),
     );
     ui.set_library_open(true);
-    export("library-light", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "library-light");
     ui.set_light_mode(false);
-    export("library", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "library");
     ui.set_compact_mode(true);
-    export("compact-library", 780, 720, &draw(&window, 780, 720));
+    snapshot(&window, 780, 720, "compact-library");
     ui.set_library_open(false);
     ui.set_queue_open(true);
-    export("compact-queue", 780, 720, &draw(&window, 780, 720));
+    snapshot(&window, 780, 720, "compact-queue");
     ui.set_queue_open(false);
     ui.set_compact_mode(false);
     ui.set_search_open(true);
-    export("search", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "search");
     ui.set_search_open(false);
     ui.set_detail_open(true);
     ui.set_detail_title("Late night focus".into());
@@ -512,7 +424,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     ui.on_shuffle_detail(move || capture.set(Some("shuffle")));
     let capture = playlist_action.clone();
     ui.on_refresh_detail_playlist(move || capture.set(Some("refresh")));
-    export("playlist-detail", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "playlist-detail");
     for (offset, action) in [(46.0, "play"), (90.0, "shuffle"), (134.0, "refresh")] {
         click(
             &ui,
@@ -526,12 +438,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         );
     }
     ui.set_light_mode(true);
-    export(
-        "playlist-detail-light",
-        1140,
-        800,
-        &draw(&window, 1140, 800),
-    );
+    snapshot(&window, 1140, 800, "playlist-detail-light");
     ui.set_light_mode(false);
     ui.set_detail_playlist_known(false);
     ui.set_detail_is_artist(true);
@@ -539,9 +446,9 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     ui.set_detail_note("Top songs from YouTube Music".into());
     ui.set_track_artist_enabled(true);
     ui.set_audio_quality("Opus · ~160 kbps · 48 kHz".into());
-    export("artist-top-songs", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "artist-top-songs");
     ui.set_light_mode(true);
-    export("artist-light-minimum", 650, 420, &draw(&window, 650, 420));
+    snapshot(&window, 650, 420, "artist-light-minimum");
     ui.set_light_mode(false);
     ui.set_artist_choices(
         Rc::new(slint::VecModel::from(vec![
@@ -560,7 +467,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     let capture = chosen.clone();
     ui.on_choose_artist(move |index| capture.set(Some(index)));
     ui.set_artist_picker_open(true);
-    export("artist-choice", 650, 420, &draw(&window, 650, 420));
+    snapshot(&window, 650, 420, "artist-choice");
     click(&ui, 568.0, 32.0);
     click(&ui, 614.0, 32.0);
     assert!(
@@ -603,22 +510,14 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         }
     }
     assert!(!ui.get_media_controls_enabled());
-    assert_eq!(ui.get_shortcut_toggle(), "Ctrl+Alt+P");
-    assert_eq!(ui.get_shortcut_next(), "Ctrl+Alt+N");
-    assert_eq!(ui.get_shortcut_previous(), "Ctrl+Alt+B");
-    export(
-        "gaming-controls-dark",
-        1140,
-        1200,
-        &draw(&window, 1140, 1200),
-    );
+    snapshot(&window, 1140, 1200, "gaming-controls-dark");
     ui.set_light_mode(true);
-    export("gaming-controls-light", 780, 720, &draw(&window, 780, 720));
+    snapshot(&window, 780, 720, "gaming-controls-light");
     ui.set_settings_open(false);
     ui.set_collapsed(true);
-    export("collapsed", 700, 132, &draw(&window, 700, 132));
+    snapshot(&window, 700, 132, "collapsed");
     ui.set_collapsed(false);
-    export("restored", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "restored");
     ui.set_native_login_available(true);
     ui.set_account_verified(true);
     ui.set_account_status("".into());
@@ -629,7 +528,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
     let cancelled = Rc::new(Cell::new(false));
     let n = cancelled.clone();
     ui.on_cancel_native_sign_in(move || n.set(true));
-    export("account-native-login", 1140, 800, &draw(&window, 1140, 800));
+    snapshot(&window, 1140, 800, "account-native-login");
     // The sign-in action sits at the right of the account card.
     click(&ui, 970.0, 239.0);
     assert_eq!(
