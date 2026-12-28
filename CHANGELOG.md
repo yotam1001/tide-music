@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Windows: new sign-ins through Tide's Google sign-in window no longer expire
+  within hours (disables Chromium device-bound sessions on the temporary
+  sign-in browser). Existing bound sessions need one new sign-in.
 - Linux: the browser companion and Zen can connect your account, and Settings
   lists PipeWire and PulseAudio outputs.
 - Linux: a cover that arrives late no longer resets the desktop's song position.
