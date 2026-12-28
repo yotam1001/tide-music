@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The song you left off on starts much faster when you press Play after opening
+  Tide. Tide gets it ready once, shortly after launch.
 - Linux: the browser companion and Zen can connect your account, and Settings
   lists PipeWire and PulseAudio outputs.
 - Linux: a cover that arrives late no longer resets the desktop's song position.

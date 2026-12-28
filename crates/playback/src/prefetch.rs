@@ -24,6 +24,9 @@ const REPLAY_FOR: Duration = Duration::from_secs(20 * 60);
 const RECENT_CAPACITY: usize = 12;
 #[cfg(any(windows, unix))]
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(45);
+/// Failing for this long points at the connection, not at the song.
+#[cfg(any(windows, unix))]
+const SLOW_FAILURE: Duration = Duration::from_secs(5);
 /// How long quitting waits for an extraction to save its cookies.
 #[cfg(any(windows, unix))]
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
@@ -115,6 +118,7 @@ pub(super) struct Preparation {
     closed: AtomicBool,
     requests: watch::Sender<Request>,
     promoted_notify: Notify,
+    failed_slowly: AtomicBool,
     /// The one resolver is running, even if nobody waits for its song anymore.
     resolving: AtomicBool,
 }
@@ -139,6 +143,7 @@ impl Preparation {
                 closed: AtomicBool::new(false),
                 requests,
                 promoted_notify: Notify::new(),
+                failed_slowly: AtomicBool::new(false),
                 resolving: AtomicBool::new(false),
             }),
             receiver,
@@ -408,6 +413,12 @@ impl Preparation {
         }
     }
 
+    /// Whether the last extraction failed as an unreachable server makes it
+    /// fail. Extracting again at once would only repeat the wait.
+    pub(super) fn failed_slowly(&self) -> bool {
+        self.failed_slowly.load(Ordering::Acquire)
+    }
+
     /// The waiting load was replaced: stop its extraction and run whatever
     /// upcoming-song request arrived meanwhile.
     pub(super) fn abandon(&self, token: u64) {
@@ -439,6 +450,14 @@ impl Preparation {
                 .recent
                 .iter()
                 .any(|(k, s)| k == source && s.is_fresh())
+    }
+
+    /// Whether the extraction requested for `source` has yet to finish.
+    pub(super) fn is_running(&self, source: &str) -> bool {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.source.as_deref() == Some(source)
+            && state.ready.is_none()
+            && state.retry_after.is_none()
     }
 
     /// Keep a stream whose extraction outlived the request for it.
@@ -561,6 +580,7 @@ fn resolve(
     use std::process::{Command, Stdio};
     use std::thread;
 
+    preparation.failed_slowly.store(false, Ordering::Release);
     let mut command = Command::new(runtimes.yt_dlp.as_ref()?);
     command
         .args([
@@ -663,6 +683,8 @@ fn resolve(
         super::session_trace("extraction stopped before it could save cookies");
     }
     if !completed_status.is_some_and(|status| status.success()) {
+        let slow = started.elapsed() >= SLOW_FAILURE;
+        preparation.failed_slowly.store(slow, Ordering::Release);
         return None;
     }
     parse_stream(&bytes)
@@ -1027,6 +1049,32 @@ mod tests {
         assert!(!preparation.is_ready("late"));
         preparation.close();
         worker.await.unwrap();
+    }
+
+    #[test]
+    fn an_extraction_runs_until_it_succeeds_fails_or_is_replaced() {
+        let (preparation, requests) = Preparation::new();
+        assert!(!preparation.is_running("song"));
+        preparation.set(Some("song".into()));
+        assert!(preparation.is_running("song") && !preparation.is_running("other"));
+        let token = requests.borrow().token;
+        preparation.complete(token, None, Instant::now());
+        assert!(!preparation.is_running("song"), "a failure is not running");
+        // Letting go of a failed song leaves nothing for a later load to wait on.
+        preparation.set(None);
+        assert!(preparation.take_for("song").is_none());
+
+        preparation.set(Some("song".into()));
+        let token = requests.borrow().token;
+        preparation.complete(token, Some(stream()), Instant::now());
+        assert!(!preparation.is_running("song"));
+        // Letting go of a finished song keeps its stream for Play.
+        preparation.set(None);
+        assert!(preparation.take_for("song").is_some());
+
+        preparation.set(Some("song".into()));
+        preparation.set(Some("other".into()));
+        assert!(!preparation.is_running("song"));
     }
 
     #[test]
