@@ -162,10 +162,28 @@ pub(super) fn verify(s: &mut State, u: &AppWindow) {
         "a page that was left stays empty"
     );
     s.library_cancel.store(false, Ordering::Release);
+    s.pending_saved_connection = Some(None);
+    assert!(
+        !show_partial_playlist(s, u, start(), None),
+        "songs of the previous account are never shown"
+    );
+    s.pending_saved_connection = None;
     assert!(show_partial_playlist(s, u, start(), None));
     assert_eq!(u.get_detail_rows().row_count(), 2);
+    // No entry ids and no pages: nothing to remove, edit or turn to yet.
+    assert!(music_feedback::open_playlist_id(s).is_none());
+    assert!(!u.get_detail_editable() && !u.get_previous_page() && !u.get_next_page());
     start_detail_tracks(s, u, 0, true);
     assert!(s.detail_play_when_complete.is_none());
+    #[cfg(feature = "experimental-jams")]
+    {
+        // A Jam guest suggests the one song at once; nothing waits for the list.
+        s.jam.guest = true;
+        start_detail_tracks(s, u, 1, false);
+        s.jam.guest = false;
+        assert!(s.detail_play_when_complete.is_none());
+        u.set_jam_queue_notice("".into());
+    }
     start_detail_tracks(s, u, 1, false);
     let chosen = s.detail_play_when_complete.take().unwrap();
     u.set_feedback_notice("".into());
@@ -178,11 +196,14 @@ pub(super) fn verify(s: &mut State, u: &AppWindow) {
         "Only the first 2 songs loaded. Retry to load the rest."
     );
     assert!(u.get_error_retryable() && s.library_retry.is_some());
-    start_detail_tracks(s, u, 0, false);
-    assert_eq!(
-        s.settings.queue.tracks, queue,
-        "a failed rest is not a list"
-    );
+    for shuffle in [false, true] {
+        start_detail_tracks(s, u, 0, shuffle);
+        assert!(s.detail_play_when_complete.is_none() && s.library_retry.is_some());
+        assert_eq!(
+            s.settings.queue.tracks, queue,
+            "a failed rest is not a list"
+        );
+    }
     assert_eq!(s.detail_tracks.len(), 2, "the first songs stay on screen");
 
     s.library_retry = None;

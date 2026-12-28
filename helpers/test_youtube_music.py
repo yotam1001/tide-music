@@ -1197,6 +1197,7 @@ class PartialPlaylistTests(unittest.TestCase):
                 self.assertTrue(lines[0].startswith('{"type": "partial",'))
                 first, final = json.loads(lines[0]), json.loads(lines[1])
                 self.assertEqual(first["total"], 350)
+                self.assertEqual(first["id"], request.get("id"))
                 self.assertEqual(first["tracks"], final["tracks"][:100])
                 self.assertEqual(len(final["tracks"]), 350)
                 self.assertNotIn("headers", lines[0])

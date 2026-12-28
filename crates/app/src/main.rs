@@ -5896,7 +5896,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     s.library_cancel.store(true, Ordering::Release);
                 }
                 while let Ok(result) = library_rx.try_recv() {
-                    if let Ok(tide_provider::Response::Partial { tracks, total }) = result {
+                    if let Ok(tide_provider::Response::Partial { tracks, total, .. }) = result {
                         show_partial_playlist(&mut s, &u, playable_tracks(tracks), total);
                         continue;
                     }

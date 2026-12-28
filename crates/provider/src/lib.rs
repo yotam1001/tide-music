@@ -436,6 +436,9 @@ pub enum Response {
     /// The first songs of a playlist whose complete `Tracks` reply is still on
     /// its way. Only `execute_with_partial` reports it; it is never a result.
     Partial {
+        /// The playlist asked for; none for Liked Songs.
+        #[serde(default)]
+        id: Option<String>,
         tracks: Vec<Track>,
         #[serde(default)]
         total: Option<u64>,
@@ -549,6 +552,18 @@ fn decode_helper_reply(bytes: &[u8]) -> Result<HelperReply, &'static str> {
         response,
         refreshed,
     })
+}
+
+/// The first songs of `playlist`. A damaged line, or one left over from another
+/// playlist, is dropped: the complete reply does not depend on it.
+#[cfg(any(windows, unix, test))]
+fn decode_partial(bytes: &[u8], playlist: Option<&str>) -> Option<Response> {
+    match serde_json::from_slice(bytes) {
+        Ok(Response::Partial { id, tracks, total }) if id.as_deref() == playlist => {
+            Some(Response::Partial { id, tracks, total })
+        }
+        _ => None,
+    }
 }
 
 #[cfg(any(windows, unix, test))]
@@ -2082,6 +2097,10 @@ impl Provider {
                 request,
                 Request::Playlist { page: 0, .. } | Request::Liked { page: 0 }
             );
+        let playlist = match &request {
+            Request::Playlist { id, .. } => Some(id.clone()),
+            _ => None,
+        };
         let mut input = serde_json::to_vec(&Payload {
             request,
             headers: &headers,
@@ -2097,10 +2116,9 @@ impl Provider {
         }
         let mut partial = partial;
         let result = execute_helper(&input, cancel.clone(), timeout, reuse, &mut |bytes| {
-            let Some(partial) = partial.as_mut() else {
-                return;
-            };
-            let Ok(response @ Response::Partial { .. }) = serde_json::from_slice(bytes) else {
+            let (Some(partial), Some(response)) =
+                (partial.as_mut(), decode_partial(bytes, playlist.as_deref()))
+            else {
                 return;
             };
             // The same account check the complete reply gets.
@@ -3058,6 +3076,11 @@ impl WarmHelper {
         timeout: Duration,
         partial: &mut dyn FnMut(&[u8]),
     ) -> Result<Vec<u8>, HelperCallError> {
+        // Something arrived after the last reply: this worker is out of step, and
+        // its next line may not answer the next request.
+        if self.reply_rx.try_recv().is_ok() {
+            return Err(HelperCallError::NotSent);
+        }
         let mut payload = Vec::with_capacity(input.len() + 1);
         payload.extend_from_slice(input);
         payload.push(b'\n');
@@ -3071,6 +3094,7 @@ impl WarmHelper {
         }
         let started = Instant::now();
         let mut poll_ms = 5_u64;
+        let mut reported = false;
         loop {
             if cancel.load(Ordering::Acquire) {
                 return Err(HelperCallError::Cancelled);
@@ -3082,7 +3106,15 @@ impl WarmHelper {
             let wait = Duration::from_millis(poll_ms).min(remaining);
             poll_ms = (poll_ms * 2).min(25);
             match self.reply_rx.recv_timeout(wait) {
-                Ok(Ok(bytes)) if bytes.starts_with(PARTIAL_REPLY) => partial(&bytes),
+                Ok(Ok(bytes)) if bytes.starts_with(PARTIAL_REPLY) => {
+                    if !std::mem::replace(&mut reported, true) {
+                        partial(&bytes);
+                    }
+                }
+                // A cut-off line is not the reply, which may still follow.
+                Ok(Ok(bytes)) if bytes.starts_with(b"{") && !bytes.trim_ascii().ends_with(b"}") => {
+                    return Err(HelperCallError::BrokenPipe);
+                }
                 Ok(Ok(bytes)) => {
                     self.last_used = Instant::now();
                     return Ok(bytes);
@@ -3910,7 +3942,7 @@ for line in sys.stdin:
         assert_eq!(reply.ok().unwrap().trim_ascii(), b"one");
         assert!(matches!(
             seen.as_slice(),
-            [Response::Partial { tracks, total: Some(5) }] if tracks.is_empty()
+            [Response::Partial { tracks, total: Some(5), .. }] if tracks.is_empty()
         ));
 
         // Leaving the page as soon as its first songs arrive: the worker is
@@ -3930,6 +3962,76 @@ for line in sys.stdin:
             b"three"
         );
         worker.terminate();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn unexpected_helper_lines_never_become_another_requests_reply() {
+        let line = br#"{"type": "partial", "id": "PLa", "tracks": [], "total": 5}"#;
+        assert!(decode_partial(line, Some("PLa")).is_some());
+        assert!(decode_partial(line, Some("PLb")).is_none());
+        assert!(decode_partial(line, None).is_none(), "not Liked Songs");
+        assert!(decode_partial(&line[..40], Some("PLa")).is_none());
+        assert!(decode_partial(br#"{"type": "partial", "tracks": 1}"#, None).is_none());
+
+        let python = Path::new(if cfg!(windows) { "python" } else { "python3" });
+        if Command::new(python).arg("--version").output().is_err() {
+            return; // Contributors without Python still have the other tests.
+        }
+        let directory = std::env::temp_dir().join(format!("tide-lines-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let helper = directory.join("stub.py");
+        fs::write(
+            &helper,
+            r#"
+import sys
+early = '{"type": "partial", "tracks": []}\n'
+for line in sys.stdin:
+    line = line.strip()
+    reply = '{"for": "%s"}\n' % line
+    sys.stdout.write({"twice": early * 2 + reply, "damaged": early[:30] + "\n" + reply,
+        "cut": '{"type": "par\n' + reply, "huge": early[:-3] + " " * 3000000 + "]}\n" + reply,
+        "late": reply + early}.get(line, reply))
+    sys.stdout.flush()
+"#,
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let ask = |worker: &mut WarmHelper, input: &str, seen: &mut usize| {
+            worker
+                .request(
+                    input.as_bytes(),
+                    &cancel,
+                    Duration::from_secs(20),
+                    &mut |_| *seen += 1,
+                )
+                .map(|bytes| String::from_utf8(bytes).unwrap().trim().to_owned())
+        };
+        // A helper that predates early lines, a repeated and a damaged line: the
+        // reply is the reply, and the worker stays in step.
+        let mut worker = WarmHelper::spawn(python, &helper).unwrap();
+        for (input, reports) in [("plain", 0), ("twice", 1), ("damaged", 1), ("plain", 0)] {
+            let mut seen = 0;
+            let reply = ask(&mut worker, input, &mut seen).ok().unwrap();
+            assert_eq!(reply, format!(r#"{{"for": "{input}"}}"#));
+            assert_eq!(seen, reports, "{input}");
+        }
+        // An early line after its reply: the worker is given up, not trusted.
+        assert!(ask(&mut worker, "late", &mut 0).is_ok());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(matches!(
+            ask(&mut worker, "plain", &mut 0),
+            Err(HelperCallError::NotSent)
+        ));
+        worker.terminate();
+        for input in ["cut", "huge"] {
+            let mut worker = WarmHelper::spawn(python, &helper).unwrap();
+            assert!(matches!(
+                ask(&mut worker, input, &mut 0),
+                Err(HelperCallError::BrokenPipe)
+            ));
+            worker.terminate();
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

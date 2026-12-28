@@ -2,7 +2,7 @@
 //! Native, no desktop or account.
 use slint::platform::{
     software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    PointerEventButton, WindowEvent,
+    Key, PointerEventButton, WindowEvent,
 };
 use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
 use std::{cell::Cell, rc::Rc};
@@ -104,6 +104,53 @@ fn the_rest_of_a_playlist_arrives_without_moving_or_acting_on_a_partial_list() {
     assert!(ui.get_detail_play_enabled() && ui.get_detail_shuffle_enabled());
 
     // Rows past the first part are reachable and keep their own index.
+    ui.set_detail_artwork_y(-1500.0 * ui.get_detail_row_height());
+    draw(&window);
+    click(&ui, 600.0, 400.0);
+    assert!((1490..1520).contains(&chosen.get()), "{}", chosen.get());
+
+    // A song menu that is open when the rest arrives stays open; the new
+    // songs join the list once it closes.
+    let list = Rc::new(VecModel::from(rows(0..100)));
+    ui.set_detail_rows(ModelRc::from(list.clone()));
+    ui.set_detail_artwork_y(0.0);
+    ui.set_detail_partial(true);
+    ui.set_detail_busy(true);
+    let closed = draw(&window);
+    let queued = Rc::new(Cell::new(-1));
+    let picked = queued.clone();
+    ui.on_queue_detail_track(move |index, _| picked.set(index));
+    click(&ui, 1107.0, 260.0);
+    let open = draw(&window);
+    let menu_area = |a: &[Rgb8Pixel], b: &[Rgb8Pixel]| {
+        let width = WIDTH as usize;
+        (320..600)
+            .flat_map(|y| (880..1100).map(move |x| y * width + x))
+            .filter(|&at| a[at] != b[at])
+            .count()
+    };
+    assert!(
+        menu_area(&closed, &open) > 1000,
+        "the song menu did not open"
+    );
+    list.extend(rows(100..2000));
+    ui.set_detail_partial(false);
+    ui.set_detail_busy(false);
+    let complete = draw(&window);
+    assert_eq!(
+        menu_area(&open, &complete),
+        0,
+        "the song menu closed or moved"
+    );
+    for key in [Key::DownArrow, Key::Return] {
+        let text: slint::SharedString = key.into();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    assert!((0..3).contains(&queued.get()), "{}", queued.get());
+    draw(&window);
     ui.set_detail_artwork_y(-1500.0 * ui.get_detail_row_height());
     draw(&window);
     click(&ui, 600.0, 400.0);

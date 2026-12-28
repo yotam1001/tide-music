@@ -970,7 +970,7 @@ def read_playlist(client, request, partial=None):
 
     def opening(data):
         total = data.get("trackCount")
-        partial({"type": "partial", "tracks": tracks(data["tracks"]),
+        partial({"type": "partial", "id": playlist, "tracks": tracks(data["tracks"]),
                  "total": total if type(total) is int else None})
 
     data = (fetch_with_opening(client, fetch, limit, opening)

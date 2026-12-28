@@ -1118,12 +1118,18 @@ export component AppWindow inherits Window {
                                     property <length> scroll: root.detail-artwork-y;
                                     property <length> kept-scroll;
                                     property <bool> keep-scroll;
-                                    changed total => {
+                                    // New songs wait for an open song menu, which the rebuild
+                                    // would close. Scrolling ends the wait.
+                                    property <int> menu-row: -1;
+                                    function show-total() {
                                         self.kept-scroll = root.detail-artwork-y;
                                         self.keep-scroll = root.detail-artwork-y < 0px;
                                         self.lines = self.total;
                                     }
+                                    changed total => { if self.menu-row < 0 || self.total < self.lines { self.show-total(); } }
+                                    changed menu-row => { if self.menu-row < 0 && self.lines != self.total { self.show-total(); } }
                                     changed scroll => {
+                                        self.menu-row = -1;
                                         if self.keep-scroll {
                                             self.keep-scroll = false;
                                             if self.scroll == ceil(self.kept-scroll / root.detail-row-height) * root.detail-row-height {
@@ -1141,6 +1147,7 @@ export component AppWindow inherits Window {
                                         property <int> visible-index: line - detail-slot.lead;
                                         height: root.detail-row-height;
                                         if self.visible-index >= 0 : SongRow { width: parent.width; height: parent.height;
+                                        changed menu-open => { if self.menu-open { detail-slot.menu-row = self.source-index; } else if detail-slot.menu-row == self.source-index { detail-slot.menu-row = -1; } }
                                         private property <int> source-index: root.detail-filter == "" ? parent.visible-index : root.detail-matches[parent.visible-index]; collection-row: root.detail-has-cover && !root.detail-is-artist; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; playlist-removable: !root.detail-page-stale && !root.detail-busy && root.detail-editable && self.source-index < root.detail-editable-entries.length && root.detail-editable-entries[self.source-index]; enabled: root.browsing-enabled; track: root.detail-rows[self.source-index]; index: self.source-index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-detail-track(self.source-index); } queue(next) => { root.queue-detail-track(self.source-index, next); } radio => { root.start-track-radio(1, self.source-index); } artist => { root.open-artist(1, self.source-index); } add-playlist => { root.add-to-playlist(1, self.source-index); } remove-playlist => { root.remove-playlist-song(self.source-index); } } }
                                 } }
                                 if root.detail-is-artist && (root.detail-rows.length > 0 || root.artist-releases.length > 0) : artist-slot := Rectangle {
