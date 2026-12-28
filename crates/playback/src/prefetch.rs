@@ -831,7 +831,8 @@ impl PreparedStream {
     /// loopback proxy can answer for its googlevideo.com address.
     #[cfg(test)]
     pub(super) fn over_http(url: &str) -> Self {
-        let info = json!({ "url": url, "acodec": "opus" }).to_string();
+        let headers = json!({ "User-Agent": "prepared-agent" });
+        let info = json!({ "url": url, "acodec": "opus", "http_headers": headers }).to_string();
         let mut stream = parse_stream(info.as_bytes()).unwrap();
         stream.url = stream.url.replacen("https://", "http://", 1);
         stream
