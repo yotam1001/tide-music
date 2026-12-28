@@ -64,7 +64,7 @@ def assess(app):
 
 
 def main():
-    parser = argparse.ArgumentParser(__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dmg', type=Path)
     dmg = parser.parse_args().dmg.resolve()
     quarantine = f'0081;{int(time.time()):x};Safari;'

@@ -218,7 +218,7 @@ def stage_browser_companion(resources):
 
 
 def main():
-    parser = argparse.ArgumentParser(__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--arch', choices=['arm64', 'x86_64', 'universal'], default=platform.machine())
     parser.add_argument('--no-runtime', action='store_true')
     parser.add_argument('--out', type=Path, default=Path('dist'))

@@ -58,4 +58,4 @@ try {
     $taskVerify = Start-Process -FilePath $taskOutput -ArgumentList '--verify-payload' -WindowStyle Hidden -Wait -PassThru
     if ($taskVerify.ExitCode -ne 0) { throw 'Embedded payload verification failed.' }
     Write-Output "Installer built and payload verified: $taskOutput"
-} finally { Remove-Item -LiteralPath $taskDigest -Force; Remove-Item -LiteralPath $taskVersionFile -Force }
+} finally { foreach ($taskStaging in @($taskDigest, $taskVersionFile, $taskAssemblyInfo)) { Remove-Item -LiteralPath $taskStaging -Force } }

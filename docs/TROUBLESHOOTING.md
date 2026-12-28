@@ -72,6 +72,13 @@ are optional fallbacks, not the normal getting-started path.
 
 ## Updates and disk space
 
+**Setup says "This directory is not an owned Tide installation":** a first
+Windows install by an older setup was cut off (setup was closed or the PC lost power)
+and left files behind. Newer setups clean up after themselves. To fix an old
+one, check that `%LOCALAPPDATA%\Programs\Tide` holds only a `releases` folder and
+an optional `.tide-install.lock` file, delete that `Tide` folder, and run setup
+again. Your account and preferences are stored elsewhere and are kept.
+
 The in-app updater checks published **stable** releases only. It is normal not
 to see an update for a draft or a newer beta. Update previews with their newer
 installer; update unpacked extension files separately.
@@ -85,7 +92,7 @@ folders to clear build output.
 
 Open an [issue](https://github.com/yotam1001/tide-music/issues/new) with:
 
-- Tide version and Windows version.
+- Tide version and operating system version.
 - The exact error and the steps that caused it.
 - Expected and actual behavior.
 - Browser/version for connection problems; manual skip versus natural transition

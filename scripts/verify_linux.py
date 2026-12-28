@@ -75,7 +75,7 @@ def verify_loadable():
 
 
 def main():
-    parser = argparse.ArgumentParser(__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('appdir', type=Path)
     parser.add_argument('--no-runtime', action='store_true')
     parser.add_argument('--installed', action='store_true',

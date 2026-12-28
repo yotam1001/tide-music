@@ -37,6 +37,7 @@ $global:LateProcesses = $null
 $global:ReopenedProcesses = @{}
 $global:Busy = $false
 $global:FailDependency = $false
+$global:PendingDuringDownloads = $false
 $global:FailShortcut = $false
 $global:FailRegistration = $false
 $global:Registry = @{}
@@ -81,6 +82,7 @@ function Invoke-TideDependencies {
     [IO.File]::WriteAllText((Join-Path $tools 'mpv.exe'), 'synthetic tool, never executed')
     if ($null -ne $global:LateProcesses) { $global:MockProcesses = $global:LateProcesses; $global:LateProcesses = $null }
     if ($global:FailDependency) { throw 'Synthetic dependency failure' }
+    if ($global:PendingDuringDownloads) { [IO.File]::WriteAllText((Join-Path $root '.tide-install.pending.json'), 'preserve interrupted record') }
     $python = Join-Path $Release '.tools/provider-venv/Scripts'
     [IO.Directory]::CreateDirectory($python) | Out-Null
     [IO.File]::WriteAllText((Join-Path $python 'python.exe'), 'synthetic interpreter, never executed')
@@ -93,6 +95,7 @@ function Invoke-TideBrowserSetup {
             $folder = Join-Path $Release 'native-host'
             [IO.Directory]::CreateDirectory($folder) | Out-Null
             Write-TideJson (Join-Path $folder 'fixture-host.json') @{Path=$Release; Id=$ExtensionId}
+            Write-TideJson (Join-Path $folder 'tide-session-host-policy.json') @{allowed_origins=@()}
         }
         'Register' {
             if ($global:FailRegistration) { $global:FailRegistration = $false; throw 'Synthetic registration failure' }
@@ -112,6 +115,23 @@ function Must-Fail([scriptblock]$Action) {
 }
 function New-Install { Install-Tide $package $root $links 'Chrome' ('a' * 32) | Out-Null }
 function Current-Release { $state = Get-TideInstallState $root; return Join-Path $root ('releases/' + $state.Release) }
+# What a killed first install leaves: no rollback ran, so rebuild it from a finished one.
+function New-InterruptedInstall([switch]$Registered) {
+    New-Install
+    $state = Get-TideInstallState $root
+    $release = Join-Path $root ('releases/' + $state.Release)
+    Write-TideStaging $root @{Product=$state.Product; Root=$root; Release=$state.Release; AppVersion=$state.AppVersion; Browser=$state.Browser; ExtensionId=$state.ExtensionId}
+    Remove-Item -LiteralPath (Join-Path $root '.tide-install.json')
+    Remove-Item -LiteralPath (Join-Path $release '.tide-release.json')
+    [IO.File]::WriteAllText((Join-Path $root '.tide-install.lock'), '')
+    if (!$Registered) {
+        $global:AppsEntry = $null; $global:Registry = @{}
+        Remove-Item -LiteralPath (Join-Path $links 'Tide.lnk')
+        Remove-Item -LiteralPath (Join-Path $links 'Uninstall Tide.lnk')
+        Remove-Item -LiteralPath (Join-Path $release 'native-host/tide-session-host-policy.json')
+    }
+    return $release
+}
 function New-MockPlayer([string]$Path, [string]$Name = 'tide-music') {
     $p = [pscustomobject]@{Id=123; StartTime=[DateTime]::UtcNow; Path=$Path; ProcessName=$Name; SessionId=[Diagnostics.Process]::GetCurrentProcess().SessionId; HasExited=$false; Handle=[IntPtr]::Zero; CloseCount=0}
     $p | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { $this.CloseCount++; $this.HasExited=$true; return $true }
@@ -218,6 +238,90 @@ switch ($Scenario) {
     'dependency-failure-first' {
         $global:FailDependency = $true; Must-Fail { New-Install }
         if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $links) -or $global:Registry.Count) { throw 'Failed fresh install left owned output' }
+    }
+    { $_ -in @('interrupted-first-install','interrupted-first-install-registered') } {
+        $abandoned = New-InterruptedInstall -Registered:($Scenario -like '*-registered')
+        if ($Scenario -like '*-registered') { $global:AppsEntry.Remove('NoRepair'); [IO.File]::WriteAllText((Join-Path $root '.tide-install.pending.json'), '{') }
+        $events = @(Test-TideInstall $package $root $links 'None' '' '1.2.3')
+        if ($events[-1] -ne 'TIDE_PREFLIGHT_OK' -or !(Test-Path -LiteralPath $abandoned)) { throw 'Read-only preflight rejected or changed an interrupted install' }
+        New-Install
+        $current = Current-Release
+        if ((Test-Path -LiteralPath $abandoned) -or $global:Registry['Chrome'] -ne $current -or
+            @(Get-ChildItem -LiteralPath (Join-Path $root 'releases')).Count -ne 1 -or
+            @(Get-ChildItem -LiteralPath $root -Force).Count -ne 2) { throw 'Interrupted install was not replaced cleanly' }
+        Uninstall-Tide $root $links | Out-Null
+        if ((Test-Path -LiteralPath $root) -or $null -ne $global:AppsEntry) { throw 'Recovered install was not removable' }
+    }
+    'interrupted-before-copy' {
+        [IO.Directory]::CreateDirectory((Join-Path $root 'releases')) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $root '.tide-install.lock'), '')
+        New-Install; Uninstall-Tide $root $links | Out-Null
+        if (Test-Path -LiteralPath $root) { throw 'Empty scaffolding was not reused' }
+    }
+    'interrupted-foreign' {
+        foreach ($foreign in @('unrelated.txt','releases/unrelated.txt','marker')) {
+            $abandoned = New-InterruptedInstall
+            $marker = Join-Path $root '.tide-install.staging.json'
+            $original = [IO.File]::ReadAllText($marker)
+            if ($foreign -eq 'marker') { [IO.File]::WriteAllText($marker, $original.Replace('org.tidemusic', 'org.other')) }
+            else { [IO.File]::WriteAllText((Join-Path $root $foreign), 'keep') }
+            Must-Fail { New-Install }; Must-Fail { Uninstall-Tide $root $links }
+            if (!(Test-Path -LiteralPath (Join-Path $abandoned 'tide-music.exe'))) { throw 'Files beside unrelated data were removed' }
+            if ($foreign -eq 'marker') { [IO.File]::WriteAllText($marker, $original) } else { Remove-Item -LiteralPath (Join-Path $root $foreign) }
+            New-Install; Uninstall-Tide $root $links | Out-Null
+        }
+    }
+    'interrupted-reparse' {
+        $abandoned = New-InterruptedInstall
+        $outside = Join-Path $Fixture 'outside'; [IO.Directory]::CreateDirectory($outside) | Out-Null
+        $sentinel = Join-Path $outside 'keep.txt'; [IO.File]::WriteAllText($sentinel, 'keep')
+        $junction = Join-Path $abandoned 'linked'
+        New-Item -ItemType Junction -Path $junction -Target $outside | Out-Null
+        Must-Fail { New-Install }
+        if (![IO.File]::Exists($sentinel) -or !(Test-Path -LiteralPath (Join-Path $abandoned 'tide-music.exe'))) { throw 'Cleanup followed or ignored a junction' }
+        # Empty the target first, so removing the junction cannot touch a file.
+        Remove-Item -LiteralPath $sentinel
+        Remove-Item -LiteralPath $junction
+    }
+    'locked-rollback-first' {
+        # A file that is still in use must not hide the error or block the next setup.
+        $global:LockedFile = $null
+        function Invoke-TideDependencies {
+            param($Release)
+            $global:LockedFile = [IO.File]::Open((Join-Path $Release 'python.exe'), 'Create', 'Write', 'None')
+            throw 'Synthetic verification timeout'
+        }
+        $failure = $null
+        try { New-Install } catch { $failure = $_.Exception.Message }
+        $global:LockedFile.Dispose()
+        if ($failure -cne 'Synthetic verification timeout') { throw ('Rollback replaced the original error: ' + $failure) }
+        function Invoke-TideDependencies { param($Release) }
+        New-Install; Uninstall-Tide $root $links | Out-Null
+        if (Test-Path -LiteralPath $root) { throw 'Locked rollback left files behind' }
+    }
+    'leftover-backup' {
+        New-Install; $previous = Current-Release
+        $backup = Join-Path $root '.tide-install.previous.json'
+        [IO.File]::WriteAllText($backup, 'left by a successful update')
+        New-Install
+        if ((Current-Release) -eq $previous -or (Test-Path -LiteralPath $backup)) { throw 'Leftover backup blocked the next update' }
+        [IO.File]::WriteAllText($backup, 'left by a successful update')
+        Uninstall-Tide $root $links | Out-Null
+        if (Test-Path -LiteralPath $root) { throw 'Leftover backup survived removal' }
+    }
+    'late-pending-record' {
+        New-Install; $previous = Current-Release; $before = Get-TideUninstallEntry
+        $global:PendingDuringDownloads = $true; Must-Fail { New-Install }; $global:PendingDuringDownloads = $false
+        if ((Current-Release) -ne $previous -or !(Test-TideUninstallEntryMatch $global:AppsEntry $before) -or $global:Registry['Chrome'] -ne $previous) { throw 'Late marker failure did not roll back' }
+        Remove-Item -LiteralPath (Join-Path $root '.tide-install.pending.json')
+        Uninstall-Tide $root $links | Out-Null
+    }
+    'stale-registration-removal' {
+        Install-Tide $package $root $links 'None' '' '0.4.2' | Out-Null
+        # The stale entry names an older release that cleanup already removed.
+        $global:AppsEntry = Get-TideUninstallRegistration (Join-Path $root ('releases/' + ('b' * 32))) $root '0.4.1'
+        Uninstall-Tide $root $links | Out-Null
+        if ((Test-Path -LiteralPath $root) -or $null -ne $global:AppsEntry) { throw 'Owned stale registration blocked removal' }
     }
     { $_ -in @('dependency-failure-update','shortcut-failure','registration-failure') } {
         New-Install; $previous = Current-Release
@@ -505,6 +609,9 @@ SCENARIOS = (
     "multiple-player-update", "late-player-update", "close-player-boundaries", "preflight",
     "fresh-remove", "upgrade", "preserve-extra", "dependency-failure-first",
     "dependency-failure-update", "shortcut-failure", "registration-failure", "busy",
+    "interrupted-first-install", "interrupted-first-install-registered", "interrupted-before-copy",
+    "interrupted-foreign", "interrupted-reparse", "locked-rollback-first", "leftover-backup",
+    "late-pending-record", "stale-registration-removal",
     "unknown-root", "shortcut-conflict", "registration-conflict", "changed-shortcut-removal",
     "changed-registration-removal", "corrupt-package", "traversal-record", "reparse", "lock",
     "download", "archive-paths", "runtime-api-independent", "runtime-corrupt-download",

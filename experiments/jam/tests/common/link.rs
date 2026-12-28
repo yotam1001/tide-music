@@ -74,6 +74,8 @@ impl Drop for Link {
     }
 }
 fn forward(mut stream: TcpStream, address: SocketAddr, delay: Duration) -> std::io::Result<()> {
+    // Windows and macOS sockets inherit the listener's non-blocking mode.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
     let mut bytes = Vec::new();

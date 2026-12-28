@@ -1,8 +1,8 @@
 # Tide privacy notice
 
-Last updated: 2026-12-22
+Last updated: 2026-12-28
 
-This notice covers the Tide desktop player (Windows and macOS), its optional
+This notice covers the Tide desktop player (Windows, macOS and Linux), its optional
 session companion extension, and its local native helpers in this repository.
 Tide is an unofficial YouTube Music client. The companion's single purpose is to
 transfer a session from a YouTube Music tab you explicitly select to your local
@@ -40,8 +40,9 @@ Tide.
 
 Tide never asks for your Google password itself: you type it on Google's own
 page. Tide keeps the resulting session cookies on your computer, encrypted with
-Windows DPAPI or a key in your Mac login Keychain, and sends them only to
-Google/YouTube services. Playback also uses a short-lived unencrypted cookie file
+Windows DPAPI, a key in your Mac login Keychain, or a key in your Linux desktop
+keyring, and sends them only to Google/YouTube services. On a Linux desktop
+without a keyring, the key is a file next to the encrypted session. Playback also uses a short-lived unencrypted cookie file
 in Tide's private account folder. See
 [Local storage and security boundaries](#local-storage-and-security-boundaries).
 
@@ -65,8 +66,8 @@ The sections below give the details.
 ## Sign-in and updates
 
 Native sign-in opens Google's pages in a separate helper (`tide-login.exe` using
-WebView2 on Windows, or `tide-login` using a non-persistent `WKWebView` on
-macOS) with a fresh, private temporary session. Google receives the information
+WebView2 on Windows, `tide-login` using a non-persistent `WKWebView` on macOS, or
+`tide-login` using WebKitGTK on Linux) with a fresh, private temporary session. Google receives the information
 you enter; Tide does not spoof browser User-Agents, capture password fields or
 expose a general page-to-native bridge. After you select **Connect this
 profile**, the helper reads scoped Music session cookies and allowlisted
@@ -83,8 +84,10 @@ as the IP address and Tide's app version in its User-Agent, without Google
 credentials, account names, listening history or a GitHub token. On Windows,
 installer downloads start only after you choose to update and can
 contact GitHub's release-asset hosts, keeping one installer and one partial
-download in `TideMusic/updates` (each capped at 96 MiB). On macOS, updates open
-the release disk image in your browser for manual replacement. No telemetry or
+download in `TideMusic/updates` (each capped at 96 MiB). The Mac app and the
+Linux AppImage also download an update only after you choose it. The Debian
+package, and a Mac copy that Tide cannot replace, open the download in your
+browser instead. No telemetry or
 crash reporting is included in the updater.
 
 ## Optional listening rooms
@@ -216,10 +219,19 @@ regardless of this optional history setting.
 
 Manual connection alternatives process the local authentication file (Copy as
 cURL, raw request headers, or browser JSON, verified online before replacing a
-saved session) or scoped YouTube cookies from the Zen cookie database you
-explicitly select. Original manual import files remain under your control;
+saved session) or YouTube cookies from the Zen browser. Nothing is read from Zen
+until you choose one of these:
+
+- **Connect** on the **Zen browser** row: Tide looks in Zen's own profiles folder,
+  opens `cookies.sqlite` in each profile it finds there (up to 64), and uses the
+  most recently written one that is signed in to YouTube.
+- **Import** on the **Zen profile** row: Tide opens only the `cookies.sqlite` you
+  select.
+
+Both read only unexpired cookies for `youtube.com` and `music.youtube.com`, open
+the database read-only and do not copy the profile. Original manual import files remain under your control;
 delete any temporary cURL or header files after import. Those alternatives do
-not make the companion collect other browser profiles or passwords.
+not make the companion collect browser profiles or passwords.
 
 ## Local storage and security boundaries
 
@@ -234,6 +246,15 @@ not make the companion collect other browser profiles or passwords.
   permissions. The browser companion allowlist policy lives at
   `~/Library/Application Support/TideMusic/tide-session-host-policy.json`
   outside the signed `Tide.app` bundle.
+- **Linux:** the persistent session is stored at
+  `~/.local/share/TideMusic/account/session.sealed`, encrypted with AES-GCM using
+  a 256-bit key, with `0700` directory and `0600` file permissions. The key is
+  kept in your desktop keyring through the Secret Service (GNOME Keyring, KWallet
+  or KeePassXC). Without a keyring, Tide stores the key unencrypted in
+  `session.key` (`0600`) in the same account folder, so any program running as
+  you, or anyone with a copy of that folder, can decrypt the session. The browser
+  companion allowlist policy lives at
+  `~/.local/share/TideMusic/tide-session-host-policy.json`.
 
 This does not protect against every program running as your user, a compromised
 computer, privileged access or all backup/recovery scenarios.
@@ -246,9 +267,11 @@ IDs can conservatively leave a lease behind. Persistent session encryption does
 not mean these temporary files or in-memory credentials are encrypted.
 
 Preferences and queue metadata normally live in
-`%APPDATA%\TideMusic\settings.json` on Windows or
-`~/Library/Application Support/TideMusic/settings.json` on macOS, with a durable
-local/user-directory fallback when needed. Runtime executables, installation
+`%APPDATA%\TideMusic\settings.json` on Windows,
+`~/Library/Application Support/TideMusic/settings.json` on macOS or
+`~/.config/TideMusic/settings.json` on Linux, with a durable local/user-directory
+fallback on Windows when needed. On Linux, `XDG_DATA_HOME` and `XDG_CONFIG_HOME`
+move the account and settings folders if you set them. Runtime executables, installation
 ownership records, the exact allowed extension ID and native-host registration
 are separate installation data. The extension ID is not a session credential.
 
@@ -267,7 +290,7 @@ state are governed separately by your browser and those services.
   preferences, your original import files or copies held by other running Tide
   instances, backups or external tools.
 - Removing the companion in Chrome stops that installed extension from future
-  captures. It does not delete Tide's saved session or Windows helper registration.
+  captures. It does not delete Tide's saved session or helper registration.
 - Uninstalling Tide removes its owned installation files, shortcuts and matching
   native-host registration. It intentionally preserves preferences and saved
   sessions. Disconnect before uninstalling if you want the saved session removed.

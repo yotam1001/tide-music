@@ -5,7 +5,7 @@ param(
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'Programs/Tide'),
     [ValidateSet('None','Firefox','Chrome','Edge')][string]$Browser = 'None',
     [string]$ChromiumExtensionId,
-    [ValidatePattern('^[0-9][A-Za-z0-9.+-]{0,63}$')][string]$AppVersion = '0.1.0-preview',
+    [ValidatePattern('^[0-9][A-Za-z0-9.+-]{0,63}$')][string]$AppVersion,
     [switch]$Interactive,
     [switch]$PreflightOnly,
     [switch]$CloseRunningPlayers
@@ -27,6 +27,13 @@ if ($Mode -eq 'Uninstall') {
     Uninstall-Tide $taskInstallRoot $taskShortcuts
     exit
 }
+$taskPackage = Split-Path -Parent $PSScriptRoot
+$taskVersion = $AppVersion
+if (!$taskVersion) {
+    # The ZIP launcher passes no version, so register the packaged player's own.
+    $taskVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $taskPackage 'tide-music.exe')).ProductVersion
+    if ($taskVersion -notmatch '^[0-9][A-Za-z0-9.+-]{0,63}$') { throw 'The packaged Tide player has no valid version. Download the package again.' }
+}
 if ($Interactive) {
     Write-Host 'Tide preview setup (per user; internet required; no administrator access).'
     Write-Host 'Playback tools and a private Python runtime will be downloaded. Saved sessions are preserved.'
@@ -39,7 +46,7 @@ if ($Interactive) {
     if ($Browser -in @('Chrome','Edge')) { $ChromiumExtensionId = Read-Host 'Paste the exact 32-letter ID shown for the installed Tide companion extension' }
 }
 if ($PreflightOnly) {
-    Test-TideInstall (Split-Path -Parent $PSScriptRoot) $taskInstallRoot $taskShortcuts $Browser $ChromiumExtensionId $AppVersion
+    Test-TideInstall $taskPackage $taskInstallRoot $taskShortcuts $Browser $ChromiumExtensionId $taskVersion
 } else {
-    Install-Tide (Split-Path -Parent $PSScriptRoot) $taskInstallRoot $taskShortcuts $Browser $ChromiumExtensionId $AppVersion -CloseRunningPlayers:$CloseRunningPlayers
+    Install-Tide $taskPackage $taskInstallRoot $taskShortcuts $Browser $ChromiumExtensionId $taskVersion -CloseRunningPlayers:$CloseRunningPlayers
 }
