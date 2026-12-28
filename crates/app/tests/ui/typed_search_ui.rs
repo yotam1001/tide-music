@@ -90,7 +90,7 @@ fn typed_search_tabs_and_collections_keep_actions_at_each_size() {
     ui.on_queue_search_track(move |_, _| n.set(true));
     ui.show().unwrap();
     for (width, height) in [(1140, 800), (650, 420)] {
-        for light in [false, true] {
+        for &light in crate::support::themes() {
             ui.set_light_mode(light);
             draw(&window, width, height);
             let nav = if width < 900 {

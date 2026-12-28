@@ -10,6 +10,9 @@ use std::{cell::RefCell, rc::Rc};
 use tide_music::*;
 struct Platform(Rc<MinimalSoftwareWindow>);
 impl slint::platform::Platform for Platform {
+    fn duration_since_start(&self) -> std::time::Duration {
+        crate::support::now()
+    }
     fn create_window_adapter(
         &self,
     ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
@@ -20,8 +23,9 @@ fn draw(window: &MinimalSoftwareWindow, width: u32, height: u32, name: &str) {
     window.set_size(PhysicalSize::new(width, height));
     let mut pixels = vec![Rgb8Pixel::default(); width as usize * height as usize];
     // Settle the capsule/progress transitions before hit-testing and snapshots.
-    std::thread::sleep(std::time::Duration::from_millis(180));
+    crate::support::advance_ms(180);
     for _ in 0..3 {
+        crate::support::advance_ms(16);
         slint::platform::update_timers_and_animations();
         window.request_redraw();
         window.draw_if_needed(|renderer| {
@@ -161,7 +165,7 @@ fn settings_sheet_navigates_toggles_and_captures_shortcuts() {
     ui.show().unwrap();
     ui.window()
         .dispatch_event(WindowEvent::WindowActiveChanged(true));
-    for light in [false, true] {
+    for &light in crate::support::themes() {
         ui.set_light_mode(light);
         let theme = if light { "light" } else { "dark" };
         ui.set_settings_page(SettingsPage::Playback);

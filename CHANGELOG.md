@@ -4,6 +4,8 @@
 
 - The song you left off on starts much faster when you press Play after opening
   Tide. Tide gets it ready once, shortly after launch.
+- Playing a song Tide had not prepared, right after one it had, starts over a
+  second sooner. Its first try always failed before.
 
 ## 1.0.0 - 2026-12-22
 

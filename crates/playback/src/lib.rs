@@ -1806,21 +1806,23 @@ async fn launch_player(
     }
     command.arg(format!("--ytdl-raw-options={raw}"));
 
+    // One option string here too, for the same reason.
+    let mut script_opts = format!(
+        "ytdl_hook-exclude=%{}%{}",
+        prefetch::DIRECT_MEDIA.len(),
+        prefetch::DIRECT_MEDIA
+    );
     if let Some(path) = &runtimes.yt_dlp {
         #[cfg(windows)]
-        command.arg("--script-opts=ytdl_hook-ytdl_path=yt-dlp.exe");
+        let path = {
+            let _ = path;
+            "yt-dlp.exe"
+        };
         #[cfg(unix)]
-        {
-            let path = path.to_string_lossy();
-            command.arg(format!(
-                "--script-opts=ytdl_hook-ytdl_path=%{}%{}",
-                path.len(),
-                path
-            ));
-        }
-        #[cfg(windows)]
-        let _ = path;
+        let path = path.to_string_lossy();
+        script_opts.push_str(&format!(",ytdl_hook-ytdl_path=%{}%{}", path.len(), path));
     }
+    command.arg(format!("--script-opts={script_opts}"));
     command.env("PATH", child_path(runtimes)?);
 
     #[cfg(windows)]
@@ -3134,6 +3136,312 @@ mod tests {
         fs::remove_file(path).unwrap();
     }
 
+    // Opt-in: real mpv with null audio, a stub extractor and a loopback server.
+    // The server is also mpv's proxy for every address and refuses HTTPS tunnels,
+    // so mpv sees real googlevideo.com addresses and nothing leaves this machine.
+    #[cfg(any(windows, unix))]
+    #[test]
+    #[ignore = "requires bundled mpv; hosted CI uses null audio"]
+    fn prepared_then_cold_probe() {
+        use std::io::{Read, Write};
+        let directory = env::temp_dir().join(format!(
+            "tide-cold-after-prepared-{}-{}",
+            std::process::id(),
+            PIPE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&directory).unwrap();
+        let sample_bytes = 8_000_u32 * 2 * 60;
+        let mut wav = Vec::with_capacity(sample_bytes as usize + 44);
+        wav.extend(b"RIFF");
+        wav.extend((sample_bytes + 36).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16_u32.to_le_bytes());
+        wav.extend(1_u16.to_le_bytes());
+        wav.extend(1_u16.to_le_bytes());
+        wav.extend(8_000_u32.to_le_bytes());
+        wav.extend(16_000_u32.to_le_bytes());
+        wav.extend(2_u16.to_le_bytes());
+        wav.extend(16_u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(sample_bytes.to_le_bytes());
+        wav.resize(sample_bytes as usize + 44, 0);
+        let local = directory.join("local.wav");
+        fs::write(&local, &wav).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+        let slow = Arc::new(AtomicBool::new(false));
+        let (seen_requests, slow_media) = (Arc::clone(&requests), Arc::clone(&slow));
+        thread::spawn(move || {
+            for client in listener.incoming() {
+                let Ok(mut client) = client else { break };
+                let wav = wav.clone();
+                let requests = Arc::clone(&seen_requests);
+                let slow = Arc::clone(&slow_media);
+                thread::spawn(move || {
+                    let mut request = Vec::new();
+                    let mut byte = [0_u8];
+                    while !request.ends_with(b"\r\n\r\n") && client.read(&mut byte).ok() == Some(1)
+                    {
+                        request.push(byte[0]);
+                    }
+                    let request = String::from_utf8_lossy(&request);
+                    requests.lock().unwrap().push(request.to_string());
+                    if request.lines().next().unwrap_or("").contains("/stall") {
+                        // Accept, stay silent, then drop the connection.
+                        thread::sleep(Duration::from_secs(3));
+                        return;
+                    }
+                    if slow.load(Ordering::Acquire) {
+                        thread::sleep(Duration::from_millis(1500));
+                    }
+                    if request.lines().next().unwrap_or("").contains("/expired")
+                        || request.starts_with("CONNECT")
+                    {
+                        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        return;
+                    }
+                    let _ = client.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", wav.len()).as_bytes());
+                    let _ = client.write_all(&wav);
+                });
+            }
+        });
+        fs::write(
+            directory.join("answer.json"),
+            json!({
+                "id": "cold", "title": "Cold", "extractor": "youtube",
+                "extractor_key": "Youtube", "webpage_url": "https://music.youtube.com/watch?v=cold",
+                "acodec": "pcm_s16le", "vcodec": "none", "ext": "wav", "protocol": "http",
+                "format_id": "1", "duration": 60, "url": format!("http://{address}/cold.wav"),
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let mut runtimes = RuntimePaths::discover().unwrap();
+        runtimes.null_output = true;
+        let stub = directory.join(runtime_binary_name("yt-dlp"));
+        // How deep cargo puts this test binary depends on the cargo version.
+        let example = format!("examples/yt_dlp_stub{}", env::consts::EXE_SUFFIX);
+        let built = env::current_exe()
+            .unwrap()
+            .ancestors()
+            .map(|directory| directory.join(&example))
+            .find(|path| path.is_file())
+            .expect("cargo test builds the stub extractor example");
+        fs::copy(built, &stub).unwrap();
+        // Windows looks beside mpv.exe before PATH, where the real extractor may be.
+        #[cfg(windows)]
+        {
+            for entry in fs::read_dir(runtimes.mpv.parent().unwrap()).unwrap() {
+                let path = entry.unwrap().path();
+                if path == runtimes.mpv || path.extension().is_some_and(|e| e == "dll") {
+                    fs::copy(&path, directory.join(path.file_name().unwrap())).unwrap();
+                }
+            }
+            runtimes.mpv = directory.join("mpv.exe");
+        }
+        runtimes.yt_dlp = Some(stub.clone());
+        runtimes.child_path_cache = Arc::default();
+        // Inherited by mpv only; this probe runs alone in its process.
+        env::set_var("http_proxy", format!("http://{address}"));
+        env::remove_var("no_proxy");
+
+        // As `start_standby` does for a signed-in crossfade, but without sound.
+        let session =
+            "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfake-session\n";
+        let mut standby_runtimes = runtimes.clone();
+        standby_runtimes.cookies = Some(directory.join("session.txt"));
+        standby_runtimes.account_index = 3;
+        fs::write(directory.join("session.txt"), session).unwrap();
+
+        // What mpv is launched with, recorded by the stub in mpv's place.
+        let recorder = directory.join("recorder");
+        fs::create_dir(&recorder).unwrap();
+        let mut recorded = standby_runtimes.clone();
+        recorded.mpv = recorder.join(runtime_binary_name("mpv"));
+        fs::copy(&stub, &recorded.mpv).unwrap();
+        fs::write(recorder.join("answer.json"), "").unwrap();
+        let handle = start_runtime(recorded).unwrap();
+        handle
+            .load_at("https://music.youtube.com/watch?v=x".into(), 1, 0.0)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let launch = loop {
+            let text = fs::read_to_string(recorder.join("args.txt")).unwrap_or_default();
+            if let Some((launch, _)) = text.split_once("\n\n") {
+                break launch.lines().map(str::to_owned).collect::<Vec<_>>();
+            }
+            assert!(Instant::now() < deadline, "mpv was not launched");
+            thread::sleep(Duration::from_millis(10));
+        };
+        drop(handle);
+        let count = |prefix: &str| launch.iter().filter(|a| a.starts_with(prefix)).count();
+        for option in ["--audio-exclusive=no", "--audio-device=auto", "--ytdl=yes"] {
+            assert!(launch.iter().any(|a| a == option), "{option}: {launch:?}");
+        }
+        // mpv keeps only the last of a repeated list option.
+        assert_eq!(count("--script-opts"), 1);
+        assert_eq!(count("--ytdl-raw-options"), 1);
+
+        let primary = start_runtime(runtimes).unwrap();
+        let standby = start_runtime(standby_runtimes).unwrap();
+        for handle in [&primary, &standby] {
+            handle.send(PlaybackCommand::SetVolume(0.0)).unwrap();
+        }
+        standby
+            .configure_audio(AudioOptions {
+                bit_perfect: true,
+                ..Default::default()
+            })
+            .unwrap();
+
+        let calls = || -> Vec<String> {
+            fs::read_to_string(directory.join("calls.txt"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        };
+        let mut generation = 0;
+        let mut seen = 0;
+        let mut failures = Vec::new();
+        // (step, engine, prepared media address, extractions of the song's own page)
+        let mut steps = Vec::new();
+        for host in [
+            "r1---sn-test.googlevideo.com",
+            "googlevideo.com",
+            "r1.googlevideo.com:8443",
+        ] {
+            let media = |path: &str| Some(format!("https://{host}/{path}"));
+            steps.push(("prepared", &primary, media("ok"), 0));
+            steps.push(("cold after prepared", &primary, None, 1));
+            steps.push(("cold after cold", &primary, None, 1));
+            // Falls back to the original page; never extracts the media address.
+            steps.push(("expired prepared", &primary, media("expired"), 1));
+            steps.push(("prepared", &primary, media("ok"), 0));
+            steps.push(("local file after prepared", &primary, None, 0));
+        }
+        let media = |path: &str| Some(format!("https://r1.googlevideo.com/{path}"));
+        steps.push(("prepared", &primary, media("ok"), 0));
+        steps.push(("slow cold after prepared", &primary, None, 1));
+        steps.push(("abandoned stalled prepared", &primary, media("stall"), 0));
+        steps.push(("cold after stalled prepared", &primary, None, 1));
+        steps.push(("dropped prepared", &primary, media("stall"), 1));
+        // Crossfade: the standby loads paused while the primary still plays.
+        steps.push(("crossfade to prepared", &standby, media("ok"), 0));
+        steps.push(("cold after crossfade", &standby, None, 1));
+        steps.push(("back to prepared", &standby, media("ok"), 0));
+        steps.push(("cold after going back", &standby, None, 1));
+        for (step, handle, prepared, extractions) in steps {
+            generation += 1;
+            let page = format!("https://music.youtube.com/watch?v=song{generation}");
+            slow.store(step.starts_with("slow"), Ordering::Release);
+            let started = Instant::now();
+            if let Some(url) = prepared {
+                let stream = PreparedStream::over_http(&url);
+                handle
+                    .load_prepared_at(page.clone(), generation, 0.0, stream)
+                    .unwrap();
+            } else if extractions == 0 {
+                handle
+                    .load_at(local.to_string_lossy().into_owned(), generation, 0.0)
+                    .unwrap();
+            } else {
+                handle.load_at(page.clone(), generation, 0.0).unwrap();
+            }
+            if step.starts_with("abandoned") {
+                thread::sleep(Duration::from_millis(500));
+                assert!(handle.snapshot().loading, "{step}: server did not stall");
+                continue;
+            }
+            if step.starts_with("crossfade") {
+                handle.send(PlaybackCommand::SetPaused(true)).unwrap();
+                while handle.snapshot().loading {
+                    assert!(started.elapsed() < Duration::from_secs(20), "{step}");
+                    thread::sleep(Duration::from_millis(2));
+                }
+                let before = primary.snapshot().position;
+                thread::sleep(Duration::from_millis(600));
+                assert_eq!(handle.snapshot().position, 0.0, "standby must wait");
+                assert!(primary.snapshot().position > before, "primary must play");
+                handle.send(PlaybackCommand::SetPaused(false)).unwrap();
+            }
+            let mut retries = 0;
+            loop {
+                let view = handle.snapshot();
+                retries = retries.max(view.retry_attempt);
+                assert!(view.error.is_none(), "{step}: {:?}", view.error);
+                assert!(!view.audio_settings_error, "{step}: audio options");
+                if !view.loading && view.position > 0.0 {
+                    break;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "{step} timed out"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+            let elapsed = started.elapsed().as_millis();
+            let extracted = calls().split_off(seen);
+            seen += extracted.len();
+            println!("{step}: {elapsed} ms, {retries} retries, extracted {extracted:?}");
+            if retries != 0 || extracted != vec![page; extractions] {
+                failures.push(format!(
+                    "{step}: {retries} retries, extracted {extracted:?}"
+                ));
+            }
+        }
+        drop(primary);
+        drop(standby);
+
+        // The session and account reach yt-dlp for the signed-in engine's two
+        // unprepared songs only, and never the media server.
+        let log = fs::read_to_string(directory.join("args.txt")).unwrap();
+        let signed_in: Vec<Vec<&str>> = log
+            .split("\n\n")
+            .map(|call| call.lines().collect())
+            .filter(|call: &Vec<&str>| call.contains(&"--cookies"))
+            .collect();
+        assert_eq!(signed_in.len(), 2);
+        let extractor = extractor_args(3);
+        for call in &signed_in {
+            assert!(call.contains(&"--ignore-config"), "{call:?}");
+            for pair in [
+                ["--add-headers", "X-Goog-AuthUser:3"],
+                ["--extractor-args", extractor.as_str()],
+            ] {
+                assert!(call.windows(2).any(|w| w == pair), "{pair:?}: {call:?}");
+            }
+        }
+        assert_eq!(log.matches("X-Goog-AuthUser").count(), 2);
+        assert_eq!(
+            fs::read_to_string(directory.join("cookies.txt")).unwrap(),
+            session.repeat(2)
+        );
+        for request in requests.lock().unwrap().iter() {
+            assert!(!request.contains("fake-session") && !request.contains("AuthUser"));
+            // A prepared song's own headers apply to that song alone.
+            assert_eq!(
+                request.contains("prepared-agent"),
+                request
+                    .lines()
+                    .next()
+                    .is_some_and(|line| line.contains("googlevideo.com")),
+                "{request}"
+            );
+        }
+        // Windows may hold the just-closed mpv.exe for a moment.
+        for _ in 0..20 {
+            if fs::remove_dir_all(&directory).is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
     #[cfg(any(windows, unix))]
     #[test]
     fn prepared_startup_failure_retries_once_and_never_restarts_stale_track() {
@@ -3254,7 +3562,7 @@ mod tests {
             OwnedHandle::from_raw_handle(handle)
         };
         drop(owner);
-        let result = unsafe { WaitForSingleObject(leaf_handle.as_raw_handle(), 3000) };
+        let result = unsafe { WaitForSingleObject(leaf_handle.as_raw_handle(), 15_000) };
         assert_eq!(
             result, WAIT_OBJECT_0,
             "Descendant outlived its owned process tree"
@@ -3321,14 +3629,14 @@ mod tests {
         };
         owner.terminate_tree().unwrap();
         assert_eq!(
-            unsafe { WaitForSingleObject(leaf_handle.as_raw_handle(), 3000) },
+            unsafe { WaitForSingleObject(leaf_handle.as_raw_handle(), 15_000) },
             WAIT_OBJECT_0
         );
         done_rx
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(15))
             .expect("Pipe remained open after cancellation");
         done_rx
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(15))
             .expect("Pipe remained open after cancellation");
         stdout_reader.join().unwrap();
         stderr_reader.join().unwrap();

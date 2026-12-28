@@ -1,11 +1,13 @@
 name: macOS checks
+# The Mac is tested now and then, not on pull requests: start this by hand from
+# the Actions tab, for example before a release. Release tags still build, sign
+# and verify both DMGs in macos-release.yml.
 on:
   push:
     branches: ['mac/**']
-  pull_request:
   workflow_dispatch:
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -51,11 +53,10 @@ jobs:
       - run: target/release/tide-login --probe
       - run: cargo test -p tide-playback --locked real_mpv_exits_when_lifetime_connection_closes -- --ignored
       - run: cargo test -p tide-playback --locked native_recovery_fault_probe -- --ignored
+      - run: cargo test -p tide-playback --locked prepared_then_cold_probe -- --ignored --nocapture
 
   rust:
     name: macOS Rust checks
-    # A release PR only bumps the version; its code passed this on earlier PRs.
-    if: ${{ !startsWith(github.head_ref, 'release/') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,8 +78,6 @@ jobs:
       - run: python3 -m unittest discover -s helpers -p 'test_youtube_music.py'
 
   playback-smoke:
-    # A release PR only bumps the version; its code passed this on earlier PRs.
-    if: ${{ !startsWith(github.head_ref, 'release/') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
