@@ -817,6 +817,7 @@ mod tests {
         let standby = FakeEngine::new(60.0);
         standby.state_mut().snapshot.paused = false;
         let mut crossfade = Crossfade {
+            retired: Retired::default(),
             standby: Some(standby.clone()),
             phase: Phase::Mixing {
                 index: 1,
@@ -855,6 +856,7 @@ mod tests {
             let standby = FakeEngine::new(60.0);
             standby.state_mut().snapshot.paused = false;
             let mut crossfade = Crossfade {
+                retired: Retired::default(),
                 standby: Some(standby.clone()),
                 phase: Phase::Mixing {
                     index: 1,
