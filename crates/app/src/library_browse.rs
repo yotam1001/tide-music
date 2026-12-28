@@ -60,9 +60,9 @@ pub(super) fn choose(
     u: &AppWindow,
     tx: &mpsc::SyncSender<LibraryResult>,
     index: i32,
-) {
-    if s.library_worker.is_some() || s.pending_saved_connection.is_some() {
-        return;
+) -> bool {
+    if s.pending_saved_connection.is_some() {
+        return false;
     }
     let section = match index {
         0 => None,
@@ -70,8 +70,9 @@ pub(super) fn choose(
         2 => Some(BrowseSection::Artists),
         3 => Some(BrowseSection::History),
         4 => Some(BrowseSection::Explore),
-        _ => return,
+        _ => return false,
     };
+    s.library_browse.pending_mood = None;
     s.library_browse.section = section;
     s.library_browse.cards.clear();
     s.library_browse.category = None;
@@ -85,7 +86,7 @@ pub(super) fn choose(
                 let cards = cards.clone();
                 let truncated = *truncated;
                 apply_cards(s, u, sec, cards, truncated);
-                return;
+                return false;
             }
         }
     }
@@ -93,7 +94,16 @@ pub(super) fn choose(
     refresh_library_models(s, u);
     if section.is_some() || s.library_playlists.is_empty() {
         refresh(s, u, tx);
+        return true;
     }
+    false
+}
+/// Whether the open Explore category is the one with these request parameters.
+pub(super) fn shows_category(s: &State, params: &str) -> bool {
+    s.library_browse
+        .category
+        .and_then(|index| s.library_browse.categories.get(index))
+        .is_some_and(|category| category.params == params)
 }
 /// Saving, removing or rating something changes what these pages should show.
 pub(super) fn forget_cached(s: &mut State) {
@@ -201,8 +211,7 @@ pub(super) fn wire(ui: &AppWindow, state: Rc<RefCell<State>>, tx: mpsc::SyncSend
     ui.on_select_explore_category(move |index| {
         if let Some(u) = weak.upgrade() {
             let mut s = category_state.borrow_mut();
-            if s.library_worker.is_some()
-                || s.pending_saved_connection.is_some()
+            if s.pending_saved_connection.is_some()
                 || s.library_browse.section != Some(BrowseSection::Explore)
             {
                 return;
@@ -214,6 +223,7 @@ pub(super) fn wire(ui: &AppWindow, state: Rc<RefCell<State>>, tx: mpsc::SyncSend
                 return;
             }
             u.set_forward_collection(false);
+            s.library_browse.pending_mood = None;
             s.library_browse.category = index.checked_sub(1);
             u.set_explore_category(index as i32);
             if let Some(cat_idx) = s.library_browse.category {
@@ -242,6 +252,7 @@ pub(super) fn wire(ui: &AppWindow, state: Rc<RefCell<State>>, tx: mpsc::SyncSend
                 }
             }
             s.library_browse.cards.clear();
+            u.set_library_loaded(false);
             u.set_library_note("".into());
             u.set_library_artwork_y(0.0);
             refresh_library_models(&s, &u);
@@ -330,11 +341,12 @@ pub(super) fn open_mood(
     tx: &mpsc::SyncSender<LibraryResult>,
     name: String,
 ) {
-    if !s.library_browse.categories.is_empty()
-        && s.library_worker.is_none()
-        && s.pending_saved_connection.is_none()
-    {
+    if s.pending_saved_connection.is_some() {
+        return;
+    }
+    if !s.library_browse.categories.is_empty() {
         if let Some(cat_idx) = category_for(&s.library_browse.categories, &name) {
+            s.library_browse.pending_mood = None;
             s.library_browse.section = Some(BrowseSection::Explore);
             s.library_browse.category = Some(cat_idx);
             u.set_library_section(4);
@@ -362,10 +374,19 @@ pub(super) fn open_mood(
             return;
         }
     }
-    choose(s, u, tx, 4);
-    if s.library_browse.section == Some(BrowseSection::Explore) {
+    if choose(s, u, tx, 4) {
         s.library_browse.pending_mood = Some(name);
+    } else {
+        // Explore came from the cache, so no reply will bring its categories.
+        note_missing_mood(u, &name);
     }
+}
+
+fn note_missing_mood(u: &AppWindow, name: &str) {
+    u.set_library_note(
+        format!("YouTube Music has no “{name}” page right now — showing charts and new releases.")
+            .into(),
+    );
 }
 
 pub(super) fn receive_explore(
@@ -410,10 +431,7 @@ pub(super) fn receive_explore(
                 refresh_library_models(s, u);
                 refresh(s, u, tx);
             }
-            None => u.set_library_note(
-                format!("YouTube Music has no “{name}” page right now — showing charts and new releases.")
-                    .into(),
-            ),
+            None => note_missing_mood(u, &name),
         }
     }
 }

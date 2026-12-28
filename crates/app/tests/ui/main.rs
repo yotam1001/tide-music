@@ -11,6 +11,7 @@ mod listening_controls;
 mod lyrics_ui;
 mod music_feedback_ui;
 mod now_playing_ui;
+mod search_suggestions_ui;
 mod settings_ui;
 mod song_menu_identity;
 mod support;

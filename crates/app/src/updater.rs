@@ -1171,7 +1171,14 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
                 let updater = state.borrow();
                 let due = ui.get_auto_update_checks()
                     && (updates_in_browser() || updater.installable())
-                    && automatic_check_due(updater.base.as_deref(), unix_time().unwrap_or(0));
+                    && automatic_check_due(
+                        updater
+                            .base
+                            .as_deref()
+                            .map(automatic_check_folder)
+                            .as_deref(),
+                        unix_time().unwrap_or(0),
+                    );
                 drop(updater);
                 if due {
                     Updater::start(&state, &ui, false);
@@ -1183,8 +1190,18 @@ pub(super) fn wire(ui: &super::AppWindow, enabled: bool) -> Rc<RefCell<Updater>>
 }
 
 /// Automatic checks run at most every six hours; "Check for updates" always
-/// works. The time of the last automatic check is kept in the update cache.
+/// works. The time of the last automatic check is kept in Tide's own folder.
 const AUTOMATIC_CHECK_INTERVAL: u64 = 6 * 60 * 60;
+
+/// Tide's folder inside `base`, which on macOS is already Tide's own. Not the
+/// update cache: that must hold nothing but update files.
+fn automatic_check_folder(base: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        base.to_owned()
+    } else {
+        base.join("TideMusic")
+    }
+}
 
 fn automatic_check_due(base: Option<&Path>, now: u64) -> bool {
     let Some(base) = base else {
@@ -1376,6 +1393,13 @@ mod tests {
     #[test]
     fn automatic_checks_run_at_most_every_six_hours() {
         let base = tempfile::tempdir().unwrap();
+        // Never loose in the listener's local data folder.
+        if !cfg!(target_os = "macos") {
+            assert_eq!(
+                automatic_check_folder(base.path()),
+                base.path().join("TideMusic")
+            );
+        }
         assert!(automatic_check_due(Some(base.path()), 1_000_000));
         assert!(!automatic_check_due(Some(base.path()), 1_000_000 + 60));
         assert!(!automatic_check_due(

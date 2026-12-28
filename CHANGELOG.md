@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Searching again while a search is loading no longer freezes the window.
+- Tide keeps a sign-in YouTube renewed while a crossfade or a Jam was ending.
+- Artists, moods, Library sections and pages you click while something else is
+  loading now open instead of being ignored.
+- Songs in All search results have a working menu and artist link, and the arrow
+  keys reach songs you played from search before.
+- Messages such as "Queue limit reached" are visible again.
+- Jam guests can change their own appearance and window settings.
 - Playing a song Tide had not prepared, right after one it had, starts over a
   second sooner. Its first try always failed before.
 
