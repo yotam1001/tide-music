@@ -5,6 +5,8 @@
 - Large playlists and Liked Songs show their first songs right away and add the
   rest when they have loaded. Before, the page stayed empty until every song had
   arrived. If the connection drops, the first songs stay and Tide offers a retry.
+- Playing a song Tide had not prepared, right after one it had, starts over a
+  second sooner. Its first try always failed before.
 
 ## 1.0.0 - 2026-12-22
 

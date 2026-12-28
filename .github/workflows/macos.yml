@@ -53,6 +53,7 @@ jobs:
       - run: target/release/tide-login --probe
       - run: cargo test -p tide-playback --locked real_mpv_exits_when_lifetime_connection_closes -- --ignored
       - run: cargo test -p tide-playback --locked native_recovery_fault_probe -- --ignored
+      - run: cargo test -p tide-playback --locked prepared_then_cold_probe -- --ignored --nocapture
 
   rust:
     name: macOS Rust checks
