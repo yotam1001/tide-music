@@ -124,13 +124,16 @@ impl Patience {
         self.failing = false;
     }
     /// How long to wait before the next attempt, or `None` to give up.
-    fn failed(&mut self, error: Error) -> Option<Duration> {
+    /// `took` is how long the failed attempt lasted.
+    fn failed(&mut self, error: Error, took: Duration) -> Option<Duration> {
         if self.good.elapsed() >= self.limit {
             return None;
         }
-        // One dropped connection needs no pause. A busy relay does.
+        // One refused or reset connection needs no pause. A busy relay does,
+        // and so does a silent one: an attempt just before it returns would
+        // spend its whole timeout.
         let first = !std::mem::replace(&mut self.failing, true);
-        Some(if first && error == Error::Transport {
+        Some(if first && error == Error::Transport && took < CYCLE {
             Duration::ZERO
         } else {
             CYCLE
@@ -503,7 +506,7 @@ impl Publisher<'_> {
                 self.retry = now
                     + self
                         .patience
-                        .failed(error)
+                        .failed(error, now - began)
                         .ok_or("Jam relay unavailable after bounded retries")?;
                 self.shared.event(Event::Problem {
                     message: "Jam connection interrupted; retrying",
@@ -828,7 +831,7 @@ fn follow_membership(shared: &Shared, membership: Membership<'_>) -> Result<(), 
             }
             Err(error) => {
                 let pause = patience
-                    .failed(error)
+                    .failed(error, began.elapsed())
                     .ok_or("Jam disconnected after bounded retries")?;
                 shared.event(Event::Problem {
                     message: "Jam connection interrupted; playback will pause",
@@ -1489,15 +1492,24 @@ mod tests {
     #[test]
     fn patience_retries_once_at_once_then_gives_up_when_the_relay_forgets_us() {
         let mut patience = Patience::new(Duration::from_millis(80));
-        assert_eq!(patience.failed(Error::Transport), Some(Duration::ZERO));
+        assert_eq!(
+            patience.failed(Error::Transport, Duration::ZERO),
+            Some(Duration::ZERO)
+        );
         for _ in 0..20 {
-            assert_eq!(patience.failed(Error::Transport), Some(CYCLE));
+            assert_eq!(
+                patience.failed(Error::Transport, Duration::ZERO),
+                Some(CYCLE)
+            );
         }
         patience.succeeded();
         // A busy relay is never hurried.
-        assert_eq!(patience.failed(Error::Limited), Some(CYCLE));
+        assert_eq!(patience.failed(Error::Limited, Duration::ZERO), Some(CYCLE));
+        patience.succeeded();
+        // Neither is one that let the attempt time out.
+        assert_eq!(patience.failed(Error::Transport, CYCLE), Some(CYCLE));
         thread::sleep(Duration::from_millis(100));
-        assert_eq!(patience.failed(Error::Transport), None);
+        assert_eq!(patience.failed(Error::Transport, Duration::ZERO), None);
     }
     #[test]
     fn only_host_actions_count_as_changes() {
