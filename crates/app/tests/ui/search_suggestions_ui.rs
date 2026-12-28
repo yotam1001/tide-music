@@ -2,9 +2,11 @@
 //! before, then text suggestions.
 use slint::platform::{
     software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    Key, WindowEvent,
+    Key, PointerEventButton, WindowEvent,
 };
-use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
+use slint::{
+    ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, Rgb8Pixel, SharedString, VecModel,
+};
 use std::{cell::RefCell, rc::Rc};
 use tide_music::*;
 
@@ -14,6 +16,18 @@ impl slint::platform::Platform for TestPlatform {
         &self,
     ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
         Ok(self.0.clone())
+    }
+}
+
+/// Conditional parts such as the header exist only once they have been drawn.
+fn draw(window: &MinimalSoftwareWindow) {
+    let mut pixels = vec![Rgb8Pixel::default(); 1140 * 800];
+    for _ in 0..3 {
+        slint::platform::update_timers_and_animations();
+        window.request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, 1140);
+        });
     }
 }
 
@@ -41,16 +55,23 @@ fn arrow_keys_reach_played_songs_before_text_suggestions() {
         ] {
             ui.window().dispatch_event(event);
         }
-        slint::platform::update_timers_and_animations();
+        draw(&window);
     };
     let choose = |downs: usize| {
-        ui.invoke_focus_search();
-        slint::platform::update_timers_and_animations();
+        draw(&window);
+        let (position, button) = (LogicalPosition::new(300.0, 32.0), PointerEventButton::Left);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed { position, button },
+            WindowEvent::PointerReleased { position, button },
+        ] {
+            ui.window().dispatch_event(event);
+        }
         press("s".into());
         ui.set_suggested_picks(ModelRc::new(VecModel::from(vec![1])));
         let suggestions: Vec<SharedString> = vec!["song title".into()];
         ui.set_search_suggestions(ModelRc::new(VecModel::from(suggestions)));
-        slint::platform::update_timers_and_animations();
+        draw(&window);
         assert!(ui.get_suggestions_open(), "typing opens the list");
         for _ in 0..downs {
             press(Key::DownArrow.into());
