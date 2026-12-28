@@ -151,6 +151,15 @@ class InstallerBootstrapTests(unittest.TestCase):
         for wheel, sha in wheels:
             self.assertIn(f'{{ "{wheel}", "{sha}" }}', engine)
         self.assertEqual(len(re.findall(r'\{ "[A-Za-z0-9_.-]+\.whl", "[0-9a-f]{64}" \}', engine)), len(wheels))
+        # Setup refuses any other version, so changing only the requirements
+        # would break every new installation and update.
+        requirements = (ROOT / "helpers/requirements.txt").read_text(encoding="utf-8").split()
+        self.assertEqual(sorted(wheel.removesuffix("-py3-none-any.whl") for wheel, _ in wheels),
+                         sorted(re.sub(r"[-.]", "_", name) + "-" + version
+                                for name, version in (line.split("==") for line in requirements)))
+        probe = (ROOT / "scripts/verify-managed-runtime.py").read_text(encoding="utf-8")
+        for name, version in (line.split("==") for line in requirements):
+            self.assertIn(f"'{name}':'{version}'", probe)
 
 
 if __name__ == "__main__":
