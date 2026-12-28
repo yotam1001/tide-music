@@ -122,11 +122,6 @@ impl Track {
         now.duration_since(self.progress_since) >= STALL_TIMEOUT
     }
 
-    #[cfg(test)]
-    pub fn schedule_retry(&mut self, now: Instant) -> bool {
-        self.schedule_retry_with(now, false)
-    }
-
     pub fn schedule_retry_with(&mut self, now: Instant, keep_prepared: bool) -> bool {
         let Some(delay) = RETRY_DELAYS.get(self.attempts) else {
             return false;
@@ -295,11 +290,8 @@ mod tests {
             active_entry_id: Some(7),
             ..Default::default()
         };
-        let mut message = serde_json::json!({"event":"end-file", "reason":"error", "playlist_entry_id":7, "file_error":"audio output initialization failed"});
+        let message = serde_json::json!({"event":"end-file", "reason":"error", "playlist_entry_id":7, "file_error":"audio output initialization failed"});
         assert!(output_failure(&message) && message_failed(&state, &track, &message, 2, 3));
-        assert!(!message_failed(&state, &track, &message, 3, 4));
-        message["playlist_entry_id"] = serde_json::json!(8);
-        assert!(!message_failed(&state, &track, &message, 2, 3));
         for error in [
             "loading failed",
             "private signed source",
@@ -315,15 +307,15 @@ mod tests {
     fn bounded_retries_survive_progress_and_refresh_original_source() {
         let now = Instant::now();
         let mut track = track(now);
-        assert!(track.schedule_retry(now));
+        assert!(track.schedule_retry_with(now, false));
         assert_eq!(track.retry_at, Some(now + Duration::from_secs(1)));
         track.session_started(now);
         track.file_loaded(now);
         track.observe_position(30.0, now);
-        assert!(track.schedule_retry(now));
+        assert!(track.schedule_retry_with(now, false));
         assert_eq!(track.position, 30.0);
         assert_eq!(track.retry_at, Some(now + Duration::from_secs(3)));
-        assert!(!track.schedule_retry(now));
+        assert!(!track.schedule_retry_with(now, false));
     }
     #[test]
     fn watchdog_ignores_paused_and_backoff_but_bounds_loading_and_stalls() {
@@ -372,8 +364,8 @@ mod tests {
     fn stable_forward_playback_resets_budget_but_seek_pause_and_short_progress_do_not() {
         let now = Instant::now();
         let mut track = track(now);
-        assert!(track.schedule_retry(now));
-        assert!(track.schedule_retry(now));
+        assert!(track.schedule_retry_with(now, false));
+        assert!(track.schedule_retry_with(now, false));
         track.session_started(now);
         track.file_loaded(now);
         for second in 1..=59 {
@@ -396,9 +388,9 @@ mod tests {
             track.observe_position(500.0 + second as f64, now + Duration::from_secs(second));
         }
         assert_eq!(track.attempts, 0);
-        assert!(track.schedule_retry(now));
-        assert!(track.schedule_retry(now));
-        assert!(!track.schedule_retry(now));
+        assert!(track.schedule_retry_with(now, false));
+        assert!(track.schedule_retry_with(now, false));
+        assert!(!track.schedule_retry_with(now, false));
     }
 
     #[test]

@@ -40,7 +40,7 @@ fn regional_session_sync(u: &url::Url) -> bool {
         .strip_prefix("com.")
         .or_else(|| suffix.strip_prefix("co."))
         .unwrap_or(suffix);
-    country.len() == 2
+    (country.len() == 2 || country == "cat")
         && country.bytes().all(|b| b.is_ascii_lowercase())
         && matches!(u.path(), "/accounts/SetSID" | "/accounts/SetSIDFrame")
 }

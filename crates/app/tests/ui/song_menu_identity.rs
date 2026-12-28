@@ -1,48 +1,8 @@
 //! A song row's action menu must survive the cover arriving and only close when
 //! the row is recycled for a different song. Native, no desktop or account.
-use slint::platform::{
-    software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    PointerEventButton, WindowEvent,
-};
-use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
-use std::rc::Rc;
+use crate::harness::{app, click, draw};
+use slint::{Model, ModelRc, Rgb8Pixel, VecModel};
 use tide_music::*;
-
-struct TestPlatform(Rc<MinimalSoftwareWindow>);
-impl slint::platform::Platform for TestPlatform {
-    fn create_window_adapter(
-        &self,
-    ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
-    }
-}
-
-fn draw(window: &MinimalSoftwareWindow, width: u32, height: u32) -> Vec<Rgb8Pixel> {
-    window.set_size(PhysicalSize::new(width, height));
-    let mut pixels = vec![Rgb8Pixel::default(); (width * height) as usize];
-    for _ in 0..3 {
-        slint::platform::update_timers_and_animations();
-        window.request_redraw();
-        window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, width as usize);
-        });
-    }
-    pixels
-}
-
-fn click(ui: &AppWindow, x: f32, y: f32) {
-    let position = LogicalPosition::new(x, y);
-    ui.window()
-        .dispatch_event(WindowEvent::PointerMoved { position });
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position,
-        button: PointerEventButton::Left,
-    });
-}
 
 /// Bounding box of the pixels that differ between two frames, as
 /// `(changed, left, top, right, bottom)`.
@@ -102,9 +62,7 @@ fn cover() -> slint::Image {
 
 #[test]
 fn song_menu_ignores_artwork_and_closes_for_another_song() {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
+    let (window, ui) = app();
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_light_mode(false);
     ui.set_search_open(true);

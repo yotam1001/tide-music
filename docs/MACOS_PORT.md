@@ -35,7 +35,8 @@ on both Windows and Mac.
 4. Native app menu bar (Tide / Edit / Controls / Window / Help) with standard ⌘
    shortcuts: ⌘, Settings, ⌘F Search, Space play/pause, ⌘→ / ⌘← next/previous,
    ⌘↑ / ⌘↓ volume, ⌘L like, ⌘⇧M Mini player, ⌘W hide window, ⌘Q quit.
-5. Follows system appearance, accent-free palette, and "Reduce motion".
+5. Follows system appearance with an accent-free palette. Interface motion follows
+   Tide's own Animations setting; the system "Reduce motion" setting is not read.
 6. Optional "Notify on song change" banner (UserNotifications), off by default.
 7. Mini player floats across all Spaces and over full-screen apps when pinned.
 

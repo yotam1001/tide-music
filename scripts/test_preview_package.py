@@ -59,13 +59,8 @@ class PreviewPackageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "privacy check failed"):
                     preview.check(self.archive(directory, {name: data}))
 
-    def test_unexpected_files_are_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaisesRegex(ValueError, "unexpected"):
-                preview.check(self.archive(directory, extra={"private.txt": b"private"}))
-
     def test_development_outputs_cannot_ship_with_the_player(self):
-        for name in ("target/debug/tide-music.pdb",
+        for name in ("private.txt", "target/debug/tide-music.pdb",
                      "target/debug/incremental/query-cache.bin",
                      ".tools/rustup/compiler.exe", ".local/test-run/output.log"):
             for with_host in (False, True):

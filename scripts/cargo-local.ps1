@@ -60,7 +60,7 @@ if ($taskBuild) {
 & $taskCargo @CargoArgs
 $taskResult = $LASTEXITCODE
 if ($taskBuild -and $taskResult -eq 0) {
-    # Warn through the same check if compilation used the free-space reserve.
-    Assert-TideBuildBudget -TargetDirectory $taskTarget
+    # The build succeeded; only warn if it used the free-space reserve.
+    try { Assert-TideBuildBudget -TargetDirectory $taskTarget } catch { Write-Warning $_.Exception.Message }
 }
 exit $taskResult

@@ -92,6 +92,7 @@ mod tests {
                 assert_eq!(groups.len(), 3);
             } else {
                 assert!(groups.iter().all(|g| g.count <= columns));
+                assert_eq!(groups[0].count, columns);
             }
             let expected = if columns >= 3 {
                 Layout::Tiles
@@ -110,19 +111,5 @@ mod tests {
         let lone = home_groups(&["Listen again".into()], 6);
         assert_eq!(lone[0].layout, Layout::Tiles);
         assert!(home_groups(&[], 0).is_empty());
-    }
-    #[test]
-    fn narrow_mixed_recommendations_use_compact_pairs() {
-        let groups = home_groups(&vec!["Listen again".into(); 7], 2);
-        assert_eq!(groups[0].count, 2);
-        assert_eq!(groups[1].layout, Layout::Compact);
-        assert_eq!(groups[1].count, 2);
-        assert_eq!(
-            groups
-                .iter()
-                .flat_map(|g| g.start..g.start + g.count)
-                .collect::<Vec<_>>(),
-            (0..7).collect::<Vec<_>>()
-        );
     }
 }

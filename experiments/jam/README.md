@@ -15,8 +15,7 @@ Existing beta assets are unchanged.
 ## Free shared-service and self-hosting work
 
 The current development adds Start / Copy invite / Paste and Join controls and a
-standalone shared relay. See [shared relay setup](SHARED_RELAY.md) and the
-[release plan](RELEASE_PLAN.md). Tide and Jams remain free; no paid hosting or
+standalone shared relay. See [shared relay setup](SHARED_RELAY.md). Tide and Jams remain free; no paid hosting or
 public service is provisioned by these changes.
 
 ## Implemented

@@ -10,7 +10,8 @@
 //! Any user action (seek, pause, skip, queue change), an error, a Jam or a
 //! song too short to fade cancels it and restores the main engine's gain.
 use super::*;
-use tide_playback::{PlaybackHandle, SILENT_GAIN_DB};
+use std::sync::Mutex;
+use tide_playback::{CookieUpdate, PlaybackHandle, SILENT_GAIN_DB};
 
 /// Crossfade lengths offered in Settings, in seconds; 0 is off.
 pub const LENGTHS: [u8; 5] = [0, 3, 6, 9, 12];
@@ -25,6 +26,61 @@ pub struct Crossfade<E = PlaybackHandle> {
     /// Gain last sent to the main engine; 0 when not fading.
     primary_db: f64,
     standby_db: f64,
+    retired: Retired,
+}
+
+/// Engines shutting down off the UI thread. A sign-in renewed by the last song
+/// one of them loaded is collected here; dropping it would sign the user out.
+/// It belongs to one account: replacing the crossfade discards it.
+#[derive(Default)]
+pub(crate) struct Retired {
+    updates: Arc<Mutex<Vec<CookieUpdate>>>,
+    workers: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Retired {
+    fn shut_down(&mut self, engine: PlaybackHandle) {
+        self.workers.retain(|worker| !worker.is_finished());
+        let updates = Arc::clone(&self.updates);
+        if let Ok(worker) = std::thread::Builder::new()
+            .name("tide-crossfade-retire".into())
+            .spawn(move || {
+                let renewed = engine.finish();
+                updates
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .extend(renewed);
+            })
+        {
+            self.workers.push(worker);
+        }
+    }
+
+    fn take(&self) -> Vec<CookieUpdate> {
+        std::mem::take(&mut *self.updates.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    fn finish(mut self) -> Vec<CookieUpdate> {
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+        self.take()
+    }
+}
+
+impl Crossfade {
+    /// Sign-in renewals left by engines that have shut down since the last call.
+    pub(crate) fn take_cookie_updates(&self) -> Vec<CookieUpdate> {
+        self.retired.take()
+    }
+
+    /// Shut every remaining engine down and return their last renewals.
+    pub(crate) fn finish(mut self) -> Vec<CookieUpdate> {
+        if let Some(standby) = self.standby.take() {
+            self.retired.shut_down(standby);
+        }
+        self.retired.finish()
+    }
 }
 
 impl<E> Default for Crossfade<E> {
@@ -34,6 +90,7 @@ impl<E> Default for Crossfade<E> {
             standby: None,
             primary_db: 0.0,
             standby_db: 0.0,
+            retired: Retired::default(),
         }
     }
 }
@@ -57,7 +114,7 @@ pub(crate) trait CrossfadeEngine: Sized {
     /// Remember the songs `old` can go back to without extracting them again.
     fn inherit_streams(&self, _old: &Self) {}
     fn configure_audio(&self, options: tide_playback::AudioOptions) -> Result<(), String>;
-    fn retire(self);
+    fn retire(self, retired: &mut Retired);
 }
 
 impl CrossfadeEngine for PlaybackHandle {
@@ -95,11 +152,9 @@ impl CrossfadeEngine for PlaybackHandle {
         PlaybackHandle::configure_audio(self, options)
     }
 
-    /// Drop the standby engine off the UI thread; shutdown joins its worker.
-    fn retire(self) {
-        let _ = std::thread::Builder::new()
-            .name("tide-crossfade-retire".into())
-            .spawn(move || drop(self));
+    /// Shut down off the UI thread, keeping any renewed sign-in.
+    fn retire(self, retired: &mut Retired) {
+        retired.shut_down(self);
     }
 }
 
@@ -194,7 +249,7 @@ impl<E: CrossfadeEngine> Crossfade<E> {
         self.phase = Phase::Idle;
         if let Some(standby) = self.standby.take() {
             let _ = standby.send(PlaybackCommand::Stop);
-            standby.retire();
+            standby.retire(&mut self.retired);
         }
         self.standby_db = 0.0;
         if self.primary_db != 0.0 {
@@ -444,7 +499,7 @@ impl<E: CrossfadeEngine> Crossfade<E> {
         self.phase = Phase::Idle;
         if let Some(old) = primary.take() {
             standby.inherit_streams(&old);
-            old.retire();
+            old.retire(&mut self.retired);
         }
         *primary = Some(standby);
         self.primary_db = self.standby_db;
@@ -742,7 +797,7 @@ mod tests {
             Ok(())
         }
 
-        fn retire(self) {
+        fn retire(self, _retired: &mut Retired) {
             self.0.borrow_mut().retired = true;
         }
     }
@@ -776,6 +831,7 @@ mod tests {
         let standby = FakeEngine::new(60.0);
         standby.state_mut().snapshot.paused = false;
         let mut crossfade = Crossfade {
+            retired: Retired::default(),
             standby: Some(standby.clone()),
             phase: Phase::Mixing {
                 index: 1,
@@ -814,6 +870,7 @@ mod tests {
             let standby = FakeEngine::new(60.0);
             standby.state_mut().snapshot.paused = false;
             let mut crossfade = Crossfade {
+                retired: Retired::default(),
                 standby: Some(standby.clone()),
                 phase: Phase::Mixing {
                     index: 1,
