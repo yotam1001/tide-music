@@ -4,6 +4,7 @@
 mod browse_tiles;
 mod desktop_ui;
 mod equalizer_ui;
+mod harness;
 mod jam_layout;
 mod library_browse_ui;
 mod listening_controls;

@@ -100,8 +100,7 @@ class InstallerBootstrapTests(unittest.TestCase):
         script = (
             f". '{ROOT / 'scripts/install-common.ps1'}'\n"
             f"$links = Get-TideShortcuts '{release}' '{install_root}'\n"
-            "$shortcuts = @{}; foreach ($name in $links.Keys) { $shortcuts[$name] = $links[$name] }\n"
-            f"@{{ registration = Get-TideUninstallRegistration '{release}' '{install_root}' '1.2.3'; links = $shortcuts;"
+            f"@{{ registration = Get-TideUninstallRegistration '{release}' '{install_root}' '1.2.3'; links = $links;"
             " payload = @(Get-TidePayloadNames -BrowserHost -NativeLogin) } | ConvertTo-Json -Depth 5 -Compress\n"
         )
         result = subprocess.run([str(POWERSHELL), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"],

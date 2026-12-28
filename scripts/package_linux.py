@@ -170,7 +170,6 @@ def build_appdir(appdir, binaries, version, with_runtime, work):
     share = appdir / 'usr/share/tide-music'
     share.mkdir(parents=True)
     shutil.copytree(ROOT / 'packaging/macos/licenses', share / 'licenses')
-    shutil.copytree(PACK / 'licenses', share / 'licenses', dirs_exist_ok=True)
     shutil.copy2(PACK / 'THIRD_PARTY_NOTICES.md', share)
     shutil.copy2(ROOT / 'LICENSE', share / 'LICENSE')
     stage_browser_companion(share)

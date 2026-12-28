@@ -1007,18 +1007,9 @@ mod shared_admission_tests {
         let room = store.create(0).unwrap();
         let guest = store.join(&room.room, &room.invite, 1).unwrap();
         let second = store.join(&room.room, &room.invite, 2).unwrap();
-        let mut timeline = Timeline {
-            revision: 1,
-            play_id: 8,
-            queue: vec![
-                VideoId::parse("abcdefghijk").unwrap(),
-                VideoId::parse("lmnopqrstuv").unwrap(),
-            ],
-            index: 0,
-            position_ms: 0,
-            paused: false,
-            loading: false,
-        };
+        let mut timeline = timeline(1);
+        timeline.play_id = 8;
+        timeline.queue.push(VideoId::parse("lmnopqrstuv").unwrap());
         store
             .publish(&room.room, &room.host, timeline.clone(), 3)
             .unwrap();
@@ -1089,20 +1080,7 @@ mod shared_admission_tests {
         let guest = store.join(&room.room, &room.invite, 1).unwrap();
         let video = VideoId::parse("abcdefghijk").unwrap();
         store
-            .publish(
-                &room.room,
-                &room.host,
-                Timeline {
-                    revision: 1,
-                    play_id: 1,
-                    queue: vec![video.clone()],
-                    index: 0,
-                    position_ms: 0,
-                    paused: false,
-                    loading: false,
-                },
-                2,
-            )
+            .publish(&room.room, &room.host, timeline(1), 2)
             .unwrap();
         for now in 3..8 {
             store
