@@ -43,6 +43,8 @@ unsafe fn window(view: *mut c_void) -> Result<Obj, String> {
     let window: Option<Obj> = msg_send![view, window];
     window.ok_or_else(|| "Window is not ready".into())
 }
+/// Tide ships no Help Book, so Help opens the guide on the web.
+const HELP_PAGE: &str = "https://github.com/yotam1001/tide-music/blob/main/docs/TROUBLESHOOTING.md";
 pub fn open_web_page(url: &str) -> Result<(), String> {
     main_thread()?;
     if !url.starts_with("https://")
@@ -209,6 +211,17 @@ pub struct MediaSession {
     status: RefCell<Option<Obj>>,
     song: String,
     playing: bool,
+    published: Option<Published>,
+}
+/// What the system was last told about the song and its clock.
+struct Published {
+    title: String,
+    artist: String,
+    album: String,
+    playing: bool,
+    position: f64,
+    duration: f64,
+    at: std::time::Instant,
 }
 pub fn start(
     view: *mut c_void,
@@ -265,6 +278,7 @@ pub fn start(
             status: RefCell::new(None),
             song: "Tide".into(),
             playing: false,
+            published: None,
         })
     }
 }
@@ -338,6 +352,35 @@ impl MediaSession {
         duration: f64,
     ) -> Result<(), String> {
         main_thread()?;
+        // The app calls this ten times a second; the system runs its own clock
+        // from the last report, so repeat it only when something differs.
+        let now = std::time::Instant::now();
+        if let Some(last) = &self.published {
+            let expected = if last.playing {
+                last.position + now.duration_since(last.at).as_secs_f64()
+            } else {
+                last.position
+            };
+            let drift = if playing { 1.0 } else { 0.0 };
+            if last.title == title
+                && last.artist == artist
+                && last.album == album
+                && last.playing == playing
+                && last.duration == duration
+                && (position - expected).abs() <= drift
+            {
+                return Ok(());
+            }
+        }
+        self.published = Some(Published {
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            playing,
+            position,
+            duration,
+            at: now,
+        });
         unsafe {
             for (key, value) in [("title", title), ("artist", artist), ("albumTitle", album)] {
                 let _: () = msg_send![&*self.info,setObject:&*string(value),forKey:&*string(key)];
@@ -442,6 +485,10 @@ unsafe extern "C" fn menu_action(_: *mut AnyObject, _: Sel, sender: *mut AnyObje
                 8 => MenuAction::ToggleMini,
                 9 => MenuAction::ShowWindow,
                 10 => MenuAction::HideWindow,
+                11 => {
+                    let _ = open_web_page(HELP_PAGE);
+                    return;
+                }
                 11 => MenuAction::Quit,
                 _ => return,
             };
@@ -577,7 +624,7 @@ pub fn install_app_menu(callback: impl Fn(MenuAction) + 'static) -> Result<(), S
                     item(&submenu, "Show Tide", "", 0, 9, None);
                 }
                 _ => {
-                    item(&submenu, "Tide Help", "", 0, -1, Some(sel!(showHelp:)));
+                    item(&submenu, "Tide Help", "", 0, 11, None);
                 }
             }
             let parent: Obj = msg_send![class!(NSMenuItem), new];
@@ -622,6 +669,15 @@ pub fn hide_app() -> Result<(), String> {
         let _: () = msg_send![&*app(), hide: std::ptr::null::<AnyObject>()];
     }
     Ok(())
+}
+
+/// Whether Tide is hidden, as after closing its window.
+pub fn app_hidden() -> bool {
+    main_thread().is_ok()
+        && unsafe {
+            let hidden: Bool = msg_send![&*app(), isHidden];
+            hidden.as_bool()
+        }
 }
 
 /// Unhide Tide and bring its windows to the front.

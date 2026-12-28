@@ -98,7 +98,6 @@ lock/unlock and explicit invite rotation are implemented. Existing listeners kee
 their capabilities. A bearer holder can still occupy slots before the host acts,
 so explicit approval remains a possible stronger public-launch gate. No Google
 names are exposed: the roster uses room-local anonymous listener IDs.
-Real-host release gates remain open; see RELEASE_PLAN.md.
 
 
 ## Artwork and guest skip follow-up (candidate)

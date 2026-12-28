@@ -12,11 +12,21 @@ body:
       description: Open Settings and scroll to About Tide. If Tide cannot open, give the installer release. Include a commit only for a source build.
     validations:
       required: true
-  - type: input
-    id: windows
+  - type: dropdown
+    id: os
     attributes:
-      label: Windows version
-      description: Find it in Windows Settings → System → About.
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Operating system version
+      description: "Windows: Settings → System → About. Mac: Apple menu → About This Mac, with the chip. Linux: the distribution, the desktop (GNOME, KDE…) and whether it runs Wayland or X11."
   - type: textarea
     id: reproduction
     attributes:

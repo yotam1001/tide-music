@@ -1173,6 +1173,8 @@ fn sync_playback_cookies(s: &mut State) -> bool {
     };
     if s.pending_cookie_updates.is_empty() {
         s.pending_cookie_updates
+            .extend(s.crossfade.take_cookie_updates());
+        s.pending_cookie_updates
             .extend(engine.take_cookie_updates());
     }
     if s.pending_cookie_updates.is_empty() && s.cookie_update_retry_at.is_none() {
@@ -1520,6 +1522,8 @@ fn sidebar_playlist_count(s: &State) -> usize {
 
 /// Sidebar covers load regardless of the Library page's scroll position.
 const SIDEBAR_ARTWORK: usize = 40;
+/// The first playlists, shown at the top of Home.
+const HOME_SHORTCUTS: usize = 12;
 
 fn refresh_library_models(s: &State, u: &AppWindow) {
     let mut artwork = s.artwork.borrow_mut();
@@ -1593,7 +1597,6 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
     let home_images = artwork_view::group_image_range(&home_groups, visible_groups, |start| {
         s.home_shelf_first.get(&start).copied().unwrap_or(0)
     });
-    let home_image_set: std::collections::HashSet<usize> = home_images.iter().copied().collect();
     let home_rows: std::collections::HashSet<usize> = home_groups
         .iter()
         .filter(|g| matches!(g.layout, browse_layout::Layout::Compact))
@@ -1623,52 +1626,14 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         u.get_library_order(),
         playlist_order.iter().map(|&index| index as i32).collect(),
     ));
-    let sidebar_count = sidebar_playlist_count(s);
-    if u.get_sidebar_playlist_count() != sidebar_count as i32 {
-        u.set_sidebar_playlist_count(sidebar_count as i32);
+    // Downloads start in the order asked for, so the page comes before the
+    // sidebar, which loads far more covers than it shows at once.
+    if home_visible {
+        let shortcuts = s.library_playlists.iter().take(HOME_SHORTCUTS);
+        for url in shortcuts.filter_map(|p| p.artwork_url.as_deref()) {
+            artwork.get_or_request_row(url);
+        }
     }
-    let show_library_playlists =
-        library_open && library_section == 0 && !detail_open && !search_open;
-    let sidebar_limit = SIDEBAR_ARTWORK.min(sidebar_count);
-    let playlists: Vec<PlaylistRow> = s
-        .library_playlists
-        .iter()
-        .enumerate()
-        .map(|(index, p)| PlaylistRow {
-            id: p.id.clone().into(),
-            cover_variant: artwork::fallback_variant(&p.id),
-            title: p.title.clone().into(),
-            subtitle: p.subtitle.clone().into(),
-            thumb: p
-                .artwork_url
-                .as_deref()
-                .map(|url| {
-                    if (index < sidebar_limit && !compact_mode)
-                        || (show_library_playlists
-                            && !library_tiles
-                            && playlist_images.contains(&index))
-                        || (home_visible && index < 12)
-                    {
-                        artwork.get_or_request_row(url)
-                    } else {
-                        artwork.cached_row(url)
-                    }
-                })
-                .unwrap_or_default(),
-            artwork: p
-                .artwork_url
-                .as_deref()
-                .map(|url| {
-                    if show_library_playlists && library_tiles && playlist_images.contains(&index) {
-                        artwork.get_or_request(url)
-                    } else {
-                        artwork.cached(url)
-                    }
-                })
-                .unwrap_or_default(),
-        })
-        .collect();
-    u.set_library_playlists(update_model(u.get_library_playlists(), playlists));
     // A fixed set of at most FEATURE_CAPACITY cards gets the large cover; the
     // rest always use thumbnails. Otherwise more large covers than the cache
     // holds evict each other on every refresh and the cards keep swapping
@@ -1682,6 +1647,36 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         },
         u.get_home_columns() >= 3 && home_visible,
     );
+    let mut home_covers = std::collections::HashMap::new();
+    if home_visible {
+        let columns = u.get_home_columns().max(1) as usize;
+        for index in artwork_view::shown_cards_first(&home_groups, &home_images, columns) {
+            let Some(p) = s.recommendations.get(index) else {
+                continue;
+            };
+            let large = p
+                .featured_artwork_url
+                .as_deref()
+                .filter(|_| featured.contains(&index))
+                .map(|url| artwork.get_or_request_feature(url))
+                .unwrap_or_default();
+            let cover = if large.size().width > 1 {
+                large
+            } else {
+                p.artwork_url
+                    .as_deref()
+                    .map(|url| {
+                        if home_rows.contains(&index) {
+                            artwork.get_or_request_row(url)
+                        } else {
+                            artwork.get_or_request(url)
+                        }
+                    })
+                    .unwrap_or_default()
+            };
+            home_covers.insert(index, cover);
+        }
+    }
     let cards: Vec<RecommendationRow> = s
         .recommendations
         .iter()
@@ -1693,28 +1688,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
             subtitle: p.subtitle.clone().into(),
             kind: p.kind.clone().into(),
             shelf: p.shelf.clone().into(),
-            artwork: if home_visible && home_image_set.contains(&index) {
-                let large = p
-                    .featured_artwork_url
-                    .as_deref()
-                    .filter(|_| featured.contains(&index))
-                    .map(|url| artwork.get_or_request_feature(url))
-                    .unwrap_or_default();
-                if large.size().width > 1 {
-                    large
-                } else {
-                    p.artwork_url
-                        .as_deref()
-                        .map(|url| {
-                            if home_rows.contains(&index) {
-                                artwork.get_or_request_row(url)
-                            } else {
-                                artwork.get_or_request(url)
-                            }
-                        })
-                        .unwrap_or_default()
-                }
-            } else {
+            artwork: home_covers.remove(&index).unwrap_or_else(|| {
                 p.artwork_url
                     .as_deref()
                     .map(|url| {
@@ -1725,7 +1699,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
                         }
                     })
                     .unwrap_or_default()
-            },
+            }),
         })
         .collect();
     u.set_recommendations(update_model(u.get_recommendations(), cards));
@@ -1791,6 +1765,52 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
         })
         .collect();
     u.set_library_cards(update_model(u.get_library_cards(), cards));
+    let sidebar_count = sidebar_playlist_count(s);
+    if u.get_sidebar_playlist_count() != sidebar_count as i32 {
+        u.set_sidebar_playlist_count(sidebar_count as i32);
+    }
+    let show_library_playlists =
+        library_open && library_section == 0 && !detail_open && !search_open;
+    let sidebar_limit = SIDEBAR_ARTWORK.min(sidebar_count);
+    let playlists: Vec<PlaylistRow> = s
+        .library_playlists
+        .iter()
+        .enumerate()
+        .map(|(index, p)| PlaylistRow {
+            id: p.id.clone().into(),
+            cover_variant: artwork::fallback_variant(&p.id),
+            title: p.title.clone().into(),
+            subtitle: p.subtitle.clone().into(),
+            thumb: p
+                .artwork_url
+                .as_deref()
+                .map(|url| {
+                    if (index < sidebar_limit && !compact_mode)
+                        || (show_library_playlists
+                            && !library_tiles
+                            && playlist_images.contains(&index))
+                        || (home_visible && index < HOME_SHORTCUTS)
+                    {
+                        artwork.get_or_request_row(url)
+                    } else {
+                        artwork.cached_row(url)
+                    }
+                })
+                .unwrap_or_default(),
+            artwork: p
+                .artwork_url
+                .as_deref()
+                .map(|url| {
+                    if show_library_playlists && library_tiles && playlist_images.contains(&index) {
+                        artwork.get_or_request(url)
+                    } else {
+                        artwork.cached(url)
+                    }
+                })
+                .unwrap_or_default(),
+        })
+        .collect();
+    u.set_library_playlists(update_model(u.get_library_playlists(), playlists));
 }
 
 // Keep the model object stable while artwork arrives or its viewport moves.
@@ -2037,7 +2057,7 @@ fn patch_detail_artwork(s: &State, u: &AppWindow) {
         return;
     }
     let visible = u.get_detail_open();
-    let mut visible_indices = std::collections::HashSet::new();
+    let mut visible_indices = Vec::new();
     let (detail_scroll_y, detail_scroll_height) = detail_viewport(u);
     if visible {
         let range = artwork_view::uniform_visible_range(
@@ -2046,10 +2066,10 @@ fn patch_detail_artwork(s: &State, u: &AppWindow) {
             matches.row_count(),
             u.get_detail_row_height(),
         );
-        for pos in range {
+        for pos in artwork_view::loading_order(range, detail_scroll_y, u.get_detail_row_height()) {
             if let Some(idx) = matches.row_data(pos).and_then(|v| usize::try_from(v).ok()) {
                 if idx < s.detail_tracks.len() {
-                    visible_indices.insert(idx);
+                    visible_indices.push(idx);
                 }
             }
         }
@@ -2285,7 +2305,7 @@ fn queue_choice(s: &mut State, u: &AppWindow, track: Track, play_next: bool) {
             .into(),
         );
     } else {
-        u.set_status_text("Queue limit reached (2,000 tracks)".into());
+        music_feedback::notice(s, u, "Queue limit reached (2,000 tracks)");
     }
 }
 
@@ -2464,7 +2484,8 @@ fn patch_queue_artwork(ui: &AppWindow, state: &State) {
     let queue_open = ui.get_queue_open();
     let jam_queue_visible = ui.get_jam_queue_visible();
     let metrics = ui.global::<LayoutMetrics>();
-    let mut visible_indices = std::collections::HashSet::new();
+    // In list order, which is also the order they download in.
+    let mut visible_indices = std::collections::BTreeSet::new();
     if current < tracks.len() {
         visible_indices.insert(current);
     }
@@ -2621,12 +2642,12 @@ fn remember_search(settings: &mut Settings, query: &str) {
     if query.is_empty() || settings.transient {
         return;
     }
+    // Compare what is stored, or a long search never matches its own entry.
+    let query: String = query.chars().take(200).collect();
     settings
         .recent_searches
-        .retain(|previous| !previous.eq_ignore_ascii_case(query));
-    settings
-        .recent_searches
-        .insert(0, query.chars().take(200).collect());
+        .retain(|previous| !previous.eq_ignore_ascii_case(&query));
+    settings.recent_searches.insert(0, query);
     settings.recent_searches.truncate(8);
 }
 
@@ -4412,6 +4433,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let state = state.clone();
         let weak = ui.as_weak();
+        ui.on_queue_search_card(move |index, next| {
+            if let Some(u) = weak.upgrade() {
+                let mut s = state.borrow_mut();
+                if let Some(t) = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| search_results::song(&s, i))
+                {
+                    queue_choice(&mut s, &u, t, next);
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = ui.as_weak();
         ui.on_queue_detail_track(move |index, next| {
             if let Some(u) = weak.upgrade() {
                 let mut s = state.borrow_mut();
@@ -4492,6 +4528,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|i| s.settings.queue.tracks.get(i))
                     .cloned(),
                 5 => i.and_then(|index| library_browse::song(&s, index)),
+                6 => i.and_then(|index| search_results::song(&s, index)),
                 _ => None,
             };
             if let Some(track) = track {
@@ -4521,11 +4558,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             let mut s = state.borrow_mut();
-            if s.library_worker.is_some() {
-                return;
-            }
             u.set_artist_picker_open(false);
             u.set_detail_title(artist.name.into());
+            u.set_detail_busy(true);
             request_library(
                 &mut s,
                 &u,
@@ -4557,7 +4592,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 u.set_detail_open(false);
                 u.set_artist_picker_open(false);
-                state.borrow_mut().artist_origin = None;
+                let mut s = state.borrow_mut();
+                s.artist_origin = None;
+                artists::forget_queued(&mut s);
             }
         });
     }
@@ -4587,6 +4624,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut s = state.borrow_mut();
                 s.search_cancel.store(true, Ordering::Release);
                 s.search_generation = s.search_generation.wrapping_add(1);
+                s.search_worker = None;
                 u.set_search_busy(false);
                 u.set_search_open(false);
             }
@@ -4661,24 +4699,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .filter(|c| c.kind == "song")
                         .map(recommendation_track),
                     5 => library_browse::song(&s, i),
+                    6 => search_results::song(&s, i),
                     _ => None,
                 });
                 if let Some(track) = track {
                     if s.library_worker.is_some() {
-                        u.set_status_text(
-                            "Wait for the current music request, then try radio again".into(),
+                        music_feedback::notice(
+                            &mut s,
+                            &u,
+                            "Wait for the current music request, then try radio again",
                         );
                         return;
                     }
                     let Some(video_id) = source_video_id(&track.source) else {
-                        u.set_status_text(
-                            "Song radio is available for YouTube Music tracks.".into(),
+                        music_feedback::notice(
+                            &mut s,
+                            &u,
+                            "Song radio is available for YouTube Music tracks.",
                         );
                         return;
                     };
                     if !s.account_verified {
-                        u.set_status_text(
-                            "Connect YouTube Music in Account to preview song radio.".into(),
+                        music_feedback::notice(
+                            &mut s,
+                            &u,
+                            "Connect YouTube Music in Account to preview song radio.",
                         );
                         return;
                     }
@@ -4872,7 +4917,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             if input.len() > 2048 {
-                ui.set_status_text("Link or query too long".into());
+                music_feedback::notice(&mut state.borrow_mut(), &ui, "Link or query too long");
                 return;
             }
             let mut state = state.borrow_mut();
@@ -4889,7 +4934,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ui.set_source_input("".into());
                 }
             } else if input.contains("://") {
-                ui.set_status_text("Only http/https links and local files are supported".into());
+                music_feedback::notice(
+                    &mut state,
+                    &ui,
+                    "Only http/https links and local files are supported",
+                );
             } else {
                 remember_search(&mut state.settings, input);
                 ui.set_recent_searches(recent_model(&state.settings));
@@ -4932,19 +4981,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }};
     }
-    bind!(on_toggle_tint_window, |s, u| {
+    // Preferences that never touch playback or the queue also work for a Jam
+    // guest. `save` waits while the queue is borrowed; leaving the Jam saves.
+    macro_rules! bind_preference {
+        ($method:ident, |$s:ident, $u:ident| $body:block) => {{
+            let state = state.clone();
+            let weak = ui.as_weak();
+            ui.$method(move || {
+                if let Some($u) = weak.upgrade() {
+                    let mut $s = state.borrow_mut();
+                    $body
+                }
+            });
+        }};
+    }
+    bind_preference!(on_toggle_tint_window, |s, u| {
         s.settings.tint_window = !s.settings.tint_window;
         u.set_tint_window(s.settings.tint_window);
         save(&s.settings);
     });
-    bind!(on_toggle_animations, |s, u| {
+    bind_preference!(on_toggle_animations, |s, u| {
         s.settings.animations = !s.settings.animations;
         u.set_animations_enabled(s.settings.animations);
         u.global::<ControlMotion>()
             .set_enabled(s.settings.animations);
         save(&s.settings);
     });
-    bind!(on_clear_recent_searches, |s, u| {
+    bind_preference!(on_clear_recent_searches, |s, u| {
         s.settings.recent_searches.clear();
         s.settings.recent_picks.clear();
         u.set_recent_searches(recent_model(&s.settings));
@@ -5057,14 +5120,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         refresh(&u, &s);
         save(&s.settings);
     });
-    bind!(on_switch_mode, |s, u| {
+    bind_preference!(on_switch_mode, |s, u| {
         s.settings.follow_windows_theme = false;
         u.set_follow_windows_theme(false);
         s.settings.light_mode = !u.get_light_mode();
         u.set_light_mode(s.settings.light_mode);
         save(&s.settings);
     });
-    bind!(on_toggle_follow_windows_theme, |s, u| {
+    bind_preference!(on_toggle_follow_windows_theme, |s, u| {
         s.settings.follow_windows_theme = !s.settings.follow_windows_theme;
         u.set_follow_windows_theme(s.settings.follow_windows_theme);
         u.set_light_mode(preferred_light_mode(&s.settings));
@@ -5109,7 +5172,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    bind!(on_toggle_library_view, |s, u| {
+    bind_preference!(on_toggle_library_view, |s, u| {
         s.settings.library_grid = !u.get_library_grid();
         u.set_library_grid(s.settings.library_grid);
         u.set_library_artwork_y(0.0);
@@ -5120,7 +5183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // None (e.g. Tide started in compact mode) returns to full screen.
     let before_compact: Rc<Cell<Option<(bool, slint::LogicalSize)>>> = Rc::new(Cell::new(None));
     let compact_memory = before_compact.clone();
-    bind!(on_toggle_compact, |s, u| {
+    bind_preference!(on_toggle_compact, |s, u| {
         s.settings.compact_mode = !u.get_compact_mode();
         u.set_compact_mode(s.settings.compact_mode);
         if !u.get_collapsed() {
@@ -5136,36 +5199,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         save(&s.settings);
     });
-    bind!(on_toggle_trackpad_swipe, |s, u| {
+    bind_preference!(on_toggle_trackpad_swipe, |s, u| {
         s.settings.trackpad_swipe = !s.settings.trackpad_swipe;
         u.set_trackpad_swipe(s.settings.trackpad_swipe);
         save(&s.settings);
     });
-    bind!(on_toggle_swipe_reversed, |s, u| {
+    bind_preference!(on_toggle_swipe_reversed, |s, u| {
         s.settings.swipe_reversed = !s.settings.swipe_reversed;
         u.set_swipe_reversed(s.settings.swipe_reversed);
         save(&s.settings);
     });
     {
+        let state = state.clone();
         let weak = ui.as_weak();
         ui.on_open_touchpad_settings(move || {
             if let (Err(error), Some(u)) = (tide_windows::open_touchpad_settings(), weak.upgrade())
             {
-                u.set_status_text(error.into());
+                music_feedback::notice(&mut state.borrow_mut(), &u, &error);
             }
         });
     }
-    bind!(on_toggle_close_to_tray, |s, u| {
+    bind_preference!(on_toggle_close_to_tray, |s, u| {
         s.settings.close_to_tray = !s.settings.close_to_tray;
         u.set_close_to_tray(s.settings.close_to_tray);
         save(&s.settings);
     });
-    bind!(on_toggle_notify_song_change, |s, u| {
+    bind_preference!(on_toggle_notify_song_change, |s, u| {
         s.settings.notify_song_change = !s.settings.notify_song_change;
         u.set_notify_song_change(s.settings.notify_song_change);
         save(&s.settings);
     });
-    bind!(on_toggle_media_controls, |s, u| {
+    bind_preference!(on_toggle_media_controls, |s, u| {
         s.settings.media_controls = !s.settings.media_controls;
         u.set_media_controls_enabled(s.settings.media_controls);
         save(&s.settings);
@@ -5182,7 +5246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    bind!(on_toggle_mini_pin, |s, u| {
+    bind_preference!(on_toggle_mini_pin, |s, u| {
         s.settings.mini_pinned = !s.settings.mini_pinned;
         u.set_mini_pinned(s.settings.mini_pinned);
         save(&s.settings);
@@ -5203,7 +5267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    bind!(on_toggle_discord_presence, |s, u| {
+    bind_preference!(on_toggle_discord_presence, |s, u| {
         // Normal users connect to Tide's registered app, without developer setup.
         s.settings.discord_application_id = default_discord_application_id();
         u.set_discord_application_id(s.settings.discord_application_id.clone().into());
@@ -5211,7 +5275,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         u.set_discord_presence_enabled(s.settings.discord_presence);
         save(&s.settings);
     });
-    bind!(on_toggle_update_checks, |s, u| {
+    bind_preference!(on_toggle_update_checks, |s, u| {
         s.settings.check_updates = !s.settings.check_updates;
         u.set_auto_update_checks(s.settings.check_updates);
         save(&s.settings);
@@ -5293,6 +5357,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         u.set_position(0.0);
                         u.set_duration(0.0);
                     }
+                } else if was_current {
+                    // The bar still showed the removed song's saved time.
+                    u.set_position(0.0);
+                    u.set_duration(0.0);
                 }
                 refresh(&u, &s);
                 save(&s.settings);
@@ -5389,16 +5457,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         let weak = ui.as_weak();
         ui.on_media_command(move |action, value| {
-            if !local_controls_allowed(&state.borrow()) && action != 3 {
-                return;
-            }
             let Some(u) = weak.upgrade() else {
                 return;
             };
+            // The mini player is only a view, so a Jam guest may open it too.
             if action == 7 {
                 if !u.get_collapsed() {
                     u.invoke_collapse_player();
                 }
+                return;
+            }
+            if !local_controls_allowed(&state.borrow()) && action != 3 {
                 return;
             }
             if u.get_shortcut_recording_index() >= 0 {
@@ -5417,6 +5486,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 4 => {
                     u.invoke_previous_track();
+                    return;
+                }
+                // Also moves a restored song that has not started yet.
+                6 => {
+                    u.invoke_seek(value);
                     return;
                 }
                 _ => {}
@@ -5445,9 +5519,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         u.set_duration(0.0);
                         u.set_status_text("Stopped".into());
                     }
-                }
-                6 => {
-                    send(&mut s, &u, PlaybackCommand::Seek(value as f64));
                 }
                 _ => {}
             }
@@ -5925,6 +5996,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_picker_view = None;
         let mut last_volume_save = Instant::now();
         let mut last_bookmark_check = Instant::now();
+        let mut last_greeting_check = Instant::now();
         let mut connection_monitor = connection::Monitor::new();
         let picker_busy = picker_busy.clone();
         timer.start(
@@ -5934,6 +6006,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let Some(u) = weak.upgrade() else {
                     return;
                 };
+                if last_greeting_check.elapsed() >= Duration::from_secs(60) {
+                    last_greeting_check = Instant::now();
+                    let text = greeting(platform::local_hour());
+                    if u.get_greeting() != text {
+                        u.set_greeting(text.into());
+                    }
+                }
                 let mut s = state.borrow_mut();
                 if s.pending_saved_connection.is_none() {
                     if let Some(saved) = connection_monitor.poll(s.provider.as_ref(), &s.saved_connection) {
@@ -5974,10 +6053,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.set_account_busy(false);
                     u.set_detail_busy(false);
                     let playback_session_updated = sync_playback_cookies(&mut s);
+                    if u.get_account_status() == FETCHING_MUSIC {
+                        u.set_account_status("".into());
+                    }
                     if !s.library_action.shuffle_is_current(s.playback_intent) {
-                        if u.get_account_status() == FETCHING_MUSIC {
-                            u.set_account_status("".into());
-                        }
                         continue;
                     }
                     if matches!(
@@ -6047,8 +6126,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             u.set_error_is_account(false);
                             u.set_error_message("".into());
                             s.library_playlists = order_library(playlists.into_iter().take(tide_core::MAX_LIBRARY_ITEMS).collect());
-                            u.set_library_loaded(true);
-                            u.set_library_artwork_y(0.0);
+                            // Another section may have been chosen meanwhile;
+                            // its own reply is still to come.
+                            if s.library_browse.section.is_none() {
+                                u.set_library_loaded(true);
+                                u.set_library_artwork_y(0.0);
+                            }
                             u.set_account_name(account.into());
                             refresh_library_models(&s, &u);
                             u.set_account_status(
@@ -6069,13 +6152,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     send(&mut s, &u, PlaybackCommand::SetPaused(paused));
                                 }
                             }
+                            // Starting Home clears the queue, so keep a page the
+                            // listener chose while the Library was loading.
+                            let chosen = s.queued_library_request.take();
                             request_library(&mut s, &u, &library_tx, tide_provider::Request::Home);
+                            s.queued_library_request = chosen;
                         }
                         Ok(tide_provider::Response::Explore { cards, categories, categories_available, truncated }) => {
                             library_browse::receive_explore(&mut s, &u, &library_tx, cards, categories, categories_available, truncated);
                         }
                         Ok(tide_provider::Response::Mood { cards, truncated }) => {
-                            library_browse::receive(&mut s, &u, tide_provider::BrowseSection::Explore, cards, truncated);
+                            // A newer category may have been chosen meanwhile.
+                            if matches!(&s.library_request, Some(tide_provider::Request::Mood { params })
+                                if library_browse::shows_category(&s, params))
+                            {
+                                library_browse::receive(&mut s, &u, tide_provider::BrowseSection::Explore, cards, truncated);
+                            }
                         }
                         Ok(tide_provider::Response::Browse { section, cards, truncated }) => {
                             library_browse::receive(&mut s, &u, section, cards, truncated);
@@ -6334,6 +6426,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         request_library(&mut s, &u, &library_tx, request);
                     }
                 }
+                let window_shown = u.window().is_visible() && !u.window().is_minimized();
+                s.artwork.borrow_mut().set_window_shown(window_shown);
                 let artwork_changed = s.artwork.borrow_mut().poll();
                 // Every view that draws full covers follows their size.
                 let cover_size = (
@@ -6436,11 +6530,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     request_radio(&mut s, &u, &library_tx, false);
                 }
                 while let Ok((g, result)) = rx.try_recv() {
-                    if let Some(worker) = s.search_worker.take() {
-                        let _ = worker.join();
-                    }
+                    // A cancelled search's late reply must not wait here for the
+                    // newer search, whose worker is the one now stored.
                     if g != s.search_generation {
                         continue;
+                    }
+                    if let Some(worker) = s.search_worker.take() {
+                        let _ = worker.join();
                     }
                     match result {
                         Ok(results) => {
@@ -6579,6 +6675,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             s.settings.queue.select(index);
                         }
                         u.set_paused(true);
+                        u.set_position(0.0);
+                        u.set_duration(0.0);
                         u.set_sleep_label("".into());
                         refresh(&u, &s);
                         save(&s.settings);
@@ -7708,13 +7806,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Join the playback worker now, rather than waiting for the last State owner
     // to disappear, so native helpers finish before the application returns.
     s.music_feedback.shutdown();
-    drop(std::mem::take(&mut s.crossfade));
+    let mut updates = std::mem::take(&mut s.pending_cookie_updates);
+    updates.extend(std::mem::take(&mut s.crossfade).finish());
     if let Some(engine) = s.engine.take() {
-        let mut updates = std::mem::take(&mut s.pending_cookie_updates);
         updates.extend(engine.take_cookie_updates());
         updates.extend(engine.finish());
-        save_final_cookies(&s, updates);
     }
+    save_final_cookies(&s, updates);
     result?;
     if performance
         .as_ref()

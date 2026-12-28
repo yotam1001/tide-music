@@ -167,9 +167,8 @@ fn mini_window_opacity_is_applied_and_restored() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(cardinal(&conn, window, "_NET_WM_WINDOW_OPACITY").is_empty());
     // The work area is a non-empty rectangle on the window's monitor.
-    if let Ok([left, top, right, bottom]) = tide_linux::window_work_area(view) {
-        assert!(right > left && bottom > top);
-    }
+    let [left, top, right, bottom] = tide_linux::window_work_area(view).unwrap();
+    assert!(right > left && bottom > top);
 }
 
 /// Presses real keys through XTEST, like a physical keyboard. (xdotool remaps

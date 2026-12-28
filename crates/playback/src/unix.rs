@@ -13,6 +13,39 @@ unsafe extern "C" {
     fn kill(pid: i32, signal: i32) -> i32;
 }
 
+/// Linux still counts an exited, unreaped leader as a group member, so signal
+/// zero keeps succeeding after everything has stopped. Ask /proc instead.
+#[cfg(target_os = "linux")]
+fn only_exited_members(group: i32) -> bool {
+    // "pid (name) state parent group ..."; the name may contain anything.
+    let member = |pid: &str| -> Option<(char, i32)> {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+        let state = fields.next()?.chars().next()?;
+        Some((state, fields.nth(1)?.parse().ok()?))
+    };
+    let exited = |state| matches!(state, 'Z' | 'X');
+    // Cheap first: while the leader runs there is nothing more to look at.
+    if !member(&group.to_string()).is_some_and(|(state, _)| exited(state)) {
+        return false;
+    }
+    let Ok(processes) = fs::read_dir("/proc") else {
+        return false;
+    };
+    !processes.flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_str()
+            .filter(|name| name.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(member)
+            .is_some_and(|(state, of)| of == group && !exited(state))
+    })
+}
+#[cfg(not(target_os = "linux"))]
+fn only_exited_members(_group: i32) -> bool {
+    false
+}
+
 pub(super) struct SocketPath {
     path: PathBuf,
 }
@@ -150,7 +183,7 @@ impl OwnedProcess {
         // cannot be reused for an unrelated group in this interval.
         while Instant::now() < deadline {
             // SAFETY: signal zero only checks group existence.
-            if unsafe { kill(-self.group, 0) } != 0 {
+            if unsafe { kill(-self.group, 0) } != 0 || only_exited_members(self.group) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -178,6 +211,15 @@ impl Drop for OwnedProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stopping_a_helper_that_exits_at_once_does_not_use_up_the_grace_period() {
+        let mut command = Command::new("sleep");
+        let mut child = OwnedProcess::spawn(command.arg("30")).unwrap();
+        let start = Instant::now();
+        child.terminate_tree().unwrap();
+        assert!(start.elapsed() < super::super::SHUTDOWN_GRACE / 2);
+    }
     #[test]
     fn socket_paths_are_private_short_unique_and_removed() {
         let a = SocketPath::new().unwrap();

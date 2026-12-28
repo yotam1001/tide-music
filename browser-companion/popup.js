@@ -12,6 +12,7 @@ const messages = {
   importing: "Importing into the local Tide host…",
   imported: "Session imported. Open Tide to use your Library.",
   cancelled: "Capture cancelled. You can retry manually.",
+  check_cancelled: "Connection check cancelled. No session was read or imported.",
   native_cancelled: "Disconnected from the local host. It may already have saved the session; check Tide before retrying.",
   navigation: "The tab navigated or closed. Select your Music tab and retry.",
   expired: "Capture expired. Retry, then click Library in YouTube Music.",
@@ -46,7 +47,7 @@ function render(reply) {
   const busy = reply && ["armed", "captured", "sending"].includes(reply.state);
   statusNode.textContent = reply && messages[reply.code] || "Companion unavailable. Reopen this popup to retry.";
   importButton.disabled = Boolean(busy);
-  importButton.textContent = reply && ["ready", "host_ready"].includes(reply.code) ? "Import selected tab" : "Retry import";
+  importButton.textContent = reply && ["ready", "host_ready", "check_cancelled", "imported"].includes(reply.code) ? "Import selected tab" : "Retry import";
   cancelButton.disabled = !busy;
   checkHostButton.disabled = Boolean(busy);
 }

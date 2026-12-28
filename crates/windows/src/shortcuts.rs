@@ -301,8 +301,9 @@ mod registered {
             ])
             .unwrap();
             owner.apply(chords).unwrap();
+            let thread_id = owner.thread_id;
             let press = |id| unsafe {
-                PostThreadMessageW(owner.thread_id, WM_HOTKEY, WPARAM(id), LPARAM(0)).unwrap();
+                PostThreadMessageW(thread_id, WM_HOTKEY, WPARAM(id), LPARAM(0)).unwrap();
             };
             press(FIRST_ID as usize);
             assert_eq!(
@@ -313,15 +314,7 @@ mod registered {
             assert!(other.apply(chords).is_err());
             let swapped = [chords[1], chords[0], None];
             owner.apply(swapped).unwrap();
-            unsafe {
-                PostThreadMessageW(
-                    owner.thread_id,
-                    WM_HOTKEY,
-                    WPARAM(FIRST_ID as usize),
-                    LPARAM(0),
-                )
-                .unwrap();
-            }
+            press(FIRST_ID as usize);
             assert_eq!(
                 rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
                 MediaAction::Next

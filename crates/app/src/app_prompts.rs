@@ -49,15 +49,10 @@ fn reveal_crash_log() -> Result<(), String> {
             .map(|_| ())
             .map_err(|_| "Could not open the folder with the crash log".into())
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(windows))]
     {
         crate::platform::reveal_in_file_manager(&path)
-            .map_err(|_| "Could not show the crash log in Finder".into())
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        let _ = path;
-        Err("Opening the crash log is available on Windows and macOS".into())
+            .map_err(|_| "Could not open the folder with the crash log".into())
     }
 }
 

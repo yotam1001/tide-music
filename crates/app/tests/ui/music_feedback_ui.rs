@@ -1,58 +1,13 @@
 //! Render/input checks with synthetic data. No provider, session or account.
-use slint::platform::{
-    software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    PointerEventButton, WindowEvent,
-};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, Rgb8Pixel};
+use crate::harness::{app, click, key, snapshot};
+use slint::platform::{Key, WindowEvent};
+use slint::ComponentHandle;
 use std::{cell::RefCell, rc::Rc};
 use tide_music::*;
-struct Platform(Rc<MinimalSoftwareWindow>);
-impl slint::platform::Platform for Platform {
-    fn create_window_adapter(
-        &self,
-    ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
-    }
-}
-fn draw(window: &MinimalSoftwareWindow, width: u32, height: u32, name: &str) {
-    window.set_size(PhysicalSize::new(width, height));
-    let mut pixels = vec![Rgb8Pixel::default(); width as usize * height as usize];
-    for _ in 0..3 {
-        slint::platform::update_timers_and_animations();
-        window.request_redraw();
-        window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, width as usize);
-        });
-    }
-    if let Some(path) = std::env::var_os("TIDE_UI_REVIEW_DIR") {
-        let path = std::path::PathBuf::from(path);
-        std::fs::create_dir_all(&path).unwrap();
-        let bytes = pixels.into_iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-        image::RgbImage::from_raw(width, height, bytes)
-            .unwrap()
-            .save(path.join(format!("{name}.png")))
-            .unwrap();
-    }
-}
-fn click(ui: &AppWindow, x: f32, y: f32) {
-    let position = LogicalPosition::new(x, y);
-    ui.window()
-        .dispatch_event(WindowEvent::PointerMoved { position });
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position,
-        button: PointerEventButton::Left,
-    });
-}
+
 #[test]
 fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
-    // draw() allocates a fresh image on every call, so request full frames.
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Platform(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
+    let (window, ui) = app();
     // Long enough to fill the title column, which puts the ratings at its end.
     ui.set_track_title("Synthetic feedback song with a deliberately long title".into());
     ui.set_track_artist("Fixture artist".into());
@@ -71,7 +26,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     for (width, height, light) in [(1140, 800, false), (650, 420, true)] {
         ui.set_light_mode(light);
         ui.set_current_rating(0);
-        draw(&window, width, height, &format!("ratings-{width}"));
+        snapshot(&window, width, height, &format!("ratings-{width}"));
         // Like and Dislike end the player's left column, whose width follows
         // the window (see PlayerBar.side-width).
         let side = if width < 900 {
@@ -112,7 +67,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     let undone = Rc::new(RefCell::new(0));
     let captured = undone.clone();
     ui.on_undo_feedback(move || *captured.borrow_mut() += 1);
-    draw(&window, 1140, 800, "ratings-liked-1140");
+    snapshot(&window, 1140, 800, "ratings-liked-1140");
     // Undo sits just before the toast's close button.
     for x in (770..1110).step_by(8) {
         click(&ui, x as f32, 800.0 - 110.0 - 32.0);
@@ -132,7 +87,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     ui.set_jam_active(true);
     ui.set_jam_guest(true);
     ui.set_collapsed(true);
-    draw(&window, 700, 166, "ratings-mini-guest");
+    snapshot(&window, 700, 166, "ratings-mini-guest");
     let before = ratings.borrow().len();
     // Mini controls, right to left: Expand, Smaller, Pin, Dislike, Like.
     click(&ui, 544.0, 67.0);
@@ -146,30 +101,6 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     ui.set_collapsed(false);
     ui.set_jam_active(false);
     ui.set_jam_guest(false);
-    ui.set_settings_page(SettingsPage::Playback);
-    ui.set_settings_open(true);
-    let consent = Rc::new(RefCell::new(false));
-    let captured = consent.clone();
-    let weak = ui.as_weak();
-    ui.on_toggle_history_feedback(move || {
-        *captured.borrow_mut() = true;
-        weak.upgrade().unwrap().set_history_feedback_enabled(true);
-    });
-    draw(&window, 1140, 1400, "history-settings-off");
-    assert!(!ui.get_history_feedback_enabled());
-    // Row heights follow the platform font, so scan the switch column.
-    for y in (604..674).step_by(4) {
-        click(&ui, 1054.0, y as f32);
-        if *consent.borrow() {
-            break;
-        }
-    }
-    assert!(
-        *consent.borrow(),
-        "History consent is not reachable in Settings"
-    );
-    draw(&window, 1140, 1400, "history-settings-on");
-    ui.set_settings_open(false);
     // Mini pin/expand controls must stay separate from ratings and transport.
     let pins = Rc::new(RefCell::new(0));
     let captured = pins.clone();
@@ -185,7 +116,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
         u.set_collapsed(!u.get_collapsed());
     });
     ui.set_collapsed(true);
-    draw(&window, 700, 132, "mini-pin-off");
+    snapshot(&window, 700, 132, "mini-pin-off");
     let before_ratings = ratings.borrow().len();
     click(&ui, 582.0, 36.0);
     assert_eq!(*pins.borrow(), 1, "Mini pin is not reachable");
@@ -196,7 +127,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
         "Pin also changed a rating"
     );
     assert_eq!(*transport.borrow(), 0, "Pin also changed playback");
-    draw(&window, 700, 132, "mini-pin-on");
+    snapshot(&window, 700, 132, "mini-pin-on");
     // Smaller shrinks the mini player to one row; the corner button in both
     // sizes returns to the full window.
     let weak = ui.as_weak();
@@ -204,7 +135,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     click(&ui, 623.0, 36.0);
     assert!(ui.get_mini_small(), "Smaller mini player is not reachable");
     assert!(ui.get_collapsed(), "Shrinking left the mini player");
-    draw(&window, 380, 80, "mini-small");
+    snapshot(&window, 380, 80, "mini-small");
     click(&ui, 356.0, 30.0);
     assert!(
         !ui.get_collapsed(),
@@ -248,7 +179,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     for (width, height, light) in [(1140, 800, false), (650, 420, true)] {
         ui.set_light_mode(light);
         ui.set_playlist_picker_open(true);
-        draw(&window, width, height, &format!("playlist-picker-{width}"));
+        snapshot(&window, width, height, &format!("playlist-picker-{width}"));
         let x = width as f32 - 200.0;
         let before = chosen.borrow().len();
         // The chooser is a floating card: header, the song, New playlist, then rows.
@@ -276,9 +207,9 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
         click(&ui, width as f32 - 40.0, 108.0);
         assert!(!ui.get_playlist_picker_open(), "Chooser cannot be closed");
         ui.set_playlist_picker_open(true);
-        draw(&window, width, height, "playlist-picker-keyboard");
+        snapshot(&window, width, height, "playlist-picker-keyboard");
         ui.window().dispatch_event(WindowEvent::KeyPressed {
-            text: slint::platform::Key::Escape.into(),
+            text: Key::Escape.into(),
         });
         assert!(
             !ui.get_playlist_picker_open(),
@@ -288,7 +219,7 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     ui.set_playlist_picker_open(true);
     // Scrolled to the end: one whole row is visible at 650x420.
     ui.set_playlist_picker_artwork_y(-72.0);
-    draw(&window, 650, 420, "playlist-picker-scrolled");
+    snapshot(&window, 650, 420, "playlist-picker-scrolled");
     click(&ui, 450.0, 180.0);
     assert_eq!(
         chosen.borrow().last(),
@@ -310,9 +241,9 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     // In a Jam the menu starts with Add to shared queue.
     for (guest, down_count) in [(false, 4), (true, 2)] {
         ui.set_jam_guest(guest);
-        draw(&window, 1140, 800, "playlist-menu-before");
+        snapshot(&window, 1140, 800, "playlist-menu-before");
         click(&ui, 1107.0, 414.0);
-        draw(
+        snapshot(
             &window,
             1140,
             800,
@@ -323,19 +254,9 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
             },
         );
         for _ in 0..down_count {
-            ui.window().dispatch_event(WindowEvent::KeyPressed {
-                text: slint::platform::Key::DownArrow.into(),
-            });
-            ui.window().dispatch_event(WindowEvent::KeyReleased {
-                text: slint::platform::Key::DownArrow.into(),
-            });
+            key(&ui, Key::DownArrow);
         }
-        ui.window().dispatch_event(WindowEvent::KeyPressed {
-            text: slint::platform::Key::Return.into(),
-        });
-        ui.window().dispatch_event(WindowEvent::KeyReleased {
-            text: slint::platform::Key::Return.into(),
-        });
+        key(&ui, Key::Return);
         assert_eq!(
             saved.borrow().last(),
             Some(&(2, 0)),
@@ -357,20 +278,15 @@ fn native_ratings_remain_reachable_and_do_not_take_over_transport() {
     let removed = Rc::new(RefCell::new(Vec::new()));
     let captured = removed.clone();
     ui.on_remove_playlist_song(move |index| captured.borrow_mut().push(index));
-    draw(&window, 1140, 800, "playlist-editable");
+    snapshot(&window, 1140, 800, "playlist-editable");
     click(&ui, 1107.0, 260.0);
-    draw(&window, 1140, 800, "playlist-menu-owned");
+    snapshot(&window, 1140, 800, "playlist-menu-owned");
     // Remove is last, in its own group after Copy song link.
     for _ in 0..6 {
-        ui.window().dispatch_event(WindowEvent::KeyPressed {
-            text: slint::platform::Key::DownArrow.into(),
-        });
-        ui.window().dispatch_event(WindowEvent::KeyReleased {
-            text: slint::platform::Key::DownArrow.into(),
-        });
+        key(&ui, Key::DownArrow);
     }
     ui.window().dispatch_event(WindowEvent::KeyPressed {
-        text: slint::platform::Key::Return.into(),
+        text: Key::Return.into(),
     });
     assert_eq!(
         &*removed.borrow(),

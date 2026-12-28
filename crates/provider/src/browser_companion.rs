@@ -201,8 +201,8 @@ mod macos_impl {
             .ok_or_else(|| "Could not determine your home folder.".into())
     }
 
-    /// Per-user Tide folder that holds the host policy (and on Linux a stable
-    /// copy of the host, since the AppImage mount path changes every launch).
+    /// Per-user Tide folder that holds the host policy (and on Linux a launcher
+    /// for the host, since the AppImage mount path changes every launch).
     fn user_dir(home: &Path) -> PathBuf {
         if cfg!(target_os = "macos") {
             home.join("Library/Application Support/TideMusic")
@@ -242,19 +242,47 @@ mod macos_impl {
         home.join(folder).join(format!("{HOST_NAME}.json"))
     }
 
-    /// Linux: copy the host out of the AppImage to a stable per-user path that
-    /// browser manifests can keep pointing at across launches and updates.
+    /// Linux: a launcher at a stable per-user path that browser manifests can
+    /// keep pointing at across launches and updates. It starts the installed
+    /// host in place, because a copy could not find Tide's Python helper: from
+    /// a package directly, from an AppImage through the image itself, whose
+    /// AppRun starts the host when TIDE_SESSION_HOST is set.
     #[cfg(not(target_os = "macos"))]
-    fn stable_host(home: &Path, bundled: &Path) -> Result<PathBuf, String> {
+    fn stable_host(
+        home: &Path,
+        bundled: &Path,
+        appimage: Option<&Path>,
+    ) -> Result<PathBuf, String> {
         let bin = user_dir(home).join("bin");
         reject_symlink_in_ancestors(&bin, home)?;
         fs::create_dir_all(&bin).map_err(|_| "Could not create Tide's helper folder.")?;
         let target = bin.join("tide-session-host");
-        let bytes = fs::read(bundled).map_err(|_| "Could not read tide-session-host.")?;
-        if fs::read(&target).ok().as_deref() != Some(bytes.as_slice()) {
-            atomic_write(&target, &bytes, 0o755)?;
+        let program = appimage
+            .unwrap_or(bundled)
+            .to_str()
+            .filter(|path| !path.contains('\n'))
+            .ok_or("Host executable path must be valid UTF-8.")?
+            .replace('\'', r"'\''");
+        let mode = if appimage.is_some() {
+            "TIDE_SESSION_HOST=1\nexport TIDE_SESSION_HOST\n"
+        } else {
+            ""
+        };
+        let script = format!(
+            "#!/bin/sh\n# Written by Tide: starts its browser companion host.\n{mode}exec '{program}' \"$@\"\n"
+        );
+        if fs::read(&target).ok().as_deref() != Some(script.as_bytes()) {
+            atomic_write(&target, script.as_bytes(), 0o755)?;
         }
         Ok(target)
+    }
+
+    /// The AppImage Tide runs from, if it does.
+    #[cfg(not(target_os = "macos"))]
+    fn appimage(bundled: &Path) -> Option<PathBuf> {
+        let mount = PathBuf::from(std::env::var_os("APPDIR")?);
+        let image = PathBuf::from(std::env::var_os("APPIMAGE")?);
+        (mount.is_absolute() && bundled.starts_with(&mount) && image.is_absolute()).then_some(image)
     }
 
     fn reject_symlink_in_ancestors(target: &Path, stop_at: &Path) -> Result<(), String> {
@@ -265,7 +293,7 @@ mod macos_impl {
                     return Err("Refusing to write through a symlinked configuration path.".into());
                 }
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err("Could not inspect macOS browser configuration folder.".into());
+                    return Err("Could not inspect the browser configuration folder.".into());
                 }
                 _ => {}
             }
@@ -381,7 +409,7 @@ mod macos_impl {
         #[cfg(not(target_os = "macos"))]
         if !registered_browsers.is_empty() {
             if let Some(bundled) = &host_path {
-                let _ = stable_host(home, bundled);
+                let _ = stable_host(home, bundled, appimage(bundled).as_deref());
             }
         }
         CompanionHostStatus {
@@ -402,7 +430,7 @@ mod macos_impl {
             "Browser companion host (tide-session-host) was not found beside Tide.".to_owned()
         })?;
         #[cfg(not(target_os = "macos"))]
-        let host = stable_host(home, &host)?;
+        let host = stable_host(home, &host, appimage(&host).as_deref())?;
         let host = host
             .canonicalize()
             .map_err(|_| "Could not resolve tide-session-host executable path.")?;
@@ -576,6 +604,38 @@ mod macos_impl {
                 st_after.registered_browsers,
                 vec![MacBrowser::Edge, MacBrowser::Firefox]
             );
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        /// The browser starts the launcher, never a copy: a copied host looks
+        /// for Tide's Python helper beside itself and does not find it.
+        #[cfg(not(target_os = "macos"))]
+        #[test]
+        fn the_linux_launcher_starts_the_installed_host_with_the_callers_arguments() {
+            let root = temp_workspace("launcher");
+            let home = root.join("home");
+            let bin = root.join("it's usr/bin");
+            fs::create_dir_all(&home).unwrap();
+            fs::create_dir_all(&bin).unwrap();
+            let program = bin.join("tide-session-host");
+            fs::write(
+                &program,
+                "#!/bin/sh\nprintf '%s|%s|%s' \"$0\" \"${TIDE_SESSION_HOST-}\" \"$2\"\n",
+            )
+            .unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            let path = program.to_str().unwrap();
+            for (appimage, mode) in [(None, ""), (Some(program.as_path()), "1")] {
+                let launcher = stable_host(&home, &program, appimage).unwrap();
+                let output = std::process::Command::new(launcher)
+                    .args(["/a manifest.json", "tide-session@tide-music"])
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    String::from_utf8(output.stdout).unwrap(),
+                    format!("{path}|{mode}|tide-session@tide-music")
+                );
+            }
             fs::remove_dir_all(root).unwrap();
         }
 

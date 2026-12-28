@@ -135,12 +135,25 @@ mod recording {
             .ok_or("Global shortcuts are unavailable in this mode.")?
             .apply(bindings)
     }
+    /// The saved shortcuts this system can register. One it cannot read (a
+    /// hand-edited file, or one copied from another system) must not keep the
+    /// others from working or from being changed.
+    pub(super) fn usable(values: &[String; 3]) -> [String; 3] {
+        std::array::from_fn(|index| {
+            let mut alone: [String; 3] = Default::default();
+            alone[index].clone_from(&values[index]);
+            match parse_bindings(&alone) {
+                Ok(_) => values[index].clone(),
+                Err(_) => String::new(),
+            }
+        })
+    }
     fn cancel(ui: &AppWindow, state: &Rc<RefCell<State>>, manager: &Manager) {
         if ui.get_shortcut_recording_index() < 0 {
             return;
         }
         ui.set_shortcut_recording_index(-1);
-        let old = state.borrow().settings.shortcuts.clone();
+        let old = usable(&state.borrow().settings.shortcuts);
         ui.set_shortcut_status(apply(manager, &old).err().unwrap_or_default().into());
     }
     fn commit(
@@ -150,7 +163,7 @@ mod recording {
         index: usize,
         value: String,
     ) {
-        let mut values = state.borrow().settings.shortcuts.clone();
+        let mut values = usable(&state.borrow().settings.shortcuts);
         values[index] = value;
         // Validation does not disturb the saved values or registrations.
         if let Err(error) = parse_bindings(&values) {
@@ -227,6 +240,18 @@ pub(super) use recording::wire;
 mod tests {
     use super::*;
 
+    #[cfg(native_shell)]
+    #[test]
+    fn an_unreadable_saved_shortcut_does_not_block_the_others() {
+        let saved = [
+            "Ctrl+Alt+Left".into(),
+            "Ctrl+Alt+P".into(),
+            "nonsense".into(),
+        ];
+        let usable = recording::usable(&saved);
+        assert_eq!(usable, ["", "Ctrl+Alt+P", ""].map(String::from));
+        assert!(crate::platform::shortcuts::parse_bindings(&usable).is_ok());
+    }
     #[test]
     fn saved_shortcuts_are_shown_in_canonical_form() {
         assert_eq!(display_shortcut("Ctrl+Alt+P"), "Ctrl+Alt+P");
