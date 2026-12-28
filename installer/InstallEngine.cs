@@ -100,6 +100,9 @@ namespace TideSetup {
         internal bool HasAppVersion;
     }
 
+    // A first install that was cut off before its installation record existed.
+    internal sealed class StagedInstall { internal string Release, AppVersion, Browser, ExtensionId; }
+
     internal sealed class Shortcut {
         internal string Target, Arguments, WorkingDirectory, Icon;
         internal bool Matches(Shortcut expected) {
@@ -151,6 +154,11 @@ namespace TideSetup {
                 if (!actual.TryGetValue(pair.Key, out value) || !Same.Value(value, pair.Value)) return false;
             }
             return true;
+        }
+        // An interrupted write leaves some of the expected values and nothing else.
+        internal static bool PartOf(IDictionary<string, object> actual, IDictionary<string, object> expected) {
+            object value;
+            return actual.All(pair => expected.TryGetValue(pair.Key, out value) && Same.Value(pair.Value, value));
         }
         // Report schema field names only, never registry values or arbitrary names.
         internal static string Conflict(IDictionary<string, object> actual, IDictionary<string, object> expected) {
@@ -455,6 +463,7 @@ namespace TideSetup {
 
     internal sealed class InstallEngine {
         internal delegate void ProgressHandler(int percent, string message);
+        const string StagingName = ".tide-install.staging.json";
         internal readonly string InstallRoot, ShortcutRoot;
         readonly ProgressHandler report;
 
@@ -499,7 +508,10 @@ namespace TideSetup {
             SafePath.AssertPlain(InstallRoot);
             if (!SafePath.Exists(InstallRoot)) return null;
             var record = Path.Combine(InstallRoot, ".tide-install.json");
-            if (!SafePath.Exists(record)) throw new SetupException("This directory is not an owned Tide installation; it was left unchanged.");
+            if (!SafePath.Exists(record)) {
+                if (Untouched() || Staged() != null) return null;
+                throw new SetupException("This directory is not an owned Tide installation; it was left unchanged.");
+            }
             var state = SafePath.ReadJson(record);
             var extension = Json.Get(state, "ExtensionId");
             var browser = Json.Get(state, "Browser");
@@ -513,6 +525,77 @@ namespace TideSetup {
                 Release = Same.Text(state["Release"]), Browser = Same.Text(browser), ExtensionId = Same.Text(extension),
                 HasAppVersion = state.ContainsKey("AppVersion"), AppVersion = Same.Text(Json.Get(state, "AppVersion"))
             };
+        }
+
+        // Setup stopped before it copied anything: only its own empty scaffolding exists.
+        bool Untouched() {
+            var releases = Path.Combine(InstallRoot, "releases");
+            return Directory.EnumerateFileSystemEntries(InstallRoot).All(path =>
+                Same.Value(Path.GetFileName(path), ".tide-install.lock") || Same.Value(Path.GetFileName(path), StagingName) ||
+                Same.Value(path, releases) && SafePath.IsEmptyDirectory(path));
+        }
+        // Null unless the root holds exactly what one interrupted first install wrote.
+        internal StagedInstall Staged() {
+            var marker = Path.Combine(InstallRoot, StagingName);
+            if (!File.Exists(marker) || SafePath.Exists(Path.Combine(InstallRoot, ".tide-install.json"))) return null;
+            IDictionary<string, object> state;
+            try { state = SafePath.ReadJson(marker); } catch (Exception) { return null; }
+            var browser = Json.Get(state, "Browser");
+            var extension = Json.Get(state, "ExtensionId");
+            if (!Same.Value(Json.Get(state, "Product"), Registration.Product) || !Same.Value(Json.Get(state, "Root"), InstallRoot) ||
+                !Same.Match(Json.Get(state, "Release"), "^[a-f0-9]{32}$") ||
+                !Same.Match(Json.Get(state, "AppVersion"), "^[0-9][A-Za-z0-9.+-]{0,63}$") ||
+                !new[] { "None", "Firefox", "Chrome", "Edge" }.Any(name => Same.Value(browser, name)) ||
+                (!String.IsNullOrEmpty(Same.Text(extension)) && !Same.Match(extension, "^[a-p]{32}$"))) return null;
+            var id = Same.Text(state["Release"]);
+            var known = new[] { ".tide-install.lock", StagingName, ".tide-install.pending.json", "releases" };
+            if (!Directory.EnumerateFileSystemEntries(InstallRoot).All(path => known.Any(name => Same.Value(Path.GetFileName(path), name)))) return null;
+            var releases = Path.Combine(InstallRoot, "releases");
+            if (Directory.Exists(releases) && !Directory.EnumerateFileSystemEntries(releases).All(path => Same.Value(Path.GetFileName(path), id))) return null;
+            return new StagedInstall { Release = id, AppVersion = Same.Text(state["AppVersion"]), Browser = Same.Text(browser), ExtensionId = Same.Text(extension) };
+        }
+        internal void WriteStaging(StagedInstall staged) {
+            // Flushed before any file is staged, so a power cut cannot lose it.
+            var bytes = new UTF8Encoding(false).GetBytes(Json.Write(new Dictionary<string, object> {
+                { "Product", Registration.Product }, { "Root", InstallRoot }, { "Release", staged.Release },
+                { "AppVersion", staged.AppVersion }, { "Browser", staged.Browser }, { "ExtensionId", staged.ExtensionId } }));
+            using (var output = new FileStream(Path.Combine(InstallRoot, StagingName), FileMode.Create)) {
+                output.Write(bytes, 0, bytes.Length); output.Flush(true);
+            }
+        }
+        // Check every path first; links stop the cleanup before anything is deleted.
+        internal void RemoveStagedFiles(StagedInstall staged) {
+            var release = Release(staged.Release);
+            if (Directory.Exists(release)) {
+                var pendingFolders = new Stack<string>(new[] { release });
+                var folders = new List<string>(); var files = new List<string>();
+                while (pendingFolders.Count != 0) {
+                    var folder = pendingFolders.Pop();
+                    SafePath.AssertPlain(folder); folders.Add(folder);
+                    foreach (var child in Directory.GetDirectories(folder)) pendingFolders.Push(child);
+                    foreach (var file in Directory.GetFiles(folder)) { SafePath.AssertPlain(file); files.Add(file); }
+                }
+                foreach (var file in files) SafePath.DeleteFile(file);
+                foreach (var folder in folders.OrderByDescending(path => path.Length)) Directory.Delete(folder);
+            }
+            foreach (var name in new[] { ".tide-install.pending.json", StagingName }) {
+                var path = Path.Combine(InstallRoot, name);
+                if (File.Exists(path)) SafePath.DeleteFile(path);
+            }
+        }
+        void RemoveStaged(StagedInstall staged, IDictionary<string, object> uninstall) {
+            var release = Release(staged.Release);
+            var links = Registration.Shortcuts(release, InstallRoot);
+            if (uninstall != null) Registration.Set(uninstall, null);
+            foreach (var pair in links) {
+                var path = Path.Combine(ShortcutRoot, pair.Key);
+                var actual = Shortcuts.Read(path);
+                if (actual != null && actual.Matches(pair.Value)) SafePath.DeleteFile(path);
+            }
+            // Setup finishes preparing the host files before it registers them.
+            if (File.Exists(Path.Combine(release, "native-host", "tide-session-host-policy.json")))
+                Browser(release, "Unregister", staged.Browser, staged.ExtensionId);
+            RemoveStagedFiles(staged);
         }
 
         string Release(string id) { return SafePath.Child(InstallRoot, "releases/" + id); }
@@ -703,9 +786,16 @@ namespace TideSetup {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = interpreter,
                 RedirectStandardOutput = true, RedirectStandardError = true
             };
+            VerifyPython(check, 120000);
+        }
+        internal static void VerifyPython(ProcessStartInfo check, int timeout) {
             using (var process = Process.Start(check)) {
                 var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
-                if (!process.WaitForExit(120000)) throw new SetupException("Managed Python dependency verification timed out.");
+                if (!process.WaitForExit(timeout)) {
+                    // A child left running would lock the files that rollback removes.
+                    try { process.Kill(); process.WaitForExit(); } catch (Exception) { }
+                    throw new SetupException("Managed Python dependency verification timed out.");
+                }
                 output.Wait(5000); errors.Wait(5000);
                 if (process.ExitCode != 0) throw new SetupException("Managed Python dependency verification failed.");
             }
@@ -784,6 +874,7 @@ namespace TideSetup {
             var payload = PayloadNames(zip.GetEntry("tide-session-host.exe") != null, zip.GetEntry("tide-login.exe") != null);
             string browser = "None", extensionId = null;
             var old = State();
+            var staged = old == null ? Staged() : null;
             SafePath.AssertPlain(ShortcutRoot);
             string oldRelease = null;
             var oldLinks = new Dictionary<string, Shortcut>(StringComparer.OrdinalIgnoreCase);
@@ -791,9 +882,11 @@ namespace TideSetup {
                 oldRelease = Release(old.Release);
                 oldLinks = Registration.Shortcuts(oldRelease, InstallRoot);
                 browser = old.Browser; extensionId = old.ExtensionId;
-            }
+            } else if (staged != null) oldLinks = Registration.Shortcuts(Release(staged.Release), InstallRoot);
             var oldUninstall = Registration.Read();
-            if (oldUninstall != null) {
+            var stagedUninstall = oldUninstall != null && staged != null &&
+                Registration.PartOf(oldUninstall, Registration.Expected(Release(staged.Release), InstallRoot, staged.AppVersion));
+            if (oldUninstall != null && !stagedUninstall) {
                 var oldVersion = old != null && old.HasAppVersion ? old.AppVersion : "0.1.0-preview";
                 var expectedUninstall = old != null ? Registration.Expected(oldRelease, InstallRoot, oldVersion) : null;
                 if (!Registration.Matches(oldUninstall, expectedUninstall) && (old == null || !OwnsRegistration(oldUninstall)))
@@ -801,7 +894,7 @@ namespace TideSetup {
             }
             foreach (var name in new[] { "Tide.lnk", "Uninstall Tide.lnk" }) {
                 var actual = Shortcuts.Read(Path.Combine(ShortcutRoot, name));
-                if (actual != null && (old == null || !actual.Matches(oldLinks[name]))) throw new SetupException("A different Start menu shortcut exists; it was left unchanged.");
+                if (actual != null && (!oldLinks.ContainsKey(name) || !actual.Matches(oldLinks[name]))) throw new SetupException("A different Start menu shortcut exists; it was left unchanged.");
             }
             if (preflightOnly) return "TIDE_PREFLIGHT_OK";
             EnsureStopped(closeRunningPlayers);
@@ -812,6 +905,7 @@ namespace TideSetup {
             var lockPath = Path.Combine(InstallRoot, ".tide-install.lock");
             var pending = Path.Combine(InstallRoot, ".tide-install.pending.json");
             var backup = Path.Combine(InstallRoot, ".tide-install.previous.json");
+            var staging = Path.Combine(InstallRoot, StagingName);
             bool oldUnregistered = false, newRegistered = false, committed = false, pendingWritten = false, uninstallChanged = false;
             var touchedLinks = new List<string>();
             Dictionary<string, Shortcut> links = null;
@@ -822,8 +916,13 @@ namespace TideSetup {
                 if (old != null) {
                     var current = State();
                     if (current == null || current.Release != old.Release) throw new SetupException("Installation changed; retry setup.");
-                } else if (Directory.EnumerateFileSystemEntries(InstallRoot).Any(path => !String.Equals(Path.GetFileName(path), ".tide-install.lock", StringComparison.OrdinalIgnoreCase))) {
-                    throw new SetupException("Installation changed; retry setup.");
+                    // The record is valid, so an earlier update committed and only failed to delete these.
+                    foreach (var leftover in new[] { backup, staging }) if (File.Exists(leftover)) SafePath.DeleteFile(leftover);
+                    if (SafePath.Exists(pending)) throw new SetupException("An interrupted installation record exists; it was preserved for review.");
+                } else {
+                    if (staged != null) { RemoveStaged(staged, stagedUninstall ? oldUninstall : null); oldUninstall = null; }
+                    if (!Untouched()) throw new SetupException("Installation changed; retry setup.");
+                    WriteStaging(new StagedInstall { Release = id, AppVersion = appVersion, Browser = browser, ExtensionId = extensionId });
                 }
                 Progress(15, "Preparing a fresh installation");
                 Directory.CreateDirectory(release);
@@ -873,6 +972,8 @@ namespace TideSetup {
                     try { SafePath.DeleteFile(backup); } catch (Exception) { }
                     try { RemoveOwnedRelease(oldRelease); }
                     catch (Exception) { /* Update succeeded; previous owned files remain for a later removal. */ }
+                } else {
+                    try { SafePath.DeleteFile(staging); } catch (Exception) { /* The next setup or removal deletes it. */ }
                 }
                 Progress(100, "Tide is ready to open");
                 return Path.Combine(release, "tide-music.exe");
@@ -891,13 +992,16 @@ namespace TideSetup {
                     if (newRegistered) Browser(release, "Unregister", browser, extensionId);
                     if (oldUnregistered) Browser(oldRelease, "Register", old.Browser, old.ExtensionId);
                     // Only files from the fresh, unexposed staging directory are owned.
-                    if (Directory.Exists(release)) { SaveOwnership(release); RemoveOwnedRelease(release); }
+                    // A locked file must not hide why setup failed; the next setup retries the cleanup.
+                    try { if (Directory.Exists(release)) { SaveOwnership(release); RemoveOwnedRelease(release); } }
+                    catch (Exception) { }
                 }
                 throw;
             } finally {
                 lockFile.Dispose();
                 File.Delete(lockPath);
                 if (old == null && !committed) {
+                    if (!Directory.Exists(release) && File.Exists(staging) && Staged() != null) SafePath.DeleteFile(staging);
                     foreach (var directory in new[] { Path.Combine(InstallRoot, "releases"), InstallRoot })
                         if (SafePath.IsEmptyDirectory(directory)) Directory.Delete(directory);
                 }

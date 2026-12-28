@@ -177,6 +177,11 @@ internal static class PayloadTests {
                     } finally { if (!player.HasExited) { player.Kill(); player.WaitForExit(); } }
                 }
             }
+            // A timed-out check must stop its child, or rollback cannot delete the locked file.
+            Expect<SetupException>(delegate { InstallEngine.VerifyPython(new ProcessStartInfo {
+                FileName = goodPlayer, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true }, 200); }, "Timed-out check was accepted.");
+            File.Delete(goodPlayer);
         } finally { File.Delete(failedPlayer); File.Delete(goodPlayer); }
         Directory.Delete(scratch);
         foreach (var mutation in new string[] { "good", "host", "native", "host-native", "missing", "traversal", "duplicate", "case", "checksum", "partial" }) {
@@ -202,6 +207,33 @@ internal static class PayloadTests {
     static void Expect<T>(Action action, string message) where T : Exception {
         try { action(); } catch (T) { return; }
         throw new Exception(message);
+    }
+    // Only the file recovery runs here: it never reads the registry or Start menu.
+    static void InterruptedInstallTests(string scratch) {
+        var saved = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        InstallEngine engine;
+        // This process only: point the engine at the fixture, never the real installation.
+        Environment.SetEnvironmentVariable("LOCALAPPDATA", Path.Combine(scratch, "local"));
+        try { engine = new InstallEngine(null); } finally { Environment.SetEnvironmentVariable("LOCALAPPDATA", saved); }
+        var root = engine.InstallRoot;
+        if (!root.StartsWith(scratch, StringComparison.OrdinalIgnoreCase)) throw new Exception("Fixture install root escaped.");
+        var id = new String('d', 32);
+        var player = Path.Combine(root, "releases", id, "tools", "tide-music.exe");
+        Directory.CreateDirectory(Path.Combine(root, "releases"));
+        File.WriteAllText(Path.Combine(root, ".tide-install.lock"), "");
+        if (engine.State() != null) throw new Exception("Empty scaffolding was treated as an installation.");
+        Directory.CreateDirectory(Path.GetDirectoryName(player));
+        File.WriteAllText(player, "partial copy");
+        Expect<SetupException>(delegate { engine.State(); }, "Unmarked files were treated as Tide's.");
+        engine.WriteStaging(new StagedInstall { Release = id, AppVersion = "1.2.3", Browser = "None" });
+        if (engine.State() != null || engine.Staged() == null || engine.Staged().Release != id) throw new Exception("Interrupted install was not recognized.");
+        var unrelated = Path.Combine(root, "unrelated.txt");
+        File.WriteAllText(unrelated, "keep");
+        Expect<SetupException>(delegate { engine.State(); }, "Unrelated files were treated as Tide's.");
+        File.Delete(unrelated);
+        engine.RemoveStagedFiles(engine.Staged());
+        if (File.Exists(player) || Directory.EnumerateFileSystemEntries(Path.Combine(root, "releases")).Any() || engine.Staged() != null || engine.State() != null)
+            throw new Exception("Interrupted install was not cleaned up.");
     }
     static void EngineTests() {
         var root = Path.Combine(Path.GetTempPath(), "tide-engine-test-" + Guid.NewGuid().ToString("N"));
@@ -254,6 +286,11 @@ internal static class PayloadTests {
             if (Registration.Matches(actual, expected) || !conflict.Contains("DisplayVersion, AdditionalRegistryFields") || conflict.Contains("private-value"))
                 throw new Exception("Uninstall conflict report regressed: " + conflict);
             if (!Registration.Matches(null, null) || Registration.Matches(actual, null)) throw new Exception("Missing registration comparison regressed.");
+            var partial = new Dictionary<string, object>(expected, StringComparer.OrdinalIgnoreCase);
+            partial.Remove("NoRepair");
+            if (!Registration.PartOf(partial, expected) || Registration.PartOf(actual, expected)) throw new Exception("Partial registration comparison regressed.");
+            if (SetupWindow.OpenFailure(false).Contains("Update") || !SetupWindow.OpenFailure(true).Contains("Update")) throw new Exception("A first install was described as an update.");
+            InterruptedInstallTests(root);
             Expect<ArgumentException>(delegate { new InstallEngine(null).Install(null, "1.0.0", true, true); }, "Preflight accepted player shutdown.");
         } finally { Directory.Delete(root, true); }
     }

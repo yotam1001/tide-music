@@ -231,7 +231,7 @@ def make_deb(appdir, output, version, work):
 
 
 def main():
-    parser = argparse.ArgumentParser(__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--no-runtime', action='store_true',
                         help='development build without mpv, yt-dlp, Deno and Python')
     parser.add_argument('--skip-build', action='store_true',

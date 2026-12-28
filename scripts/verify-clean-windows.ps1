@@ -489,20 +489,47 @@ try {
     [IO.File]::Delete($taskNativeLink)
     Write-Host 'PASS native setup refused a foreign shortcut without changing anything'
 
+    # Leave what a killed first setup leaves at its latest point: copied files,
+    # one shortcut and a partly written uninstall entry, but no installation record.
+    $taskAbandoned = Join-Path $taskInstallRoot ('releases/' + ('e' * 32))
+    [IO.Directory]::CreateDirectory((Join-Path $taskAbandoned 'tools')) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $taskAbandoned 'tools/mpv.exe'), 'partial download')
+    [IO.File]::WriteAllText((Join-Path $taskInstallRoot '.tide-install.lock'), '')
+    Write-TideStaging $taskInstallRoot @{Product='org.tidemusic.windows.preview'; Root=$taskInstallRoot; Release=('e' * 32); AppVersion=$taskUpdatedVersion; Browser='None'; ExtensionId=''}
+    [IO.Directory]::CreateDirectory($taskShortcutRoot) | Out-Null
+    Set-TideShortcut (Join-Path $taskShortcutRoot 'Tide.lnk') (Get-TideShortcuts $taskAbandoned $taskInstallRoot)['Tide.lnk']
+    $taskPartialEntry = Get-TideUninstallRegistration $taskAbandoned $taskInstallRoot $taskUpdatedVersion
+    $taskPartialEntry.Remove('UninstallString')
+    Set-TideUninstallRegistration $null $taskPartialEntry
+
     $taskNativeRelease = Invoke-CleanSetupWindow
     if ($taskNativeRelease -ne (Assert-CleanInstallation $taskUpdatedVersion 'None')) { throw 'Setup opened a player other than the installed one.' }
+    if ((Test-Path -LiteralPath $taskAbandoned) -or (Test-Path -LiteralPath (Join-Path $taskInstallRoot '.tide-install.staging.json'))) { throw 'Setup kept files from the interrupted installation.' }
     Invoke-CleanChild (Join-Path $taskNativeRelease 'tools/mpv.exe') @('--version') 'native-mpv-version' 30 | Out-Null
     Invoke-CleanChild (Join-Path $taskNativeRelease 'tools/yt-dlp.exe') @('--version') 'native-yt-dlp-version' 30 | Out-Null
     Invoke-CleanChild (Join-Path $taskNativeRelease 'tools/deno.exe') @('--version') 'native-deno-version' 30 | Out-Null
     Invoke-CleanChild (Join-Path $taskNativeRelease '.tools/provider-venv/Scripts/python.exe') $taskPythonArgs 'native-private-python' 30 | Out-Null
     Invoke-CleanChild (Join-Path $taskNativeRelease 'tide-music.exe') @('--verify-installed-updater') 'native-update-eligibility' 60 | Out-Null
-    Write-Host 'PASS setup window made a first installation and opened Tide'
+    Write-Host 'PASS setup window recovered an interrupted first installation and opened Tide'
 
-    # A leftover pending record is only found after shortcuts and the uninstall
-    # entry were switched, so this failure exercises the late rollback.
+    # Setup rejects an existing pending record before it downloads anything. One
+    # that appears while it downloads is only found after shortcuts and the
+    # uninstall entry were switched, so this failure exercises the late rollback.
     $taskPending = Join-Path $taskInstallRoot '.tide-install.pending.json'
-    [IO.File]::WriteAllText($taskPending, '{}')
+    $taskPendingJob = Start-ThreadJob -ArgumentList (Join-Path $taskInstallRoot 'releases'), $taskPending -ScriptBlock {
+        param($Releases, $Pending)
+        $deadline = [DateTime]::UtcNow.AddSeconds(120)
+        while ([IO.Directory]::GetDirectories($Releases).Count -lt 2) {
+            if ([DateTime]::UtcNow -gt $deadline) { throw 'Setup never staged a release.' }
+            Start-Sleep -Milliseconds 20
+        }
+        [IO.File]::WriteAllText($Pending, '{}')
+    }
     Invoke-CleanChild $taskSetup @('--silent') 'native-rollback' 600 -ExpectedExitCode 1 | Out-Null
+    Receive-Job $taskPendingJob -Wait -AutoRemoveJob -ErrorAction Stop
+    if (!([IO.File]::ReadAllText((Join-Path $taskEvidence 'native-rollback.stdout.log'))).Contains('TIDE_PROGRESS|90|')) {
+        throw 'The rollback fixture was rejected before setup changed shortcuts and registration.'
+    }
     if ([IO.File]::ReadAllText((Join-Path $taskEvidence 'native-rollback.stderr.log')) -notmatch 'interrupted installation record') {
         throw 'Setup failed for a reason other than the rollback fixture.'
     }

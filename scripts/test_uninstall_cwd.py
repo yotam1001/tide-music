@@ -46,6 +46,36 @@ function Uninstall-Tide($InstallRoot, $ShortcutRoot) {
                 self.assertIn(b"PASS legacy uninstall working directory", result.stdout)
                 self.assertFalse(owned.exists())
 
+    def test_install_without_version_uses_the_packaged_player_version(self):
+        # Any file with a version resource works; it is read, never started.
+        versioned = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        with tempfile.TemporaryDirectory(prefix="tide-install-version-") as temporary:
+            package = Path(temporary).resolve() / "package"
+            (package / "scripts").mkdir(parents=True)
+            entry = package / "scripts/install-windows.ps1"
+            shutil.copyfile(ROOT / "scripts/install-windows.ps1", entry)
+            (package / "scripts/install-common.ps1").write_text(
+                "function Install-Tide($Package, $Root, $Links, $Browser, $Id, $Version, [switch]$CloseRunningPlayers)"
+                " { Write-Output ('VERSION|' + $Version) }\n", encoding="utf-8")
+            player = package / "tide-music.exe"
+
+            def install(*arguments):
+                environment = dict(os.environ, PSModulePath=str(versioned.parent / "Modules"))
+                return subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(entry),
+                     "-InstallRoot", str(Path(temporary) / "installed"), *arguments],
+                    env=environment, capture_output=True, text=True, timeout=25)
+
+            shutil.copyfile(versioned, player)
+            result = install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(result.stdout, r"VERSION\|10\.\d+\.\d+")
+            self.assertIn("VERSION|1.2.3", install("-AppVersion", "1.2.3").stdout)
+            player.write_bytes(b"no version resource")
+            result = install()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("VERSION|", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
