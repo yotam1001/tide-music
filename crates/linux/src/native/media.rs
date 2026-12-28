@@ -92,6 +92,19 @@ impl PlayerState {
     }
 }
 
+impl PlayerState {
+    /// Only another song starts at 0:00; its cover may arrive much later.
+    fn set_track(&mut self, track: Track) {
+        self.has_track = !track.title.is_empty();
+        if track.id != self.track.id {
+            self.moving = false;
+            self.position_us = 0;
+            self.at = Instant::now();
+        }
+        self.track = track;
+    }
+}
+
 enum Update {
     Track(Track),
     Status(bool),
@@ -402,11 +415,7 @@ fn serve(
         match update {
             Update::Track(track) => {
                 if let Ok(mut s) = state.lock() {
-                    s.has_track = !track.title.is_empty();
-                    s.track = track;
-                    s.moving = false;
-                    s.position_us = 0;
-                    s.at = Instant::now();
+                    s.set_track(track);
                 }
                 let _ = zbus::block_on(iface.metadata_changed(&emitter));
                 let _ = zbus::block_on(iface.can_seek_changed(&emitter));
@@ -637,9 +646,12 @@ impl MediaSession {
                 let dir = artwork_dir()?;
                 // A fresh name per song makes desktop shells reload the image.
                 let path = dir.join(format!(
-                    "artwork-{}.png",
+                    "artwork-{}-{}.png",
+                    std::process::id(),
                     ART_COUNTER.fetch_add(1, Ordering::Relaxed)
                 ));
+                // Left by a crashed Tide that had the same process ID.
+                let _ = std::fs::remove_file(&path);
                 write_private(&path, png)?;
                 if let Some(old) = self.art_file.replace(path.clone()) {
                     let _ = std::fs::remove_file(old);
@@ -795,6 +807,29 @@ pub(crate) fn file_url(path: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_cover_keeps_the_songs_position() {
+        let track = |id, art: &str| Track {
+            id,
+            title: "Song".into(),
+            art_url: art.into(),
+            ..Default::default()
+        };
+        let mut state = PlayerState {
+            track: track(1, ""),
+            playing: false,
+            has_track: true,
+            moving: false,
+            position_us: 90_000_000,
+            at: Instant::now(),
+        };
+        state.set_track(track(1, "file:///cover.png"));
+        assert_eq!(state.position(), 90_000_000);
+        assert_eq!(state.track.art_url, "file:///cover.png");
+        state.set_track(track(2, ""));
+        assert_eq!(state.position(), 0);
+    }
 
     #[test]
     fn file_urls_escape_reserved_bytes() {

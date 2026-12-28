@@ -9,12 +9,12 @@ use windows::Win32::{
             Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
         },
         WindowsAndMessaging::{
-            AppendMenuW, CopyIcon, CreatePopupMenu, DestroyMenu, GetCursorPos, IsWindowVisible,
-            KillTimer, PostMessageW, SendMessageW, SetForegroundWindow, SetTimer, ShowWindow,
-            TrackPopupMenu, HICON as TrayIcon, ICON_SMALL, MF_STRING, SC_CLOSE, SW_HIDE,
-            SW_MINIMIZE, SW_RESTORE, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-            WM_CLOSE, WM_GETICON, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SHOWWINDOW,
-            WM_SYSCOMMAND, WM_TIMER,
+            AppendMenuW, CopyIcon, CreatePopupMenu, DestroyMenu, GetCursorPos, IsIconic,
+            IsWindowVisible, KillTimer, PostMessageW, SendMessageW, SetForegroundWindow, SetTimer,
+            ShowWindow, TrackPopupMenu, HICON as TrayIcon, ICON_SMALL, MF_STRING, SC_CLOSE,
+            SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_NONOTIFY, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_GETICON, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP,
+            WM_SHOWWINDOW, WM_SYSCOMMAND, WM_TIMER,
         },
     },
 };
@@ -178,7 +178,13 @@ impl State {
     }
     fn show_player(&self, hwnd: HWND) {
         unsafe {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            // SW_RESTORE would also shrink a maximized window that is only behind.
+            let show = if IsIconic(hwnd).as_bool() {
+                SW_RESTORE
+            } else {
+                SW_SHOW
+            };
+            let _ = ShowWindow(hwnd, show);
             let _ = SetForegroundWindow(hwnd);
         }
     }

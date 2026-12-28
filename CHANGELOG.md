@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Linux: the browser companion and Zen can connect your account, and Settings
+  lists PipeWire and PulseAudio outputs.
+- Linux: a cover that arrives late no longer resets the desktop's song position.
+- Windows: the tray icon brings a maximized window to the front without
+  shrinking it.
+- Mac: Mini player in the Dock menu shows Tide when it is hidden, and Help opens
+  the guide.
+- Long playlists with Hebrew, Cyrillic or Japanese titles load.
+
 ## 1.0.0 - 2026-12-22
 
 - Tide has a new look. Home, Library, artist pages, Jams and Settings are

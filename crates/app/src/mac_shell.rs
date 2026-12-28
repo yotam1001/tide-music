@@ -109,7 +109,15 @@ fn menu_action(weak: &slint::Weak<AppWindow>, action: MenuAction) {
             }
             u.set_settings_open(true);
         }
-        MenuAction::ToggleMini => u.invoke_collapse_player(),
+        MenuAction::ToggleMini => {
+            // From the Dock while Tide is hidden this means "show it", not a
+            // toggle nobody can see.
+            let hidden = platform::app_hidden();
+            let _ = platform::show_app();
+            if !(hidden && u.get_collapsed()) {
+                u.invoke_collapse_player();
+            }
+        }
         MenuAction::ShowWindow => {
             let _ = platform::show_app();
         }

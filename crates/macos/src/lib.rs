@@ -80,6 +80,10 @@ mod stubs {
         Err(UNSUPPORTED.into())
     }
 
+    pub fn app_hidden() -> bool {
+        false
+    }
+
     pub fn show_app() -> Result<(), String> {
         Err(UNSUPPORTED.into())
     }
