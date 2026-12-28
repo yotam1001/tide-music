@@ -9,6 +9,7 @@ import { LyricsPage } from "lyrics.slint";
 
 export { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, HomeBrowseRow, MenuAction } from "model.slint";
 export { ControlMotion, Theme, LayoutMetrics } from "theme.slint";
+export { LyricsBackdrop } from "lyrics.slint";
 export { SettingsPage } from "settings.slint";
 export { SongActions } from "components.slint";
 
@@ -280,7 +281,7 @@ export component AppWindow inherits Window {
     callback undo-feedback();
     callback rate-song(int);
     callback dismiss-feedback();
-    // One-time corner notice: 0 none, 1 star on GitHub, 2 crash log.
+    // One-time corner notice: 0 none, 1 star on GitHub, 2 crash log, 3 Discord opt-in.
     in-out property <int> app-prompt: 0;
     in property <bool> crash-log-available;
     callback app-prompt-answer(bool);
@@ -3268,17 +3269,28 @@ export component AppWindow inherits Window {
                         width: 20px; height: 20px; viewbox-width: 24; viewbox-height: 24;
                         commands: root.app-prompt == 1
                             ? "M 12 2 L 15.1 8.3 L 22 9.3 L 17 14.1 L 18.2 21 L 12 17.8 L 5.8 21 L 7 14.1 L 2 9.3 L 8.9 8.3 Z"
-                            : "M 12 3 L 22 20 L 2 20 Z M 12 9 L 12 14 M 12 16.5 L 12 17.5";
+                            : root.app-prompt == 3
+                                ? "M 4 14 A 8 8 0 0 1 20 14 M 4 14 L 4 19 A 2 2 0 0 0 6 21 L 7 21 L 7 14 Z M 20 14 L 20 19 A 2 2 0 0 1 18 21 L 17 21 L 17 14 Z"
+                                : "M 12 3 L 22 20 L 2 20 Z M 12 9 L 12 14 M 12 16.5 L 12 17.5";
                         fill: root.app-prompt == 1 ? Theme.accent : transparent;
                         stroke: root.app-prompt == 1 ? transparent : Theme.accent; stroke-width: 2px;
                     }
                     VerticalLayout {
                         horizontal-stretch: 1; spacing: 3px;
-                        Text { text: root.app-prompt == 1 ? "Enjoying Tide?" : "Tide closed unexpectedly"; color: root.foreground; font-size: 14px; font-weight: 700; wrap: word-wrap; }
+                        Text {
+                            text: root.app-prompt == 1
+                                ? "Enjoying Tide?"
+                                : root.app-prompt == 3
+                                    ? "Show listening on Discord?"
+                                    : "Tide closed unexpectedly";
+                            color: root.foreground; font-size: 14px; font-weight: 700; wrap: word-wrap;
+                        }
                         Text {
                             text: root.app-prompt == 1
                                 ? "Tide is free and open source. A star on GitHub helps other people find it."
-                                : "A crash log was saved on this PC. Attaching it to a bug report helps fix the problem. Review it before sharing.";
+                                : root.app-prompt == 3
+                                    ? "Share the song title and artist on your Discord profile while Tide plays. Off by default; change anytime in Settings."
+                                    : "A crash log was saved on this PC. Attaching it to a bug report helps fix the problem. Review it before sharing.";
                             color: root.secondary; font-size: 12px; wrap: word-wrap; accessible-live-region: polite;
                         }
                     }
@@ -3287,7 +3299,20 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     height: 32px; spacing: 8px; alignment: end;
                     LibraryButton { width: 84px; height: 32px; light-mode: root.light-mode; caption: "Not now"; label: "Dismiss this message"; clicked => { root.app-prompt-answer(false); } }
-                    LibraryButton { width: 140px; height: 32px; quiet: false; active: true; light-mode: root.light-mode; caption: root.app-prompt == 1 ? "Star on GitHub" : "Open crash log"; label: root.app-prompt == 1 ? "Open Tide on GitHub to star it" : "Show the crash log file in its folder"; clicked => { root.app-prompt-answer(true); } }
+                    LibraryButton {
+                        width: 140px; height: 32px; quiet: false; active: true; light-mode: root.light-mode;
+                        caption: root.app-prompt == 1
+                            ? "Star on GitHub"
+                            : root.app-prompt == 3
+                                ? "Turn on"
+                                : "Open crash log";
+                        label: root.app-prompt == 1
+                            ? "Open Tide on GitHub to star it"
+                            : root.app-prompt == 3
+                                ? "Turn on Discord activity"
+                                : "Show the crash log file in its folder";
+                        clicked => { root.app-prompt-answer(true); }
+                    }
                 }
             }
         }

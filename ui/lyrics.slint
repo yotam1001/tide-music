@@ -4,6 +4,13 @@ import { LyricRow } from "model.slint";
 import { Theme, LibraryButton } from "theme.slint";
 import { EmptyState } from "components.slint";
 
+export global LyricsBackdrop {
+    // One opaque bitmap of the window colour, the dimmed cover and the scrim:
+    // (cover, window colour, light theme, page width, page height, margin).
+    // Sizes are in bitmap pixels.
+    pure callback compose(image, color, bool, float, float, float) -> image;
+}
+
 export component LyricsPage inherits Rectangle {
     in property <bool> light-mode;
     in property <[LyricRow]> lines;
@@ -26,6 +33,12 @@ export component LyricsPage inherits Rectangle {
     private property <float> phase: 0;
     private property <bool> following: true;
     private property <bool> short: root.height < 420px;
+    // Screen pixels covered by each side of a backdrop pixel, at any display
+    // scale. Small pages squeeze the cover's colours together, so they get the
+    // finer grid. The renderer steps in 1/256 of a bitmap pixel: a power of two
+    // stays exact.
+    private property <length> texel: max(root.width, root.height) < 1600phx ? 8phx : 16phx;
+    private property <bool> drifts: root.effects-active && root.backdrop.width > 0;
     callback close;
     callback retry;
     callback seek-line(int);
@@ -47,16 +60,14 @@ export component LyricsPage inherits Rectangle {
         running: root.effects-active && root.motion-enabled && root.playing;
         triggered => { root.phase = mod(root.phase + 0.006, 1); }
     }
-    if root.effects-active && root.backdrop.width > 0 : Image {
-        x: round(-40 + sin(root.phase * 360deg) * 24) * 1px;
-        y: round(-40 + cos(root.phase * 360deg) * 20) * 1px;
-        width: parent.width + 80px; height: parent.height + 80px;
-        source: root.backdrop; image-fit: cover;
-        opacity: root.light-mode ? 0.32 : 0.62;
-    }
-    Rectangle {
-        width: parent.width; height: parent.height;
-        background: root.light-mode ? @linear-gradient(135deg, #f4eee6b0, #f4eee6e0) : @linear-gradient(135deg, #11131866, #111318e0);
+    // Opaque, so nothing behind it is drawn. Composed again only when the
+    // cover, the theme, the window tint or the page size changes.
+    Image {
+        x: root.drifts ? round(-40 + sin(root.phase * 360deg) * 24) * 1px : -40px;
+        y: root.drifts ? round(-40 + cos(root.phase * 360deg) * 20) * 1px : -40px;
+        source: LyricsBackdrop.compose(root.backdrop, Theme.window, root.light-mode, root.width / root.texel, root.height / root.texel, 40px / root.texel);
+        width: self.source.width * root.texel; height: self.source.height * root.texel;
+        image-fit: fill;
     }
     changed active => { root.follow-current(); }
     changed gap-next => { root.follow-current(); }

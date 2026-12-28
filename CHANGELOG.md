@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The song you left off on starts much faster when you press Play after opening
+  Tide. Tide gets it ready once, shortly after launch.
 - Linux: the browser companion and Zen can connect your account, and Settings
   lists PipeWire and PulseAudio outputs.
 - Linux: a cover that arrives late no longer resets the desktop's song position.
@@ -23,6 +25,8 @@
   arrived. If the connection drops, the first songs stay and Tide offers a retry.
 - Playing a song Tide had not prepared, right after one it had, starts over a
   second sooner. Its first try always failed before.
+- Going back to a song you played recently, or clicking it again, starts almost
+  at once. Tide used to look its stream up again unless it had prepared it.
 
 ## 1.0.0 - 2026-12-22
 
