@@ -28,6 +28,11 @@
 - Large playlists and Liked Songs show their first songs right away and add the
   rest when they have loaded. Before, the page stayed empty until every song had
   arrived. If the connection drops, the first songs stay and Tide offers a retry.
+- Jams: guests hear the host's skips, seeks and pauses sooner, most of all on
+  slow connections.
+- Jams survive short connection drops. The host's room stays open for almost two
+  minutes and guests keep their place for 30 seconds, instead of the Jam ending
+  after a few failed attempts.
 - Playing a song Tide had not prepared, right after one it had, starts over a
   second sooner. Its first try always failed before.
 - Going back to a song you played recently, or clicking it again, starts almost
