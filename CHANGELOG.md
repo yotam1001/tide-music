@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.1 - 2026-12-28
+
 - Windows: sign-ins made in Tide's Google window should no longer expire within
   hours. If yours keeps expiring, sign in once more after updating.
 - The song you left off on starts much faster when you press Play after opening
