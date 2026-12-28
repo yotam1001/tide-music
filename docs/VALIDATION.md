@@ -10,7 +10,7 @@ than OS context menus or row-expanding action bars. Removing a queue track is
 now a menu action; reordering still uses the existing drag handles. Brand assets and existing color
 literals are retained. See [the UI review](UI_REVIEW.md).
 
-`cargo test -p tide-music --test ui_chrome` exercises real Slint pointer and
+`cargo test -p tide-music --test ui ui_chrome` exercises real Slint pointer and
 keyboard input with the software renderer: theme without an account, hover
 feedback, settings/account isolation, Escape and outside-click dismissal,
 keyboard song actions, fixed list geometry, popup surface colors in both themes,

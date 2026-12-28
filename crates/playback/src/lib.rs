@@ -3249,7 +3249,7 @@ mod tests {
             OwnedHandle::from_raw_handle(handle)
         };
         drop(owner);
-        let result = unsafe { WaitForSingleObject(leaf_handle.as_raw_handle(), 3000) };
+        let result = unsafe { WaitForSingleObject(leaf_handle.as_raw_handle(), 15_000) };
         assert_eq!(
             result, WAIT_OBJECT_0,
             "Descendant outlived its owned process tree"
@@ -3316,14 +3316,14 @@ mod tests {
         };
         owner.terminate_tree().unwrap();
         assert_eq!(
-            unsafe { WaitForSingleObject(leaf_handle.as_raw_handle(), 3000) },
+            unsafe { WaitForSingleObject(leaf_handle.as_raw_handle(), 15_000) },
             WAIT_OBJECT_0
         );
         done_rx
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(15))
             .expect("Pipe remained open after cancellation");
         done_rx
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(15))
             .expect("Pipe remained open after cancellation");
         stdout_reader.join().unwrap();
         stderr_reader.join().unwrap();

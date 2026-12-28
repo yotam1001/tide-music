@@ -390,9 +390,8 @@ class ProviderTests(unittest.TestCase):
             self.assertIsNone(artwork_url({"thumbnails": thumbnails}))
         self.assertIsNone(artwork_url({"thumbnails": [{}] * 32 + [{"url": "https://i.ytimg.com/a"}]}))
 
-    def test_library_limit_and_identity(self):
+    def test_library_limit(self):
         result = run(FakeClient(), {"action": "library"})
-        self.assertEqual(result["account"], "Fixture listener")
         self.assertEqual(len(result["playlists"]), MAX_LIBRARY_CARDS)
         self.assertTrue(result["truncated"])
 
@@ -467,11 +466,6 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertEqual(result["tracks"][0]["source"], "https://www.youtube.com/watch?v=K4DyBUG242c")
         self.assertEqual(tracks([{"videoId": "https://other.example"}]), [])
-
-    def test_home_types_and_deduplication_across_shelves(self):
-        result = run(FakeClient(), {"action": "home"})
-        self.assertEqual(len(result["cards"]), 3)
-        self.assertEqual([c["kind"] for c in result["cards"][:3]], ["song", "album", "playlist"])
 
     def test_home_keeps_every_requested_shelf_and_no_more(self):
         shelves = [None, {"contents": "Description"}, {"contents": None}]

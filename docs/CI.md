@@ -12,7 +12,7 @@ The generated native interface was also included separately by the player and ni
 
 ```mermaid
 flowchart LR
-  A[Feature PR: scripts, tests, Clippy, Mac and Linux Rust and playback] --> B[Merge to main: native Jam probes]
+  A[Feature PR: scripts, Windows and Linux tests, Clippy, Linux playback] --> B[Merge to main: native Jam probes]
   B --> R[Release PR merge: build installer]
   R --> D[Real install, update, reopen, playback, removal]
   D --> G[Release validation]
@@ -22,9 +22,11 @@ flowchart LR
 - Scripts, provider tests, privacy scanning and browser tests run separately from Rust. A failure can be retried without rebuilding Rust.
 - Each check runs at one stage. The full workspace suite and Clippy run on the PR with native Jams enabled and are not repeated after merge. Private-input cancellation, dependency isolation and callback ownership probes run after feature merges to `main`.
 - A release merge only builds the installer and runs the real installed-app test. `release_tide.py` refuses to merge the release PR until the Windows run on the current `main` commit is green.
-- PRs build a Mac bundle only when Mac packaging files change (`macos-bundle.yml`). The release tag always builds and verifies both DMGs, so a Mac release-build failure can first appear there, while the release is still a draft.
+- Pull requests do not test the Mac. Start **macOS checks** (and **macOS bundle** for packaging changes) by hand once in a while, ideally before a release. The release tag always builds and verifies both DMGs, so a Mac build failure can first appear there, while the release is still a draft. If GitHub cancels a job after 15 minutes with "not acquired by Runner", it had no free Mac: rerun it.
 - PRs build the Linux packages, and install the `.deb` on clean Ubuntu and Debian systems, only when Linux packaging files change (`linux-package.yml`). The release tag always builds both packages and installs the `.deb` once.
-- Mac and Linux Rust and playback checks run on feature PRs, limited to code relevant to each system. Release PRs skip them because they only change the version and changelog. Confirm they passed on the PRs being shipped.
+- On Windows and Linux, Clippy and the tests are separate parallel jobs, because neither can reuse the other's build.
+- Linux Rust and playback checks run on feature PRs, limited to code that differs on Linux. Release PRs and changes to Markdown, `docs/` or `video/` skip them. Confirm they passed on the PRs being shipped.
+- Interface tests share one program, `cargo test -p tide-music --test ui`. Animations follow a clock the test moves (`tests/ui/support.rs`), never real sleeps. `lyrics_effects` stays separate because it measures the memory of its whole process.
 - The Homebrew developer build and the audit of published Mac downloads run only when **macOS checks** is started manually.
 - The standalone relay/container/native-clock jobs remain in the Jam workflow.
 - PR commits run once through `pull_request`; branch pushes and tags do not trigger duplicate checks. Main pushes and explicit manual dispatch remain supported.
@@ -33,7 +35,18 @@ flowchart LR
 
 Publication requires successful **Release validation**, successful applicable Jam workflow jobs, exact source/artifact matching, package/privacy checks and publisher-signature verification. Signing remains local to the maintainer; no publisher private key is placed in Actions. Published installers and tags are not overwritten by CI artifact replacement.
 
+## Tests with a track record
+
+Between 25 November and 25 December 2026 these caught a real mistake, and the code was changed because of them. Keep them, even when they are inconvenient:
+
+- `native_audio_preferences_probe`: an mpv version that rejects Tide's audio filter, and a missed fade step reported as an audio error.
+- `song_menu_ignores_artwork_and_closes_for_another_song`: lists rebuilt when a cover arrived, which closed the open menu.
+- `test_client_sets_browser_auth_marker_and_network_timeout`, `test_lrclib_rate_limit_is_returned_for_shared_cooldown` and `test_searches_for_timed_record_when_youtube_has_no_lyrics_link`: a shared-connection speedup that broke lyrics and sign-in requests.
+- The clean-system `.deb` install job: a package that could not open its window.
+
 ## Caching and disk use
+
+A pull request can only read caches saved by itself or by `main`, so only runs on `main` save the Windows and Linux dependency caches. `linux.yml` runs on `main` when dependencies change, and weekly, for that reason alone. Copies saved by each PR would exceed GitHub's 10 GB limit and evict the shared ones.
 
 Rust dependency caching stays on GitHub-hosted runners. Incremental builds remain disabled, and this change does not create a local `target` directory or turn on caching of workspace debug binaries. Rust dependency caches may be saved on failure so retries can reuse dependencies; every validation still runs.
 

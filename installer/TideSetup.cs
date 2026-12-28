@@ -281,7 +281,7 @@ namespace TideSetup {
                 errorDetails.Text = error.Message; errorDetails.Visible = true; errorDetails.BringToFront();
             }
         }
-        internal static Process StartPlayer(string executable, bool account) {
+        internal static Process StartPlayer(string executable, bool account, int settleMilliseconds = 1000) {
             var player = Process.Start(new ProcessStartInfo {
                 FileName = executable, Arguments = account ? "--connect-account" : "",
                 // Shell launch detaches the interactive player from setup's
@@ -290,7 +290,7 @@ namespace TideSetup {
                 WorkingDirectory = Path.GetDirectoryName(executable), UseShellExecute = true
             });
             if (player == null) throw new IOException("Windows did not start Tide. Retry Open Tide.");
-            if (player.WaitForExit(1000)) {
+            if (player.WaitForExit(settleMilliseconds)) {
                 var code = player.ExitCode; player.Dispose();
                 throw new IOException("Tide closed during startup (exit " + code + "). Retry Open Tide or open it from Start.");
             }

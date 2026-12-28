@@ -392,7 +392,7 @@ fn settings_theme_account_and_song_menu_remain_independent() {
         Some((0, true)),
         "keyboard menu action must target the selected song"
     );
-    for light in [false, true] {
+    for &light in crate::support::themes() {
         ui.set_light_mode(light);
         draw(&window, 1140, 800);
         click(&ui, 1107.0, 414.0);
