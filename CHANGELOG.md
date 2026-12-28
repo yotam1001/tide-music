@@ -10,6 +10,8 @@
 - Mac: Mini player in the Dock menu shows Tide when it is hidden, and Help opens
   the guide.
 - Long playlists with Hebrew, Cyrillic or Japanese titles load.
+- Playing a song Tide had not prepared, right after one it had, starts over a
+  second sooner. Its first try always failed before.
 
 ## 1.0.0 - 2026-12-22
 
