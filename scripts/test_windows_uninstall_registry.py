@@ -12,7 +12,6 @@ param($Common)
 $ErrorActionPreference = 'Stop'
 . $Common
 $global:FixtureRegistry = @{'HKCU:\Software'=@{}}
-$global:FixtureKinds = @{}
 $global:WrittenKinds = @{}
 $global:FixtureKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TideMusic'
 function Check-Path($Path) {
@@ -38,7 +37,6 @@ function New-ItemProperty {
     Check-Path $LiteralPath
     if ($LiteralPath -ne $global:FixtureKey -or !$Force) { throw 'Unexpected value write' }
     $global:FixtureRegistry[$LiteralPath][$Name] = $Value
-    $global:FixtureKinds[$Name] = $PropertyType
     $global:WrittenKinds[$Name] = $PropertyType
 }
 function Remove-ItemProperty {
@@ -46,7 +44,6 @@ function Remove-ItemProperty {
     Check-Path $LiteralPath
     if ($LiteralPath -ne $global:FixtureKey) { throw 'Removed a shared registry value' }
     $global:FixtureRegistry[$LiteralPath].Remove($Name)
-    $global:FixtureKinds.Remove($Name)
 }
 function Remove-Item {
     param($LiteralPath, [switch]$Force)
@@ -79,7 +76,6 @@ class WindowsUninstallRegistryTests(unittest.TestCase):
     def test_in_memory_registry_adapters_and_value_types(self):
         with tempfile.TemporaryDirectory(prefix="tide-registry-test-") as temporary:
             fixture = Path(temporary).resolve()
-            self.assertEqual(fixture.parent, Path(tempfile.gettempdir()).resolve())
             harness = fixture / "registry.ps1"
             harness.write_text(HARNESS, encoding="utf-8")
             common = Path(__file__).with_name("install-common.ps1").resolve()

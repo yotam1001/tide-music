@@ -54,9 +54,7 @@ class BuildBudgetTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             shutil.copyfile(SCRIPTS / "cargo-local.ps1", scripts / "cargo-local.ps1")
-            shutil.copyfile(SCRIPTS / "build-budget.ps1", scripts / "real-budget.ps1")
             (scripts / "build-budget.ps1").write_text("""
-. (Join-Path $PSScriptRoot 'real-budget.ps1')
 function Assert-TideBuildBudget([string]$TargetDirectory) {
     $low = $env:TIDE_TEST_LOW_SPACE -eq 'yes' -or
         ($env:TIDE_TEST_LOW_SPACE -eq 'after' -and (Test-Path -LiteralPath $env:TIDE_TEST_MARKER))

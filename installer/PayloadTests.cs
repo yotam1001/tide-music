@@ -34,17 +34,13 @@ internal static class PayloadTests {
             if (mutation == "duplicate") zip.CreateEntry("LICENSE");
             if (mutation == "case") zip.CreateEntry("license");
             if (mutation == "partial") manifest.Clear();
-            if (mutation == "host" || mutation == "host-native") {
-                foreach (var name in new string[] { "tide-session-host.exe", "scripts/setup-browser-companion.ps1", "docs/BROWSER_COMPANION.md" }) {
-                    var data = Encoding.UTF8.GetBytes("public fixture");
-                    using (var stream = zip.CreateEntry(name).Open()) stream.Write(data, 0, data.Length);
-                    using (var stream = new MemoryStream(data)) manifest.Append(Payload.Hash(stream)).Append("  ").Append(name).Append('\n');
-                }
-            }
-            if (mutation == "native" || mutation == "host-native") {
-                var data = Encoding.UTF8.GetBytes("public fixture, never executed");
-                using (var stream = zip.CreateEntry("tide-login.exe").Open()) stream.Write(data, 0, data.Length);
-                using (var stream = new MemoryStream(data)) manifest.Append(Payload.Hash(stream)).Append("  tide-login.exe\n");
+            var optional = new List<string>();
+            if (mutation == "host" || mutation == "host-native") optional.AddRange(new string[] { "tide-session-host.exe", "scripts/setup-browser-companion.ps1", "docs/BROWSER_COMPANION.md" });
+            if (mutation == "native" || mutation == "host-native") optional.Add("tide-login.exe");
+            foreach (var name in optional) {
+                var data = Encoding.UTF8.GetBytes("public fixture");
+                using (var stream = zip.CreateEntry(name).Open()) stream.Write(data, 0, data.Length);
+                using (var stream = new MemoryStream(data)) manifest.Append(Payload.Hash(stream)).Append("  ").Append(name).Append('\n');
             }
             using (var writer = new StreamWriter(zip.CreateEntry("SHA256SUMS.txt").Open())) writer.Write(manifest);
         }

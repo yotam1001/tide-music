@@ -444,41 +444,26 @@ impl Drop for MediaSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+    };
     const THUMBNAIL_FIXTURE: &[u8] = &[
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
         0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0,
         3, 1, 1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
 
-    #[test]
-    fn rejects_invalid_window_without_creating_a_session() {
-        assert!(start(std::ptr::null_mut(), |_| {}).is_err());
-    }
-
-    #[test]
-    #[ignore = "requires an interactive Windows desktop; no physical keys injected"]
-    fn native_window_session_lifecycle() {
-        use windows::core::w;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
-        };
-        let _test_apartment = Apartment::initialize().unwrap();
-
-        struct TestWindow(HWND);
-        impl Drop for TestWindow {
-            fn drop(&mut self) {
-                // SAFETY: This test owns the live HWND on this thread.
-                let _ = unsafe { DestroyWindow(self.0) };
-            }
-        }
-        // SAFETY: STATIC is a built-in window class. This creates an invisible
-        // top-level window on the test thread with no retained Rust pointers.
-        let window = TestWindow(
-            unsafe {
+    /// A hidden top-level window, destroyed on drop by the thread that owns it.
+    struct TestWindow(HWND);
+    impl TestWindow {
+        fn new(title: PCWSTR) -> Self {
+            // SAFETY: STATIC is a built-in class; no Rust pointers are retained.
+            let window = unsafe {
                 CreateWindowExW(
                     WINDOW_EX_STYLE(0),
                     w!("STATIC"),
-                    w!("Tide media integration test"),
+                    title,
                     WS_OVERLAPPEDWINDOW,
                     0,
                     0,
@@ -489,9 +474,28 @@ mod tests {
                     None,
                     None,
                 )
-            }
-            .unwrap(),
-        );
+            };
+            Self(window.unwrap())
+        }
+    }
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            // SAFETY: This test owns the live HWND on this thread.
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_window_without_creating_a_session() {
+        assert!(start(std::ptr::null_mut(), |_| {}).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop; no physical keys injected"]
+    fn native_window_session_lifecycle() {
+        let _test_apartment = Apartment::initialize().unwrap();
+
+        let window = TestWindow::new(w!("Tide media integration test"));
         let mut session = start(window.0 .0, |_| {}).unwrap();
         assert!(session.controls.IsEnabled().unwrap());
         assert!(session.button_token.is_some());
@@ -503,8 +507,7 @@ mod tests {
             MediaPlaybackStatus::Playing
         );
         // A memory-only reference must survive the source buffer's lifetime.
-        let png = THUMBNAIL_FIXTURE;
-        session.set_thumbnail(Some(png)).unwrap();
+        session.set_thumbnail(Some(THUMBNAIL_FIXTURE)).unwrap();
         assert!(session.display.Thumbnail().is_ok());
         assert!(session
             .set_thumbnail(Some(&vec![0; 128 * 1024 + 1]))
@@ -552,40 +555,12 @@ mod tests {
     fn broker_commands_reach_unfocused_window_once() {
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
-        use windows::core::w;
         use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, DispatchMessageW, GetForegroundWindow, PeekMessageW,
-            TranslateMessage, MSG, PM_REMOVE, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+            DispatchMessageW, GetForegroundWindow, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
         };
 
-        struct TestWindow(HWND);
-        impl Drop for TestWindow {
-            fn drop(&mut self) {
-                // SAFETY: This test owns the HWND on its creating thread.
-                let _ = unsafe { DestroyWindow(self.0) };
-            }
-        }
-        // SAFETY: STATIC is a built-in class; no Rust pointers are retained.
-        let window = TestWindow(
-            unsafe {
-                CreateWindowExW(
-                    WINDOW_EX_STYLE(0),
-                    w!("STATIC"),
-                    w!("Tide unfocused media broker test"),
-                    WS_OVERLAPPEDWINDOW,
-                    0,
-                    0,
-                    1,
-                    1,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            }
-            .unwrap(),
-        );
+        let window = TestWindow::new(w!("Tide unfocused media broker test"));
         // The owner is never shown or activated; another window keeps focus.
         assert_ne!(unsafe { GetForegroundWindow() }, window.0);
         let title = format!("Tide broker test {}", std::process::id());

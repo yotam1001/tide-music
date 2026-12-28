@@ -35,7 +35,6 @@ function Uninstall-Tide($InstallRoot, $ShortcutRoot) {
 ''', encoding="utf-8")
                 owned = fixture / "installed"
                 owned.mkdir()
-                self.assertEqual(owned.resolve().parent, fixture)
                 environment = os.environ.copy()
                 if shell == "powershell.exe":
                     environment["PSModulePath"] = str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/Modules")

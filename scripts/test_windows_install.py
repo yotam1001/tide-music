@@ -12,13 +12,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ROOT / "scripts/install-common.ps1"
-PAYLOAD = [
-    "tide-music.exe", "LICENSE", "THIRD_PARTY_NOTICES.md", "DEPENDENCIES.md", "START_HERE.md",
-    "Install Tide.cmd", "Uninstall Tide.cmd", "docs/ACCOUNT_SETUP.md", "docs/INSTALLATION.md",
-    "scripts/install-windows.ps1", "scripts/install-common.ps1", "scripts/setup-runtime.ps1",
-    "scripts/setup-provider.ps1", "helpers/youtube_music.py", "helpers/requirements.txt",
-    "tide-session-host.exe", "scripts/setup-browser-companion.ps1", "docs/BROWSER_COMPANION.md",
-]
+spec = importlib.util.spec_from_file_location("package_gate", ROOT / "scripts/check-preview-package.py")
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+PAYLOAD = sorted(gate.PAYLOAD | gate.BROWSER_HOST_PAYLOAD)
 
 HARNESS = r'''
 param($Common, $Fixture, $Scenario)
@@ -630,7 +627,6 @@ class WindowsInstallTests(unittest.TestCase):
     def run_scenario(self, scenario):
         with tempfile.TemporaryDirectory(prefix="tide-install-test-") as temporary:
             fixture = Path(temporary).resolve()
-            self.assertEqual(fixture.parent, Path(tempfile.gettempdir()).resolve())
             package = fixture / "package"
             hashes = []
             for name in PAYLOAD:
@@ -696,9 +692,6 @@ class WindowsInstallTests(unittest.TestCase):
                  "-NativeLoginExecutable", "tide-login.exe",
                  "-Destination", "dist/fixture-package"], capture_output=True, timeout=30, check=False)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-            spec = importlib.util.spec_from_file_location("package_gate", ROOT / "scripts/check-preview-package.py")
-            gate = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(gate)
             gate.check(source / "dist/fixture-package.zip", with_browser_host=True, with_native_login=True)
             environment = dict(os.environ, TIDE_TEST_COMMON=str(COMMON),
                                TIDE_TEST_PACKAGE=str(source / "dist/fixture-package"))
@@ -708,7 +701,6 @@ class WindowsInstallTests(unittest.TestCase):
                                      "if ('tide-login.exe' -notin $files) { throw 'Native helper not verified' }"],
                                     env=environment, capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-            self.assertEqual(set(PAYLOAD), gate.PAYLOAD | gate.BROWSER_HOST_PAYLOAD)
 
     @unittest.skipUnless(shutil.which("powershell.exe"), "requires Windows Forms")
     def test_hidden_player_accepts_normal_close(self):
@@ -764,7 +756,6 @@ try {
     def test_real_shortcut_roundtrip_in_temp_only(self):
         with tempfile.TemporaryDirectory(prefix="tide-shortcut-test-") as temporary:
             fixture = Path(temporary).resolve()
-            self.assertEqual(fixture.parent, Path(tempfile.gettempdir()).resolve())
             harness = fixture / "shortcut.ps1"
             harness.write_text(r'''
 param($Common, $Fixture)

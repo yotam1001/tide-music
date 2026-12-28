@@ -31,12 +31,14 @@ class FakeClient:
     def get_liked_songs(self, limit):
         return self.get_playlist("LM", limit)
 
-    def get_home(self, limit):
-        return [{"title": "For you", "contents": [
-            {"videoId": "K4DyBUG242c", "title": "Song"},
-            {"type": "album", "browseId": "MPREfixture", "title": "Album"},
-            {"playlistId": "PLfixture", "title": "Mix"},
-        ] * 20}] * 4
+
+def run_main(payload):
+    """Send main() one request on a fake stdin and return what it printed."""
+    stdin = SimpleNamespace(buffer=io.BytesIO(payload))
+    stdout = io.StringIO()
+    with patch("youtube_music.sys.stdin", stdin), patch("youtube_music.sys.stdout", stdout):
+        main()
+    return stdout.getvalue()
 
 
 class ArtistTests(unittest.TestCase):
@@ -861,13 +863,10 @@ class LoginTests(unittest.TestCase):
     def test_refreshed_headers_only_return_with_successful_data(self):
         for result in [{"type": "home", "cards": []}, {"type": "error", "code": "request"}]:
             session = SimpleNamespace(close=MagicMock(), _tide_refreshed_headers={"cookie": "fixture"})
-            stdin = SimpleNamespace(buffer=io.BytesIO(b'{"action":"home","headers":{}}'))
-            stdout = io.StringIO()
-            with patch("youtube_music.sys.stdin", stdin), patch("youtube_music.sys.stdout", stdout), \
-                    patch("youtube_music.create_client", return_value=(object(), session)), \
+            with patch("youtube_music.create_client", return_value=(object(), session)), \
                     patch("youtube_music.run", return_value=result.copy()):
-                main()
-            self.assertEqual("refreshed_headers" in json.loads(stdout.getvalue()), result["type"] != "error")
+                output = run_main(b'{"action":"home","headers":{}}')
+            self.assertEqual("refreshed_headers" in json.loads(output), result["type"] != "error")
             session.close.assert_called_once()
 
     def test_removal_only_deletes_owned_child_profile(self):
@@ -881,13 +880,10 @@ class LoginTests(unittest.TestCase):
             self.assertFalse(profile.exists())
 
     def test_connect_dispatches_before_provider_imports(self):
-        stdin = SimpleNamespace(buffer=io.BytesIO(b'{"action":"connect","directory":"fixture"}'))
-        stdout = io.StringIO()
-        with patch("youtube_music.sys.stdin", stdin), patch("youtube_music.sys.stdout", stdout), \
-                patch("youtube_music.connect", return_value={"type": "error", "code": "login_closed"}) as handler:
-            main()
+        with patch("youtube_music.connect", return_value={"type": "error", "code": "login_closed"}) as handler:
+            output = run_main(b'{"action":"connect","directory":"fixture"}')
         handler.assert_called_once_with("fixture")
-        self.assertEqual(json.loads(stdout.getvalue()), {"type": "error", "code": "login_closed"})
+        self.assertEqual(json.loads(output), {"type": "error", "code": "login_closed"})
 
     def test_connect_opens_normal_fresh_profile_and_preserves_session_on_locks(self):
         expected = {"type": "session", "headers": {"cookie": "fixture"}}
@@ -992,13 +988,10 @@ class LoginTests(unittest.TestCase):
             remove.assert_not_called()
 
     def test_existing_connect_dispatches_private_payload(self):
-        stdin = SimpleNamespace(buffer=io.BytesIO(b'{"action":"connect_existing","database":"fixture"}'))
-        stdout = io.StringIO()
-        with patch("youtube_music.sys.stdin", stdin), patch("youtube_music.sys.stdout", stdout), \
-                patch("youtube_music.connect_existing", return_value={"type": "error", "code": "profile"}) as handler:
-            main()
+        with patch("youtube_music.connect_existing", return_value={"type": "error", "code": "profile"}) as handler:
+            output = run_main(b'{"action":"connect_existing","database":"fixture"}')
         handler.assert_called_once_with("fixture", 0)
-        self.assertEqual(json.loads(stdout.getvalue()), {"type": "error", "code": "profile"})
+        self.assertEqual(json.loads(output), {"type": "error", "code": "profile"})
 
     def test_account_switch_verifies_zero_and_one_without_mutating_current_headers(self):
         current = {"cookie": "__Secure-3PAPISID=fixture", "x-goog-authuser": "0"}
@@ -1037,27 +1030,20 @@ class LoginTests(unittest.TestCase):
             self.assertEqual(current[channel_header], "123")
 
     def test_account_switch_dispatches_private_payload_before_client_creation(self):
-        stdin = SimpleNamespace(buffer=io.BytesIO(b'{"action":"switchaccount","headers":{},"index":1}'))
-        stdout = io.StringIO()
-        with patch("youtube_music.sys.stdin", stdin), patch("youtube_music.sys.stdout", stdout), \
-                patch("youtube_music.switch_account", return_value={"type": "error", "code": "session"}) as handler, \
+        with patch("youtube_music.switch_account", return_value={"type": "error", "code": "session"}) as handler, \
                 patch("youtube_music.create_client") as create:
-            main()
+            output = run_main(b'{"action":"switchaccount","headers":{},"index":1}')
         handler.assert_called_once_with({}, 1)
         create.assert_not_called()
-        self.assertEqual(json.loads(stdout.getvalue()), {"type": "error", "code": "session"})
+        self.assertEqual(json.loads(output), {"type": "error", "code": "session"})
 
 
     def test_browser_import_is_verified_before_returning_credentials(self):
         headers = {"cookie": "__Secure-3PAPISID=fixture", "x-goog-authuser": "1", "x-goog-pageid": "123"}
         for accepted in (False, True):
-            stdin = SimpleNamespace(buffer=io.BytesIO(json.dumps({"action": "verify_import", "headers": headers}).encode()))
-            stdout = io.StringIO()
-            with patch("youtube_music.sys.stdin", stdin), patch("youtube_music.sys.stdout", stdout), \
-                    patch("youtube_music.validate_session", return_value=accepted) as verify:
-                main()
+            with patch("youtube_music.validate_session", return_value=accepted) as verify:
+                result = json.loads(run_main(json.dumps({"action": "verify_import", "headers": headers}).encode()))
             verify.assert_called_once()
-            result = json.loads(stdout.getvalue())
             if accepted:
                 self.assertEqual(result["type"], "session")
                 self.assertEqual(result["headers"]["x-goog-pageid"], "123")
@@ -1071,13 +1057,10 @@ class LoginTests(unittest.TestCase):
             ("private fixture cookie", "request"),
             ("Server returned HTTP 403: private fixture cookie", "session"),
         ]:
-            stdin = SimpleNamespace(buffer=io.BytesIO(json.dumps({"action": "verify_import", "headers": headers}).encode()))
-            stdout = io.StringIO()
-            with patch("youtube_music.sys.stdin", stdin), patch("youtube_music.sys.stdout", stdout), \
-                    patch("youtube_music.validate_session", side_effect=RuntimeError(message)):
-                main()
-            self.assertEqual(json.loads(stdout.getvalue()), {"type": "error", "code": code})
-            self.assertNotIn("fixture", stdout.getvalue())
+            with patch("youtube_music.validate_session", side_effect=RuntimeError(message)):
+                output = run_main(json.dumps({"action": "verify_import", "headers": headers}).encode())
+            self.assertEqual(json.loads(output), {"type": "error", "code": code})
+            self.assertNotIn("fixture", output)
 
 @unittest.skipUnless(all(importlib.util.find_spec(name) for name in ("requests", "ytmusicapi")),
                      "needs the packaged helper runtime")
