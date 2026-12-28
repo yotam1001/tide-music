@@ -97,6 +97,17 @@ class MacOSCompanionSetupTests(unittest.TestCase):
             setup.unregister(self.home, ["firefox"])
         self.assertEqual(json.loads(foreign.read_text(encoding="utf-8"))["name"], "someone.else")
 
+    def test_foreign_manifest_leaves_allowlist_and_other_browsers_unchanged(self):
+        foreign = setup._manifest_path(self.home, "edge")
+        foreign.parent.mkdir(parents=True)
+        for content in ('{"name":"someone.else"}', "not json"):
+            foreign.write_text(content, encoding="utf-8")
+            with self.subTest(content=content), self.assertRaises(setup.SetupError):
+                setup.register(self.home, ["chrome", "edge", "firefox"], self.host, self.ext_id)
+            self.assertFalse(setup._policy_path(self.home).exists())
+            self.assertFalse(setup._manifest_path(self.home, "chrome").exists())
+            self.assertEqual(foreign.read_text(encoding="utf-8"), content)
+
     def test_refuses_non_executable_or_wrong_name_host(self):
         wrong = self.root / "other-bin"
         wrong.write_text("#!/bin/sh\n", encoding="utf-8")

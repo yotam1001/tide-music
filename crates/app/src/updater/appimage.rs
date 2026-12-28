@@ -10,7 +10,10 @@ use std::{
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc, Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -43,15 +46,23 @@ fn replaceable(image: &Path, mount: &Path, executable: &Path) -> Option<PathBuf>
     (unsafe { libc::access(folder_c.as_ptr(), libc::W_OK) } == 0).then(|| image.to_owned())
 }
 
+const CANCELLED: &str = "Installing the update was cancelled";
+
 /// Copy `source` beside `target`, make it executable, flush it, and rename it
 /// over `target`. Nothing changes at `target` unless every step succeeds.
-fn install_file(source: &Path, target: &Path) -> Result<(), String> {
+fn install_file(source: &Path, target: &Path, cancelled: &AtomicBool) -> Result<(), String> {
+    static ATTEMPT: AtomicU32 = AtomicU32::new(0);
     let folder = target.parent().ok_or("Invalid AppImage location")?;
     let name = target
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("Invalid AppImage name")?;
-    let temporary = folder.join(format!(".{name}.update-{}", std::process::id()));
+    // An attempt that was given up may still be finishing its last write.
+    let temporary = folder.join(format!(
+        ".{name}.update-{}-{}",
+        std::process::id(),
+        ATTEMPT.fetch_add(1, Ordering::Relaxed)
+    ));
     let _ = fs::remove_file(&temporary);
     let result = (|| {
         let mut input = File::open(source).map_err(|_| "Could not open the verified update")?;
@@ -66,6 +77,9 @@ fn install_file(source: &Path, target: &Path) -> Result<(), String> {
         let mut buffer = [0; 64 * 1024];
         let mut copied = 0u64;
         loop {
+            if cancelled.load(Ordering::Acquire) {
+                return Err(CANCELLED);
+            }
             let count = input
                 .read(&mut buffer)
                 .map_err(|_| "Could not read the verified update")?;
@@ -86,6 +100,9 @@ fn install_file(source: &Path, target: &Path) -> Result<(), String> {
         output
             .sync_all()
             .map_err(|_| "Could not finish saving the update")?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(CANCELLED);
+        }
         Ok(())
     })();
     if let Err(error) = result {
@@ -146,6 +163,16 @@ fn relaunch(target: &Path) -> Result<(), String> {
 pub(super) struct Pending {
     receiver: mpsc::Receiver<Result<(), String>>,
     deadline: Instant,
+    target: PathBuf,
+    cancelled: Arc<AtomicBool>,
+}
+
+/// Giving up (a timeout, or closing the update) also stops the copy, so it
+/// cannot replace Tide or restart it later.
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
 }
 
 impl Pending {
@@ -155,22 +182,25 @@ impl Pending {
         )?;
         let source = path.to_owned();
         let (sender, receiver) = mpsc::sync_channel(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (stop, image) = (cancelled.clone(), target.clone());
         std::thread::Builder::new()
             .name("tide-appimage-update".into())
             .spawn(move || {
-                let result = install_file(&source, &target).and_then(|()| relaunch(&target));
-                let _ = sender.send(result);
+                let _ = sender.send(install_file(&source, &image, &stop));
             })
             .map_err(|_| "Could not start installing the update. Retry Restart.")?;
         Ok(Self {
             receiver,
             deadline: Instant::now() + Duration::from_secs(120),
+            target,
+            cancelled,
         })
     }
 
     pub(super) fn poll(&mut self) -> Option<Result<(), String>> {
         match self.receiver.try_recv() {
-            Ok(result) => Some(result),
+            Ok(result) => Some(result.and_then(|()| relaunch(&self.target))),
             Err(mpsc::TryRecvError::Disconnected) => {
                 Some(Err("The update stopped unexpectedly. Retry Restart.".into()))
             }
@@ -214,7 +244,7 @@ mod tests {
         let source = dir.path().join("staged");
         fs::write(&target, b"old image").unwrap();
         fs::write(&source, b"new image").unwrap();
-        install_file(&source, &target).unwrap();
+        install_file(&source, &target, &AtomicBool::new(false)).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new image");
         assert_eq!(
             fs::metadata(&target).unwrap().permissions().mode() & 0o777,
@@ -227,7 +257,16 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty());
         // A missing source leaves the working image untouched.
-        assert!(install_file(&dir.path().join("missing"), &target).is_err());
+        assert!(install_file(
+            &dir.path().join("missing"),
+            &target,
+            &AtomicBool::new(false)
+        )
+        .is_err());
+        // Neither does an attempt that was given up.
+        fs::write(&source, b"later image").unwrap();
+        assert!(install_file(&source, &target, &AtomicBool::new(true)).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"new image");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }

@@ -581,6 +581,12 @@ trait SessionKeyStore: Send + Sync {
     fn load_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str>;
     fn load_or_create_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, &'static str>;
     fn delete_key(&self) -> Result<(), &'static str>;
+    /// A second key that may have sealed the session instead of `load_key`'s.
+    fn load_other_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
+        Ok(None)
+    }
+    /// The other key opened the session: make it the only one.
+    fn keep_other_key(&self, _key: &[u8; 32]) {}
 }
 
 #[cfg(target_os = "macos")]
@@ -829,6 +835,21 @@ impl LinuxKeyStore {
         }
     }
 
+    fn store_in_keyring(key: &[u8; 32]) -> Option<Result<(), &'static str>> {
+        Self::with_keyring(|collection| {
+            collection
+                .create_item(
+                    "Tide Music account session key",
+                    std::collections::HashMap::from(SECRET_ATTRIBUTES),
+                    key,
+                    true,
+                    "application/octet-stream",
+                )
+                .map(drop)
+                .map_err(|_| "Could not store the account session key in your keyring")
+        })
+    }
+
     fn key_file() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_DATA_HOME")
             .filter(|dir| !dir.is_empty())
@@ -902,19 +923,7 @@ impl SessionKeyStore for LinuxKeyStore {
         SystemRandom::new()
             .fill(&mut *key)
             .map_err(|_| "Could not generate account session key")?;
-        let stored = Self::with_keyring(|collection| {
-            collection
-                .create_item(
-                    "Tide Music account session key",
-                    std::collections::HashMap::from(SECRET_ATTRIBUTES),
-                    &*key,
-                    true,
-                    "application/octet-stream",
-                )
-                .map(drop)
-                .map_err(|_| "Could not store the account session key in your keyring")
-        });
-        match stored {
+        match Self::store_in_keyring(&key) {
             Some(result) => result?,
             None => Self::write_key_file(&key)?,
         }
@@ -942,6 +951,20 @@ impl SessionKeyStore for LinuxKeyStore {
             }
         }
         Ok(())
+    }
+
+    /// Signing in while the keyring was away stored a newer key in the file.
+    fn load_other_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
+        Self::read_key_file()
+    }
+
+    fn keep_other_key(&self, key: &[u8; 32]) {
+        // Keep the file unless the keyring now really holds the same key.
+        if matches!(Self::store_in_keyring(key), Some(Ok(()))) {
+            if let Some(path) = Self::key_file() {
+                let _ = fs::remove_file(path);
+            }
+        }
     }
 }
 
@@ -2215,7 +2238,11 @@ fn remove_stale_leases(directory: &Path) {
             name.strip_prefix("login-")
         } else {
             name.strip_prefix("playback-")
-                .and_then(|s| s.strip_suffix(".txt"))
+                // `.pending` is a copy a crash left before its final rename.
+                .and_then(|s| {
+                    s.strip_suffix(".txt")
+                        .or_else(|| s.strip_suffix(".pending"))
+                })
         }) else {
             continue;
         };
@@ -2274,7 +2301,11 @@ fn remove_stale_leases(directory: &Path) {
             name.strip_prefix("login-")
         } else {
             name.strip_prefix("playback-")
-                .and_then(|s| s.strip_suffix(".txt"))
+                // `.pending` is a copy a crash left before its final rename.
+                .and_then(|s| {
+                    s.strip_suffix(".txt")
+                        .or_else(|| s.strip_suffix(".pending"))
+                })
         }) else {
             continue;
         };
@@ -2459,6 +2490,25 @@ fn tokenize_curl_posix(text: &str) -> Result<ZeroizedTokens, &'static str> {
                                 if let Ok(byte) = u8::from_str_radix(&hex, 16) {
                                     current.push(byte as char);
                                 }
+                            }
+                            // Chrome writes characters such as `!` as \u0021.
+                            'u' | 'U' => {
+                                let most = if esc == 'u' { 4 } else { 8 };
+                                let mut hex = String::with_capacity(most);
+                                while hex.len() < most {
+                                    let Some(&digit) =
+                                        chars.peek().filter(|digit| digit.is_ascii_hexdigit())
+                                    else {
+                                        break;
+                                    };
+                                    hex.push(digit);
+                                    chars.next();
+                                }
+                                let character = u32::from_str_radix(&hex, 16)
+                                    .ok()
+                                    .and_then(char::from_u32)
+                                    .ok_or("Session cURL command has an invalid character")?;
+                                current.push(character);
                             }
                             other => current.push(other),
                         }
@@ -2824,6 +2874,11 @@ fn cookie_jar(cookie: &str) -> Result<String, &'static str> {
         {
             return Err("Session cookie is malformed");
         }
+        // An empty cookie carries nothing, but a jar holding one is refused as
+        // a whole, which would stop every later sign-in renewal.
+        if value.is_empty() {
+            continue;
+        }
         jar.push_str(".youtube.com\tTRUE\t/\tTRUE\t0\t");
         jar.push_str(name);
         jar.push('\t');
@@ -2856,6 +2911,9 @@ impl Drop for ScopedCookies {
 }
 #[cfg(any(windows, unix, test))]
 fn same_authentication_cookies(before: &str, current: &str) -> bool {
+    if before == current {
+        return true;
+    }
     let (Ok(before), Ok(current)) = (
         scoped_header_cookies(before),
         scoped_header_cookies(current),
@@ -2986,16 +3044,12 @@ impl WarmHelper {
             .arg("-B")
             .arg(helper)
             .arg("--serve")
+            .env("TIDE_APP_VERSION", env!("CARGO_PKG_VERSION"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = tide_playback::OwnedProcess::spawn(&mut command).map_err(|_| {
-            if cfg!(windows) {
-                "Account helper unavailable. Run scripts/setup-provider.ps1"
-            } else {
-                "Account helper unavailable. Reinstall Tide, or run scripts/setup-provider-macos.sh in a checkout"
-            }
-        })?;
+        let mut child =
+            tide_playback::OwnedProcess::spawn(&mut command).map_err(|_| HELPER_UNAVAILABLE)?;
         let stdin = child
             .take_stdin()
             .ok_or("Account helper input unavailable")?;
@@ -3446,6 +3500,15 @@ fn execute_warm(
 }
 
 #[cfg(any(windows, unix))]
+const HELPER_UNAVAILABLE: &str = if cfg!(windows) {
+    "Account helper unavailable. Run scripts/setup-provider.ps1"
+} else if cfg!(target_os = "macos") {
+    "Account helper unavailable. Reinstall Tide, or run scripts/setup-provider-macos.sh in a checkout"
+} else {
+    "Account helper unavailable. Reinstall Tide"
+};
+
+#[cfg(any(windows, unix))]
 fn execute_helper_oneshot(
     python: &Path,
     helper: &Path,
@@ -3459,17 +3522,12 @@ fn execute_helper_oneshot(
         // The macOS bundled interpreter and its libraries are sealed resources.
         .arg("-B")
         .arg(helper)
+        .env("TIDE_APP_VERSION", env!("CARGO_PKG_VERSION"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = tide_playback::OwnedProcess::spawn(&mut command)
-        .map_err(|_| {
-            if cfg!(windows) {
-                "Account helper unavailable. Run scripts/setup-provider.ps1"
-            } else {
-                "Account helper unavailable. Reinstall Tide, or run scripts/setup-provider-macos.sh in a checkout"
-            }
-        })?;
+    let mut child =
+        tide_playback::OwnedProcess::spawn(&mut command).map_err(|_| HELPER_UNAVAILABLE)?;
     let mut stdin = child
         .take_stdin()
         .ok_or("Account helper input unavailable")?;
@@ -3531,10 +3589,18 @@ fn execute_helper_oneshot(
 #[cfg(any(windows, unix))]
 fn map_helper_reply(reply: HelperReply) -> Result<HelperReply, String> {
     let response: Result<Response, String> = match reply.response {
-        Response::Error { code } if code == "lyrics_unavailable" => Ok(Response::Error { code }),
+        // The app explains these itself, and an error here would also discard a
+        // sign-in renewed by the same reply.
+        Response::Error { code }
+            if code == "lyrics_unavailable" || code.starts_with("feedback_") =>
+        {
+            Ok(Response::Error { code })
+        }
         Response::Error { code } if code == "runtime" => {
             Err(if cfg!(windows) {
                 "Install the optional account helper with scripts/setup-provider.ps1"
+            } else if cfg!(target_os = "linux") {
+                "The account helper is incomplete. Reinstall Tide"
             } else {
                 "The account helper is incomplete. Reinstall Tide, or run scripts/setup-provider-macos.sh in a checkout"
             }
@@ -3820,21 +3886,31 @@ fn unseal_bytes(key_store: &dyn SessionKeyStore, sealed: &[u8]) -> Result<Vec<u8
         return Err("Saved session format is unsupported. Reconnect your account");
     }
     let (nonce_bytes, ciphertext) = rest.split_at(NONCE_LEN);
-    let nonce = Nonce::try_assume_unique_for_key(nonce_bytes)
-        .map_err(|_| "Saved session nonce is invalid")?;
+    let open = |key_bytes: &[u8; 32]| -> Result<Option<Vec<u8>>, &'static str> {
+        let nonce = Nonce::try_assume_unique_for_key(nonce_bytes)
+            .map_err(|_| "Saved session nonce is invalid")?;
+        let unbound = UnboundKey::new(&AES_256_GCM, key_bytes)
+            .map_err(|_| "Could not initialize session cipher")?;
+        let mut buffer = zeroize::Zeroizing::new(ciphertext.to_vec());
+        Ok(LessSafeKey::new(unbound)
+            .open_in_place(nonce, Aad::from(header), &mut buffer)
+            .ok()
+            .map(|plaintext| plaintext.to_vec()))
+    };
 
-    let key_bytes = key_store
+    let key = key_store
         .load_key()?
-        .ok_or("Account session key is missing from Keychain. Reconnect your account")?;
-    let unbound = UnboundKey::new(&AES_256_GCM, &*key_bytes)
-        .map_err(|_| "Could not initialize session cipher")?;
-    let key = LessSafeKey::new(unbound);
-
-    let mut buffer = zeroize::Zeroizing::new(ciphertext.to_vec());
-    let plaintext = key
-        .open_in_place(nonce, Aad::from(header), &mut buffer)
-        .map_err(|_| "macOS could not unlock the saved session. Reconnect your account")?;
-    Ok(plaintext.to_vec())
+        .ok_or("Account session key is missing. Reconnect your account")?;
+    if let Some(plaintext) = open(&key)? {
+        return Ok(plaintext);
+    }
+    if let Some(other) = key_store.load_other_key()? {
+        if let Some(plaintext) = open(&other)? {
+            key_store.keep_other_key(&other);
+            return Ok(plaintext);
+        }
+    }
+    Err("Could not unlock the saved session. Reconnect your account")
 }
 
 #[cfg(test)]
@@ -4782,6 +4858,28 @@ for line in sys.stdin:
             lyrics.refreshed.0.is_some(),
             "Optional lyrics failures must retain refreshed cookies"
         );
+        // Both must also survive the step that turns codes into messages.
+        for code in ["feedback_entry_changed", "feedback_unconfirmed"] {
+            let bytes = format!(
+                r#"{{"type":"error","code":"{code}","refreshed_headers":{{"cookie":"__Secure-3PAPISID=fresh", "x-goog-authuser":"1"}}}}"#
+            );
+            let reply = map_helper_reply(decode_helper_reply(bytes.as_bytes()).unwrap()).unwrap();
+            assert!(matches!(reply.response, Response::Error { code: kept } if kept == code));
+            assert!(reply.refreshed.0.is_some());
+        }
+    }
+    #[test]
+    fn an_empty_cookie_does_not_block_the_rest_of_the_session() {
+        let cookies = scoped_header_cookies("__Secure-3PAPISID=x; FOO=; SID=y").unwrap();
+        assert_eq!(cookies.0.len(), 2);
+        assert!(same_authentication_cookies(
+            "__Secure-3PAPISID=x; FOO=",
+            "__Secure-3PAPISID=x; FOO="
+        ));
+        assert!(!same_authentication_cookies(
+            "__Secure-3PAPISID=x; FOO=",
+            "__Secure-3PAPISID=y; FOO="
+        ));
     }
 
     #[cfg(windows)]
@@ -4958,6 +5056,8 @@ for line in sys.stdin:
             Err(SessionImportError::Cancelled)
         );
         assert!(!provider.is_connected());
+        let pending = directory.join("playback-4294967295-2.pending");
+        fs::write(&pending, b"fixture").unwrap();
         let stale = directory.join("playback-4294967295-1.txt");
         fs::write(&stale, b"public fixture").unwrap();
         let stale_copy = directory.join("playback-4294967295-1797944494921761700-28.txt");
@@ -4967,6 +5067,7 @@ for line in sys.stdin:
         remove_stale_leases(&directory);
         assert!(!stale.exists());
         assert!(!stale_copy.exists());
+        assert!(!pending.exists());
         assert!(active.exists());
         let stale_profile = directory.join("login-4294967295-1");
         fs::create_dir(&stale_profile).unwrap();
@@ -5070,6 +5171,42 @@ for line in sys.stdin:
         assert!(!file.exists());
     }
 
+    /// A keyring that still holds an old key beside a newer key file.
+    #[cfg(unix)]
+    #[derive(Default)]
+    struct TwoKeys(std::sync::Mutex<(Option<[u8; 32]>, Option<[u8; 32]>)>);
+    #[cfg(unix)]
+    impl SessionKeyStore for TwoKeys {
+        fn load_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
+            let keys = self.0.lock().unwrap();
+            Ok(keys.0.or(keys.1).map(zeroize::Zeroizing::new))
+        }
+        fn load_or_create_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, &'static str> {
+            self.load_key()?.ok_or("No key")
+        }
+        fn delete_key(&self) -> Result<(), &'static str> {
+            Ok(())
+        }
+        fn load_other_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
+            Ok(self.0.lock().unwrap().1.map(zeroize::Zeroizing::new))
+        }
+        fn keep_other_key(&self, key: &[u8; 32]) {
+            *self.0.lock().unwrap() = (Some(*key), None);
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_session_sealed_with_the_key_file_opens_despite_an_older_keyring_key() {
+        let store = TwoKeys::default();
+        *store.0.lock().unwrap() = (None, Some([2; 32]));
+        let sealed = seal_bytes(&store, b"session").unwrap();
+        store.0.lock().unwrap().0 = Some([1; 32]);
+        assert_eq!(unseal_bytes(&store, &sealed).unwrap(), b"session");
+        assert_eq!(*store.0.lock().unwrap(), (Some([2; 32]), None));
+        assert_eq!(unseal_bytes(&store, &sealed).unwrap(), b"session");
+        store.0.lock().unwrap().0 = Some([3; 32]);
+        assert!(unseal_bytes(&store, &sealed).is_err());
+    }
     #[cfg(unix)]
     impl SessionKeyStore for InMemoryKeyStore {
         fn load_key(&self) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, &'static str> {
@@ -5233,6 +5370,8 @@ for line in sys.stdin:
         assert!(!lease_path.exists());
 
         // Stale PID (including u32::MAX which must not signal -1) is reaped; current PID is kept.
+        let pending = directory.join("playback-4294967295-2.pending");
+        fs::write(&pending, b"fixture").unwrap();
         let stale = directory.join("playback-4294967295-1.txt");
         fs::write(&stale, b"stale").unwrap();
         let stale_copy = directory.join("playback-4294967295-1797944494921761700-28.txt");
@@ -5242,6 +5381,7 @@ for line in sys.stdin:
         remove_stale_leases(&directory);
         assert!(!stale.exists());
         assert!(!stale_copy.exists());
+        assert!(!pending.exists());
         assert!(active.exists());
 
         provider.disconnect().unwrap();
@@ -5424,6 +5564,17 @@ for line in sys.stdin:
         let parsed = parse_headers(safari_curl).unwrap();
         assert_eq!(parsed["cookie"], "__Secure-3PAPISID=safari; SID=sid123");
         assert_eq!(parsed["x-goog-authuser"], "1");
+
+        // Chrome's bash format escapes `!` as four hex digits.
+        let escaped = br"curl 'https://music.youtube.com/' -H 'X-Goog-AuthUser: 1' -b $'__Secure-3PAPISID=x; A=a\u0021b'";
+        assert_eq!(
+            parse_headers(escaped).unwrap()["cookie"],
+            "__Secure-3PAPISID=x; A=a!b"
+        );
+        for broken in [r"\u", r"\ud800"] {
+            let command = format!("curl 'https://music.youtube.com/' -H 'X-Goog-AuthUser: 1' -b $'__Secure-3PAPISID=x; A={broken}'");
+            assert!(parse_headers(command.as_bytes()).is_err());
+        }
         assert_eq!(parsed["x-goog-visitor-id"], "Cgt12345");
         assert_eq!(
             parsed["user-agent"],

@@ -139,6 +139,5 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(quality(&p), "Opus · ~160 kbps · 48 kHz");
-        assert!(!quality(&p).contains("Premium"));
     }
 }

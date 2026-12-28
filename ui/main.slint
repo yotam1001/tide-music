@@ -206,6 +206,15 @@ export component AppWindow inherits Window {
         && (root.search-suggestions.length > 0 || root.suggested-picks.length > 0)
         && !root.collapsed && !root.lyrics-open && !root.settings-open && !root.account-open
         && !root.jam-open && !root.update-panel-open;
+    private property <int> suggestion-count: root.suggested-picks.length + root.search-suggestions.length;
+    // The rows moved under the highlight, so it no longer marks what was chosen.
+    changed suggested-picks => { root.suggestion-index = -1; }
+    changed search-suggestions => { root.suggestion-index = -1; }
+    function play-suggested-pick(pick: int) {
+        root.suggestions-open = false;
+        app-focus.focus();
+        root.play-recent-pick(pick);
+    }
     function select-suggestion(value: string) {
         root.suggestions-open = false;
         root.source-input = value;
@@ -612,6 +621,8 @@ export component AppWindow inherits Window {
     callback queue-detail-track(int, bool);
     callback queue-search-track(int, bool);
     callback queue-recommendation(int, bool);
+    // A song card in the All search view, whose menu uses source 6.
+    callback queue-search-card(int, bool);
     callback requeue-track(int, bool);
     callback reorder-queue-track(int, int);
     callback start-track-radio(int, int);
@@ -703,16 +714,18 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if root.search-field-focused && root.suggestions-visible {
+                // One index over both lists: matching picks first, then suggestions.
                 if event.text == Key.DownArrow {
-                    root.suggestion-index = (root.suggestion-index + 1) < root.search-suggestions.length ? root.suggestion-index + 1 : 0;
+                    root.suggestion-index = (root.suggestion-index + 1) < root.suggestion-count ? root.suggestion-index + 1 : 0;
                     return accept;
                 }
                 if event.text == Key.UpArrow {
-                    root.suggestion-index = root.suggestion-index > 0 ? root.suggestion-index - 1 : root.search-suggestions.length - 1;
+                    root.suggestion-index = root.suggestion-index > 0 ? root.suggestion-index - 1 : root.suggestion-count - 1;
                     return accept;
                 }
-                if event.text == Key.Return && root.suggestion-index >= 0 && root.suggestion-index < root.search-suggestions.length {
-                    root.select-suggestion(root.search-suggestions[root.suggestion-index]);
+                if event.text == Key.Return && root.suggestion-index >= 0 && root.suggestion-index < root.suggestion-count {
+                    if root.suggestion-index < root.suggested-picks.length { root.play-suggested-pick(root.suggested-picks[root.suggestion-index]); }
+                    else { root.select-suggestion(root.search-suggestions[root.suggestion-index - root.suggested-picks.length]); }
                     return accept;
                 }
             }
@@ -1373,7 +1386,9 @@ export component AppWindow inherits Window {
                                         HomeCard {
                                             height: LayoutMetrics.browse-row-height; quick: true; item: search-card-row.card; source-index: search-card-row.card-index;
                                             light-mode: root.light-mode; enabled: root.browsing-enabled && !root.account-busy;
-                                            select => { root.select-search-card(search-card-row.card-index); }
+                                            shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
+                                            select => { root.select-search-card(search-card-row.card-index); } queue(index, next) => { root.queue-search-card(index, next); }
+                                            radio(index) => { root.start-track-radio(6, index); } artist(index) => { root.open-artist(6, index); } add-playlist(index) => { root.add-to-playlist(6, index); }
                                         }
                                     } }
                                 } }
@@ -2081,7 +2096,7 @@ export component AppWindow inherits Window {
                             HorizontalLayout { height: 32px; Text { horizontal-stretch: 1; text: "Choose an artist"; font-weight: 600; color: root.foreground; } LibraryButton { width: 30px; height: 30px; caption: "×"; label: "Cancel artist selection"; light-mode: root.light-mode; clicked => { root.back-detail(); } } }
                             ScrollView { horizontal-scrollbar-policy: always-off; vertical-stretch: 1;
                                 VerticalLayout { spacing: 8px; alignment: start;
-                                    for artist[index] in root.artist-choices : LibraryButton { height: 40px; caption: artist.name; label: "Open artist " + artist.name; active: root.artist-choice-index == index; light-mode: root.light-mode; clicked => { root.choose-artist(index); } }
+                                    for artist[index] in root.artist-choices : LibraryButton { height: 40px; icon-kind: ""; caption: artist.name; label: "Open artist " + artist.name; active: root.artist-choice-index == index; light-mode: root.light-mode; clicked => { root.choose-artist(index); } }
                                 }
                             }
                         }
@@ -2270,7 +2285,7 @@ export component AppWindow inherits Window {
                                     Rectangle { height: 1px; background: root.outline; }
                                     Text { text: "Got an invite?"; font-size: 17px; font-weight: 600; color: root.foreground; }
                                     HorizontalLayout { height: 38px; spacing: 8px;
-                                        LineEdit { horizontal-stretch: 1; min-width: 0px; text <=> root.jam-code-input; placeholder-text: "Invite code"; accessible-label: "Guest Jam invite code"; }
+                                        LineEdit { horizontal-stretch: 1; min-width: 0px; text <=> root.jam-code-input; placeholder-text: "Invite code"; accessible-label: "Guest Jam invite code"; accepted => { root.jam-join-code(); } }
                                         LibraryButton { width: 96px; height: 38px; quiet: false; light-mode: root.light-mode; caption: "Join Jam"; label: "Join using the pasted private invite code"; clicked => { root.jam-join-code(); } }
                                     }
                                 }
@@ -2357,6 +2372,7 @@ export component AppWindow inherits Window {
                 volume-locked: root.bit-perfect;
                 expand => {
                     if root.settings-open || root.account-open { root.settings-open = false; root.account-open = false; root.now-playing-open = true; }
+                    else if root.lyrics-open { root.lyrics-open = false; root.now-playing-open = true; }
                     else { root.now-playing-open = !root.now-playing-open; }
                 }
                 now-playing-open: root.now-playing-open;
@@ -2407,6 +2423,8 @@ export component AppWindow inherits Window {
                 mini => { root.collapse-player(); }
                 toggle-queue => {
                     if root.settings-open || root.account-open { root.settings-open = false; root.account-open = false; root.queue-open = true; }
+                    // On a wide window the queue is a column underneath Now Playing.
+                    else if root.wide && root.now-playing-presented { root.now-playing-open = false; root.queue-open = true; }
                     else { root.queue-open = !root.queue-open; }
                 }
             }
@@ -2457,15 +2475,16 @@ export component AppWindow inherits Window {
                 border-radius: 9px; border-width: 1px; border-color: root.outline; background: root.surface;
                 VerticalLayout {
                     padding: 8px;
-                    for pick in root.suggested-picks : LibraryButton {
+                    for pick[index] in root.suggested-picks : LibraryButton {
+                        active: index == root.suggestion-index;
                         height: 36px; light-mode: root.light-mode; caption: root.recent-picks[pick]; label: "Play " + root.recent-picks[pick];
                         caption-start: true; leading-icon: "M 7 4 L 20 12 L 7 20 Z";
-                        clicked => { root.suggestions-open = false; app-focus.focus(); root.play-recent-pick(pick); }
+                        clicked => { root.play-suggested-pick(pick); }
                     }
                     for suggestion[index] in root.search-suggestions : LibraryButton {
                         height: 36px; light-mode: root.light-mode; caption: suggestion; label: "Search for " + suggestion;
                         caption-start: true; leading-icon: "M 10.5 3 A 7.5 7.5 0 1 0 10.5 18 A 7.5 7.5 0 1 0 10.5 3 Z M 16 16 L 22 22";
-                        active: index == root.suggestion-index;
+                        active: root.suggested-picks.length + index == root.suggestion-index;
                         clicked => { root.select-suggestion(suggestion); }
                     }
                 }
@@ -2718,7 +2737,7 @@ export component AppWindow inherits Window {
                                         LibraryButton { width: 112px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.companion-setup-available && root.companion-setup-open ? "Hide" : "Set up"; label: "Open browser companion setup or connection guide"; enabled: !root.account-busy && !root.native-login-busy; clicked => { if root.companion-setup-available { root.companion-setup-open = !root.companion-setup-open; } else { root.open-account-help(); } } }
                                     }
                                     if root.companion-setup-available && root.companion-setup-open : SettingBlock {
-                                        separator: root.native-login-available;
+                                        separator: root.zen-available || root.native-login-available;
                                         detail: "Sign in to YouTube Music in your browser, load Tide’s companion extension, then connect that browser here. On Safari or extension-restricted accounts, use Session file below with Copy as cURL.";
                                         if root.companion-registered-summary != "" : Text { text: root.companion-registered-summary; color: root.secondary; font-size: 12px; wrap: word-wrap; }
                                         ComboBox {
@@ -2749,7 +2768,7 @@ export component AppWindow inherits Window {
                                         if root.companion-setup-status != "" : Text { text: root.companion-setup-status; color: root.secondary; font-size: 12px; wrap: word-wrap; accessible-live-region: polite; }
                                     }
                                     SettingRow {
-                                        separator: root.native-login-available || (root.companion-setup-available && root.companion-setup-open);
+                                        separator: root.zen-available || root.native-login-available || (root.companion-setup-available && root.companion-setup-open);
                                         title: "Advanced options";
                                         detail: "Use a different Google account or import a saved session.";
                                         LibraryButton { width: 112px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.advanced-open ? "Hide" : "Show"; label: root.advanced-open ? "Hide advanced account options" : "Show advanced account options"; clicked => { root.advanced-open = !root.advanced-open; } }
@@ -3146,7 +3165,7 @@ export component AppWindow inherits Window {
                         min-height: 32px; spacing: 8px; cross-axis-alignment: center;
                         Text { horizontal-stretch: 1; text: root.update-phase == 2 ? "Tide reopens right where you left off." : root.update-available || root.update-phase == 1 ? "Music keeps playing." : "Tide checks GitHub for stable releases only."; color: root.secondary; font-size: 11px; wrap: word-wrap; }
                         if root.update-version != "" : LibraryButton { width: 92px; height: 32px; light-mode: root.light-mode; caption: "What's new"; label: "Open the release notes for Tide " + root.update-version + " in your browser"; clicked => { root.open-update-notes(); } }
-                        LibraryButton { width: 70px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.update-phase == 1 ? "Hide" : "Later"; label: root.update-phase == 1 ? "Hide this window; the download continues" : "Close updates and keep listening"; clicked => { root.update-panel-open = false; } }
+                        if root.update-available || root.update-phase != 0 : LibraryButton { width: 70px; height: 32px; quiet: false; light-mode: root.light-mode; caption: root.update-phase == 1 ? "Hide" : "Later"; label: root.update-phase == 1 ? "Hide this window; the download continues" : "Close updates and keep listening"; clicked => { root.update-panel-open = false; } }
                     }
                 }
             }

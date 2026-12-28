@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 spec = importlib.util.spec_from_file_location("sign_update", Path(__file__).with_name("sign-update.py"))
@@ -35,15 +36,16 @@ class SignedUpdateTests(unittest.TestCase):
             self.verify()
 
     def test_wrong_key_expiry_and_version_are_rejected(self):
-        for options in [dict(key=Ed25519PrivateKey.generate().public_key().public_bytes_raw()),
-                        dict(version="0.4.2"), dict(now=self.now + signing.MAX_VALIDITY)]:
-            with self.assertRaises(Exception):
+        with self.assertRaises(InvalidSignature):
+            self.verify(key=Ed25519PrivateKey.generate().public_key().public_bytes_raw())
+        for options in [dict(version="0.4.2"), dict(now=self.now + signing.MAX_VALIDITY)]:
+            with self.assertRaises(ValueError):
                 self.verify(**options)
 
     def test_server_cannot_edit_signed_bytes_or_select_another_key(self):
         value = json.loads(self.envelope)
         value["payload"] = value["payload"].replace("0.4.1", "9.0.0")
-        with self.assertRaises(Exception):
+        with self.assertRaises(InvalidSignature):
             self.verify(json.dumps(value).encode())
         value = json.loads(self.envelope)
         value["public_key"] = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()

@@ -9,12 +9,12 @@ use windows::Win32::{
             Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
         },
         WindowsAndMessaging::{
-            AppendMenuW, CopyIcon, CreatePopupMenu, DestroyMenu, GetCursorPos, IsWindowVisible,
-            KillTimer, PostMessageW, SendMessageW, SetForegroundWindow, SetTimer, ShowWindow,
-            TrackPopupMenu, HICON as TrayIcon, ICON_SMALL, MF_STRING, SC_CLOSE, SW_HIDE,
-            SW_MINIMIZE, SW_RESTORE, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-            WM_CLOSE, WM_GETICON, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SHOWWINDOW,
-            WM_SYSCOMMAND, WM_TIMER,
+            AppendMenuW, CopyIcon, CreatePopupMenu, DestroyMenu, GetCursorPos, IsIconic,
+            IsWindowVisible, KillTimer, PostMessageW, SendMessageW, SetForegroundWindow, SetTimer,
+            ShowWindow, TrackPopupMenu, HICON as TrayIcon, ICON_SMALL, MF_STRING, SC_CLOSE,
+            SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_NONOTIFY, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_GETICON, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP,
+            WM_SHOWWINDOW, WM_SYSCOMMAND, WM_TIMER,
         },
     },
 };
@@ -178,7 +178,13 @@ impl State {
     }
     fn show_player(&self, hwnd: HWND) {
         unsafe {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            // SW_RESTORE would also shrink a maximized window that is only behind.
+            let show = if IsIconic(hwnd).as_bool() {
+                SW_RESTORE
+            } else {
+                SW_SHOW
+            };
+            let _ = ShowWindow(hwnd, show);
             let _ = SetForegroundWindow(hwnd);
         }
     }
@@ -494,12 +500,41 @@ fn icon_pixels(kind: usize, light: bool) -> ([u8; 32], [u8; 1024]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SendMessageW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+    };
+    /// A hidden window for the controls. The test destroys it.
+    fn test_window(title: PCWSTR) -> HWND {
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                title,
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap()
+    }
+    /// Sends the message Windows posts for a thumbnail button.
+    fn click(hwnd: HWND, id: u32) {
+        let command = WPARAM(((THBN_CLICKED as usize) << 16) | id as usize);
+        unsafe { SendMessageW(hwnd, WM_COMMAND, Some(command), Some(LPARAM(0))) };
+    }
     #[test]
     fn a_hidden_window_still_gets_its_pending_paint() {
         use std::time::{Duration, Instant};
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, MSG, PM_REMOVE,
-            SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+            DispatchMessageW, PeekMessageW, MSG, PM_REMOVE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_POPUP,
         };
         // Stands in for the toolkit's own window procedure, below Tide's.
         unsafe extern "system" fn count_paints(
@@ -585,27 +620,8 @@ mod tests {
     #[test]
     fn callback_can_detach_its_own_controls() {
         use std::cell::RefCell;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, SendMessageW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
-        };
         let _apartment = crate::native::Apartment::initialize().unwrap();
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("STATIC"),
-                w!("Tide reentrant fixture"),
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                100,
-                100,
-                None,
-                None,
-                None,
-                None,
-            )
-        }
-        .unwrap();
+        let hwnd = test_window(w!("Tide reentrant fixture"));
         let owner = Rc::new(RefCell::new(None::<Taskbar>));
         let weak_owner = Rc::downgrade(&owner);
         let fired = Rc::new(Cell::new(0));
@@ -622,14 +638,7 @@ mod tests {
         controls.update(true, true);
         *owner.borrow_mut() = Some(controls);
         for _ in 0..2 {
-            unsafe {
-                SendMessageW(
-                    hwnd,
-                    WM_COMMAND,
-                    Some(WPARAM(((THBN_CLICKED as usize) << 16) | TOGGLE as usize)),
-                    Some(LPARAM(0)),
-                );
-            }
+            click(hwnd, TOGGLE);
         }
         assert_eq!(
             fired.get(),
@@ -644,40 +653,14 @@ mod tests {
     #[test]
     fn thumbnail_clicks_use_the_media_route_and_detach_on_drop() {
         use std::sync::{Arc, Mutex};
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, SendMessageW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
-        };
         let _apartment = crate::native::Apartment::initialize().unwrap();
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("STATIC"),
-                w!("Tide taskbar fixture"),
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                100,
-                100,
-                None,
-                None,
-                None,
-                None,
-            )
-        }
-        .unwrap();
+        let hwnd = test_window(w!("Tide taskbar fixture"));
         let actions = Arc::new(Mutex::new(Vec::new()));
         let sink = actions.clone();
         let taskbar = Taskbar::attach(hwnd, move |a| sink.lock().unwrap().push(a), false).unwrap();
         taskbar.update(true, true);
         for id in [PREVIOUS, TOGGLE, NEXT] {
-            unsafe {
-                SendMessageW(
-                    hwnd,
-                    WM_COMMAND,
-                    Some(WPARAM(((THBN_CLICKED as usize) << 16) | id as usize)),
-                    Some(LPARAM(0)),
-                );
-            }
+            click(hwnd, id);
         }
         assert_eq!(
             *actions.lock().unwrap(),
@@ -688,60 +671,24 @@ mod tests {
             ]
         );
         taskbar.update(false, false);
-        unsafe {
-            SendMessageW(
-                hwnd,
-                WM_COMMAND,
-                Some(WPARAM(((THBN_CLICKED as usize) << 16) | TOGGLE as usize)),
-                Some(LPARAM(0)),
-            );
-        }
+        click(hwnd, TOGGLE);
         assert_eq!(actions.lock().unwrap().len(), 3);
         drop(taskbar);
+        click(hwnd, TOGGLE);
         unsafe {
-            SendMessageW(
-                hwnd,
-                WM_COMMAND,
-                Some(WPARAM(((THBN_CLICKED as usize) << 16) | TOGGLE as usize)),
-                Some(LPARAM(0)),
-            );
             DestroyWindow(hwnd).unwrap();
         }
         assert_eq!(actions.lock().unwrap().len(), 3);
     }
-}
-
-#[cfg(test)]
-mod resource_probe {
-    use super::*;
     #[test]
     #[ignore = "Run this native resource probe alone with --test-threads=1"]
     fn taskbar_resource_cycles_release_icons_and_subclasses() {
-        use windows::Win32::{
-            System::Threading::{
-                GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS,
-            },
-            UI::WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
-            },
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS,
         };
         let _apartment = crate::native::Apartment::initialize().unwrap();
         let cycle = || unsafe {
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("STATIC"),
-                w!("Tide lifecycle fixture"),
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                100,
-                100,
-                None,
-                None,
-                None,
-                None,
-            )
-            .unwrap();
+            let hwnd = test_window(w!("Tide lifecycle fixture"));
             let controls = Taskbar::attach(hwnd, |_| {}, false).unwrap();
             for i in 0..10 {
                 controls.update(i % 2 == 0, true);

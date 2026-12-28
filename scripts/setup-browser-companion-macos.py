@@ -159,6 +159,12 @@ def register(
     needs_chromium = any(b in CHROMIUM_BROWSERS for b in browsers)
     policy_file = _policy_path(home)
     origins: list[str] = []
+    # Check every manifest first: a refusal must leave the allowlist and the
+    # other browsers unchanged.
+    for browser in browsers:
+        manifest_file = _manifest_path(home, browser)
+        _check_ancestors_no_symlink(manifest_file, home)
+        _ensure_tide_owned_manifest(manifest_file)
 
     if needs_chromium:
         if not chromium_extension_id:

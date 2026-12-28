@@ -11,6 +11,8 @@ mod tests {
         let entry = super::desktop_entry("/home/u/Apps/Tide x86_64.AppImage");
         assert!(entry.contains("Exec=\"/home/u/Apps/Tide x86_64.AppImage\"\n"));
         assert!(entry.contains("X-Tide-AppImage=true"));
+        let entry = super::desktop_entry("/home/u/Tide%20Music.AppImage");
+        assert!(entry.contains("Exec=\"/home/u/Tide%%20Music.AppImage\"\n"));
         assert!(entry.contains("StartupWMClass=tide-music"));
     }
 }
@@ -227,6 +229,8 @@ pub fn integrate_desktop_entry() -> Result<(), String> {
 }
 
 fn desktop_entry(image: &str) -> String {
+    // A lone % starts a field code in Exec.
+    let image = image.replace('%', "%%");
     format!(
         "[Desktop Entry]\nType=Application\nName=Tide Music\nGenericName=Music Player\n\
          Comment=A lightweight YouTube Music player\nExec=\"{image}\"\nIcon=tide-music\n\

@@ -1,69 +1,14 @@
 //! Native layout and input checks without a desktop, account, or audio engine.
-use slint::platform::{
-    software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    Key, PointerEventButton, WindowEvent,
-};
-use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
+use crate::harness::{app, click, draw, key, snapshot};
+use slint::platform::Key;
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::{cell::Cell, rc::Rc};
 use tide_music::*;
 
-struct TestPlatform(Rc<MinimalSoftwareWindow>);
-impl slint::platform::Platform for TestPlatform {
-    fn create_window_adapter(
-        &self,
-    ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
-    }
-}
-fn draw(window: &MinimalSoftwareWindow, width: u32, height: u32) -> Vec<Rgb8Pixel> {
-    window.set_size(PhysicalSize::new(width, height));
-    let mut pixels = vec![Rgb8Pixel::default(); (width * height) as usize];
-    for _ in 0..3 {
-        slint::platform::update_timers_and_animations();
-        window.request_redraw();
-        window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, width as usize);
-        });
-    }
-    pixels
-}
-fn export(name: &str, width: u32, height: u32, pixels: &[Rgb8Pixel]) {
-    if let Some(folder) = std::env::var_os("TIDE_UI_REVIEW_DIR") {
-        let folder = std::path::PathBuf::from(folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        let bytes = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-        image::RgbImage::from_raw(width, height, bytes)
-            .unwrap()
-            .save(folder.join(format!("{name}.png")))
-            .unwrap();
-    }
-}
-fn click(ui: &AppWindow, x: f32, y: f32) {
-    let position = LogicalPosition::new(x, y);
-    ui.window()
-        .dispatch_event(WindowEvent::PointerMoved { position });
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position,
-        button: PointerEventButton::Left,
-    });
-}
-fn key(ui: &AppWindow, value: Key) {
-    let text: slint::SharedString = value.into();
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text });
-}
 #[test]
 fn library_sections_keep_collection_and_history_actions_at_every_size() {
     use std::cell::RefCell;
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
+    let (window, ui) = app();
     ui.set_account_connected(true);
     ui.set_account_verified(true);
     ui.set_library_open(true);
@@ -118,13 +63,8 @@ fn library_sections_keep_collection_and_history_actions_at_every_size() {
                 click(&ui, left + offset, tabs_y);
                 assert_eq!(selected.get(), section, "Tab clipped at {width}x{height}");
                 assert_eq!(ui.get_library_section(), section);
-                let pixels = draw(&window, width, height);
-                export(
-                    &format!("library-section-{section}-{width}-{light}"),
-                    width,
-                    height,
-                    &pixels,
-                );
+                let name = format!("library-section-{section}-{width}-{light}");
+                snapshot(&window, width, height, &name);
                 if section == 3 {
                     assert_eq!(
                         ui.get_library_browse_columns(),
