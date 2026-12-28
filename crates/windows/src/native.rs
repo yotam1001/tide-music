@@ -380,7 +380,8 @@ impl MediaSession {
                 };
                 // Windows SMTC extrapolates elapsed time while playing; only push
                 // on seeks/drift (>1.5s) or periodic 5s resync instead of 2 Hz COM IPC.
-                (timeline_values.position - expected).abs() > 15_000_000
+                // A paused position is still, so any change is a seek.
+                (timeline_values.position - expected).abs() > if playing { 15_000_000 } else { 0 }
                     || (playing && elapsed >= std::time::Duration::from_secs(5))
             }
             _ => true,

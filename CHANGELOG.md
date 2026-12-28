@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Linux: the browser companion and Zen can connect your account, and Settings
+  lists PipeWire and PulseAudio outputs.
+- Linux: a cover that arrives late no longer resets the desktop's song position.
+- Windows: the tray icon brings a maximized window to the front without
+  shrinking it.
+- Mac: Mini player in the Dock menu shows Tide when it is hidden, and Help opens
+  the guide.
+- Long playlists with Hebrew, Cyrillic or Japanese titles load.
 - Searching again while a search is loading no longer freezes the window.
 - Tide keeps a sign-in YouTube renewed while a crossfade or a Jam was ending.
 - Artists, moods, Library sections and pages you click while something else is

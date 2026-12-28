@@ -10,6 +10,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
+import youtube_music
 from youtube_music import (LOGIN_SECONDS, MAX_RADIO_TRACKS, MAX_TRACKS, MAX_LIBRARY_CARDS, MAX_SEARCH_CARDS, MAX_SUPERMIX_SHELVES, MAX_HOME_CARDS, MAX_HOME_ITEMS_PER_SHELF,
                           MAX_HOME_SHELVES, MUSIC_URL, artwork_url, featured_artwork_url, connect, connect_existing, create_client, main,
                           music_cookies, cookie_matches_music, read_cookie_database, CookieReadError, CookieSelectionError,
@@ -945,6 +946,35 @@ class LoginTests(unittest.TestCase):
             self.assertEqual(selected_zen_database(str(selected)), selected.resolve())
             outside = self.database(unrelated) / "cookies.sqlite"
             self.assertEqual(connect_existing(str(outside)), {"type": "error", "code": "profile"})
+
+    def test_zen_is_found_in_the_linux_home_folder(self):
+        with tempfile.TemporaryDirectory() as home, \
+                patch.dict("youtube_music.os.environ", {}, clear=False), \
+                patch("youtube_music.sys.platform", "linux"), \
+                patch("youtube_music.Path.home", return_value=Path(home)):
+            os.environ.pop("APPDATA", None)
+            root = Path(home) / ".zen"
+            root.mkdir()
+            profile = self.database(root)
+            self.insert(profile, attrs="")
+            selected = profile / "cookies.sqlite"
+            self.assertEqual(selected_zen_database(str(selected)), selected.resolve())
+            self.assertEqual(youtube_music.detect_zen_database(), str(selected.resolve()))
+
+    def test_replies_are_utf8_on_any_pipe_and_escape_only_lone_surrogates(self):
+        for title in ("שלום — Привет", "broken \ud800 title"):
+            raw = io.BytesIO()
+            with patch("youtube_music.sys.stdout", io.TextIOWrapper(raw, encoding="cp1252")):
+                youtube_music.write_reply({"title": title})
+                data = raw.getvalue()
+            self.assertEqual(data.count(b"\n"), 1)
+            self.assertEqual(json.loads(data.decode("utf-8"))["title"], title)
+            self.assertEqual(b"\\u" in data, "broken" in title)
+
+    def test_lyrics_requests_name_the_running_version(self):
+        for version, expected in (("1.2.3", "Tide/1.2.3 ("), ("", "Tide ("), ("1\r\nX: y", "Tide (")):
+            with patch.dict("youtube_music.os.environ", {"TIDE_APP_VERSION": version}):
+                self.assertTrue(youtube_music.tide_user_agent().startswith(expected))
 
     @unittest.skipUnless(os.name == "nt", "Windows file path aliases")
     def test_selected_database_accepts_windows_short_path_alias(self):
