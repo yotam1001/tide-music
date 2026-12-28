@@ -100,7 +100,7 @@ import release_tide as tide
 tide.ROOT = Path(sys.argv[1])
 tide.gh = lambda *args: "[]"
 tide.python = lambda *args, **kwargs: os._exit(27)
-tide.Release(SimpleNamespace(version="0.2.0", date=date.today(), pin=[])).prepare()
+tide.Release(SimpleNamespace(version="0.2.0", date=date.today(), pin=[], keep=[])).prepare()
 """
             result = subprocess.run([sys.executable, "-c", child, str(work)],
                                     cwd=Path(__file__).resolve().parent,
