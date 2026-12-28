@@ -12,7 +12,7 @@ use tide_jam_lab::{
 pub struct Jam {
     session: Option<Session>,
     retiring: Option<Session>,
-    guest: bool,
+    pub(super) guest: bool,
     terminal: bool,
     connected: bool,
     original: Option<(Queue, bool)>,

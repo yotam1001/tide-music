@@ -20,6 +20,9 @@
   keys reach songs you played from search before.
 - Messages such as "Queue limit reached" are visible again.
 - Jam guests can change their own appearance and window settings.
+- Large playlists and Liked Songs show their first songs right away and add the
+  rest when they have loaded. Before, the page stayed empty until every song had
+  arrived. If the connection drops, the first songs stay and Tide offers a retry.
 - Playing a song Tide had not prepared, right after one it had, starts over a
   second sooner. Its first try always failed before.
 - Going back to a song you played recently, or clicking it again, starts almost
