@@ -7,6 +7,8 @@
 - Jams survive short connection drops. The host's room stays open for almost two
   minutes and guests keep their place for 30 seconds, instead of the Jam ending
   after a few failed attempts.
+- Playing a song Tide had not prepared, right after one it had, starts over a
+  second sooner. Its first try always failed before.
 
 ## 1.0.0 - 2026-12-22
 
