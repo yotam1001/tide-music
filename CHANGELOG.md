@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Windows: sign-ins made in Tide's Google window should no longer expire within
+  hours. If yours keeps expiring, sign in once more after updating.
 - The song you left off on starts much faster when you press Play after opening
   Tide. Tide gets it ready once, shortly after launch.
 - Linux: the browser companion and Zen can connect your account, and Settings
@@ -37,6 +39,15 @@
   second sooner. Its first try always failed before.
 - Going back to a song you played recently, or clicking it again, starts almost
   at once. Tide used to look its stream up again unless it had prepared it.
+- Covers on screen load before ones you have scrolled past, and they come back
+  by themselves after the connection has been down.
+- The first search suggestions, Home and Explore load sooner after Tide has been
+  idle.
+- Tide uses much less processor time when hidden in the tray, while the queue or
+  Now Playing is open, on the lyrics page and behind other apps.
+- The first time it opens, Tide offers to show what you play on Discord. This
+  stays off unless you turn it on.
+- Tide's list of trusted security certificates is up to date.
 
 ## 1.0.0 - 2026-12-22
 

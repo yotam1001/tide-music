@@ -240,13 +240,37 @@ fn run_window(profile: &Path, probe: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Chromium on Windows offers Google device-bound sessions (DBSC). A sign-in
+/// made with them needs a key that only this temporary browser holds, renewed
+/// every ten minutes, so the session Tide keeps after closing it is rejected
+/// within hours. Disabling those features makes Google issue a standard session
+/// (as in Firefox) that stays valid across launches while remaining encrypted
+/// locally with Windows DPAPI.
+const BROWSER_ARGUMENTS: &str = "--disable-features=\
+DeviceBoundSessions,\
+EnableBoundSessionCredentials,\
+DeviceBoundSessionsFederatedRegistration,\
+DeviceBoundSessionsForRestrictedSites,\
+EnableBoundSessionCredentialsContinuity,\
+EnableChromeRefreshTokenBinding,\
+EnableChromeRefreshTokenBindingUpgrade,\
+EnableCookieBindingCookieUpgrade";
+
+fn webview_environment_options() -> ICoreWebView2EnvironmentOptions {
+    let options = CoreWebView2EnvironmentOptions::default();
+    // SAFETY: `options` is uniquely owned and not yet passed to WebView2.
+    unsafe {
+        options.set_additional_browser_arguments(BROWSER_ARGUMENTS.into());
+    }
+    options.into()
+}
+
 fn create_webview(hwnd: HWND, profile: &Path, probe: bool) -> Result<(), String> {
     let folder = HSTRING::from(profile.as_os_str());
     let (tx, rx) = std::sync::mpsc::channel();
     CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
         Box::new(move |handler| unsafe {
-            let options: ICoreWebView2EnvironmentOptions =
-                CoreWebView2EnvironmentOptions::default().into();
+            let options = webview_environment_options();
             CreateCoreWebView2EnvironmentWithOptions(
                 PCWSTR::null(),
                 PCWSTR(folder.as_ptr()),
@@ -875,5 +899,17 @@ mod tests {
         assert!(buffer.write_all(b"x").is_err());
         assert_eq!(buffer.0.len(), MAX_HEADERS);
         assert_eq!(buffer.0.capacity(), capacity);
+    }
+    #[test]
+    fn webview_options_disable_device_bound_sessions() {
+        let options = webview_environment_options();
+        let mut raw = PWSTR::null();
+        unsafe {
+            options.AdditionalBrowserArguments(&mut raw).unwrap();
+        }
+        let args = CoTaskMemPWSTR::from(raw).to_string();
+        assert_eq!(args, BROWSER_ARGUMENTS);
+        assert!(args.contains("DeviceBoundSessions"));
+        assert!(args.contains("EnableBoundSessionCredentials"));
     }
 }
