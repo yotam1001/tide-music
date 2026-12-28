@@ -30,7 +30,7 @@ flowchart LR
 - The Homebrew developer build and the audit of published Mac downloads run only when **macOS checks** is started manually.
 - The standalone relay/container/native-clock jobs remain in the Jam workflow.
 - PR commits run once through `pull_request`; branch pushes and tags do not trigger duplicate checks. Main pushes and explicit manual dispatch remain supported.
-- New commits cancel obsolete runs of the same workflow/PR.
+- New commits cancel obsolete runs of the same workflow/PR. **Windows checks** runs on `main` are never cancelled, because a release needs the run of its exact commit.
 - Screenshot/evidence artifact names include the attempt number. Retrying packaging replaces only its generated CI archives, retaining their names for downstream installation checks.
 
 Publication requires successful **Release validation**, successful applicable Jam workflow jobs, exact source/artifact matching, package/privacy checks and publisher-signature verification. Signing remains local to the maintainer; no publisher private key is placed in Actions. Published installers and tags are not overwritten by CI artifact replacement.

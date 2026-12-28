@@ -329,6 +329,27 @@ test("Cancel after posting says only that the native connection was closed", asy
   const f = fixture(); await f.message("arm"); f.capture(); f.complete();
   assert.equal((await f.message("cancel")).code, "native_cancelled");
 });
+test("Cancelling a connection check never suggests that a session was saved", async () => {
+  const f = fixture(); await f.message("check_host");
+  assert.equal(f.controller.snapshot().state, "sending");
+  assert.equal((await f.message("cancel")).code, "check_cancelled");
+  assert.equal(f.ports[0].disconnected, true);
+});
+test("popup offers Retry only after a failure", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "popup.js"), "utf8");
+  for (const [state, code, label] of [["success", "imported", "Import selected tab"], ["idle", "check_cancelled", "Import selected tab"],
+    ["success", "host_ready", "Import selected tab"], ["error", "session_rejected", "Retry import"]]) {
+    const nodes = {};
+    require("node:vm").runInNewContext(source, {
+      document: { getElementById: id => nodes[id] ||= { addEventListener() {} } },
+      window: { addEventListener() {} }, setInterval() {}, clearInterval() {},
+      browser: { runtime: { sendMessage: async () => ({ state, code }) } }
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(nodes.import.textContent, label, code);
+    assert.doesNotMatch(nodes.status.textContent, /unavailable/, code);
+  }
+});
 test("capture near consent deadline still permits 75 seconds of host verification", async () => {
   const f = fixture(); await f.message("arm"); f.advance(119000); f.capture(); f.complete();
   f.advance(74000);

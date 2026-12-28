@@ -46,7 +46,7 @@ class BuildBudgetTests(unittest.TestCase):
                     self.assertEqual(result.returncode == 0, success, result.stderr)
                     self.assertEqual(data.read_bytes(), b"12345678")
 
-    def wrapper(self, arguments, low_space=False):
+    def wrapper(self, arguments, low_space=False, low_space_after=False):
         # A fake Cargo reports metadata and records whether compilation began.
         # The injected guard reports low free space only for the selected target.
         with tempfile.TemporaryDirectory() as directory:
@@ -58,7 +58,9 @@ class BuildBudgetTests(unittest.TestCase):
             (scripts / "build-budget.ps1").write_text("""
 . (Join-Path $PSScriptRoot 'real-budget.ps1')
 function Assert-TideBuildBudget([string]$TargetDirectory) {
-    if ($env:TIDE_TEST_LOW_SPACE -eq 'yes' -and (Split-Path -Leaf $TargetDirectory) -eq 'actual output') {
+    $low = $env:TIDE_TEST_LOW_SPACE -eq 'yes' -or
+        ($env:TIDE_TEST_LOW_SPACE -eq 'after' -and (Test-Path -LiteralPath $env:TIDE_TEST_MARKER))
+    if ($low -and (Split-Path -Leaf $TargetDirectory) -eq 'actual output') {
         throw 'Fixture low free space'
     }
 }
@@ -83,7 +85,7 @@ function Assert-TideBuildBudget([string]$TargetDirectory) {
                 """, TIDE_TEST_ROOT=root, TIDE_TEST_MARKER=marker,
                 TIDE_TEST_ARGS=root / "metadata-args.json",
                 TIDE_METADATA_TARGET=target if not arguments else root / "unused",
-                TIDE_TEST_LOW_SPACE="yes" if low_space else "no",
+                TIDE_TEST_LOW_SPACE="yes" if low_space else "after" if low_space_after else "no",
                 TIDE_TEST_REQUEST=json.dumps(arguments or ["build"]))
             compiled = marker.read_text().strip() if marker.exists() else None
             inspection = (root / "metadata-args.json").read_text()
@@ -110,6 +112,12 @@ function Assert-TideBuildBudget([string]$TargetDirectory) {
         result, compiled, _ = self.wrapper([])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(compiled, "0")
+
+    def test_wrapper_only_warns_when_a_successful_build_used_the_reserve(self):
+        result, compiled, _ = self.wrapper([], low_space_after=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(compiled, "0")
+        self.assertIn("Fixture low free space", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

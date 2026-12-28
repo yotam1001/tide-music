@@ -41,7 +41,7 @@ def verify_session_host(host: Path):
 
 
 def main():
-    parser = argparse.ArgumentParser(__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('app', type=Path)
     parser.add_argument('--no-runtime', action='store_true')
     args = parser.parse_args()
