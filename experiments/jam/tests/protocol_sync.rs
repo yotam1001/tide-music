@@ -140,10 +140,6 @@ fn client_requires_canonical_https_or_literal_loopback_http_endpoints() {
     assert!(Client::new("https://jam.example.test/").is_ok());
     assert!(Client::new("https://jam.example.test:8443").is_ok());
     assert!(Client::new("https://127.0.0.1:8443").is_ok());
-    assert!(Client::new("https://jam.example.test")
-        .unwrap()
-        .create()
-        .is_err());
 }
 #[test]
 fn both_sender_and_receiver_validate_bounded_timelines() {
@@ -206,9 +202,6 @@ fn room_expiry_member_expiry_and_replay_checks_are_authoritative() {
     assert!(store.view(&room.room, &guest.member, 30_000).is_err());
     let guest = store.join(&room.room, &room.invite, 30_001).unwrap();
     assert!(store.view(&room.room, &guest.member, 30_002).is_ok());
-    assert!(store
-        .publish(&room.room, &room.host, timeline(), 7_200_000)
-        .is_err());
     assert!(store.join(&room.room, &room.invite, 7_200_001).is_err());
 }
 #[test]

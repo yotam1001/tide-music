@@ -7,7 +7,7 @@ when included bandwidth is exhausted without a payment method; it sleeps after
 a production availability promise.
 
 1. In Render create a Web Service from the public Tide repository.
-2. Select branch `codex/jam-feasibility`, runtime Docker, Free, Frankfurt.
+2. Select branch `main`, runtime Docker, Free, Frankfurt.
 3. Keep the repository root as build context and set the Dockerfile path to
    `experiments/jam/render/Dockerfile`. Set health check path `/healthz`.
 4. Disable automatic deployment. Do not add a database, disk, secrets or card.

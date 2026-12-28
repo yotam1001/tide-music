@@ -176,7 +176,10 @@ mod tests {
                 description: "Headphones".into()
             }]
         );
-        assert!(devices(&json!([{"name":"wasapi/1","description":"x".repeat(513)}])).is_empty());
+        assert!(devices(
+            &json!([{"name":format!("{}1", device_prefix()),"description":"x".repeat(513)}])
+        )
+        .is_empty());
         assert!(AudioOptions::default().valid());
         assert!(AudioOptions::default().filter().is_empty());
         assert!(AudioOptions {

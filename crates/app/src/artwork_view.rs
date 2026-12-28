@@ -226,7 +226,7 @@ mod tests {
     fn large_or_invalid_viewports_keep_a_fixed_image_bound() {
         let range = visible_range(-760.0, f32::MAX, [76.0; 2000]);
         assert_eq!(range.len(), MAX_VISIBLE_IMAGES);
-        assert_eq!(visible_range(f32::NAN, f32::NAN, []), 0..0);
+        assert_eq!(visible_range(f32::NAN, f32::NAN, [76.0; 100]), 0..12);
     }
     #[test]
     fn grids_follow_scroll_and_stay_bounded_across_column_changes() {

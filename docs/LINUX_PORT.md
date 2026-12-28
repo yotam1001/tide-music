@@ -22,7 +22,8 @@ and are included in both Linux packages.
 | Output changes | `IMMNotificationClient` | not needed: PipeWire/PulseAudio move streams to the new default |
 | Mini pin/opacity | `HWND_TOPMOST` + layered alpha | `_NET_WM_STATE_ABOVE` + `_NET_WM_WINDOW_OPACITY` |
 | Work-area fitting | monitor work area | `_NET_WORKAREA` ∩ RandR monitor, `_NET_MOVERESIZE_WINDOW` |
-| Theme / motion | registry, `SPI_GETCLIENTAREAANIMATION` | portal `color-scheme`, `reduced-motion` / `enable-animations` |
+| Theme | registry | portal `color-scheme` |
+| Interface motion | Tide's Animations setting | Tide's Animations setting; the desktop's reduced-motion setting is not read |
 | Discord | `\\.\pipe\discord-ipc-N` | `$XDG_RUNTIME_DIR/discord-ipc-N`, plus Flatpak and Snap paths |
 | Sign-in | WebView2 helper `tide-login.exe` | ephemeral WebKitGTK helper `tide-login` (needs system libwebkit2gtk-4.1) |
 | Browser companion | installer-registered | in-app registration; host copied to `~/.local/share/TideMusic/bin` |

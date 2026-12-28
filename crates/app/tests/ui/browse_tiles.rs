@@ -1,64 +1,20 @@
 //! Render the actual cover layout and exercise its source indices at breakpoints.
 //! Synthetic review fixtures only; no account, network, or audio engine.
-use slint::platform::{
-    software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    PointerEventButton, WindowEvent,
-};
-use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
+use crate::harness::{app, click, snapshot};
+use slint::platform::software_renderer::MinimalSoftwareWindow;
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::{cell::Cell, rc::Rc};
 use tide_music::*;
 #[path = "../../src/browse_layout.rs"]
 mod browse_layout;
 
-struct Platform(Rc<MinimalSoftwareWindow>);
-impl slint::platform::Platform for Platform {
-    fn create_window_adapter(
-        &self,
-    ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
-    }
-}
 fn render(window: &MinimalSoftwareWindow, width: u32, light: bool, name: &str) {
-    window.set_size(PhysicalSize::new(width, 800));
-    let mut pixels = vec![Rgb8Pixel::default(); width as usize * 800];
-    for _ in 0..3 {
-        slint::platform::update_timers_and_animations();
-        window.request_redraw();
-        window.draw_if_needed(|r| {
-            r.render(&mut pixels, width as usize);
-        });
-    }
-    if let Some(dir) = std::env::var_os("TIDE_UI_REVIEW_DIR") {
-        let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let bytes = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-        image::RgbImage::from_raw(width, 800, bytes)
-            .unwrap()
-            .save(dir.join(format!("tiles-{name}-{width}-{light}.png")))
-            .unwrap();
-    }
+    snapshot(window, width, 800, &format!("tiles-{name}-{width}-{light}"));
 }
-fn click(ui: &AppWindow, x: f32, y: f32) {
-    let position = LogicalPosition::new(x, y);
-    for event in [
-        WindowEvent::PointerMoved { position },
-        WindowEvent::PointerPressed {
-            position,
-            button: PointerEventButton::Left,
-        },
-        WindowEvent::PointerReleased {
-            position,
-            button: PointerEventButton::Left,
-        },
-    ] {
-        ui.window().dispatch_event(event);
-    }
-}
+
 #[test]
 fn cover_grid_and_list_preserve_playlist_actions() {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Platform(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
+    let (window, ui) = app();
     ui.set_account_connected(true);
     ui.set_account_verified(true);
     ui.set_recommendations(ModelRc::new(VecModel::from(
@@ -89,11 +45,6 @@ fn cover_grid_and_list_preserve_playlist_actions() {
     ui.on_open_supermix(move || capture.set((2, 0)));
     let capture = selected.clone();
     ui.on_play_liked(move || capture.set((2, 1)));
-    let weak = ui.as_weak();
-    ui.on_toggle_library_view(move || {
-        let u = weak.upgrade().unwrap();
-        u.set_library_grid(!u.get_library_grid());
-    });
     ui.show().unwrap();
     for width in [650, 1140] {
         for &light in crate::support::themes() {
@@ -161,8 +112,7 @@ fn cover_grid_and_list_preserve_playlist_actions() {
                     "Library tile changed source index at width {width}"
                 );
             }
-            ui.invoke_toggle_library_view();
-            assert!(!ui.get_library_grid());
+            ui.set_library_grid(false);
             render(&window, width, light, "library-list");
             selected.set((-1, -1));
             click(

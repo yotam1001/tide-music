@@ -25,8 +25,6 @@ Use an `experimental-jams` build. Play a YouTube song, open Jam, enter the trust
 
 For two players on one PC, the existing literal-loopback lab relay also accepts code hosting. An invite pointing to 127.0.0.1 cannot connect a different PC.
 
-See RELEASE_PLAN.md for the public-release gates. Do not advertise an experimental artifact as the stable Tide installer.
-
 ## Hosting research (21 October 2026)
 
 Render documents 750 free instance-hours per workspace/month and sleeps after 15 idle minutes; cold starts can take about a minute. Its included bandwidth/build limits also matter, and some overages are billed. Source: https://render.com/docs/free

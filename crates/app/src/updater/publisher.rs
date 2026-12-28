@@ -125,29 +125,13 @@ fn verify(
 
 #[cfg(all(test, windows))]
 pub(super) fn test_authorization(version: &str, digest: &str, size: u64) -> Authorization {
-    use ring::{
-        rand::SystemRandom,
-        signature::{Ed25519KeyPair, KeyPair},
-    };
-    let key = Ed25519KeyPair::from_pkcs8(
-        Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
-            .unwrap()
-            .as_ref(),
-    )
-    .unwrap();
+    use ring::signature::KeyPair;
+    let key = tests::key();
     let now = super::unix_time().unwrap();
-    let payload = serde_json::to_string(&serde_json::json!({"schema":1,"version":version,
+    let manifest = serde_json::json!({"schema":1,"version":version,
         "platform":"windows-x86_64","filename":"TideSetup.exe","size":size,"sha256":digest,
-        "issued_at":now,"expires_at":now+3600}))
-    .unwrap();
-    let signature: String = key
-        .sign(&[DOMAIN, payload.as_bytes()].concat())
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let bytes =
-        serde_json::to_vec(&serde_json::json!({"payload":payload,"signature":signature})).unwrap();
+        "issued_at":now,"expires_at":now+3600});
+    let bytes = tests::signed(&key, &manifest);
     verify(
         &bytes,
         version,
@@ -174,7 +158,7 @@ mod tests {
             "filename":super::super::PACKAGE,"size":4,"sha256":"fixture",
             "issued_at":NOW,"expires_at":NOW+3600})
     }
-    fn key() -> Ed25519KeyPair {
+    pub(super) fn key() -> Ed25519KeyPair {
         Ed25519KeyPair::from_pkcs8(
             Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
                 .unwrap()
@@ -182,7 +166,7 @@ mod tests {
         )
         .unwrap()
     }
-    fn signed(key: &Ed25519KeyPair, manifest: &serde_json::Value) -> Vec<u8> {
+    pub(super) fn signed(key: &Ed25519KeyPair, manifest: &serde_json::Value) -> Vec<u8> {
         let payload = serde_json::to_string(manifest).unwrap();
         let message = [DOMAIN, payload.as_bytes()].concat();
         let signature: String = key

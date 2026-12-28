@@ -1334,7 +1334,6 @@ mod tests {
             .contains("publisher signature"));
         assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 0);
     }
-    // The in-place installer updater runs only on Windows; macOS opens the DMG.
     #[cfg(windows)]
     #[test]
     fn resume_cached_download_only_after_fresh_authorization_and_hash_check() {
@@ -1359,27 +1358,13 @@ mod tests {
         assert!(cached_installer(&release, directory.path()).is_none());
     }
     #[test]
-    fn installed_stable_and_previews_offer_0_1_2_but_equal_versions_do_not() {
-        for installed in [
-            "0.1.0",
-            "0.1.1",
-            "0.1.0-beta.1",
-            "0.1.0-preview.1",
-            "0.1.0-preview.2",
-        ] {
-            let version = offered_version("0.1.2", installed).unwrap().unwrap();
-            assert_eq!(version.to_string(), "0.1.2");
-        }
-        assert!(offered_version("0.1.2", "0.1.2").unwrap().is_none());
-        assert!(offered_version("0.1.2", "0.1.3").unwrap().is_none());
-        assert!(parse("0.1.2").url.ends_with(&format!("/v0.1.2/{PACKAGE}")));
-    }
-    #[test]
     fn only_strictly_newer_stable_versions_are_offered() {
         for version in ["0.1.0", "0.0.9", "0.2.0-beta.1"] {
             assert!(offered_version(version, "0.1.0").unwrap().is_none());
         }
-        assert!(offered_version("0.2.0", "0.1.0").unwrap().is_some());
+        let offered = offered_version("0.2.0", "0.1.0").unwrap().unwrap();
+        assert_eq!(offered.to_string(), "0.2.0");
+        assert!(parse("0.2.0").url.ends_with(&format!("/v0.2.0/{PACKAGE}")));
         for installed in ["0.1.0-beta.1", "0.1.0-preview.1", "0.1.0-preview.2"] {
             assert!(offered_version("0.1.0", installed).unwrap().is_some());
         }
@@ -1472,7 +1457,6 @@ mod tests {
             assert!(copy_verified(&mut input, &mut Vec::new(), &release).is_err());
         }
     }
-    // The in-place installer updater runs only on Windows; macOS opens the DMG.
     #[cfg(windows)]
     #[test]
     fn cache_requires_ownership_and_uses_fixed_names() {
@@ -1488,7 +1472,6 @@ mod tests {
         assert!(cache_directory(foreign.path()).is_err());
         assert_eq!(fs::read_to_string(sentinel).unwrap(), "keep");
     }
-    // The in-place installer updater runs only on Windows; macOS opens the DMG.
     #[cfg(windows)]
     #[test]
     fn failed_download_preserves_ready_installer_and_removes_its_partial_file() {
@@ -1497,11 +1480,10 @@ mod tests {
         let setup = stage_installer(&release, base.path(), &mut &b"Tide"[..]).unwrap();
         assert!(stage_installer(&release, base.path(), &mut &b"Fake"[..]).is_err());
         assert_eq!(fs::read(&setup).unwrap(), b"Tide");
-        assert!(!setup.with_file_name("TideSetup.part").exists());
+        assert!(!setup.with_file_name(format!("{STAGED}.part")).exists());
         stage_installer(&release, base.path(), &mut &b"Tide"[..]).unwrap();
         assert_eq!(fs::read_dir(setup.parent().unwrap()).unwrap().count(), 3);
     }
-    // The in-place installer updater runs only on Windows; macOS opens the DMG.
     #[cfg(windows)]
     #[test]
     fn cancel_during_read_preserves_previous_installer_and_never_reports_ready() {
@@ -1529,7 +1511,7 @@ mod tests {
             CANCELED
         );
         assert_eq!(fs::read(&previous).unwrap(), b"Tide");
-        assert!(!previous.with_file_name("TideSetup.part").exists());
+        assert!(!previous.with_file_name(format!("{STAGED}.part")).exists());
         assert!(transfer.percent.load(Ordering::Relaxed) < 100);
         let transfer = Transfer::default();
         assert!(
@@ -1539,7 +1521,6 @@ mod tests {
         assert!(transfer.percent.load(Ordering::Relaxed) < 100);
         assert_eq!(fs::read(previous).unwrap(), b"Tide");
     }
-    // The in-place installer updater runs only on Windows; macOS opens the DMG.
     #[cfg(windows)]
     #[test]
     fn completed_download_waits_for_explicit_restart_and_late_cancel_wins() {
@@ -1647,7 +1628,6 @@ mod tests {
         );
     }
 
-    // The in-place installer updater runs only on Windows; macOS opens the DMG.
     #[cfg(windows)]
     #[test]
     fn automatic_installation_is_confined_to_the_active_owned_install() {

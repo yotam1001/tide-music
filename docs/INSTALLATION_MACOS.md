@@ -88,8 +88,9 @@ Windows. See the [Jam guide](../experiments/jam/README.md) for relay self-hostin
 - **Song-change banners.** Turn on **Settings → Advanced → Notify when the song
   changes**.
 - **Pinned Mini player** floats over every Space and over full-screen apps.
-- **Appearance:** **Match system appearance** follows Light and Dark mode, and
-  Reduce motion turns off interface animation.
+- **Appearance:** **Match system appearance** follows Light and Dark mode.
+  Tide does not read the system's Reduce motion setting; turn off **Animations**
+  in Tide's Settings instead.
 
 ## Updates
 

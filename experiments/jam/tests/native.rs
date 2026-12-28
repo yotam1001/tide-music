@@ -172,6 +172,13 @@ impl Harness {
             .position_ms
             .abs_diff(local(&self.follower).position_ms)
     }
+    fn playing_in_sync(&self) -> bool {
+        let follower = local(&self.follower);
+        local(&self.host).ready && follower.ready && !follower.paused && self.drift() < 600
+    }
+    fn link(&self) -> &link::Link {
+        self.link.as_ref().unwrap()
+    }
 }
 impl Drop for Harness {
     fn drop(&mut self) {
@@ -235,12 +242,7 @@ fn two_native_players_follow_pause_seek_repeat_skip_stale_host_and_close() {
         }
     );
     let mut h = harness(false);
-    h.phase("late join", true, |h| {
-        local(&h.host).ready
-            && local(&h.follower).ready
-            && !local(&h.follower).paused
-            && h.drift() < 600
-    });
+    h.phase("late join", true, |h| h.playing_in_sync());
     h.follower.send(PlaybackCommand::Seek(8.0)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     while local(&h.follower).position_ms < 7500 && Instant::now() < deadline {
@@ -283,10 +285,7 @@ fn two_native_players_follow_pause_seek_repeat_skip_stale_host_and_close() {
             |h| {
                 local(&h.host).generation == play_id
                     && local(&h.follower).generation == play_id
-                    && local(&h.host).ready
-                    && local(&h.follower).ready
-                    && !local(&h.follower).paused
-                    && h.drift() < 600
+                    && h.playing_in_sync()
             },
         );
     }
@@ -322,40 +321,21 @@ fn two_native_players_follow_pause_seek_repeat_skip_stale_host_and_close() {
 fn two_native_players_recover_from_real_dropped_requests_and_delayed_polling() {
     use std::sync::atomic::Ordering;
     let mut h = harness(true);
-    h.link
-        .as_ref()
-        .unwrap()
-        .delay_ms
-        .store(250, Ordering::Release);
-    h.phase("delayed guest late join", true, |h| {
-        local(&h.host).ready
-            && local(&h.follower).ready
-            && !local(&h.follower).paused
-            && h.drift() < 600
-    });
-    h.link
-        .as_ref()
-        .unwrap()
-        .outage
-        .store(true, Ordering::Release);
+    h.link().delay_ms.store(250, Ordering::Release);
+    h.phase("delayed guest late join", true, |h| h.playing_in_sync());
+    h.link().outage.store(true, Ordering::Release);
     h.phase("real dropped poll requests pause guest", true, |h| {
         local(&h.follower).paused && !local(&h.host).paused
     });
-    assert!(h.link.as_ref().unwrap().dropped.load(Ordering::Relaxed) > 0);
-    h.link
-        .as_ref()
-        .unwrap()
-        .outage
-        .store(false, Ordering::Release);
+    assert!(h.link().dropped.load(Ordering::Relaxed) > 0);
+    h.link().outage.store(false, Ordering::Release);
     h.phase("same membership recovers after outage", true, |h| {
         !local(&h.follower).paused && h.drift() < 600
     });
     for play_id in 2..=7 {
         // Same video again, alternating the link delay each time. No account,
         // browser session or remote audio is used in this fixture.
-        h.link
-            .as_ref()
-            .unwrap()
+        h.link()
             .delay_ms
             .store(if play_id % 2 == 0 { 75 } else { 250 }, Ordering::Release);
         h.play_id = play_id;
@@ -368,10 +348,7 @@ fn two_native_players_recover_from_real_dropped_requests_and_delayed_polling() {
         h.phase("repeated native handoff over delayed link", true, |h| {
             local(&h.host).generation == play_id
                 && local(&h.follower).generation == play_id
-                && local(&h.host).ready
-                && local(&h.follower).ready
-                && !local(&h.follower).paused
-                && h.drift() < 600
+                && h.playing_in_sync()
         });
     }
     assert!(
@@ -380,5 +357,5 @@ fn two_native_players_recover_from_real_dropped_requests_and_delayed_polling() {
     );
     assert_eq!(h.host.snapshot().volume, 0.0);
     assert_eq!(h.follower.snapshot().volume, 0.0);
-    println!("PASS native delayed-link recovery; seven plays, {} dropped requests, {} seeks; both players muted", h.link.as_ref().unwrap().dropped.load(Ordering::Relaxed), h.seeks);
+    println!("PASS native delayed-link recovery; seven plays, {} dropped requests, {} seeks; both players muted", h.link().dropped.load(Ordering::Relaxed), h.seeks);
 }

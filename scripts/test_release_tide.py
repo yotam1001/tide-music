@@ -36,31 +36,30 @@ class PrepareRollbackTests(unittest.TestCase):
         run_git(work, "push", "-u", "origin", "main")
         return work
 
+    def prepare(self, work, when, **python):
+        args = mock.Mock(version="0.2.0", date=when, pin=[])
+        with mock.patch.object(release_tide, "ROOT", work), \
+                mock.patch.object(release_tide, "gh", return_value="[]"), \
+                mock.patch.object(release_tide, "python", **python):
+            release_tide.Release(args).prepare()
+
     def test_failed_check_leaves_clean_tree_for_retry(self):
         with tempfile.TemporaryDirectory(prefix="tide-release-test-") as temporary:
             work = self.make_checkout(Path(temporary).resolve())
-            args = mock.Mock(version="0.2.0", date=date(2026, 11, 18), pin=[])
-            release = release_tide.Release(args)
-            with mock.patch.object(release_tide, "ROOT", work), \
-                    mock.patch.object(release_tide, "gh", return_value="[]"), \
-                    mock.patch.object(release_tide, "python", side_effect=release_tide.ReleaseError("injected check failure")):
-                with self.assertRaises(release_tide.ReleaseError):
-                    release.prepare()
+            with self.assertRaises(release_tide.ReleaseError):
+                self.prepare(work, date(2026, 11, 18),
+                             side_effect=release_tide.ReleaseError("injected check failure"))
             status = run_git(work, "status", "--porcelain", "--untracked-files=no")
             self.assertEqual(status, "", "Tracked edits left behind for retry")
             self.assertEqual(run_git(work, "rev-parse", "--abbrev-ref", "HEAD").strip(), "release/0.2.0")
 
-            with mock.patch.object(release_tide, "ROOT", work), \
-                    mock.patch.object(release_tide, "gh", return_value="[]"), \
-                    mock.patch.object(release_tide, "python", return_value=None):
-                release.prepare()
+            self.prepare(work, date(2026, 11, 18), return_value=None)
             self.assertEqual(run_git(work, "show", "-s", "--format=%s", "HEAD").strip(), "Release 0.2.0")
 
     def test_concurrent_edits_survive_validation(self):
         with tempfile.TemporaryDirectory() as temporary:
             work = self.make_checkout(Path(temporary).resolve())
             changelog = work / "CHANGELOG.md"
-            args = mock.Mock(version="0.2.0", date=date(2026, 11, 18), pin=[])
 
             def edit_during_check(*args, cwd):
                 self.assertNotEqual(cwd, work)
@@ -68,11 +67,8 @@ class PrepareRollbackTests(unittest.TestCase):
                 run_git(work, "add", "CHANGELOG.md")
                 changelog.write_bytes(b"edited again\n")
 
-            with mock.patch.object(release_tide, "ROOT", work), \
-                    mock.patch.object(release_tide, "gh", return_value="[]"), \
-                    mock.patch.object(release_tide, "python", side_effect=edit_during_check):
-                with self.assertRaisesRegex(release_tide.ReleaseError, "CHANGELOG.md"):
-                    release_tide.Release(args).prepare()
+            with self.assertRaisesRegex(release_tide.ReleaseError, "CHANGELOG.md"):
+                self.prepare(work, date(2026, 11, 18), side_effect=edit_during_check)
             self.assertEqual(run_git(work, "show", ":CHANGELOG.md"), "staged by user\n")
             self.assertEqual(changelog.read_bytes(), b"edited again\n")
             self.assertEqual(run_git(work, "rev-parse", "HEAD"), run_git(work, "rev-parse", "origin/main"))
@@ -97,11 +93,7 @@ tide.Release(SimpleNamespace(version="0.2.0", date=date.today(), pin=[])).prepar
                                     env={**os.environ, "TMPDIR": temporary, "TEMP": temporary, "TMP": temporary})
             self.assertEqual(result.returncode, 27)
             self.assertEqual(run_git(work, "status", "--porcelain"), "")
-            args = mock.Mock(version="0.2.0", date=date.today(), pin=[])
-            with mock.patch.object(release_tide, "ROOT", work), \
-                    mock.patch.object(release_tide, "gh", return_value="[]"), \
-                    mock.patch.object(release_tide, "python"):
-                release_tide.Release(args).prepare()
+            self.prepare(work, date.today())
             self.assertEqual(run_git(work, "show", "-s", "--format=%s", "HEAD").strip(), "Release 0.2.0")
 
 
@@ -129,37 +121,34 @@ class LatestOrderTests(unittest.TestCase):
                 return "edited"
             raise AssertionError(f"unexpected gh call {command}")
 
-        patches = [
+        for patch in (
             mock.patch.object(release_tide, "gh", side_effect=gh),
             mock.patch.object(release, "verify_release_assets", return_value=(view, {"x": "y"})),
             mock.patch.object(release, "windows_dir", return_value=Path(self.temp)),
             mock.patch.object(release, "merge_sha", return_value="abc"),
             mock.patch.object(release_tide, "git", return_value="abc	refs/tags/v" + version),
-        ]
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
         (Path(self.temp) / "verified-release-digests.json").write_text(json.dumps({"x": "y"}), "ascii")
-        return release, patches, calls
+        return release, calls
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.temp = temporary.name
 
-    def run_publish(self, version):
-        release, patches, calls = self.release(version, {"isDraft": True})
-        with patches[0], patches[1], patches[2], patches[3], patches[4]:
-            release.publish()
-        return [call for call in calls if call[:2] == ("release", "edit")]
-
     def test_older_draft_is_rejected_before_editing_the_release(self):
-        release, patches, calls = self.release("0.4.9", {"isDraft": True})
-        with patches[0], patches[1], patches[2], patches[3], patches[4]:
-            with self.assertRaisesRegex(release_tide.ReleaseError, "older than published v0.5.0"):
-                release.publish()
+        release, calls = self.release("0.4.9", {"isDraft": True})
+        with self.assertRaisesRegex(release_tide.ReleaseError, "older than published v0.5.0"):
+            release.publish()
         self.assertFalse([call for call in calls if call[:2] == ("release", "edit")],
                          "The stale draft was edited before the Latest check")
 
     def test_newer_draft_is_promoted(self):
-        self.assertEqual(len(self.run_publish("0.5.1")), 1)
+        release, calls = self.release("0.5.1", {"isDraft": True})
+        release.publish()
+        self.assertEqual(len([call for call in calls if call[:2] == ("release", "edit")]), 1)
 
     def test_prereleases_and_drafts_do_not_block_and_odd_tags_do(self):
         self.assertEqual(release_tide.newer_public_releases(self.RELEASES, "v0.5.1"), [])
@@ -168,10 +157,9 @@ class LatestOrderTests(unittest.TestCase):
         self.assertEqual(release_tide.newer_public_releases(odd, "v0.5.1"), ["nightly"])
 
     def test_verify_rejects_a_downgraded_latest(self):
-        release, patches, _ = self.release("0.4.9", {"isDraft": False})
-        with patches[0], patches[1], patches[2], patches[3], patches[4]:
-            with self.assertRaisesRegex(release_tide.ReleaseError, "backward"):
-                release.verify()
+        release, _ = self.release("0.4.9", {"isDraft": False})
+        with self.assertRaisesRegex(release_tide.ReleaseError, "backward"):
+            release.verify()
 
 
 class LinuxReleaseRunTests(unittest.TestCase):

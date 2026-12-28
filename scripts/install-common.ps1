@@ -398,11 +398,86 @@ function Get-TideShortcuts([string]$Release, [string]$InstallRoot) {
 function Test-TideShortcutMatch($Actual, $Expected) {
     return $null -ne $Actual -and $Actual.Target -eq $Expected.Target -and $Actual.Arguments -eq $Expected.Arguments
 }
+# Setup stopped before it copied anything: only its own empty scaffolding exists.
+function Test-TideUntouchedRoot([string]$InstallRoot) {
+    foreach ($entry in @(Get-ChildItem -LiteralPath $InstallRoot -Force)) {
+        if ($entry.Name -in @('.tide-install.lock','.tide-install.staging.json')) { continue }
+        if ($entry.Name -ne 'releases' -or !$entry.PSIsContainer -or @(Get-ChildItem -LiteralPath $entry.FullName -Force).Count) { return $false }
+    }
+    return $true
+}
+# Null unless the root holds exactly what one interrupted first install wrote.
+function Get-TideStagedInstall([string]$InstallRoot) {
+    $marker = Join-Path $InstallRoot '.tide-install.staging.json'
+    if (!(Test-Path -LiteralPath $marker -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $InstallRoot '.tide-install.json'))) { return $null }
+    try {
+        $staged = Read-TideJson $marker
+        if ($staged.Product -ne 'org.tidemusic.windows.preview' -or $staged.Root -ne $InstallRoot -or $staged.Release -notmatch '^[a-f0-9]{32}$' -or
+            $staged.AppVersion -notmatch '^[0-9][A-Za-z0-9.+-]{0,63}$' -or $staged.Browser -notin @('None','Firefox','Chrome','Edge') -or
+            ($staged.ExtensionId -and $staged.ExtensionId -notmatch '^[a-p]{32}$')) { return $null }
+    } catch { return $null }
+    $known = @('.tide-install.lock','.tide-install.staging.json','.tide-install.pending.json','releases')
+    if (@(Get-ChildItem -LiteralPath $InstallRoot -Force | Where-Object Name -NotIn $known).Count) { return $null }
+    $releases = Join-Path $InstallRoot 'releases'
+    if ((Test-Path -LiteralPath $releases) -and @(Get-ChildItem -LiteralPath $releases -Force | Where-Object Name -NE $staged.Release).Count) { return $null }
+    return $staged
+}
+function Write-TideStaging([string]$InstallRoot, $Staged) {
+    # Flushed before any file is staged, so a power cut cannot lose it.
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($Staged | ConvertTo-Json))
+    $output = [IO.File]::Open((Join-Path $InstallRoot '.tide-install.staging.json'), 'Create', 'Write', 'None')
+    try { $output.Write($bytes, 0, $bytes.Length); $output.Flush($true) } finally { $output.Dispose() }
+}
+function Remove-TideStagedInstall([string]$InstallRoot, [string]$ShortcutRoot, $Staged, $Uninstall) {
+    $release = Get-TideChild $InstallRoot ('releases/' + $Staged.Release)
+    if ($null -ne $Uninstall) { Set-TideUninstallRegistration $Uninstall $null }
+    $links = Get-TideShortcuts $release $InstallRoot
+    foreach ($name in $links.Keys) {
+        $path = Join-Path $ShortcutRoot $name
+        if (Test-TideShortcutMatch (Get-TideShortcut $path) $links[$name]) { Remove-Item -LiteralPath $path -Force }
+    }
+    # Setup finishes preparing the host files before it registers them.
+    if (Test-Path -LiteralPath (Join-Path $release 'native-host/tide-session-host-policy.json')) {
+        Invoke-TideBrowserSetup $release 'Unregister' $Staged.Browser $Staged.ExtensionId
+    }
+    if (Test-Path -LiteralPath $release) {
+        # Check every path first; links stop the cleanup before anything is deleted.
+        $waiting = [Collections.Generic.Stack[string]]::new(); $waiting.Push($release)
+        $folders = @(); $files = @()
+        while ($waiting.Count) {
+            $folder = $waiting.Pop()
+            Assert-TidePlainPath $folder
+            $folders += $folder
+            foreach ($child in @(Get-ChildItem -LiteralPath $folder -Force)) {
+                Assert-TidePlainPath $child.FullName
+                if ($child.PSIsContainer) { $waiting.Push($child.FullName) } else { $files += $child.FullName }
+            }
+        }
+        foreach ($file in $files) { Remove-Item -LiteralPath $file -Force }
+        foreach ($folder in ($folders | Sort-Object Length -Descending)) {
+            if (@(Get-ChildItem -LiteralPath $folder -Force).Count -eq 0) { Remove-Item -LiteralPath $folder }
+        }
+    }
+    foreach ($name in @('.tide-install.pending.json','.tide-install.staging.json')) {
+        $path = Join-Path $InstallRoot $name
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    }
+}
+# An interrupted write leaves some of the expected values and nothing else.
+function Test-TideUninstallEntryPart($Actual, $Expected) {
+    foreach ($name in $Actual.get_Keys()) {
+        if (!$Expected.ContainsKey($name) -or $Actual[$name] -ne $Expected[$name]) { return $false }
+    }
+    return $true
+}
 function Get-TideInstallState([string]$InstallRoot) {
     $record = Join-Path $InstallRoot '.tide-install.json'
     Assert-TidePlainPath $InstallRoot
     if (!(Test-Path -LiteralPath $InstallRoot)) { return $null }
-    if (!(Test-Path -LiteralPath $record)) { throw 'This directory is not an owned Tide installation; it was left unchanged.' }
+    if (!(Test-Path -LiteralPath $record)) {
+        if ((Test-TideUntouchedRoot $InstallRoot) -or (Get-TideStagedInstall $InstallRoot)) { return $null }
+        throw 'This directory is not an owned Tide installation; it was left unchanged.'
+    }
     $state = Read-TideJson $record
     if ($state.Product -ne 'org.tidemusic.windows.preview' -or $state.Root -ne $InstallRoot -or $state.Release -notmatch '^[a-f0-9]{32}$' -or
         $state.Browser -notin @('None','Firefox','Chrome','Edge') -or ($state.ExtensionId -and $state.ExtensionId -notmatch '^[a-p]{32}$') -or
@@ -477,13 +552,21 @@ function Install-TideCore([string]$PackageRoot, [string]$InstallRoot, [string]$S
     $old = Get-TideInstallState $InstallRoot
     Assert-TidePlainPath $ShortcutRoot
     $oldRelease = $null; $oldLinks = @{}
+    $staged = if (!$old -and (Test-Path -LiteralPath $InstallRoot)) { Get-TideStagedInstall $InstallRoot } else { $null }
+    $stagedUninstall = $false
     if ($old) {
         $oldRelease = Get-TideChild $InstallRoot ('releases/' + $old.Release)
         $oldLinks = Get-TideShortcuts $oldRelease $InstallRoot
         if ($Browser -eq 'None') { $Browser = $old.Browser; $ExtensionId = $old.ExtensionId }
     }
     $oldUninstall = Get-TideUninstallEntry
-    if ($null -ne $oldUninstall) {
+    if ($staged) {
+        $stagedRelease = Get-TideChild $InstallRoot ('releases/' + $staged.Release)
+        $oldLinks = Get-TideShortcuts $stagedRelease $InstallRoot
+        $stagedUninstall = $null -ne $oldUninstall -and
+            (Test-TideUninstallEntryPart $oldUninstall (Get-TideUninstallRegistration $stagedRelease $InstallRoot $staged.AppVersion))
+    }
+    if ($null -ne $oldUninstall -and !$stagedUninstall) {
         $oldVersion = if ($old -and $old.PSObject.Properties['AppVersion']) { $old.AppVersion } else { '0.1.0-preview' }
         $expectedUninstall = if ($old) { Get-TideUninstallRegistration $oldRelease $InstallRoot $oldVersion } else { $null }
         if (!(Test-TideUninstallEntryMatch $oldUninstall $expectedUninstall) -and
@@ -493,7 +576,7 @@ function Install-TideCore([string]$PackageRoot, [string]$InstallRoot, [string]$S
     }
     foreach ($name in @('Tide.lnk','Uninstall Tide.lnk')) {
         $actual = Get-TideShortcut (Join-Path $ShortcutRoot $name)
-        if ($actual -and (!$old -or !(Test-TideShortcutMatch $actual $oldLinks[$name]))) { throw 'A different Start menu shortcut exists; it was left unchanged.' }
+        if ($actual -and (!$oldLinks.ContainsKey($name) -or !(Test-TideShortcutMatch $actual $oldLinks[$name]))) { throw 'A different Start menu shortcut exists; it was left unchanged.' }
     }
     if ($PreflightOnly) { Write-Output 'TIDE_PREFLIGHT_OK'; return }
     if ($CloseRunningPlayers) { Wait-TideStopped $InstallRoot } else { Assert-TideStopped $InstallRoot }
@@ -502,14 +585,25 @@ function Install-TideCore([string]$PackageRoot, [string]$InstallRoot, [string]$S
     # Serialise install/update/removal. Root creation never replaces existing files.
     [IO.Directory]::CreateDirectory($InstallRoot) | Out-Null
     $lock = [IO.File]::Open((Join-Path $InstallRoot '.tide-install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    $pending = Join-Path $InstallRoot '.tide-install.pending.json'
+    $backup = Join-Path $InstallRoot '.tide-install.previous.json'
+    $staging = Join-Path $InstallRoot '.tide-install.staging.json'
     $oldUnregistered = $false; $newRegistered = $false; $committed = $false; $touchedLinks = @(); $pendingWritten = $false; $uninstallChanged = $false
     try {
         # Recheck after locking, including the active revision.
         if ($old) {
             $current = Get-TideInstallState $InstallRoot
             if (!$current -or $current.Release -ne $old.Release) { throw 'Installation changed; retry setup.' }
-        } elseif (@(Get-ChildItem -LiteralPath $InstallRoot -Force | Where-Object Name -NE '.tide-install.lock').Count) {
-            throw 'Installation changed; retry setup.'
+            # The record is valid, so an earlier update committed and only failed to delete these.
+            foreach ($leftover in @($backup, $staging)) { if (Test-Path -LiteralPath $leftover) { Remove-Item -LiteralPath $leftover -Force } }
+            if (Test-Path -LiteralPath $pending) { throw 'An interrupted installation record exists; it was preserved for review.' }
+        } else {
+            if ($staged) {
+                Remove-TideStagedInstall $InstallRoot $ShortcutRoot $staged $(if ($stagedUninstall) { $oldUninstall } else { $null })
+                $oldUninstall = $null
+            }
+            if (!(Test-TideUntouchedRoot $InstallRoot)) { throw 'Installation changed; retry setup.' }
+            Write-TideStaging $InstallRoot @{Product='org.tidemusic.windows.preview'; Root=$InstallRoot; Release=$id; AppVersion=$AppVersion; Browser=$Browser; ExtensionId=$ExtensionId}
         }
         Write-TideProgress 15 'Preparing a fresh installation'
         [IO.Directory]::CreateDirectory($release) | Out-Null
@@ -545,8 +639,6 @@ function Install-TideCore([string]$PackageRoot, [string]$InstallRoot, [string]$S
         $uninstallChanged = $true
         Save-TideReleaseOwnership $release
         $next = @{Product='org.tidemusic.windows.preview'; Root=$InstallRoot; Release=$id; Browser=$Browser; ExtensionId=$ExtensionId; AppVersion=$AppVersion}
-        $pending = Join-Path $InstallRoot '.tide-install.pending.json'
-        $backup = Join-Path $InstallRoot '.tide-install.previous.json'
         if ((Test-Path -LiteralPath $pending) -or (Test-Path -LiteralPath $backup)) { throw 'An interrupted installation record exists; it was preserved for review.' }
         Write-TideJson $pending $next
         $pendingWritten = $true
@@ -557,7 +649,7 @@ function Install-TideCore([string]$PackageRoot, [string]$InstallRoot, [string]$S
             [IO.File]::Replace($pending, $record, $backup)
         } else { [IO.File]::Move($pending, $record) }
         $committed = $true
-        if ($old) { Remove-Item -LiteralPath $backup -Force -ErrorAction Continue }
+        Remove-Item -LiteralPath $(if ($old) { $backup } else { $staging }) -Force -ErrorAction Continue
         if ($old) {
             try { Remove-TideOwnedRelease $oldRelease }
             catch { Write-Warning 'Update succeeded; some previous owned files remain for a later removal.' }
@@ -579,13 +671,16 @@ function Install-TideCore([string]$PackageRoot, [string]$InstallRoot, [string]$S
             if ($newRegistered) { Invoke-TideBrowserSetup $release 'Unregister' $Browser $ExtensionId }
             if ($oldUnregistered) { Invoke-TideBrowserSetup $oldRelease 'Register' $old.Browser $old.ExtensionId }
             # Only files from the fresh, unexposed staging directory are owned.
-            if (Test-Path -LiteralPath $release) { Save-TideReleaseOwnership $release; Remove-TideOwnedRelease $release }
+            # A locked file must not hide why setup failed; the next setup retries the cleanup.
+            try { if (Test-Path -LiteralPath $release) { Save-TideReleaseOwnership $release; Remove-TideOwnedRelease $release } }
+            catch { Write-Warning 'Some files from the failed setup could not be removed yet.' }
         }
         throw
     } finally {
         $lock.Dispose()
         Remove-Item -LiteralPath (Join-Path $InstallRoot '.tide-install.lock') -Force
         if (!$old -and !$committed) {
+            if (!(Test-Path -LiteralPath $release) -and (Get-TideStagedInstall $InstallRoot)) { Remove-Item -LiteralPath $staging -Force }
             foreach ($directory in @((Join-Path $InstallRoot 'releases'), $InstallRoot)) {
                 if ((Test-Path -LiteralPath $directory) -and @(Get-ChildItem -LiteralPath $directory -Force).Count -eq 0) { Remove-Item -LiteralPath $directory }
             }
@@ -605,7 +700,8 @@ function Uninstall-TideCore([string]$InstallRoot, [string]$ShortcutRoot) {
     $version = if ($state.PSObject.Properties['AppVersion']) { $state.AppVersion } else { '0.1.0-preview' }
     $uninstall = Get-TideUninstallEntry
     $expectedUninstall = Get-TideUninstallRegistration $release $InstallRoot $version
-    if ($null -ne $uninstall -and !(Test-TideUninstallEntryMatch $uninstall $expectedUninstall)) {
+    if ($null -ne $uninstall -and !(Test-TideUninstallEntryMatch $uninstall $expectedUninstall) -and
+        !(Test-TideOwnedUninstallRegistration $uninstall $InstallRoot)) {
         throw (Get-TideUninstallConflictMessage $uninstall $expectedUninstall)
     }
     $lock = [IO.File]::Open((Join-Path $InstallRoot '.tide-install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
@@ -626,7 +722,11 @@ function Uninstall-TideCore([string]$InstallRoot, [string]$ShortcutRoot) {
         }
         # Previous failed cleanup releases are still strictly confined by ID and their ownership records.
         foreach ($item in $ownedReleases) { Remove-TideOwnedRelease $item.FullName }
-        Remove-Item -LiteralPath (Join-Path $InstallRoot '.tide-install.json') -Force
+        # The record goes last: it is what lets an interrupted removal be retried.
+        foreach ($name in @('.tide-install.previous.json','.tide-install.staging.json','.tide-install.json')) {
+            $path = Join-Path $InstallRoot $name
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+        }
     } finally {
         $lock.Dispose()
         Remove-Item -LiteralPath (Join-Path $InstallRoot '.tide-install.lock') -Force

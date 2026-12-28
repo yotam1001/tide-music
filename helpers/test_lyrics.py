@@ -46,7 +46,6 @@ class LyricsTests(unittest.TestCase):
         self.assertEqual(helper.lyrics(Client(None), "fixture0001")["lines"], [])
         result = helper.lyrics(Client(RuntimeError("sensitive transport details")), "fixture0001")
         self.assertEqual(result, {"type": "error", "code": "lyrics_unavailable"})
-        self.assertNotIn("sensitive", repr(result))
 
     def test_failed_lyrics_keep_cookie_refresh_without_exposing_transport_errors(self):
         headers = {"cookie": "__Secure-3PAPISID=fresh", "x-goog-authuser": "0"}
