@@ -36,7 +36,7 @@ $taskWheelHashes = @{
     'charset_normalizer-3.5.2-py3-none-any.whl'='b6b751274acb69d77b3323d6b7dbaa3c7fdfc1eb829b7eb61d262f32e1af9685'
     'idna-3.20-py3-none-any.whl'='ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c'
     'urllib3-2.8.0-py3-none-any.whl'='0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3'
-    'certifi-2026.7.22-py3-none-any.whl'='62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775'
+    'certifi-2026.10.18-py3-none-any.whl'='73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62'
 }
 foreach ($taskRequirement in Get-Content -LiteralPath (Join-Path $taskRoot 'helpers/requirements.txt')) {
     if ($taskRequirement -notmatch '^([a-zA-Z0-9_.-]+)==([0-9.]+)$') { throw 'Only exact pinned helper requirements are supported.' }

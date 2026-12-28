@@ -43,7 +43,7 @@ def main():
              "import sys, importlib.metadata as m, ytmusicapi, requests, certifi, ruamel.yaml; "
              "assert sys.version_info[:3] == (3,14,0); "
              "expected={'ytmusicapi':'1.12.3','requests':'2.34.2','charset-normalizer':'3.5.2',"
-             "'idna':'3.20','urllib3':'2.8.0','certifi':'2026.7.22','ruamel.yaml':'0.19.1'}; "
+             "'idna':'3.20','urllib3':'2.8.0','certifi':'2026.10.18','ruamel.yaml':'0.19.1'}; "
              "assert all(m.version(k)==v for k,v in expected.items()); "
              "assert sys.flags.isolated; assert hasattr(ytmusicapi, 'YTMusic')"])
         print("PASS: pinned embedded CPython and all seven helper wheel versions/imports", flush=True)
