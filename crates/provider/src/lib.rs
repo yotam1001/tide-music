@@ -2753,6 +2753,11 @@ fn cookie_jar(cookie: &str) -> Result<String, &'static str> {
         {
             return Err("Session cookie is malformed");
         }
+        // An empty cookie carries nothing, but a jar holding one is refused as
+        // a whole, which would stop every later sign-in renewal.
+        if value.is_empty() {
+            continue;
+        }
         jar.push_str(".youtube.com\tTRUE\t/\tTRUE\t0\t");
         jar.push_str(name);
         jar.push('\t');
@@ -2785,6 +2790,9 @@ impl Drop for ScopedCookies {
 }
 #[cfg(any(windows, unix, test))]
 fn same_authentication_cookies(before: &str, current: &str) -> bool {
+    if before == current {
+        return true;
+    }
     let (Ok(before), Ok(current)) = (
         scoped_header_cookies(before),
         scoped_header_cookies(current),
@@ -3424,7 +3432,13 @@ fn execute_helper_oneshot(
 #[cfg(any(windows, unix))]
 fn map_helper_reply(reply: HelperReply) -> Result<HelperReply, String> {
     let response: Result<Response, String> = match reply.response {
-        Response::Error { code } if code == "lyrics_unavailable" => Ok(Response::Error { code }),
+        // The app explains these itself, and an error here would also discard a
+        // sign-in renewed by the same reply.
+        Response::Error { code }
+            if code == "lyrics_unavailable" || code.starts_with("feedback_") =>
+        {
+            Ok(Response::Error { code })
+        }
         Response::Error { code } if code == "runtime" => {
             Err(if cfg!(windows) {
                 "Install the optional account helper with scripts/setup-provider.ps1"
@@ -4552,6 +4566,28 @@ else:
             lyrics.refreshed.0.is_some(),
             "Optional lyrics failures must retain refreshed cookies"
         );
+        // Both must also survive the step that turns codes into messages.
+        for code in ["feedback_entry_changed", "feedback_unconfirmed"] {
+            let bytes = format!(
+                r#"{{"type":"error","code":"{code}","refreshed_headers":{{"cookie":"__Secure-3PAPISID=fresh", "x-goog-authuser":"1"}}}}"#
+            );
+            let reply = map_helper_reply(decode_helper_reply(bytes.as_bytes()).unwrap()).unwrap();
+            assert!(matches!(reply.response, Response::Error { code: kept } if kept == code));
+            assert!(reply.refreshed.0.is_some());
+        }
+    }
+    #[test]
+    fn an_empty_cookie_does_not_block_the_rest_of_the_session() {
+        let cookies = scoped_header_cookies("__Secure-3PAPISID=x; FOO=; SID=y").unwrap();
+        assert_eq!(cookies.0.len(), 2);
+        assert!(same_authentication_cookies(
+            "__Secure-3PAPISID=x; FOO=",
+            "__Secure-3PAPISID=x; FOO="
+        ));
+        assert!(!same_authentication_cookies(
+            "__Secure-3PAPISID=x; FOO=",
+            "__Secure-3PAPISID=y; FOO="
+        ));
     }
 
     #[cfg(windows)]

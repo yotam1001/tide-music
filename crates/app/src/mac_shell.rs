@@ -107,6 +107,8 @@ fn menu_action(weak: &slint::Weak<AppWindow>, action: MenuAction) {
             if u.get_collapsed() {
                 u.invoke_collapse_player();
             }
+            // Settings does not open over the lyrics page.
+            u.set_lyrics_open(false);
             u.set_settings_open(true);
         }
         MenuAction::ToggleMini => u.invoke_collapse_player(),

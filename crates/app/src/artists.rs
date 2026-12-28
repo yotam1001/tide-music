@@ -83,7 +83,7 @@ pub(super) fn open_release(
     tx: &mpsc::SyncSender<LibraryResult>,
     index: i32,
 ) {
-    if s.library_worker.is_some() || !u.get_detail_open() || !u.get_detail_is_artist() {
+    if !u.get_detail_open() || !u.get_detail_is_artist() {
         return;
     }
     let Some(card) = usize::try_from(index)
@@ -113,7 +113,8 @@ pub(super) fn open_release(
 }
 
 pub(super) fn back_from_release(s: &mut State, u: &AppWindow) -> bool {
-    if s.library_worker.is_some() && s.artist_album_back.is_some() {
+    // Only the album itself: an unrelated background request may still run.
+    if loading_detail_page(s) && s.artist_album_back.is_some() {
         return true;
     }
     let Some(back) = s.artist_album_back.take() else {
@@ -188,7 +189,7 @@ pub(super) fn open(
     tx: &mpsc::SyncSender<LibraryResult>,
     track: Track,
 ) {
-    if !can_open(&track) || s.library_worker.is_some() || s.pending_saved_connection.is_some() {
+    if !can_open(&track) || s.pending_saved_connection.is_some() {
         return;
     }
     if !u.get_account_connected() {
@@ -204,7 +205,8 @@ pub(super) fn open(
             previous_page: u.get_previous_page(),
             next_page: u.get_next_page(),
             playlist,
-            open: u.get_detail_open(),
+            // A page still loading has nothing to go back to.
+            open: u.get_detail_open() && !u.get_detail_busy(),
             title: u.get_detail_title().to_string(),
             artist: u.get_detail_is_artist(),
             note: u.get_detail_note().to_string(),
@@ -309,7 +311,18 @@ pub(super) fn invalidate_playlist_origin(s: &mut State, playlist_id: &str) {
     }
 }
 
+/// Leaving an artist page also gives up the one waiting for a running request.
+pub(super) fn forget_queued(s: &mut State) {
+    if matches!(
+        s.queued_library_request,
+        Some(tide_provider::Request::Artist { .. } | tide_provider::Request::Artists { .. })
+    ) {
+        s.queued_library_request = None;
+    }
+}
+
 pub(super) fn back(s: &mut State, u: &AppWindow) {
+    forget_queued(s);
     u.set_artist_picker_open(false);
     u.set_detail_busy(false);
     if let Some(origin) = s.artist_origin.take() {

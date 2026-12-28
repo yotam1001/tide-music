@@ -237,11 +237,19 @@ pub(super) fn start(s: &mut State, ui: &AppWindow, tx: &Sender, query: String, i
         let _ = tx.try_send((generation, fetch(query, kind, provider, cancel)));
     }));
 }
+/// The song on card `index` of the All view, for its menu and artist link.
+pub(super) fn song(s: &State, index: usize) -> Option<Track> {
+    s.search_cards
+        .get(index)
+        .filter(|card| card.kind == "song")
+        .map(recommendation_track)
+}
 pub(super) fn invalidate(s: &mut State, ui: &AppWindow) {
     SEARCH_CACHE.with(|c| c.borrow_mut().clear());
     SUGGESTION_CACHE.with(|c| c.borrow_mut().clear());
     s.search_cancel.store(true, Ordering::Release);
     s.search_generation += 1;
+    s.search_worker = None;
     s.search_tracks.clear();
     s.search_cards.clear();
     s.search_query.clear();

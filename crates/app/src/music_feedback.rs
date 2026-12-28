@@ -433,7 +433,11 @@ pub fn install(
         let Some((video_id, rating)) = s.music_feedback.undo.take() else {
             return;
         };
-        if begin(&mut s, FeedbackRequest::Rate { video_id, rating }) {
+        let request = FeedbackRequest::Rate {
+            video_id: video_id.clone(),
+            rating,
+        };
+        if begin(&mut s, request) {
             u.set_rating_busy(true);
             u.set_collection_busy(true);
             notice(&mut s, &u, "Restoring your rating…");
@@ -443,6 +447,9 @@ pub fn install(
                 &u,
                 "Wait for the current account action, then try again.",
             );
+            // `notice` retires Undo, but this one is still to be used.
+            s.music_feedback.undo = Some((video_id, rating));
+            u.set_feedback_undo(true);
         }
     });
     let picker_state = state.clone();
@@ -462,6 +469,7 @@ pub fn install(
                 .filter(|c| c.kind == "song")
                 .map(recommendation_track),
             5 => library_browse::song(&s, index),
+            6 => search_results::song(&s, index),
             _ => None,
         });
         let Some(track) = track else {
@@ -607,6 +615,12 @@ pub fn install(
             u.set_collection_busy(true);
             u.set_rating_busy(true);
             notice(&mut s, &u, "Removing this entry from the playlist…");
+        } else {
+            notice(
+                &mut s,
+                &u,
+                "Wait for the current account action, then try again.",
+            );
         }
     });
     let refresh_state = state.clone();
@@ -710,7 +724,7 @@ fn create_playlist(s: &mut State, u: &AppWindow, title: &str) -> bool {
 }
 
 /// Every new message replaces the last one, and with it any Undo.
-fn notice(s: &mut State, u: &AppWindow, text: &str) {
+pub(super) fn notice(s: &mut State, u: &AppWindow, text: &str) {
     s.music_feedback.undo = None;
     u.set_feedback_undo(false);
     u.set_feedback_notice(text.into());
