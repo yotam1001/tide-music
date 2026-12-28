@@ -17,6 +17,9 @@ const RETRY_DELAY: Duration = Duration::from_secs(20);
 const RECENT_CAPACITY: usize = 6;
 #[cfg(any(windows, unix))]
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(45);
+/// Failing for this long points at the connection, not at the song.
+#[cfg(any(windows, unix))]
+const SLOW_FAILURE: Duration = Duration::from_secs(5);
 /// How long quitting waits for an extraction to save its cookies.
 #[cfg(any(windows, unix))]
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
@@ -91,6 +94,7 @@ pub(super) struct Preparation {
     closed: AtomicBool,
     requests: watch::Sender<Request>,
     promoted_notify: Notify,
+    failed_slowly: AtomicBool,
 }
 
 impl Preparation {
@@ -112,6 +116,7 @@ impl Preparation {
                 closed: AtomicBool::new(false),
                 requests,
                 promoted_notify: Notify::new(),
+                failed_slowly: AtomicBool::new(false),
             }),
             receiver,
         )
@@ -313,6 +318,12 @@ impl Preparation {
         }
     }
 
+    /// Whether the last extraction failed as an unreachable server makes it
+    /// fail. Extracting again at once would only repeat the wait.
+    pub(super) fn failed_slowly(&self) -> bool {
+        self.failed_slowly.load(Ordering::Acquire)
+    }
+
     /// The waiting load was replaced: stop its extraction and run whatever
     /// upcoming-song request arrived meanwhile.
     pub(super) fn abandon(&self, token: u64) {
@@ -468,6 +479,7 @@ fn resolve(
     use std::process::{Command, Stdio};
     use std::thread;
 
+    preparation.failed_slowly.store(false, Ordering::Release);
     let mut command = Command::new(runtimes.yt_dlp.as_ref()?);
     command
         .args([
@@ -570,6 +582,8 @@ fn resolve(
         super::session_trace("extraction stopped before it could save cookies");
     }
     if !completed_status.is_some_and(|status| status.success()) {
+        let slow = started.elapsed() >= SLOW_FAILURE;
+        preparation.failed_slowly.store(slow, Ordering::Release);
         return None;
     }
     parse_stream(&bytes)

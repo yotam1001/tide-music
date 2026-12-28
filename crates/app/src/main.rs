@@ -2781,13 +2781,15 @@ enum RestoredPreparation {
 }
 
 impl RestoredPreparation {
-    /// `quiet` is false while a likely click or account request comes first.
+    /// `quiet` is false while Tide is out of sight or an account request runs.
+    /// A bad moment for the PC skips the song for this launch.
     /// `running` tells whether the extraction for a song has yet to finish.
     fn poll(
         &mut self,
         song: Option<&str>,
         guess: Option<&str>,
         quiet: bool,
+        good_moment: impl Fn() -> bool,
         running: impl Fn(&str) -> bool,
         now: Instant,
     ) -> Option<String> {
@@ -2800,9 +2802,9 @@ impl RestoredPreparation {
                 let (source, _) = since
                     .as_ref()
                     .filter(|(_, since)| now.duration_since(*since) >= RESTORED_SETTLE)?;
-                let source = source.clone();
-                *self = Self::Running(source.clone());
-                Some(source)
+                let wanted = good_moment().then(|| source.clone());
+                *self = wanted.clone().map_or(Self::Done, Self::Running);
+                wanted
             }
             Self::Running(source)
                 if song == Some(source.as_str())
@@ -5694,10 +5696,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let resume = if restored == RestoredPreparation::Done {
                     None
                 } else {
+                    let in_sight = weak.upgrade().is_some_and(|u| {
+                        let window = u.window();
+                        window.is_visible() && !window.is_minimized()
+                    });
                     restored.poll(
                         restored_song(&s),
                         guess,
-                        s.library_worker.is_none(),
+                        in_sight && s.library_worker.is_none(),
+                        platform::suits_optional_work,
                         |source| engine.next_is_preparing(source),
                         Instant::now(),
                     )
@@ -8103,39 +8110,25 @@ mod tests {
     fn a_restored_song_is_prepared_once_after_startup_settles() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let (running, stopped) = (|_: &str| true, |_: &str| false);
+        let good = || true;
         let settled = || {
             let mut restored = RestoredPreparation::Waiting(None);
-            assert_eq!(
-                restored.poll(Some("song"), None, true, stopped, at(0)),
-                None
-            );
-            assert_eq!(
-                restored.poll(Some("song"), None, true, stopped, at(999)),
-                None
-            );
-            assert_eq!(
-                restored
-                    .poll(Some("song"), None, true, stopped, at(1000))
-                    .as_deref(),
-                Some("song")
-            );
+            for (ms, wanted) in [(0, None), (999, None), (1000, Some("song"))] {
+                let asked = restored.poll(Some("song"), None, true, good, |_| false, at(ms));
+                assert_eq!(asked.as_deref(), wanted);
+            }
             restored
         };
         // A slow extraction keeps its request, so pressing Play can join it.
         // Once it ends, in a stream or a failure, nothing asks again.
         let mut restored = settled();
         for (still, wanted) in [(true, Some("song")), (false, None), (true, None)] {
-            assert_eq!(
-                restored
-                    .poll(Some("song"), None, true, |_| still, at(90_000))
-                    .as_deref(),
-                wanted
-            );
+            let asked = restored.poll(Some("song"), None, true, good, |_| still, at(90_000));
+            assert_eq!(asked.as_deref(), wanted);
         }
-        // An account request that starts later does not cancel it.
+        // An account request or minimizing later does not cancel it.
         assert!(settled()
-            .poll(Some("song"), None, false, running, at(1250))
+            .poll(Some("song"), None, false, good, |_| true, at(1250))
             .is_some());
         // Playing, clearing or replacing the song, or a likely click, ends it
         // for this launch.
@@ -8145,8 +8138,23 @@ mod tests {
             (Some("song"), Some("click")),
         ] {
             let mut restored = settled();
-            assert_eq!(restored.poll(song, guess, true, running, at(1250)), None);
+            assert_eq!(
+                restored.poll(song, guess, true, good, |_| true, at(1250)),
+                None
+            );
             assert_eq!(restored, RestoredPreparation::Done);
+        }
+    }
+
+    #[test]
+    fn a_bad_moment_skips_the_restored_song_for_this_launch() {
+        let start = Instant::now();
+        let mut restored = RestoredPreparation::Waiting(None);
+        for (ms, good) in [(0, true), (1000, false), (9000, true)] {
+            let now = start + Duration::from_millis(ms);
+            let asked = restored.poll(Some("song"), None, true, || good, |_| true, now);
+            assert_eq!(asked, None);
+            assert_eq!(restored == RestoredPreparation::Done, ms >= 1000);
         }
     }
 
@@ -8178,7 +8186,7 @@ mod tests {
         let at = |ms| start + Duration::from_millis(ms);
         let mut restored = RestoredPreparation::Waiting(None);
         let mut poll =
-            |song, guess, quiet, ms| restored.poll(song, guess, quiet, |_: &str| true, at(ms));
+            |song, guess, quiet, ms| restored.poll(song, guess, quiet, || true, |_| true, at(ms));
         assert_eq!(poll(Some("first"), None, true, 0), None);
         // Each interruption starts the wait again.
         assert_eq!(poll(Some("second"), None, true, 900), None);

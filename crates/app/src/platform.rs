@@ -7,6 +7,12 @@ pub use tide_macos::*;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use tide_windows::*;
 
+/// Only Windows is asked about memory, battery saver and full-screen apps.
+#[cfg(not(windows))]
+pub fn suits_optional_work() -> bool {
+    true
+}
+
 /// The native view handle the platform crate expects: an `HWND` on Windows,
 /// winit's content `NSView*` on macOS, and the X11 window id on Linux.
 #[cfg(native_shell)]

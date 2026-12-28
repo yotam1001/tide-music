@@ -1555,6 +1555,9 @@ async fn run_worker(
                 match outcome {
                     // Stopped, replaced or shutting down: never send this load.
                     None => preparation.abandon(token),
+                    // This load has just waited out a failed attempt: count it as
+                    // one, as if mpv's own extractor had made it.
+                    Some(None) if preparation.failed_slowly() => fault = true,
                     Some(stream) => {
                         // A failure or timeout falls back to mpv's own extractor.
                         if stream.is_none() { preparation.abandon(token); }
