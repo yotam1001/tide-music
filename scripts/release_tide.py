@@ -154,11 +154,12 @@ def linux_release_run(sha, tag):
     return run
 
 
-def update_source(root, previous, version, release_date, extra_pins):
+def update_source(root, previous, version, release_date, extra_pins, keep=()):
     pins = ("Cargo.toml", *LOCKS, *extra_pins)
     hits = git("grep", "-l", "-F", "-e", previous, "--", ":!CHANGELOG.md", cwd=root).splitlines()
-    require(set(hits) <= set(pins), "Review previous version references and use --pin FILE for active pins: "
-            + ", ".join(sorted(set(hits) - set(pins))))
+    require(not set(keep) & set(pins), "A file cannot be both a version pin and kept.")
+    require(set(hits) <= {*pins, *keep}, "Review previous version references and use --pin FILE for active pins "
+            "or --keep FILE for mentions that must not change: " + ", ".join(sorted(set(hits) - {*pins, *keep})))
     for name in pins:
         require(git("ls-files", "--", name, cwd=root) == name, f"Pin is not a tracked file: {name}")
     changes = {}
@@ -256,7 +257,8 @@ class Release:
                 checkout = Path(temp) / "work"
                 command("git", "worktree", "add", "--detach", checkout, base)
                 try:
-                    changes = update_source(checkout, current[0], self.version, self.args.date, self.args.pin)
+                    changes = update_source(checkout, current[0], self.version, self.args.date,
+                                            self.args.pin, self.args.keep)
                     for path, data in changes.items():
                         path.write_bytes(data)
                     command("git", "add", "--", *(path.relative_to(checkout) for path in changes), cwd=checkout)
@@ -624,6 +626,8 @@ def main():
     parser.add_argument("--date", type=date.fromisoformat, default=date.today(), help="Changelog date (YYYY-MM-DD)")
     parser.add_argument("--notes", type=Path, help="Reviewed public Markdown notes for the draft")
     parser.add_argument("--pin", action="append", default=[], help="Additional tracked file with active version pins")
+    parser.add_argument("--keep", action="append", default=[],
+                        help="Reviewed tracked file whose mentions of the previous version must not change")
     parser.add_argument("--from-stage", choices=STAGES, default=STAGES[0])
     parser.add_argument("--through-stage", choices=STAGES, default=STAGES[-1])
     parser.add_argument("--dry-run", action="store_true", help="Print the stage plan without changing local or remote state")

@@ -36,8 +36,8 @@ class PrepareRollbackTests(unittest.TestCase):
         run_git(work, "push", "-u", "origin", "main")
         return work
 
-    def prepare(self, work, when, **python):
-        args = mock.Mock(version="0.2.0", date=when, pin=[])
+    def prepare(self, work, when, keep=(), **python):
+        args = mock.Mock(version="0.2.0", date=when, pin=[], keep=list(keep))
         with mock.patch.object(release_tide, "ROOT", work), \
                 mock.patch.object(release_tide, "gh", return_value="[]"), \
                 mock.patch.object(release_tide, "python", **python):
@@ -55,6 +55,20 @@ class PrepareRollbackTests(unittest.TestCase):
 
             self.prepare(work, date(2026, 11, 18), return_value=None)
             self.assertEqual(run_git(work, "show", "-s", "--format=%s", "HEAD").strip(), "Release 0.2.0")
+
+    def test_other_mentions_of_the_old_version_are_reviewed_and_left_alone(self):
+        with tempfile.TemporaryDirectory(prefix="tide-release-test-") as temporary:
+            work = self.make_checkout(Path(temporary).resolve())
+            manifest = work / "bucket.json"
+            manifest.write_text('{"url": "v0.1.0/TideSetup.exe"}\n', "utf-8")
+            run_git(work, "add", "bucket.json")
+            run_git(work, "commit", "-m", "manifest of the published version")
+            run_git(work, "push", "origin", "main")
+            with self.assertRaisesRegex(release_tide.ReleaseError, "bucket.json"):
+                self.prepare(work, date(2026, 11, 18), return_value=None)
+            self.prepare(work, date(2026, 11, 18), keep=["bucket.json"], return_value=None)
+            self.assertIn("v0.1.0", manifest.read_text("utf-8"))
+            self.assertIn("0.2.0", (work / "Cargo.toml").read_text("utf-8"))
 
     def test_concurrent_edits_survive_validation(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -86,7 +100,7 @@ import release_tide as tide
 tide.ROOT = Path(sys.argv[1])
 tide.gh = lambda *args: "[]"
 tide.python = lambda *args, **kwargs: os._exit(27)
-tide.Release(SimpleNamespace(version="0.2.0", date=date.today(), pin=[])).prepare()
+tide.Release(SimpleNamespace(version="0.2.0", date=date.today(), pin=[], keep=[])).prepare()
 """
             result = subprocess.run([sys.executable, "-c", child, str(work)],
                                     cwd=Path(__file__).resolve().parent,
