@@ -20,8 +20,12 @@ your existing saved connection. If the window cannot open or Google declines
 sign-in inside the embedded window, use the browser companion or session-file
 import below.
 
-On Windows, the native window requires the Microsoft Edge WebView2 Runtime. On
-macOS, it uses a separate non-persistent `WKWebView` helper (`tide-login`).
+On Windows, the native window requires the Microsoft Edge WebView2 Runtime. Most
+PCs have it, but it can be missing on some Windows 10 installs or after Edge has
+been removed. Tide then says so instead of opening the window: install the
+runtime from <https://developer.microsoft.com/microsoft-edge/webview2/>, or use
+the browser companion. Your default browser makes no difference. On macOS,
+it uses a separate non-persistent `WKWebView` helper (`tide-login`).
 Google handles your password and any two-step verification; Tide does not spoof
 a browser User-Agent, capture form fields, or log your credentials.
 

@@ -35,6 +35,8 @@ pub enum Outcome {
     Candidate(Zeroizing<Vec<u8>>),
     Cancelled,
     TimedOut,
+    /// This PC has no WebView2 Runtime, so no sign-in window can open.
+    RuntimeMissing,
 }
 #[derive(Default)]
 struct State {
@@ -75,12 +77,26 @@ pub fn is_music_url(raw: &str) -> bool {
     })
 }
 
+/// Whether Windows has no WebView2 Runtime to start. Other failures are left to
+/// the real start, which reports them. A null `folder` means the installed one.
+fn runtime_missing(folder: PCWSTR) -> bool {
+    let mut version = PWSTR::null();
+    let result = unsafe { GetAvailableCoreWebView2BrowserVersionString(folder, &mut version) };
+    drop(CoTaskMemPWSTR::from(version));
+    result.is_err_and(|error| error.code() == ERROR_FILE_NOT_FOUND.to_hresult())
+}
+
 /// The caller must own the helper's process tree and stop it before dropping the profile.
 /// Probe mode loads only about:blank, verifies hardening and closes without credentials.
 pub fn run(profile: &Path, probe: bool) -> Result<Outcome, String> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
         .ok()
         .map_err(fail)?;
+    // Check first: otherwise an empty window opens and closes without a reason.
+    if runtime_missing(PCWSTR::null()) {
+        unsafe { CoUninitialize() };
+        return Ok(Outcome::RuntimeMissing);
+    }
     let result = run_window(profile, probe);
     let (candidate, failed, exited, failure, timed_out) = STATE.with(|state| {
         let mut state = state.borrow_mut();
@@ -211,6 +227,9 @@ fn run_window(profile: &Path, probe: bool) -> Result<(), String> {
                 let mut state = state.borrow_mut();
                 state.failed = true;
                 state.failure = Some(error);
+                // No browser was started, so don't hold an empty window open
+                // waiting for one to exit.
+                state.exited |= state.environment.is_none();
             });
             begin_close();
         }
@@ -899,6 +918,14 @@ mod tests {
         assert!(buffer.write_all(b"x").is_err());
         assert_eq!(buffer.0.len(), MAX_HEADERS);
         assert_eq!(buffer.0.capacity(), capacity);
+    }
+    #[test]
+    fn missing_runtime_is_recognised() {
+        let folder = std::env::temp_dir().join(format!("tide-no-webview2-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let missing = runtime_missing(PCWSTR(HSTRING::from(folder.as_os_str()).as_ptr()));
+        std::fs::remove_dir(&folder).unwrap();
+        assert!(missing);
     }
     #[test]
     fn webview_options_disable_device_bound_sessions() {

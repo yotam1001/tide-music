@@ -55,6 +55,8 @@ fn run() -> Result<i32, ()> {
         })? {
             Outcome::Cancelled => Ok(if probe { 0 } else { 2 }),
             Outcome::TimedOut => Ok(7),
+            #[cfg(windows)]
+            Outcome::RuntimeMissing => Ok(9),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Outcome::Blocked => Ok(8),
             Outcome::Candidate(candidate) if !probe => {
@@ -154,6 +156,7 @@ fn run() -> Result<i32, ()> {
         0 => println!("Native login {} completed; owned process tree stopped and isolated profile removed.", if probe { "offline probe" } else { "verification" }),
         2 => println!("Native login cancelled; saved account unchanged."),
         8 => eprintln!("Google blocked sign-in in the embedded window; use the browser companion or browser header import instead."),
+        9 => eprintln!("The Microsoft Edge WebView2 Runtime is not installed, so the sign-in window cannot open."),
         _ => eprintln!("Native login could not finish; saved account was not replaced by an unverified session."),
     }
     Ok(code)
