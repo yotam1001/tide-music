@@ -1,5 +1,5 @@
 {
-    "version": "1.0.2",
+    "version": "1.0.3",
     "description": "Native Windows music player built for low RAM use.",
     "homepage": "https://tide-music-links.netlify.app/",
     "license": "MIT",
@@ -9,8 +9,8 @@
     ],
     "architecture": {
         "64bit": {
-            "url": "https://github.com/yotam1001/tide-music/releases/download/v1.0.2/TideSetup.exe",
-            "hash": "399294cb1a6dd83ec7ba8a1901501902a9da013d6046b46187cd123672732c8c"
+            "url": "https://github.com/yotam1001/tide-music/releases/download/v1.0.3/TideSetup.exe",
+            "hash": "c1b4ffcb2229cc7b5a9033d6828c5799c4d9863e1a39780aa443c8a452c57af7"
         }
     },
     "installer": {
