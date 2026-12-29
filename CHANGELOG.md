@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Windows: if the Microsoft Edge WebView2 Runtime is missing, Tide now says so
+  and points to the browser companion. Before, an empty sign-in window opened
+  and closed by itself.
+
 ## 1.0.2 - 2026-12-28
 
 - Windows: sign-ins made in Tide's Google window should no longer expire within

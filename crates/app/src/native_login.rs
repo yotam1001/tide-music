@@ -33,6 +33,8 @@ fn helper_path(executable: &Path) -> Option<PathBuf> {
 
 #[cfg(target_os = "linux")]
 const WEBKITGTK_MISSING: i32 = 127;
+#[cfg(windows)]
+const WEBVIEW2_MISSING: i32 = 9;
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn outcome_message(code: i32) -> &'static str {
@@ -50,6 +52,8 @@ fn outcome_message(code: i32) -> &'static str {
         6 => "Tide couldn’t save the verified session in Windows. Try again from your usual Windows account.",
         7 => "Sign-in timed out. Reopen the window when you’re ready to finish.",
         8 => "Google blocked sign-in in the embedded window (common for Family Link or supervised accounts). Close this window and use Zen browser, Browser companion or Import session file below.",
+        #[cfg(windows)]
+        WEBVIEW2_MISSING => "Sign in with Google needs the Microsoft Edge WebView2 Runtime, which this PC doesn’t have. Install it from Microsoft’s website and try again, or use the browser companion below.",
         // The dynamic loader exits 127 when libwebkit2gtk-4.1 is not installed.
         #[cfg(target_os = "linux")]
         WEBKITGTK_MISSING => "Sign in with Google needs WebKitGTK. Install libwebkit2gtk-4.1-0 (Debian, Ubuntu) or webkit2gtk4.1 (Fedora, openSUSE), or use Browser companion or Import session file from your regular browser below.",
@@ -108,7 +112,7 @@ pub(super) fn wire(ui: &AppWindow, state: Rc<RefCell<State>>) -> Rc<Login> {
                         if let Some(code) = outcome {
                             login.stop(&ui);
                             ui.set_native_login_status(outcome_message(code).into());
-                            if code == 8 || (cfg!(target_os = "linux") && code == 127) {
+                            if code == 8 || (cfg!(windows) && code == 9) || (cfg!(target_os = "linux") && code == 127) {
                                 if ui.get_companion_setup_available() {
                                     ui.set_companion_setup_open(true);
                                 } else {
@@ -185,6 +189,14 @@ mod tests {
         let message = outcome_message(8);
         assert!(message.contains("Family Link"));
         assert!(message.contains("Browser companion"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_webview2_names_the_runtime_and_browser_fallback() {
+        let message = outcome_message(WEBVIEW2_MISSING);
+        assert!(message.contains("WebView2 Runtime"));
+        assert!(message.contains("browser companion"));
     }
 
     #[cfg(target_os = "linux")]
