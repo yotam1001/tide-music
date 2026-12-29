@@ -33,7 +33,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Native sign-in helper only (tide-login): WebKitGTK 4.1 on GTK 3.
 gtk = { version = "0.18", optional = true }
-glib = { version = "0.18", optional = true }
+glib = { version = "0.20", optional = true }
 webkit2gtk = { version = "2", features = ["v2_40"], optional = true }
 soup3 = { version = "0.5", optional = true }
 javascriptcore-rs = { version = "1", optional = true }
