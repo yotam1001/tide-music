@@ -33,8 +33,10 @@ import platform.UIKit.UIBarButtonItemStyle
 import platform.UIKit.UIBarButtonSystemItem
 import platform.UIKit.UIColor
 import platform.UIKit.UILabel
+import platform.UIKit.UINavigationBarAppearance
 import platform.UIKit.UINavigationController
 import platform.UIKit.UITextField
+import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewAutoresizingFlexibleHeight
 import platform.UIKit.UIViewAutoresizingFlexibleWidth
 import platform.UIKit.UIViewController
@@ -68,6 +70,13 @@ suspend fun signIn(presenter: UIViewController, session: SessionStore): Boolean 
     val window = UINavigationController(rootViewController = login)
     // Swiping down would close it without telling anyone.
     window.modalInPresentation = true
+    // Always the same bar: a clear one takes the page's colour, and the address would vanish into it.
+    window.navigationBar.apply {
+        overrideUserInterfaceStyle = UIUserInterfaceStyle.UIUserInterfaceStyleDark
+        val solid = UINavigationBarAppearance().apply { configureWithOpaqueBackground(); backgroundColor = UIColor.blackColor }
+        standardAppearance = solid
+        scrollEdgeAppearance = solid
+    }
     presenter.presentViewController(window, animated = true, completion = null)
     try {
         login.done.await()
@@ -96,7 +105,6 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         super.viewDidLoad()
         view.backgroundColor = UIColor.blackColor
         host.lineBreakMode = NSLineBreakByTruncatingHead
-        // The bar is black in light mode too.
         host.textColor = UIColor.whiteColor
         navigationItem.titleView = host
         navigationItem.leftBarButtonItem = UIBarButtonItem(
