@@ -173,6 +173,8 @@ renew() {
   if ! xcodebuild -quiet -project "$home/stub/Stub.xcodeproj" -scheme Stub -configuration Release \
     -destination "id=$device" -derivedDataPath "$work/build" \
     -allowProvisioningUpdates -allowProvisioningDeviceRegistration build >"$work/build.log" 2>&1; then
+    # Xcode can't read its stored sign-in while the Mac is locked, and then also reports that there is no account.
+    if grep -q "User interaction is not allowed" "$work/build.log"; then give_up "Waiting until this Mac is unlocked"; fi
     if grep -qi "No Account\|sign in\|session has expired" "$work/build.log"; then
       give_up "Xcode needs your Apple ID again, in Settings > Accounts" 1
     fi
