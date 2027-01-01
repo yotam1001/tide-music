@@ -16,6 +16,13 @@
     <string name="car_home">Home</string>
     <string name="car_playlists">Playlists</string>
     <string name="car_liked">Liked songs</string>
+    <string name="car_downloads">Downloads</string>
+    <string name="car_songs">Songs</string>
+    <string name="car_sign_in">Open Tide on your phone and sign in</string>
+    <string name="car_sign_in_action">Sign in</string>
+    <string name="car_offline">No connection. Downloads still play</string>
+    <string name="car_failed">Tide couldn\'t load this. Try again</string>
+    <string name="car_nothing_found">Nothing found to play</string>
     <string name="widget_name">Now playing</string>
     <string name="widget_description">The playing song with previous, play and next</string>
     <string name="widget_idle">Nothing playing</string>

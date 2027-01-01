@@ -15,9 +15,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -73,6 +75,8 @@ class ResolverTest {
     private val session = FakeSession()
     private val js = FakeJs()
     private var playerId = "aaaaaaaa"
+    /** While set, no answer comes before it completes. */
+    private var hold: CompletableDeferred<Unit>? = null
     private val mp4 = setOf("audio/mp4")
 
     private val HttpRequestData.client get() = headers["X-YouTube-Client-Name"]
@@ -94,8 +98,7 @@ class ResolverTest {
     private fun resolver(answers: (client: String) -> Any): TideStreamResolver {
         val engine = MockEngine { request ->
             calls += request
-            // No server answers at once; if this one did, requests meant to overlap could run one after another.
-            kotlinx.coroutines.delay(5)
+            hold?.await()
             val path = request.url.encodedPath
             when {
                 path == "/iframe_api" -> respond("""var scriptUrl = 'https:\/\/www.youtube.com\/s\/player\/$playerId\/www-widgetapi.vflset\/www-widgetapi.js';""")
@@ -251,9 +254,17 @@ class ResolverTest {
     @Test
     fun simultaneousRequestsAskOnce() = runBlocking<Unit> {
         val resolver = resolver { ok(format(141, 256)) }
-        List(5) { async { resolver.song() } }.awaitAll()
+        // A quick answer could otherwise arrive before the others have asked.
+        suspend fun together(fresh: Boolean) {
+            val answers = CompletableDeferred<Unit>().also { hold = it }
+            val songs = List(5) { async { resolver.song(fresh) } }
+            yield()
+            answers.complete(Unit)
+            songs.awaitAll()
+        }
+        together(fresh = false)
         assertEquals(1, clients().size)
-        List(5) { async { resolver.song(fresh = true) } }.awaitAll()
+        together(fresh = true)
         assertEquals(2, clients().size)
     }
 

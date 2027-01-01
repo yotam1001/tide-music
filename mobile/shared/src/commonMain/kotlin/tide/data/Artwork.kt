@@ -22,6 +22,9 @@ private const val MIX_ART = "https://music.youtube.com/image/"
 
 private fun String.within(domains: List<String>) = domains.any { this == it || endsWith(".$it") }
 
+/** True for the public image addresses that Tide itself finds in YouTube's answers. */
+internal fun isArtwork(url: String) = host(url)?.let { it.within(HOSTS) || url.startsWith(MIX_ART) } == true
+
 /** Asks Google's image host for about [ARTWORK_SIDE] pixels on the shorter side, keeping the shape and crop. */
 internal fun resizedArtwork(url: String): String {
     if (host(url)?.within(RESIZABLE) != true) return url
@@ -39,8 +42,7 @@ internal fun resizedArtwork(url: String): String {
 internal fun bestArtwork(thumbnails: JsonElement?): String? {
     val best = thumbnails.items.take(32).mapNotNull { item ->
         val url = item["url"].string?.let { if (it.startsWith("//")) "https:$it" else it } ?: return@mapNotNull null
-        val host = host(url) ?: return@mapNotNull null
-        if (!host.within(HOSTS) && !url.startsWith(MIX_ART)) return@mapNotNull null
+        if (!isArtwork(url)) return@mapNotNull null
         url to (item["width"].long ?: 0)
     }.maxByOrNull { it.second } ?: return null
     return resizedArtwork(best.first)

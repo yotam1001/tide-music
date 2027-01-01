@@ -19,6 +19,15 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+        <!-- The small monochrome mark a car shows next to the song. -->
+        <meta-data
+            android:name="androidx.car.app.TintableAttributionIcon"
+            android:resource="@drawable/ic_tide_status" />
+        <!-- Cars load covers from another process and refuse web addresses. Serves public artwork only, read only. -->
+        <provider
+            android:name="tide.player.CarArtwork"
+            android:authorities="${applicationId}.artwork"
+            android:exported="true" />
         <service
             android:name="tide.player.PlaybackService"
             android:exported="true"

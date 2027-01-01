@@ -2,7 +2,7 @@
 
 package tide.player
 
-import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -11,6 +11,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.session.MediaConstants
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -22,9 +23,6 @@ import kotlinx.coroutines.launch
 import tide.SettingsStore
 import tide.model.Track
 
-/** What a browsing client asked to hear, carried through Media3 as an item's tag. */
-internal class PlayRequest(val tracks: List<Track>, val start: Int = 0, val title: String = "", val playlistId: String? = null, val radio: Boolean = false, val shuffle: Boolean = false)
-
 /**
  * The queue as the system sees it: notification, lock screen, headset, car and watch all act on
  * [PlayerController], never on the audio engine, so next and previous cover the whole queue.
@@ -32,13 +30,14 @@ internal class PlayRequest(val tracks: List<Track>, val start: Int = 0, val titl
 internal class ControllerPlayer(
     private val controller: PlayerController,
     private val settings: SettingsStore,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private var stopped = false
     private var shown: List<Track>? = null
     private var shownFrom = -1
     private var items = emptyList<MediaItemData>()
     private var occurrences = IntArray(0)
+    private var filling: Job? = null
     /** What the clients know, as of when they were told. */
     private var told: PlayerState? = null
     private val watching: Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -120,8 +119,8 @@ internal class ControllerPlayer(
 
     override fun handleSetMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> = done {
         val request = mediaItems.firstOrNull()?.localConfiguration?.tag as? PlayRequest ?: return@done
-        if (request.radio) controller.playRadio(request.tracks.first())
-        else controller.play(request.tracks, request.start, request.title, request.playlistId, request.shuffle)
+        filling?.cancel()
+        filling = controller.start(request, scope)
     }
 
     override fun handlePrepare(): ListenableFuture<*> = done { stopped = false }
@@ -173,10 +172,11 @@ internal fun Track.mediaItem(id: String, request: PlayRequest? = null): MediaIte
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album.ifEmpty { null })
-            .setArtworkUri(artworkUrl?.let(Uri::parse))
+            .setArtworkUri(CarArtwork.uri(artworkUrl))
             .setIsPlayable(true)
             .setIsBrowsable(false)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setExtras(if (explicit) Bundle().apply { putLong(MediaConstants.EXTRAS_KEY_IS_EXPLICIT, MediaConstants.EXTRAS_VALUE_ATTRIBUTE_PRESENT) } else null)
             .build(),
     )
     .build()
