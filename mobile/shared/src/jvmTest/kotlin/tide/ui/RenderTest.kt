@@ -1,5 +1,17 @@
 package tide.ui
 
+import tide.ui.theme.TideTheme
+import tide.ui.theme.Tide
+import tide.ui.parts.LocalUi
+import tide.ui.jam.JamScreen
+import tide.ui.jam.JamActions
+import tide.jam.JamState
+import tide.jam.JamRole
+import tide.jam.JamPhase
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
@@ -44,10 +56,12 @@ class RenderTest {
     @BeforeTest fun art() { FakeArt.install(); tide.ui.theme.artWork = kotlinx.coroutines.Dispatchers.Unconfined }
 
     /** On the AWT thread: Compose posts some layout bookkeeping there, which races a scene drawn anywhere else (CMP-10678). */
-    private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, then: (TideUi.() -> Unit)? = null) =
-        try { javax.swing.SwingUtilities.invokeAndWait { draw(screen, look, fake, place, then) } } catch (error: java.lang.reflect.InvocationTargetException) { throw error.targetException }
+    private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, then: (TideUi.() -> Unit)? = null) = show(screen, look, fake, place, then) { TideApp(it) }
 
-    private fun draw(screen: String, look: Look, fake: Fake, place: TideUi.() -> Unit, then: (TideUi.() -> Unit)?) {
+    private fun show(screen: String, look: Look, fake: Fake, place: TideUi.() -> Unit, then: (TideUi.() -> Unit)?, content: @Composable (TideUi) -> Unit) =
+        try { javax.swing.SwingUtilities.invokeAndWait { draw(screen, look, fake, place, then, content) } } catch (error: java.lang.reflect.InvocationTargetException) { throw error.targetException }
+
+    private fun draw(screen: String, look: Look, fake: Fake, place: TideUi.() -> Unit, then: (TideUi.() -> Unit)?, content: @Composable (TideUi) -> Unit) {
         val only = System.getenv("TIDE_RENDER")
         if (only != null && !Regex(only).containsMatchIn("$screen-${look.name}")) return
         fake.settings.update { it.copy(theme = look.theme) }
@@ -58,7 +72,7 @@ class RenderTest {
         ui.place()
         time.scheduler.advanceTimeBy(300)
         ImageComposeScene(look.w, look.h, Density(look.density, look.font), coroutineContext = time) {
-            CompositionLocalProvider(LocalBars provides look.bars, LocalLayoutDirection provides if (look.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) { TideApp(ui) }
+            CompositionLocalProvider(LocalBars provides look.bars, LocalLayoutDirection provides if (look.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) { content(ui) }
         }.use { scene ->
             var t = 0L
             repeat(14) { scene.render(t); t += 120_000_000; time.scheduler.advanceTimeBy(120) }
@@ -68,6 +82,7 @@ class RenderTest {
         }
     }
 
+    private val nothing = JamActions({ _, _ -> }, { }, { }, { }, { }, { }, { }, { }, { })
     private fun open(panel: PlayerPanel): TideUi.() -> Unit = { this.panel = panel; playerOpen = true }
     private val mixed = FakeDownloads((0..6).map { Download(Songs.track(it), DownloadStatus.Done, 1f) } + Download(Songs.track(8), DownloadStatus.Downloading, .62f) + Download(Songs.track(9), DownloadStatus.Queued, 0f) + Download(Songs.track(10), DownloadStatus.Failed, 0f))
 
@@ -96,6 +111,16 @@ class RenderTest {
     @Test fun jams() {
         phones.forEach { render("jams", it) { select(Tab.Jams) } }
         render("jams", tablet) { select(Tab.Jams) }
+        val invite = tide.jam.InviteCode("K7QM2X")
+        for ((name, jam) in listOf(
+            "host" to JamState(JamRole.Host, JamPhase.Live, "2 friends are listening", invite = invite, listeners = listOf(1, 2)),
+            "guest" to JamState(JamRole.Guest, JamPhase.Live, "In time with the host", number = 2),
+            "waking" to JamState(JamRole.Host, JamPhase.Waking, "Waking the free server. This can take a minute."),
+        )) for (look in listOf(dark, light)) show("jams-$name", look, Fake(), {}, null) { ui ->
+            CompositionLocalProvider(LocalUi provides ui) {
+                TideTheme(look.theme == ThemeMode.Light) { androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Tide.colors.window)) { JamScreen(jam, ui.queue.value, nothing, padding = PaddingValues(top = 32.dp)) } }
+            }
+        }
     }
 
     @Test fun library() {

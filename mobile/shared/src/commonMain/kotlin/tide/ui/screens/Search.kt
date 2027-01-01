@@ -1,5 +1,9 @@
 package tide.ui.screens
 
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -127,42 +131,53 @@ private fun TopResult(card: Card) {
 private fun LazyListScope.explore(ui: TideUi, recent: List<String>, go: (String) -> Unit) {
     if (recent.isNotEmpty()) {
         item(key = "recent") { SectionTitle("Recent", Modifier.padding(top = 6.dp), "Clear") { ui.search.forget(null) } }
-        items(recent.take(5), key = { "recent $it" }) { Suggestion(Icons.History, it, null, { ui.search.forget(it) }) { go(it) } }
+        items(recent.take(4), key = { "recent $it" }) { Suggestion(Icons.History, it, null, { ui.search.forget(it) }) { go(it) } }
     }
     val explore = ui.home.explore
     val page = explore.value
     val error = explore.error
     when {
         page != null -> {
+            // What to listen to comes before what is new: moods first, then the releases, then every genre.
+            val groups = page.categories.groupBy { it.group }.entries.toList()
+            groups.firstOrNull()?.let { (group, moods) -> moods(group, moods, first = recent.isEmpty()) }
             itemsIndexed(page.shelves, key = { i, s -> "explore $i ${s.title}" }) { _, shelf -> ShelfView(shelf, 146.dp, songsAsRows = true) }
-            page.categories.groupBy { it.group }.forEach { (group, moods) ->
-                item(key = "group $group") { SectionTitle(group, Modifier.padding(top = 26.dp, bottom = 10.dp)) }
-                item(key = "moods $group") { MoodTiles(moods) }
-            }
+            groups.drop(1).forEach { (group, moods) -> moods(group, moods, first = false) }
         }
         error != null -> item(key = "error") { Failed(error) { explore.reload() } }
         else -> item(key = "bones") { ShelfBones(2, 146.dp) }
     }
 }
 
-/** Moods as quiet tiles, each with a spine of its own colour, like record sleeves on a shelf. */
+private fun LazyListScope.moods(group: String, moods: List<MoodCategory>, first: Boolean) {
+    item(key = "group $group") { SectionTitle(group, Modifier.padding(top = if (first) 8.dp else 22.dp, bottom = 10.dp)) }
+    // In pieces, so that forty tiles are not all made for the two that show.
+    items(moods.chunked(6).withIndex().toList(), key = { "moods $group ${it.index}" }, contentType = { "moods" }) { MoodTiles(it.value, Modifier.padding(bottom = 10.dp)) }
+}
+
+/** Deep enough for white words, and far enough apart that two neighbours are never mistaken for each other. */
+private val MoodInks = listOf(0xFFB23A5E, 0xFF2B6E8F, 0xFF8A4BB0, 0xFF1F7A63, 0xFFB5562F, 0xFF4457B8, 0xFF94742A, 0xFFA13B86, 0xFF35704A, 0xFF7A3F3A).map(::Color)
+
+/** Moods as coloured sleeves, each with a tide of its own. */
 @Composable
-private fun MoodTiles(moods: List<MoodCategory>) {
+private fun MoodTiles(moods: List<MoodCategory>, modifier: Modifier) {
     val ui = LocalUi.current
-    val c = Tide.colors
-    BoxWithConstraints(Modifier.padding(horizontal = LocalEdges.current.side)) {
-        val columns = (maxWidth / 168.dp).toInt().coerceIn(2, 5)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    BoxWithConstraints(modifier.padding(horizontal = LocalEdges.current.side)) {
+        val columns = if (maxWidth >= 560.dp) 3 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             moods.chunked(columns).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { mood ->
-                        val (from, to) = ArtGradients[stableSeed(mood.title) % ArtGradients.size]
+                        val seed = stableSeed(mood.title)
+                        val ink = MoodInks[seed % MoodInks.size]
                         Box(
-                            Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = .065f))
-                                .drawBehind { val w = 5.dp.toPx(); drawRect(Brush.verticalGradient(listOf(from, to)), if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) androidx.compose.ui.geometry.Offset(size.width - w, 0f) else androidx.compose.ui.geometry.Offset.Zero, Size(w, size.height)) }
-                                .clickable(role = Role.Button) { ui.open(Route.Mood(mood.title, mood.params)) }.padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                            Alignment.CenterStart,
-                        ) { Words(mood.title, Tide.type.strong, lines = 2) }
+                            Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(14.dp))
+                                .drawWithCache {
+                                    val ground = Brush.linearGradient(listOf(ink, lerp(ink, Color.Black, .46f)), Offset.Zero, Offset(size.width, size.height))
+                                    onDrawBehind { drawRect(ground); tideLines(Color.White, lines = 8, turn = seed / 97 % 6 * .5f, strength = .30f) }
+                                }
+                                .clickable(role = Role.Button) { ui.open(Route.Mood(mood.title, mood.params)) }.padding(14.dp),
+                        ) { Words(mood.title, Tide.type.card, Modifier.align(Alignment.BottomStart), Color.White, lines = 2) }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }

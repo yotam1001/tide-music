@@ -1,5 +1,8 @@
 package tide.ui.parts
 
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
@@ -217,11 +220,14 @@ fun MenuRow(icon: ImageVector, text: String, detail: String? = null, modifier: M
 fun Field(
     value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, icon: ImageVector? = null, ime: ImeAction = ImeAction.Done,
     capitals: KeyboardCapitalization = KeyboardCapitalization.None, onDone: () -> Unit = {}, leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
+    /** Anything but plain text is a code or an address, which the keyboard must leave as it is typed. */
+    keyboard: KeyboardType = KeyboardType.Text,
 ) {
     val c = Tide.colors
     BasicTextField(
         value = value, onValueChange = onChange, modifier = modifier.semantics { contentDescription = hint }, singleLine = true, textStyle = Tide.type.row.copy(color = c.text), cursorBrush = SolidColor(c.accentInk),
-        keyboardOptions = KeyboardOptions(imeAction = ime, capitalization = capitals), keyboardActions = KeyboardActions { onDone() },
+        visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(imeAction = ime, capitalization = capitals, keyboardType = keyboard, autoCorrectEnabled = if (keyboard == KeyboardType.Text) null else false), keyboardActions = KeyboardActions { onDone() },
         decorationBox = { inner ->
             Row(Modifier.heightIn(min = 50.dp).clip(RoundedCornerShape(25.dp)).background(if (c.light) c.window.mixText(c.text) else c.raised).border(1.dp, c.outline, RoundedCornerShape(25.dp)), verticalAlignment = Alignment.CenterVertically) {
                 if (leading != null) leading() else if (icon != null) Icon(icon, null, Modifier.padding(start = 16.dp).size(20.dp), c.muted)

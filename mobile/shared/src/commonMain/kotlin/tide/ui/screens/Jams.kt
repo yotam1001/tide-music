@@ -26,5 +26,5 @@ fun JamsPage() {
     val actions = remember(jams, clipboard) {
         jamActions(jams, { clipboard.setText(AnnotatedString(it)); ui.say("Invite copied") }, ui.graph.platform::share) { ui.select(Tab.Search) }
     }
-    JamScreen(jam, queue, actions, padding = PaddingValues(edges.side, edges.top + 16.dp, edges.side, edges.bottom + 24.dp))
+    JamScreen(jam, queue, actions, padding = PaddingValues(top = edges.top, bottom = edges.bottom + 24.dp))
 }
