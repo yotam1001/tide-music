@@ -828,9 +828,11 @@ fn request_library_view(
         // this one's final reply was received.
         let mut partial = |response| {
             let _ = tx.try_send(Ok(response));
+            tide_music::reply_wake::reply();
         };
         let result = provider.execute_with_partial(request, cancel, Some(&mut partial));
         let _ = tx.try_send(result);
+        tide_music::reply_wake::reply();
     }));
 }
 
@@ -4231,6 +4233,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     };
                     let _ = tx.try_send(result);
+                    tide_music::reply_wake::reply();
                 }));
             });
             if let (Err(error), Some(u)) = (result, error_ui) {
@@ -6095,7 +6098,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
-            move || {
+            tide_music::reply_wake::install(&state.clone(), move || {
                 let Some(u) = weak.upgrade() else {
                     return;
                 };
@@ -6814,7 +6817,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-            },
+            }),
         );
     }
     if state.borrow().settings.compact_mode {
