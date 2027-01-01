@@ -378,7 +378,7 @@ class YouTubeMusicService(
         return Watch(items, lyrics)
     }
 
-    override suspend fun song(videoId: String): Track? {
+    override suspend fun trackOf(videoId: String): Track? {
         val id = videoId(videoId) ?: return null
         return watch(id).items.firstOrNull { it.track.videoId == id }?.track
     }
