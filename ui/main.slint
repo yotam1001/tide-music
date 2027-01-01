@@ -6,6 +6,7 @@ import { QueueDrawer } from "queue.slint";
 import { SettingsPage, SettingsIcons, SettingsTheme, SettingsNavItem, SettingsRailFooter, SettingsAccountChip, SettingsPageFade, SettingsGroup, SettingsHero, SoundPicture, KeyPicture, SettingRow, SettingBlock, SettingItem, SettingToggle, SegmentedControl, ThemeCard, MiniPlayerPreview, EqualizerPreset, ShortcutSetting, StatusPill, RowSeparator } from "settings.slint";
 import { PlayerBar } from "player.slint";
 import { LyricsPage } from "lyrics.slint";
+import { SearchPanel } from "search_panel.slint";
 
 export { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, HomeBrowseRow, MenuAction } from "model.slint";
 export { ControlMotion, Theme, LayoutMetrics } from "theme.slint";
@@ -196,21 +197,45 @@ export component AppWindow inherits Window {
     in-out property <bool> update-panel-open: false;
     in property <[string]> search-suggestions;
     in-out property <bool> suggestions-open: false;
+    // The highlighted row, for the arrow keys and for the pointer. Return follows
+    // only the keys, so a resting mouse never replaces what was typed.
     private property <int> suggestion-index: -1;
+    private property <int> suggestion-pointer: -1;
     private property <bool> search-field-focused: false;
-    // Songs played from search before ("Title · Artist"), newest first. One
+    // Songs played from search before, newest first. One
     // press plays them again; the autocomplete list shows those matching the input.
-    in property <[string]> recent-picks;
+    in property <[TrackRow]> recent-picks;
     in property <[int]> suggested-picks;
     callback play-recent-pick(int);
-    private property <bool> suggestions-visible: root.suggestions-open
+    private property <bool> suggestions-visible: root.suggestions-open && root.search-field-focused && root.source-input != ""
         && (root.search-suggestions.length > 0 || root.suggested-picks.length > 0)
         && !root.collapsed && !root.lyrics-open && !root.settings-open && !root.account-open
         && !root.jam-open && !root.update-panel-open;
-    private property <int> suggestion-count: root.suggested-picks.length + root.search-suggestions.length;
+    out property <bool> search-panel-visible: root.recents-visible || root.suggestions-visible;
+    private property <int> suggestion-songs: root.recents-visible ? root.recent-picks.length : root.suggested-picks.length;
+    private property <int> suggestion-count: root.suggestion-songs
+        + (root.recents-visible ? root.recent-searches.length : root.search-suggestions.length);
+    // The search field's place in the header, for the list that hangs from it.
+    private property <bool> update-button-visible: root.update-available || root.update-phase != 0;
+    private property <length> update-button-width: root.update-phase == 2 ? (root.header-branding ? 156px : 96px) : root.update-phase == 0 || root.update-phase == 1 ? 96px : 116px;
+    private property <length> search-field-x: root.header-branding ? 126px : 60px;
+    private property <length> search-field-width: root.width - self.search-field-x - 110px
+        - (root.update-button-visible ? root.update-button-width + 10px : 0px);
+    changed search-panel-visible => { root.suggestion-index = -1; root.suggestion-pointer = -1; }
     // The rows moved under the highlight, so it no longer marks what was chosen.
+    // Text suggestions come later and sit below the songs, which stay put.
     changed suggested-picks => { root.suggestion-index = -1; }
-    changed search-suggestions => { root.suggestion-index = -1; }
+    changed search-suggestions => { if root.suggestion-index >= root.suggested-picks.length { root.suggestion-index = -1; } }
+    function move-suggestion(step: int) {
+        root.suggestion-index = root.suggestion-pointer >= 0 ? root.suggestion-pointer : root.suggestion-index;
+        root.suggestion-pointer = -1;
+        root.suggestion-index = step > 0 ? (root.suggestion-index + 1 < root.suggestion-count ? root.suggestion-index + 1 : 0)
+            : root.suggestion-index > 0 ? root.suggestion-index - 1 : root.suggestion-count - 1;
+    }
+    function choose-panel-text(value: string) {
+        if root.recents-visible { root.source-input = value; root.submit-source(value); }
+        else { root.select-suggestion(value); }
+    }
     function play-suggested-pick(pick: int) {
         root.suggestions-open = false;
         app-focus.focus();
@@ -718,19 +743,14 @@ export component AppWindow inherits Window {
                 else { root.record-shortcut(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta); }
                 return accept;
             }
-            if root.search-field-focused && root.suggestions-visible {
-                // One index over both lists: matching picks first, then suggestions.
-                if event.text == Key.DownArrow {
-                    root.suggestion-index = (root.suggestion-index + 1) < root.suggestion-count ? root.suggestion-index + 1 : 0;
-                    return accept;
-                }
-                if event.text == Key.UpArrow {
-                    root.suggestion-index = root.suggestion-index > 0 ? root.suggestion-index - 1 : root.suggestion-count - 1;
-                    return accept;
-                }
+            if root.search-field-focused && root.search-panel-visible {
+                // One index over both lists: songs first, then text.
+                if event.text == Key.DownArrow { root.move-suggestion(1); return accept; }
+                if event.text == Key.UpArrow { root.move-suggestion(-1); return accept; }
                 if event.text == Key.Return && root.suggestion-index >= 0 && root.suggestion-index < root.suggestion-count {
-                    if root.suggestion-index < root.suggested-picks.length { root.play-suggested-pick(root.suggested-picks[root.suggestion-index]); }
-                    else { root.select-suggestion(root.search-suggestions[root.suggestion-index - root.suggested-picks.length]); }
+                    if root.suggestion-index < root.suggestion-songs { root.play-suggested-pick(root.recents-visible ? root.suggestion-index : root.suggested-picks[root.suggestion-index]); }
+                    else if root.recents-visible { root.choose-panel-text(root.recent-searches[root.suggestion-index - root.suggestion-songs]); }
+                    else { root.choose-panel-text(root.search-suggestions[root.suggestion-index - root.suggestion-songs]); }
                     return accept;
                 }
             }
@@ -753,6 +773,7 @@ export component AppWindow inherits Window {
             }
             if event.text == Key.Escape {
                 if root.update-panel-open { root.update-panel-open = false; return accept; }
+                if root.recents-visible { root.suggestions-open = false; app-focus.focus(); return accept; }
                 if root.suggestions-open { root.suggestions-open = false; return accept; }
                 if root.playlist-picker-open { root.cancel-playlist-picker(); return accept; }
                 if root.jam-open { root.jam-open = false; return accept; }
@@ -832,7 +853,7 @@ export component AppWindow inherits Window {
                                 accessible-role: text-input;
                                 accessible-label: "Search music or paste a YouTube link";
                                 changed has-focus => { root.search-field-focused = self.has-focus; }
-                                edited => { root.suggestion-index = -1; root.suggestions-open = true; root.suggest-search(self.text); }
+                                edited => { root.suggestion-index = -1; root.suggestion-pointer = -1; root.suggestions-open = true; root.suggest-search(self.text); }
                                 accepted => { root.submit-source(self.text); }
                             }
                             if root.source-input == "" : Text {
@@ -850,8 +871,8 @@ export component AppWindow inherits Window {
                     }
                     if !root.account-connected : Rectangle { horizontal-stretch: 1; }
                     // A pending update stays in view on every page; Settings keeps a quiet entry.
-                    if root.update-available || root.update-phase != 0 : LibraryButton {
-                        width: root.update-phase == 2 ? (root.header-branding ? 156px : 96px) : root.update-phase == 0 || root.update-phase == 1 ? 96px : 116px;
+                    if root.update-button-visible : LibraryButton {
+                        width: root.update-button-width;
                         height: 36px; round: true; caption-size: 13px; show-tooltip: true;
                         // Filled while it needs a click, calmer while Tide is working.
                         quiet: false; active: root.update-phase == 0 || root.update-phase == 2;
@@ -2472,65 +2493,21 @@ export component AppWindow inherits Window {
                 }
             }
         }
-        if root.recents-visible : Rectangle {
+        if root.search-panel-visible : Rectangle {
             y: 56px; width: root.width; height: root.height - self.y;
-            Rectangle {
-                // Anchor under the search field; an unset y centres it.
-                x: root.header-branding ? 126px : 60px; y: 4px;
-                width: min(480px, root.width - self.x - 18px);
-                height: 52px + 36px * (min(8, root.recent-searches.length) + root.recent-picks.length)
-                    + (root.recent-picks.length > 0 && root.recent-searches.length > 0 ? 32px : 0px);
-                border-radius: 12px; border-width: 1px; border-color: root.outline; background: root.surface;
-                drop-shadow-blur: 22px; drop-shadow-offset-y: 6px; drop-shadow-color: Theme.shadow;
-                VerticalLayout {
-                    padding: 8px;
-                    HorizontalLayout {
-                        height: 32px; padding-left: 8px; cross-axis-alignment: center;
-                        Text { horizontal-stretch: 1; text: root.recent-picks.length > 0 ? "Played from search" : "Recent searches"; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                        LibraryButton { width: 64px; height: 28px; light-mode: root.light-mode; caption: "Clear"; label: "Clear recent searches"; clicked => { root.clear-recent-searches(); } }
-                    }
-                    for pick[index] in root.recent-picks : LibraryButton {
-                        height: 36px; light-mode: root.light-mode; caption: pick; label: "Play " + pick;
-                        caption-start: true; leading-icon: "M 7 4 L 20 12 L 7 20 Z";
-                        clicked => { app-focus.focus(); root.play-recent-pick(index); }
-                    }
-                    if root.recent-picks.length > 0 && root.recent-searches.length > 0 : HorizontalLayout {
-                        height: 32px; padding-left: 8px; cross-axis-alignment: center;
-                        Text { text: "Recent searches"; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                    }
-                    for query in root.recent-searches : LibraryButton {
-                        height: 36px; light-mode: root.light-mode; caption: query; label: "Search again for " + query;
-                        caption-start: true;
-                        leading-icon: "M 21 12 A 9 9 0 1 0 3 12 A 9 9 0 1 0 21 12 Z M 12 7 L 12 12 L 15 14";
-                        clicked => { root.source-input = query; root.submit-source(query); }
-                    }
-                }
-            }
-        }
-        if root.suggestions-visible : Rectangle {
-            y: 56px; width: root.width; height: root.height - self.y;
-            TouchArea { clicked => { root.suggestions-open = false; } }
-            Rectangle {
-                // Anchor under the search field; an unset y centres it.
-                x: root.header-branding ? 126px : 60px; y: 4px;
-                width: min(480px, root.width - self.x - 18px);
-                height: 16px + 36px * (root.search-suggestions.length + root.suggested-picks.length);
-                border-radius: 9px; border-width: 1px; border-color: root.outline; background: root.surface;
-                VerticalLayout {
-                    padding: 8px;
-                    for pick[index] in root.suggested-picks : LibraryButton {
-                        active: index == root.suggestion-index;
-                        height: 36px; light-mode: root.light-mode; caption: root.recent-picks[pick]; label: "Play " + root.recent-picks[pick];
-                        caption-start: true; leading-icon: "M 7 4 L 20 12 L 7 20 Z";
-                        clicked => { root.play-suggested-pick(pick); }
-                    }
-                    for suggestion[index] in root.search-suggestions : LibraryButton {
-                        height: 36px; light-mode: root.light-mode; caption: suggestion; label: "Search for " + suggestion;
-                        caption-start: true; leading-icon: "M 10.5 3 A 7.5 7.5 0 1 0 10.5 18 A 7.5 7.5 0 1 0 10.5 3 Z M 16 16 L 22 22";
-                        active: root.suggested-picks.length + index == root.suggestion-index;
-                        clicked => { root.select-suggestion(suggestion); }
-                    }
-                }
+            TouchArea { clicked => { root.suggestions-open = false; app-focus.focus(); } }
+            SearchPanel {
+                // Exactly as wide as the search field it hangs from.
+                x: root.search-field-x; y: 1px; width: root.search-field-width;
+                available-height: max(120px, parent.height - 113px - (root.jam-active ? 34px : 0px));
+                recents: root.recents-visible;
+                songs: root.recent-picks; matches: root.suggested-picks;
+                texts: root.recents-visible ? root.recent-searches : root.search-suggestions;
+                keyboard-index: root.suggestion-index;
+                pointer-index <=> root.suggestion-pointer;
+                play(pick) => { root.play-suggested-pick(pick); }
+                choose(value) => { root.choose-panel-text(value); }
+                clear => { root.suggestion-index = -1; root.clear-recent-searches(); }
             }
         }
         // Settings: a page of its own between the header and the player, with a category list. Account is the first

@@ -14,6 +14,10 @@
 - Show more at the end of a filtered search adds the next results, up to 200.
 - In All search results, songs come right after the top result, and songs listed
   with an artist show the artist's name.
+- Search suggestions line up with the search field and stay in place while you
+  type. Before, the list closed and reopened with every letter.
+- Songs you played from search show their cover and artist, apart from text
+  suggestions. The arrow keys also work in the list of recent searches.
 
 ## 1.0.3 - 2026-12-29
 

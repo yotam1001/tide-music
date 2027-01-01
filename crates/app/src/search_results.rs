@@ -57,6 +57,8 @@ type SuggestionCacheEntry = (
 thread_local! {
     static SEARCH_CACHE: RefCell<VecDeque<SearchCacheEntry>> = const { RefCell::new(VecDeque::new()) };
     static SUGGESTION_CACHE: RefCell<VecDeque<SuggestionCacheEntry>> = const { RefCell::new(VecDeque::new()) };
+    /// What the text suggestions on screen were fetched for.
+    static SUGGESTIONS_FOR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn cache_store(
@@ -463,6 +465,19 @@ impl Default for SuggestionState {
     }
 }
 
+/// Shows text suggestions fetched for `query`; an empty list hides them.
+fn show_suggestions(ui: &AppWindow, query: &str, items: Vec<slint::SharedString>) {
+    SUGGESTIONS_FOR.with(|shown| *shown.borrow_mut() = query.to_owned());
+    ui.set_search_suggestions(ModelRc::new(VecModel::from(items)));
+}
+
+/// Suggestions stay up while the next ones load, as long as the text only grew
+/// or shrank. Emptying the list on every letter made it collapse and reopen.
+fn still_related(shown_for: &str, query: &str) -> bool {
+    let (shown_for, query) = (shown_for.to_lowercase(), query.to_lowercase());
+    !shown_for.is_empty() && (query.starts_with(&shown_for) || shown_for.starts_with(&query))
+}
+
 fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
     let timer = Rc::new(slint::Timer::default());
     let suggest_state = Rc::new(RefCell::new(SuggestionState::default()));
@@ -494,7 +509,7 @@ fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
             && !query.chars().any(char::is_control)
             && !Path::new(&query).is_file();
         if !eligible {
-            ui.set_search_suggestions(ModelRc::default());
+            show_suggestions(&ui, "", Vec::new());
             return;
         }
         // Serve cached suggestions instantaneously on backspace/retype.
@@ -517,13 +532,16 @@ fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
                         }
                     });
                     if let Some(items) = cached {
-                        ui.set_search_suggestions(ModelRc::new(VecModel::from(items)));
+                        show_suggestions(&ui, &query, items);
                         return;
                     }
                 }
             }
         }
-        ui.set_search_suggestions(ModelRc::default());
+        let related = SUGGESTIONS_FOR.with(|shown| still_related(&shown.borrow(), &query));
+        if !related || !state.borrow().account_verified {
+            show_suggestions(&ui, "", Vec::new());
+        }
         let generation = suggest_state.borrow().generation;
         let weak = weak.clone();
         let state = state.clone();
@@ -546,11 +564,13 @@ fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
                         && !ui.get_lyrics_open()
                         && !ui.get_jam_open();
                     if !show {
+                        show_suggestions(&ui, "", Vec::new());
                         return;
                     }
                     let (Some(provider), Some(connection)) =
                         (state.provider.clone(), state.saved_connection.clone())
                     else {
+                        show_suggestions(&ui, "", Vec::new());
                         return;
                     };
                     (provider, connection)
@@ -577,8 +597,11 @@ fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
                         if cancel_for_ui.load(Ordering::Acquire) {
                             return;
                         }
-                        let Some(Response::Suggestions { items }) = result else {
-                            return;
+                        // A failed lookup ends the wait too: the list must not
+                        // keep suggestions for an earlier text.
+                        let (items, failed) = match result {
+                            Some(Response::Suggestions { items }) => (items, false),
+                            _ => (Vec::new(), true),
                         };
                         let filtered: Vec<String> = items
                             .into_iter()
@@ -595,21 +618,23 @@ fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
                                 .into_iter()
                                 .map(slint::SharedString::from)
                                 .collect();
-                            SUGGESTION_CACHE.with(|cache| {
-                                let mut cache = cache.borrow_mut();
-                                cache.retain(|(c, q, _, _)| {
-                                    !(c == &conn_for_ui && q == &query_for_ui)
+                            if !failed {
+                                SUGGESTION_CACHE.with(|cache| {
+                                    let mut cache = cache.borrow_mut();
+                                    cache.retain(|(c, q, _, _)| {
+                                        !(c == &conn_for_ui && q == &query_for_ui)
+                                    });
+                                    if cache.len() >= SUGGESTION_CACHE_CAPACITY {
+                                        cache.pop_front();
+                                    }
+                                    cache.push_back((
+                                        conn_for_ui,
+                                        query_for_ui.clone(),
+                                        shared.clone(),
+                                        Instant::now(),
+                                    ));
                                 });
-                                if cache.len() >= SUGGESTION_CACHE_CAPACITY {
-                                    cache.pop_front();
-                                }
-                                cache.push_back((
-                                    conn_for_ui,
-                                    query_for_ui.clone(),
-                                    shared.clone(),
-                                    Instant::now(),
-                                ));
-                            });
+                            }
                             let Some(ui) = ui_weak.upgrade() else {
                                 return;
                             };
@@ -624,7 +649,7 @@ fn wire_suggestions(ui: &AppWindow, state: Rc<RefCell<State>>) {
                                 && !ui.get_lyrics_open()
                                 && !ui.get_jam_open();
                             if show {
-                                ui.set_search_suggestions(ModelRc::new(VecModel::from(shared)));
+                                show_suggestions(&ui, &query_for_ui, shared);
                             }
                         });
                     });
@@ -688,6 +713,14 @@ pub(super) fn wire(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestions_stay_while_the_same_text_grows_or_shrinks() {
+        assert!(still_related("night", "night d"));
+        assert!(still_related("Night d", "nigh"));
+        assert!(!still_related("night", "day"));
+        assert!(!still_related("", "night"));
+    }
     #[test]
     fn a_later_page_keeps_shown_results_in_place_and_skips_repeats() {
         let mut shown = vec!["a".to_string(), "b".into()];
