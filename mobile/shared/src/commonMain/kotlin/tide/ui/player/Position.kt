@@ -90,7 +90,7 @@ fun WaveSeek(modifier: Modifier = Modifier, between: @Composable () -> Unit = {}
         if (moving) while (true) {
             withFrameMillis { at -> if (last > 0) phase.floatValue += (at - last).coerceAtMost(90) / 1000f; last = at }
             // Slow water looks the same at half the frames, for half the work.
-            delay(24)
+            delay(30)
         }
     }
     val front = remember { Path() }

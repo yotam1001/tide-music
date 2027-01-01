@@ -1,5 +1,6 @@
 package tide.ui
 
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.shrinkHorizontally
@@ -117,7 +118,8 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         val edges = Edges(insets.calculateTopPadding(), below + mini + if (jam) JamBarHeight else 0.dp, if (rail) 24.dp else 16.dp)
         // A screen reader should only meet what is in front.
         val covered = ui.sheet != null
-        Row(Modifier.fillMaxSize().hushed(covered || ui.playerOpen)) {
+        // Nothing of the page shows under an open player, so it is not drawn.
+        Row(Modifier.fillMaxSize().drawWithContent { if (expansion.value < 1f) drawContent() }.hushed(covered || ui.playerOpen)) {
             if (rail) SideRail(ui, Modifier.padding(bottom = below + mini), insets.calculateTopPadding(), insets.calculateStartPadding(direction))
             Column(Modifier.weight(1f).padding(end = if (rail && !pane) insets.calculateEndPadding(direction) else 0.dp)) {
                 Rejected(ui, edges.top)

@@ -1,5 +1,7 @@
 package tide.ui.state
 
+import tide.ui.theme.artWork
+import tide.ui.theme.Grain
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -109,6 +111,9 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     // Playback, cut into pieces that change rarely.
 
     val now: StateFlow<NowPlaying> = slice { NowPlaying(it.current, it.index, it.engine.playing, it.engine.buffering, it.durationMs(), it.error) }
+    /** Songs kept on the phone. Changes when one finishes, not at every step of its progress. */
+    val downloaded: StateFlow<Set<String>> = graph.downloads.items.map { all -> all.filter { it.status == tide.player.DownloadStatus.Done }.mapTo(HashSet()) { it.track.videoId } as Set<String> }
+        .distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, emptySet())
     val currentId: StateFlow<String?> = slice { it.current?.videoId }
     /** The queue and its switches: every field but the moving position. */
     val queue: StateFlow<PlayerState> = slice { it.copy(engine = tide.player.EngineState(), error = null) }
@@ -183,7 +188,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     fun learnRating(videoId: String) {
         if (videoId in ratings || graph.session.account.value == null) return
         scope.launch {
-            try { ratings[videoId] = music.rating(videoId) } catch (e: CancellationException) { throw e } catch (_: Throwable) { }
+            try { music.rating(videoId).let { if (videoId !in ratings) ratings[videoId] = it } } catch (e: CancellationException) { throw e } catch (_: Throwable) { }
         }
     }
 
@@ -286,8 +291,16 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
             }
         }
         scope.launch { currentId.collect { it?.let(::learnRating) } }
+        // Made once here rather than inside the first frame that needs it.
+        scope.launch(artWork) { Grain }
         scope.launch {
-            now.map { it.error }.distinctUntilChanged().collect { if (it != null) { delay(50); say("This song won't play", "Skip") { player.next() } } }
+            now.map { it.error }.distinctUntilChanged().collect { reason ->
+                if (reason == null) return@collect
+                delay(50)
+                // When the queue has already moved on, Skip would drop a song that is fine.
+                val stuck = !now.value.playing && now.value.error != null
+                if (stuck) say(reason, "Skip") { player.next() } else say(reason)
+            }
         }
     }
 

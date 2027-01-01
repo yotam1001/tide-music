@@ -18,7 +18,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import tide.player.DownloadStatus
 import tide.ui.parts.*
 import tide.ui.theme.Icons
 import tide.ui.theme.Tide
@@ -71,7 +70,4 @@ fun Refreshable(onRefresh: () -> Job, modifier: Modifier = Modifier, content: @C
 
 /** Songs whose file is on this phone. */
 @Composable
-fun rememberDownloaded(): Set<String> {
-    val items by LocalUi.current.graph.downloads.items.collectAsState()
-    return remember(items) { items.filter { it.status == DownloadStatus.Done }.mapTo(HashSet()) { it.track.videoId } }
-}
+fun rememberDownloaded(): Set<String> = LocalUi.current.downloaded.collectAsState().value

@@ -48,18 +48,19 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val fetch: suspe
     var error by mutableStateOf<Throwable?>(null); private set
     private var next by mutableStateOf<String?>(null)
     private var job: Job? = null
+    private var everything: Job? = null
     val hasMore get() = next != null
     val initial get() = !started && error == null
 
-    fun start(page: Page<T>) { job?.cancel(); items = page.items; next = page.continuation; started = true; loading = false; error = null }
+    fun start(page: Page<T>) { job?.cancel(); everything?.cancel(); items = page.items; next = page.continuation; started = true; loading = false; error = null }
 
     /** Back to the beginning, as if never opened. */
-    fun reset() { job?.cancel(); items = emptyList(); next = null; started = false; loading = false; error = null }
+    fun reset() { job?.cancel(); everything?.cancel(); items = emptyList(); next = null; started = false; loading = false; error = null }
 
     fun ensure() { if (!started && !loading && error == null) reload() }
 
     fun reload(): Job {
-        job?.cancel()
+        everything?.cancel(); job?.cancel()
         loading = true; error = null
         return launch(null)
     }
@@ -70,9 +71,13 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val fetch: suspe
 
     /** Everything, for searching and sorting inside a long list. Stops quietly when a page fails. */
     suspend fun all(): List<T> {
-        job?.join()
-        var guard = 0
-        while (next != null && error == null && guard++ < 200) { loading = true; launch(next).join() }
+        // One walk through the pages, however many ask: two would fetch and append each page twice.
+        val walk = everything?.takeIf { it.isActive } ?: scope.launch {
+            job?.join()
+            var guard = 0
+            while (next != null && error == null && guard++ < 200) { loading = true; launch(next).join() }
+        }.also { everything = it }
+        walk.join()
         return items
     }
 

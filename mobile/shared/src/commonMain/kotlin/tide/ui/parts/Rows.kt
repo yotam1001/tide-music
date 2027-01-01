@@ -1,5 +1,8 @@
 package tide.ui.parts
 
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -40,12 +43,16 @@ import kotlin.math.sin
 /** Four bars that move while the song does. */
 @Composable
 fun LevelBars(moving: Boolean, side: Dp, ink: Color, modifier: Modifier = Modifier) {
-    val phase: State<Float> = if (moving && Tide.motion) rememberInfiniteTransition().animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart)) else remember { mutableFloatStateOf(0f) }
+    val ui = LocalUi.current
+    val phase = remember { mutableFloatStateOf(0f) }
+    val alive = moving && Tide.motion && !ui.playerOpen
+    // Twenty steps a second are plenty for bars this small.
+    LaunchedEffect(alive) { if (alive) while (true) { withFrameMillis { phase.floatValue = it % 1400 / 1400f }; delay(50) } }
     Canvas(modifier.size(side)) {
         val still = floatArrayOf(.45f, .9f, .6f, .35f)
         val w = size.width / 6.2f
         for (i in 0..3) {
-            val level = if (moving) .3f + .65f * (sin((phase.value * (1 + i % 2) + i * .27f) * 2 * PI.toFloat()) * .5f + .5f) else still[i]
+            val level = if (moving) .3f + .65f * (sin((phase.floatValue * (1 + i % 2) + i * .27f) * 2 * PI.toFloat()) * .5f + .5f) else still[i]
             val h = size.height * level
             drawRoundRect(ink, Offset(w * .35f + i * w * 1.6f, (size.height + size.height * .9f) / 2 - h), Size(w, h), CornerRadius(w / 2))
         }

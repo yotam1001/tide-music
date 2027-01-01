@@ -127,6 +127,8 @@ class PlaylistModel(private val ui: TideUi, val card: Card) {
     var sort by mutableStateOf(SortBy.Own); private set
     var editing by mutableStateOf(false)
     private var old = false
+    /** Counts presses of play, so only the last adds the rest of the list. */
+    private var plays = 0
 
     val title get() = page.value?.card?.title ?: card.title
     fun ensure() { if (old) { old = false; page.reload() } else page.ensure() }
@@ -150,6 +152,7 @@ class PlaylistModel(private val ui: TideUi, val card: Card) {
 
     /** Starts at once with what is loaded, then adds the rest of a long list behind it. */
     suspend fun play(list: List<Track>? = null, index: Int = 0, shuffle: Boolean = false) {
+        val mine = ++plays
         if (page.value == null) page.reload().join()
         page.error?.let { throw it }
         val first = list ?: tracks.items
@@ -158,7 +161,7 @@ class PlaylistModel(private val ui: TideUi, val card: Card) {
         if (list != null && list.size != tracks.items.size) return
         val loaded = first.size
         val rest = tracks.all().drop(loaded)
-        if (rest.isNotEmpty() && ui.player.state.value.contextPlaylistId == card.id) ui.player.extend(rest)
+        if (mine == plays && rest.isNotEmpty() && ui.player.state.value.contextPlaylistId == card.id) ui.player.extend(rest)
     }
 
     fun remove(track: Track) {

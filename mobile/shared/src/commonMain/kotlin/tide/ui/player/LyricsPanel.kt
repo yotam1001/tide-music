@@ -122,6 +122,8 @@ private fun Line(line: LyricLine, active: Boolean, rest: Color, lit: Color, sync
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val spans = remember(line) { wordSpans(line) }
     val byWord = active && spans.isNotEmpty()
+    val filled = remember { Path() }
+    val places = remember(layout, spans, byWord) { if (byWord) layout?.takeIf { it.layoutInput.text.text == line.text }?.let { letters(it, spans) } else null }
     Box(
         Modifier.fillMaxWidth().padding(horizontal = side - 10.dp).clip(RoundedCornerShape(10.dp))
             .then(if (synced && line.startMs != null) Modifier.clickable(onClickLabel = "Play from here", role = Role.Button, onClick = onTap) else Modifier)
@@ -134,7 +136,8 @@ private fun Line(line: LyricLine, active: Boolean, rest: Color, lit: Color, sync
                 if (byWord) Modifier.drawWithContent {
                     drawContent()
                     val text = layout ?: return@drawWithContent
-                    clipPath(sung(text, spans, position.longValue)) { drawText(text, lit) }
+                    sung(filled, places ?: return@drawWithContent, spans, position.longValue)
+                    clipPath(filled) { drawText(text, lit) }
                 } else Modifier,
             ),
             color = when { !synced -> lit; active && !byWord -> lit; else -> dim },
@@ -155,20 +158,34 @@ internal fun wordSpans(line: LyricLine): List<WordSpan> {
     }
 }
 
+/** Where a word's letters lie, looked up once per layout: asking the text for every letter in every frame was most of the work. */
+private class Letters(val from: Int, val boxes: Array<Rect>, val rtl: BooleanArray)
+
+private fun letters(text: TextLayoutResult, spans: List<WordSpan>): List<Letters> = spans.map { span ->
+    val range = span.from until minOf(span.to, text.layoutInput.text.length)
+    Letters(span.from, Array(range.count()) { text.getBoundingBox(span.from + it) }, BooleanArray(range.count()) { text.getBidiRunDirection(span.from + it) == ResolvedTextDirection.Rtl })
+}
+
 /** The part of a line already sung, letter by letter, in the direction each word is read. */
-private fun sung(text: TextLayoutResult, spans: List<WordSpan>, now: Long): Path {
-    val path = Path()
-    for (span in spans) {
-        if (now < span.startMs) break
+private fun sung(path: Path, letters: List<Letters>, spans: List<WordSpan>, now: Long) {
+    path.rewind()
+    spans.forEachIndexed { n, span ->
+        if (now < span.startMs) return
+        val word = letters[n]
+        if (word.boxes.isEmpty()) return@forEachIndexed
         val part = if (span.endMs <= span.startMs) 1f else ((now - span.startMs) / (span.endMs - span.startMs).toFloat()).coerceIn(0f, 1f)
-        val letters = part * (span.to - span.from)
-        for (i in span.from until span.to) {
-            val share = (letters - (i - span.from)).coerceIn(0f, 1f)
-            if (share <= 0f || i >= text.layoutInput.text.length) break
-            val box = text.getBoundingBox(i)
+        val first = word.boxes.first(); val last = word.boxes.last()
+        if (part >= 1f && first.top == last.top && word.rtl.first() == word.rtl.last()) {
+            path.addRect(Rect(minOf(first.left, last.left), first.top, maxOf(first.right, last.right), first.bottom))
+            return@forEachIndexed
+        }
+        val done = part * word.boxes.size
+        for (i in word.boxes.indices) {
+            val share = (done - i).coerceIn(0f, 1f)
+            if (share <= 0f) break
+            val box = word.boxes[i]
             val width = box.width * share
-            path.addRect(if (text.getBidiRunDirection(i) == ResolvedTextDirection.Rtl) Rect(box.right - width, box.top, box.right, box.bottom) else Rect(box.left, box.top, box.left + width, box.bottom))
+            path.addRect(if (word.rtl[i]) Rect(box.right - width, box.top, box.right, box.bottom) else Rect(box.left, box.top, box.left + width, box.bottom))
         }
     }
-    return path
 }
