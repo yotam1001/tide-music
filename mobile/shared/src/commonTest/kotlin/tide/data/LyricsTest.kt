@@ -122,7 +122,7 @@ class LyricsTest {
         val files = FakeFileSystem()
         val store = LyricsStore(files, "/downloads".toPath(), UnconfinedTestDispatcher(testScheduler))
         val server = FakeServer { json("{}", 500) }
-        val service = YouTubeMusicService(server.client, FakeSession(false), store) { true }
+        val service = YouTubeMusicService(server.client, FakeSession(false), saved = store) { true }
         val words = Lyrics(listOf(LyricLine("Hello", 1_000, 2_000, listOf(LyricWord("Hello", 1_000, 2_000)))), true, "Source: LRCLIB")
         store.write(track.videoId, words)
         assertEquals(words, service.lyrics(track))

@@ -37,11 +37,17 @@ open class Loader<T : Any>(protected val scope: CoroutineScope, private val bloc
             }
         }.also { job = it }
     }
+
+    /** As if never asked. An answer still on its way belongs to the last listener and must not arrive. */
+    fun reset() { job?.cancel(); value = null; error = null; loading = false }
 }
 
-/** A list that grows from continuations. */
+/**
+ * A list that grows from continuations. [id] tells two entries apart: when a list changes on the server between two
+ * pages, the second repeats the end of the first, and a repeated key would end the app.
+ */
 @Stable
-class Pager<T : Any>(private val scope: CoroutineScope, private val fetch: suspend (continuation: String?) -> Page<T>) {
+class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> Any)? = null, private val fetch: suspend (continuation: String?) -> Page<T>) {
     var items by mutableStateOf<List<T>>(emptyList())
     var started by mutableStateOf(false); private set
     var loading by mutableStateOf(false); private set
@@ -52,7 +58,9 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val fetch: suspe
     val hasMore get() = next != null
     val initial get() = !started && error == null
 
-    fun start(page: Page<T>) { job?.cancel(); everything?.cancel(); items = page.items; next = page.continuation; started = true; loading = false; error = null }
+    fun start(page: Page<T>) { job?.cancel(); everything?.cancel(); items = once(page.items); next = page.continuation; started = true; loading = false; error = null }
+
+    private fun once(all: List<T>) = if (id == null) all else all.distinctBy(id)
 
     /** Back to the beginning, as if never opened. */
     fun reset() { job?.cancel(); everything?.cancel(); items = emptyList(); next = null; started = false; loading = false; error = null }
@@ -84,7 +92,7 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val fetch: suspe
     private fun launch(from: String?): Job = scope.launch {
         try {
             val page = fetch(from)
-            items = if (from == null) page.items else items + page.items
+            items = once(if (from == null) page.items else items + page.items)
             next = page.continuation.takeIf { it != from && page.items.isNotEmpty() }
             started = true; loading = false
         } catch (e: CancellationException) {

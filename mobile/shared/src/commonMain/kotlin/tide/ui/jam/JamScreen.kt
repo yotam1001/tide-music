@@ -53,6 +53,7 @@ import tide.jam.SHARED_RELAY
 import tide.model.Track
 import tide.player.PlayerState
 import tide.ui.parts.*
+import tide.ui.state.count
 import tide.ui.theme.Icons
 import tide.ui.theme.Tide
 
@@ -251,7 +252,7 @@ private fun Waking() {
     LaunchedEffect(Unit) { while (true) { delay(1_000); seconds++ } }
     Column(Modifier.padding(top = 12.dp)) {
         LinearProgressIndicator({ (seconds / 60f).coerceAtMost(.95f) }, Modifier.fillMaxWidth(), Tide.colors.accent, Tide.colors.rail)
-        Words("$seconds seconds so far", Tide.type.meta, Modifier.padding(top = 6.dp).fillMaxWidth(), Tide.colors.muted, align = TextAlign.Center)
+        Words("${count(seconds, "second")} so far", Tide.type.meta, Modifier.padding(top = 6.dp).fillMaxWidth(), Tide.colors.muted, align = TextAlign.Center)
     }
 }
 

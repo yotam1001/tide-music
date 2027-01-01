@@ -210,6 +210,7 @@ private fun Pages(ui: TideUi) {
                 Route.About -> AboutScreen()
                 Route.Equalizer -> EqualizerScreen()
                 Route.Licences -> LicencesScreen()
+                Route.Privacy -> PrivacyScreen()
             }
         }
     }

@@ -54,7 +54,7 @@ class IosTide {
     private val resolver = TideStreamResolver(
         http, session, JavaScriptCoreEngine(), PlayerScriptCache(files, folder(NSCachesDirectory) / "player-script"), clock,
     )
-    private val music = YouTubeMusicService(http, session) { settings.settings.value.externalLyrics }
+    private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }) { settings.settings.value.externalLyrics }
     internal val network = NetworkWatch()
     private val downloads = IosDownloads(resolver, settings, network)
     private val audio = IosAudioEngine(resolver, network, downloads::localAudio)

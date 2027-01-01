@@ -128,15 +128,27 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
     val ui = LocalUi.current
     val list = rememberLazyListState()
     val motion = Tide.motion
-    val position = rememberPosition(if (!lyrics.synced) 1000 else if (motion) 0 else 120)
     // A line that would fill half the page is easier to follow in parts.
     val lines = remember(lyrics) { if (lyrics.synced) lyrics.lines.inParts { it.length <= if (page) 40 else 46 }.withPauses() else lyrics.lines }
+    // Words need every frame. A line timed as a whole needs them only while light runs through it or its dots breathe.
+    val byWord = remember(lines) { lines.any { it.words.isNotEmpty() } }
+    val position = rememberPosition(if (!lyrics.synced) 1000 else if (motion) 0 else 120) { at ->
+        if (byWord) 0 else {
+            val i = lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= at + 120 }
+            val line = lines.getOrNull(i)
+            val calm = line == null || line.text.isNotBlank() && at > (line.startMs ?: 0) + SWEEP_MS + SETTLE
+            if (calm) 80 else 0
+        }
+    }
     val current by remember(lines) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 120 } else -1 } }
     val style = if (!lyrics.synced && !page) Tide.type.card.copy(lineHeight = Tide.type.lyric.lineHeight) else if (page && lyrics.synced) Tide.type.lyric.copy(fontSize = 32.sp, lineHeight = 39.sp) else Tide.type.lyric
     // The reader has the page until they ask to follow again, or leave it alone for a while.
     var reading by remember { mutableStateOf(false) }
     var touches by remember { mutableIntStateOf(0) }
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) { reading = true; touches++ } } }
+    // A screen reader scrolls without a finger, and must keep its place as well.
+    var following by remember { mutableStateOf(false) }
+    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (it && !following) { reading = true; touches++ } } }
     LaunchedEffect(touches, reading, list.isScrollInProgress) { if (reading && !list.isScrollInProgress) { delay(6000); reading = false } }
     val glide = remember(lines) { Glide(lines.size) }
     LaunchedEffect(glide, glide.pushes.intValue) { if (glide.pushes.intValue > 0) glide.run() }
@@ -168,7 +180,7 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
             if (placed && motion && line != null) {
                 val moved = list.dispatchRawDelta((line.offset - lead).toFloat())
                 if (moved != 0f) glide.push(moved, (there.first().index - 4).coerceAtLeast(0)..(there.last().index + 4).coerceAtMost(lines.lastIndex), to)
-            } else list.scrollToItem(to, -lead)
+            } else { following = true; try { list.scrollToItem(to, -lead) } finally { following = false } }
             placed = true
         }
         LazyColumn(
@@ -201,7 +213,8 @@ private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, sync
     val colour by animateColorAsState(if (active || !synced) ink else ink.copy(alpha = rest), if (motion) tween(420) else snap())
     val near by animateFloatAsState(if (active || !synced) 1f else 0f, if (motion) spring(.62f, 170f) else snap())
     val faint by animateFloatAsState(1f - .13f * (away - 1).coerceIn(0, 4), if (motion) tween(420) else snap())
-    val blur by animateFloatAsState(if (!focus || away == 0) 0f else .5f + .75f * (away - 1).coerceAtMost(3), if (motion) tween(420) else snap())
+    // In steps: fading it would make a new blur for every line in every frame, and nobody sees the steps under the fade.
+    val blur = if (!focus || away == 0) 0f else .5f + .75f * (away - 1).coerceAtMost(3)
     val measure = rememberTextMeasurer(cacheSize = 0)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val spans = remember(line, until, motion) { if (!synced || pause) emptyList() else wordSpans(line).ifEmpty { if (motion) sweep(line, until) else emptyList() } }

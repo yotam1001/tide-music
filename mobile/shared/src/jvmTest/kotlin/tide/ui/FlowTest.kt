@@ -68,6 +68,37 @@ class FlowTest {
         assertFalse(tide.ui.state.starDue(regular.copy(starAnswered = true), 9 * day))
     }
 
+    @Test fun aPageThatRepeatsTheLastOneDoesNotRepeatItsCards() = kotlinx.coroutines.test.runTest {
+        val pages = mapOf(null to tide.model.Page(listOf("a", "b"), "2"), "2" to tide.model.Page(listOf("b", "c"), null))
+        val pager = tide.ui.state.Pager<String>(this, { it }) { pages.getValue(it) }
+        pager.reload().join()
+        assertEquals(listOf("a", "b", "c"), pager.all())
+    }
+
+    @Test fun aResetLoaderNeverHearsTheOldAnswer() = kotlinx.coroutines.test.runTest {
+        val loader = tide.ui.state.Loader<String>(this) { kotlinx.coroutines.delay(50); "theirs" }
+        loader.ensure(); testScheduler.advanceTimeBy(10)
+        loader.reset(); testScheduler.advanceUntilIdle()
+        assertNull(loader.value); assertFalse(loader.loading)
+    }
+
+    @Test fun pinsComeFirstOnHomeAndBelongToTheAccount() = flow { fake ->
+        val card = Songs.card(tide.model.CardKind.Album, 3)
+        ui.pin(card, true); waitForIdle()
+        assertTrue(ui.isPinned(card)); assertEquals(listOf(card), ui.pins(fake.settings.settings.value))
+        ui.pin(card, false); assertFalse(ui.isPinned(card))
+    }
+
+    @Test fun aBlockedArtistLeavesWhatWasOfferedAndStaysInWhatWasChosen() {
+        val fake = Fake()
+        val ui = TideUi(fake.graph, FixedClock, Dispatchers.Unconfined)
+        val offered = fake.player.state.value.queue.last { it.recommended }
+        val artist = offered.artists.firstOrNull() ?: tide.model.ArtistRef("", offered.artist)
+        ui.block(artist, true)
+        assertTrue(ui.isBlocked(artist)); assertTrue(fake.player.calls.any { it.startsWith("removeAt") || it.startsWith("remove") }, fake.player.calls.toString())
+        ui.block(artist, false); assertFalse(ui.isBlocked(artist))
+    }
+
     @Test fun theTabHighlightCanBeDragged() = flow {
         // Slowly, so that it is where it stops that counts and not how hard it was thrown.
         onNodeWithContentDescription("Home").performTouchInput { down(center); repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(width * .15f, 0f)); advanceEventTime(30) }; advanceEventTime(300); up() }; waitForIdle()

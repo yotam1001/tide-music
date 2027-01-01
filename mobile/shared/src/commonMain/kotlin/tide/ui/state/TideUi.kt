@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import tide.AppGraph
 import tide.data.MusicError
+import tide.data.without
+import tide.ui.theme.stableSeed
 import tide.model.*
 import tide.player.PlayerState
 import tide.ui.localHour
@@ -280,6 +282,35 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     fun share(track: Track) = graph.platform.share("${track.title}, ${track.artist}\n${track.songUrl()}")
     fun share(card: Card) = graph.platform.share("${card.title}\n${card.url()}")
 
+    // Home and recommendations, as this listener wants them.
+
+    private val who get() = graph.session.account.value?.let { stableSeed("${it.index} ${it.pageId ?: it.handle.ifEmpty { it.name }}").toString() }
+    fun pins(settings: tide.Settings): List<Card> = who?.let { settings.pins[it] }.orEmpty()
+    fun isPinned(card: Card) = pins(graph.settings.settings.value).any { it.id == card.id && it.kind == card.kind }
+
+    fun pin(card: Card, on: Boolean) {
+        val me = who ?: return
+        graph.settings.update { s ->
+            val rest = s.pins[me].orEmpty().filterNot { it.id == card.id && it.kind == card.kind }
+            s.copy(pins = s.pins + (me to if (on) (rest + card).takeLast(MAX_PINS) else rest))
+        }
+        say(if (on) "Pinned to Home" else "Removed from Home")
+    }
+
+    fun isBlocked(artist: ArtistRef) = graph.settings.settings.value.blockedArtists.any { it.same(artist) }
+
+    fun block(artist: ArtistRef, on: Boolean) {
+        graph.settings.update { s -> s.copy(blockedArtists = s.blockedArtists.filterNot { it.same(artist) } + if (on) listOf(artist) else emptyList()) }
+        if (!on) { say("${artist.name} can be recommended again"); return }
+        // What was already offered goes too; what the listener chose stays.
+        val state = player.state.value
+        val gone = state.queue.withIndex().filter { (i, t) -> i > state.index && t.recommended && listOf(t).without(listOf(artist)).isEmpty() }.map { it.index }
+        gone.asReversed().forEach(player::removeAt)
+        say("You won't be offered ${artist.name}", "Undo") { block(artist, false) }
+    }
+
+    private fun ArtistRef.same(other: ArtistRef) = if (id.isNotEmpty() && other.id.isNotEmpty()) id == other.id else name.equals(other.name, true)
+
     // The one thing Tide asks for.
 
     var askingStar by mutableStateOf(false); private set
@@ -333,6 +364,8 @@ private const val STAR_DELAY_MS = 10 * 60_000L
 /** A dozen starts over at least a week. Phones close and reopen apps far more often than computers do. */
 internal fun starDue(settings: tide.Settings, now: Long) =
     !settings.starAnswered && settings.launches >= STAR_AFTER_LAUNCHES && settings.firstOpenedMs > 0 && now - settings.firstOpenedMs >= STAR_AFTER_MS
+
+private const val MAX_PINS = 8
 
 class LyricsResult(val lyrics: Lyrics?)
 

@@ -47,7 +47,7 @@ class AndroidTide(context: Context) {
         System::currentTimeMillis,
     )
     private val lyrics = LyricsStore(FileSystem.SYSTEM, downloadDirectory(app).toOkioPath())
-    private val music = YouTubeMusicService(http, session, lyrics) { settings.settings.value.externalLyrics }
+    private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }, lyrics) { settings.settings.value.externalLyrics }
 
     // Jams talk to a relay, so they get a client that has never seen an account.
     val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), lyrics, scope, Ratings())
@@ -91,6 +91,7 @@ class AndroidTide(context: Context) {
 
         override fun openUrl(url: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 
+        override val system = "Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
         override val versionName = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
         override val supportsEqualizer = true
         override val supportsSkipSilence = true

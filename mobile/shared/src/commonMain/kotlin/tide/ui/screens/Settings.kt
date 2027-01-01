@@ -1,5 +1,6 @@
 package tide.ui.screens
 
+import io.ktor.http.encodeURLParameter
 import tide.model.Account
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -234,6 +235,14 @@ fun SoundSettingsScreen() {
             SwitchRow("Even volume", "Quiet and loud songs play at the same level", s.audio.normalizeVolume) { on -> audio { it.copy(normalizeVolume = on) } }
             if (platform.supportsSkipSilence) SwitchRow("Skip silence", "Jumps over silent gaps inside songs", s.audio.skipSilence) { on -> audio { it.copy(skipSilence = on) } }
         }
+        if (s.blockedArtists.isNotEmpty()) Group("Not recommended") {
+            s.blockedArtists.forEach { artist ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Words(artist.name, Tide.type.row, Modifier.weight(1f))
+                    TextAction("Allow") { ui.block(artist, false) }
+                }
+            }
+        }
         Group("Lyrics") {
             SwitchRow("Find more timed lyrics", "Asks lrclib.net when YouTube Music has none. It gets the song's title, artist and length, and nothing about you.", s.externalLyrics) { on -> store.update { it.copy(externalLyrics = on) } }
         }
@@ -258,7 +267,11 @@ fun AboutScreen() {
         }
         Group(null) {
             LinkRow("Source code", "github.com/yotam1001/tide-music") { platform.openUrl("https://github.com/yotam1001/tide-music") }
-            LinkRow("Report a problem") { platform.openUrl("https://github.com/yotam1001/tide-music/issues") }
+            // Only what a report always needs. The listener sees it, and sends it or not.
+            LinkRow("Report a problem", "Opens GitHub with your Tide and system version filled in") {
+                platform.openUrl("$SOURCE_URL/issues/new?body=" + "Tide ${platform.versionName} for phones, ${platform.system}\n\nWhat happened, and what did you do just before?\n\n".encodeURLParameter())
+            }
+            LinkRow("Privacy", "What Tide keeps, and who it talks to") { ui.open(Route.Privacy) }
             LinkRow("Licences") { ui.open(Route.Licences) }
         }
         Words("Tide is an independent player. It isn't made by or connected with YouTube or Google.", Tide.type.meta, Modifier.padding(horizontal = 16.dp, vertical = 14.dp), Tide.colors.muted, lines = 4)
@@ -431,6 +444,16 @@ fun EqualizerScreen() {
     }
 }
 
+@Composable
+fun PrivacyScreen() = SettingsPage("Privacy") {
+    val text by produceState("") { value = Res.readBytes("files/privacy.txt").decodeToString() }
+    // Blank lines divide it; a line of its own without a full stop is a heading.
+    text.replace("\r", "").split("\n\n").filter(String::isNotBlank).forEach { part ->
+        val heading = '\n' !in part.trim() && !part.trim().endsWith('.')
+        Words(part.trim().replace('\n', ' '), if (heading) Tide.type.card else Tide.type.body, Modifier.padding(horizontal = 16.dp).padding(top = if (heading) 18.dp else 6.dp).then(if (heading) Modifier.semantics { heading() } else Modifier), if (heading) Tide.colors.text else Tide.colors.muted, lines = Int.MAX_VALUE)
+    }
+}
+
 private class Credit(val name: String, val licence: String, val url: String? = null, val file: String? = null)
 
 @Composable
@@ -442,6 +465,7 @@ fun LicencesScreen() {
             Credit("Kotlin, coroutines and serialization", "Apache 2.0", "https://github.com/JetBrains/kotlin"), Credit("Compose Multiplatform", "Apache 2.0", "https://github.com/JetBrains/compose-multiplatform"),
             Credit("AndroidX and Media3", "Apache 2.0", "https://github.com/androidx/media"), Credit("Ktor", "Apache 2.0", "https://github.com/ktorio/ktor"),
             Credit("Coil", "Apache 2.0", "https://github.com/coil-kt/coil"), Credit("Okio and OkHttp", "Apache 2.0", "https://github.com/square/okio"),
+            Credit("yt-dlp EJS, meriyah and astring", "Unlicense, ISC and MIT", file = "streams.txt"),
         )
     }
     var open by remember { mutableStateOf<Credit?>(null) }

@@ -161,7 +161,7 @@ private fun PlayBar(size: Int, more: Boolean, tracks: List<Track>, title: String
 private fun LazyListScope.history(loader: Loader<List<Pair<String, List<Track>>>>, ui: TideUi, current: String?, playing: Boolean) {
     val days = loader.value
     when {
-        days != null && days.all { it.second.isEmpty() } -> item { Notice(Icons.History, "No history yet", "Songs you play show up here.") }
+        days != null && days.all { it.second.isEmpty() } -> item { Notice(Icons.History, "No history yet", "What you play in YouTube Music shows up here.") }
         days != null -> days.forEachIndexed { d, (day, tracks) ->
             item(key = "day $d") { SectionTitle(day, Modifier.padding(top = if (d == 0) 6.dp else 20.dp, bottom = 4.dp)) }
             itemsIndexed(tracks, key = { i, t -> "$d $i ${t.videoId}" }) { _, track -> SongRow(track, track.videoId == current, playing, onMenu = { ui.sheet = Sheet.Song(track) }) { ui.playSong(track) } }
