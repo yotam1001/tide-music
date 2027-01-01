@@ -3,6 +3,7 @@ package tide
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -22,6 +23,7 @@ import platform.Foundation.NSUserDomainMask
 import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import tide.data.AccountSession
+import tide.data.LinkTarget
 import tide.data.LyricsStore
 import tide.data.Ratings
 import tide.data.YouTubeMusicService
@@ -75,6 +77,9 @@ class IosTide {
     private val actions = IosPlatformActions { topViewController()?.let { signIn(it, session) } ?: false }
 
     val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings())
+
+    /** What a link from another app leads to, until it is on the screen. */
+    internal val incoming = MutableStateFlow<LinkTarget?>(null)
 
     /** Until this ends, nobody being signed in only means it isn't known yet. */
     internal val sessionLoaded = scope.launch { session.load() }

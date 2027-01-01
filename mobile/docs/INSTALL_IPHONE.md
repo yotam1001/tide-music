@@ -54,6 +54,12 @@ over the old one. Songs, settings and sign-in stay.
 
 A paid Apple Developer account removes the first two limits. Tide does not need one.
 
+## Open YouTube Music links in Tide
+
+iOS only hands `https` links to the app of the site's owner. Tide opens the same link with `tide:` in front, and a
+shortcut can add that for you. In **Shortcuts** make a new one, turn on **Show in Share Sheet** for URLs, add
+**Open URLs** and enter `tide:` followed by **Shortcut Input**. Then share a song from YouTube Music and choose it.
+
 ## In the car (CarPlay)
 
 **With any build, also from a free Apple ID.** Start a song in Tide on the iPhone, then connect it to the car.
