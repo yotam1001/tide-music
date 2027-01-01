@@ -1,0 +1,58 @@
+# Generates Tide.xcodeproj: run `xcodegen` in this folder.
+name: Tide
+options:
+  bundleIdPrefix: com.tidemusic
+  deploymentTarget:
+    iOS: "15.0"   # The lowest Kotlin 2.5 and Compose 1.13 build for.
+  createIntermediateGroups: true
+settings:
+  base:
+    # Free Apple ID teams need an id nobody else has used: pass both on the command line.
+    TIDE_BUNDLE_ID: com.tidemusic.mobile
+    DEVELOPMENT_TEAM: ""
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    ARCHS: arm64
+    ENABLE_USER_SCRIPT_SANDBOXING: false   # Gradle writes outside Xcode's folders.
+targets:
+  Tide:
+    type: application
+    platform: iOS
+    sources: [Tide]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TIDE_BUNDLE_ID)
+        PRODUCT_NAME: Tide
+        INFOPLIST_FILE: Tide/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        FRAMEWORK_SEARCH_PATHS: $(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+        OTHER_LDFLAGS: $(inherited) -framework TideShared
+    preBuildScripts:
+      - name: Build the shared Kotlin framework
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          # Xcode does not read shell profiles, so find Java 21 here.
+          for home in "$JAVA_HOME" "$(/usr/libexec/java_home -v 21 2>/dev/null || true)" \
+            /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+            /usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home; do
+            if [ -x "$home/bin/java" ]; then export JAVA_HOME="$home"; break; fi
+          done
+          set -- :shared:embedAndSignAppleFrameworkForXcode
+          # Optimising the whole app needs more memory than the project's small default.
+          if [ "$CONFIGURATION" = Release ]; then
+            set -- "$@" "-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          fi
+          bash "$SRCROOT/../scripts/gradle.sh" "$@"
+schemes:
+  Tide:
+    build:
+      targets: {Tide: all}
+    run:
+      config: Debug
+    archive:
+      config: Release
