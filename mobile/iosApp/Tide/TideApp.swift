@@ -1,20 +1,28 @@
-import SwiftUI
 import TideShared
+import UIKit
 
+// Plain UIKit: a SwiftUI host would ignore the status bar style the shared screens ask for.
 @main
-struct TideApp: App {
-    var body: some Scene {
-        WindowGroup {
-            // Compose handles the safe areas and the keyboard itself.
-            SharedScreens().ignoresSafeArea(.all)
-        }
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication, configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        configuration.delegateClass = SceneDelegate.self
+        return configuration
     }
 }
 
-private struct SharedScreens: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController()
-    }
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
 
-    func updateUIViewController(_ controller: UIViewController, context: Context) {}
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.backgroundColor = UIColor(named: "LaunchBackground")
+        window.rootViewController = MainViewControllerKt.MainViewController()
+        window.makeKeyAndVisible()
+        self.window = window
+    }
 }

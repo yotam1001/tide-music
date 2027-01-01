@@ -88,7 +88,11 @@ class IosDownloads(
     private val awake = BackgroundTime("Download")
     private val session = NSURLSession.sessionWithConfiguration(
         // Ephemeral: nothing about a request reaches the disk.
-        NSURLSessionConfiguration.ephemeralSessionConfiguration.apply { timeoutIntervalForRequest = 30.0 },
+        NSURLSessionConfiguration.ephemeralSessionConfiguration.apply {
+            timeoutIntervalForRequest = 30.0
+            HTTPShouldSetCookies = false
+            HTTPCookieStorage = null
+        },
     )
     private val activeObserver: Any
 

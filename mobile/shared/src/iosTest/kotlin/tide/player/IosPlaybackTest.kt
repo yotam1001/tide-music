@@ -90,7 +90,9 @@ class IosPlaybackTest {
 
     @Test fun starts_part_way_without_playing() {
         engine.load(track("a"), startAtMs = 3_000, play = false)
-        until("prepared") { !state.playing && state.durationMs > 0 && server.served.value > 0 }
+        pump(0.02)
+        assertTrue(state.buffering && !state.playing, "a Jam would take an unopened song as ready")
+        until("prepared") { !state.playing && !state.buffering && server.served.value > 0 }
         pump(1.0)
         assertTrue(abs(state.positionMs - 3_000) < 50, "at ${state.positionMs}")
         engine.play()
@@ -168,6 +170,7 @@ class IosPlaybackTest {
         engine.load(track("a"))
         until("failure") { events.isNotEmpty() }
         assertEquals(1, resolver.asked.size)
+        assertFalse(state.buffering || state.playing)
         assertIs<MusicError.NeedsSignIn>(assertIs<EngineEvent.Failed>(events.single()).error)
     }
 

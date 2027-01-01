@@ -31,12 +31,12 @@ jobs:
           key: mobile-ios-simulator-${{ hashFiles('mobile/gradle/**', 'mobile/**/*.gradle.kts') }}
       - run: which xcodegen || brew install xcodegen
       - name: Build, play test tones, open the app
-        run: mobile/scripts/ios-simulator.sh "$RUNNER_TEMP/simulator.png"
+        run: mobile/scripts/ios-simulator.sh "$RUNNER_TEMP/screens"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tide-ios-screenshot-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/simulator.png
+          name: tide-ios-screens-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/screens
 
   device:
     name: Unsigned IPA

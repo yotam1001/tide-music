@@ -48,10 +48,22 @@ targets:
             set -- "$@" "-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           fi
           bash "$SRCROOT/../scripts/gradle.sh" "$@"
+  ScreenTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [ScreenTests]
+    dependencies: [{target: Tide}]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TIDE_BUNDLE_ID).screentests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: Tide
 schemes:
   Tide:
     build:
-      targets: {Tide: all}
+      targets: {Tide: all, ScreenTests: [test]}
+    test:
+      targets: [ScreenTests]
     run:
       config: Debug
     archive:
