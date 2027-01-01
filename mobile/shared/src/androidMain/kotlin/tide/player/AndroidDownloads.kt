@@ -7,9 +7,9 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.HttpDataSource
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -65,6 +65,8 @@ class AndroidDownloads internal constructor(
     private var progress = 0f
     private var worker: Job? = null
     private var copying: Pair<String, Job>? = null
+    private val backoff = Backoff(SystemClock::elapsedRealtime)
+    private var wasAllowed = false
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
 
     private val _items = MutableStateFlow(emptyList<Download>())
@@ -75,15 +77,41 @@ class AndroidDownloads internal constructor(
 
     init {
         for (it in index.read()?.songs.orEmpty()) {
-            val whole = it.status == DownloadStatus.Done && file(it.track.videoId).length().let { size -> size > 0 && (it.length <= 0 || size == it.length) }
-            entries[it.track.videoId] = if (whole || it.status == DownloadStatus.Failed) it else it.copy(status = DownloadStatus.Queued)
+            val finished = it.status == DownloadStatus.Done || it.status == DownloadStatus.Failed
+            entries[it.track.videoId] = if (finished) it else it.copy(status = DownloadStatus.Queued)
         }
         show()
+        scope.launch { checkFiles() }
         scope.launch(Dispatchers.IO) { unsaved.filterNotNull().collect { index.write(it) } }
         connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { scope.launch { wake() } }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { scope.launch { onConnection() } }
+            override fun onLost(network: Network) { scope.launch { onConnection() } }
         })
-        scope.launch { settings.settings.map { it.downloadOnWifiOnly }.distinctUntilChanged().collect { wake() } }
+        scope.launch {
+            settings.settings.map { it.downloadOnWifiOnly }.distinctUntilChanged().collect {
+                wasAllowed = allowed()
+                wake()
+            }
+        }
+    }
+
+    /** Capabilities change many times a minute, with every step in signal strength; only a usable connection is news. */
+    private fun onConnection() {
+        val before = wasAllowed
+        wasAllowed = allowed()
+        if (wasAllowed && !before) wake()
+    }
+
+    /** Fetches again what the disk no longer holds whole. Hundreds of files, so not while the app opens. */
+    private suspend fun checkFiles() {
+        val done = entries.values.filter { it.status == DownloadStatus.Done }
+        val damaged = withContext(Dispatchers.IO) {
+            done.filterNot { file(it.track.videoId).length().let { size -> size > 0 && (it.length <= 0 || size == it.length) } }
+        }.filter { entries[it.track.videoId] === it }
+        if (damaged.isEmpty()) return
+        for (it in damaged) entries[it.track.videoId] = it.copy(status = DownloadStatus.Queued)
+        changed()
+        wake()
     }
 
     internal fun saved(videoId: String): LocalSong? {
@@ -121,20 +149,27 @@ class AndroidDownloads internal constructor(
     override suspend fun clearCache() = withContext(Dispatchers.IO) { store.clear() }
     internal suspend fun trimCache() = withContext(Dispatchers.IO) { store.trim() }
 
-    /** Carries on if there is something to do and the connection allows it. */
+    /** Carries on if there is something to do, and the connection and YouTube allow it. */
     internal fun wake() {
         if (worker?.isActive == true || next() == null) return
-        if (!allowed()) return DownloadJob.schedule(context, settings.settings.value.downloadOnWifiOnly)
+        if (!allowed() || backoff.leftMs > 0) return wakeLater()
+        // Before the launch, which only runs later: the service and the job look at this at once.
+        _busy.value = true
         worker = scope.launch {
-            _busy.value = true
             try {
                 startService()
                 while (allowed()) if (!download(next() ?: break)) break
             } finally {
                 _busy.value = false
             }
-            if (next() != null) DownloadJob.schedule(context, settings.settings.value.downloadOnWifiOnly)
+            if (next() != null) wakeLater()
         }
+    }
+
+    private fun wakeLater() {
+        // So that the connection's return counts as one, even if its loss went unnoticed.
+        wasAllowed = allowed()
+        DownloadJob.schedule(context, settings.settings.value.downloadOnWifiOnly, backoff.leftMs)
     }
 
     private fun startService() {
@@ -165,22 +200,30 @@ class AndroidDownloads internal constructor(
             copying = null
             if (videoId !in entries) return true
             val error = failure.also { failure = null }
-            val reason = generateSequence(error) { it.cause }.take(10).filterIsInstance<MusicError>().firstOrNull()
-            val refused = generateSequence(error) { it.cause }.take(10).any { it is HttpDataSource.InvalidResponseCodeException }
+            val reason = error?.musicError()
             when {
                 error == null && entries[videoId]?.status == DownloadStatus.Done -> {
+                    backoff.worked()
                     delay(500)
                     return true
                 }
-                // Stopped by us: the connection is no longer one to use.
-                error == null -> return false.also { set(videoId) { it.copy(status = DownloadStatus.Queued) } }
-                refused || (reason != null && reason !is MusicError.Offline && reason !is MusicError.RateLimited) || error !is IOException -> {
+                // Stopped by us: the connection was no longer one to use. It may be back already.
+                error == null -> {
+                    set(videoId) { it.copy(status = DownloadStatus.Queued) }
+                    return allowed()
+                }
+                reason is MusicError.RateLimited || reason is MusicError.ServerTrouble -> {
+                    set(videoId) { it.copy(status = DownloadStatus.Queued) }
+                    backoff.refused((reason as? MusicError.RateLimited)?.retryAfterSeconds)
+                    return false
+                }
+                (reason != null && reason !is MusicError.Offline) || error !is IOException -> {
                     set(videoId) { it.copy(status = DownloadStatus.Failed) }
                     return true
                 }
             }
             set(videoId) { it.copy(status = DownloadStatus.Queued) }
-            delay((reason as? MusicError.RateLimited)?.retryAfterSeconds?.times(1000L) ?: wait)
+            delay(wait)
             if (!allowed()) return false
         }
         return false

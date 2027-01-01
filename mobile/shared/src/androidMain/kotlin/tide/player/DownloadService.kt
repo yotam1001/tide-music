@@ -105,10 +105,10 @@ class DownloadJob : JobService() {
     }
 
     companion object {
-        internal fun schedule(context: Context, wifiOnly: Boolean) {
+        internal fun schedule(context: Context, wifiOnly: Boolean, atLeastMs: Long) {
             val job = JobInfo.Builder(1002, ComponentName(context, DownloadJob::class.java))
                 .setRequiredNetworkType(if (wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
-                .setMinimumLatency(60_000)
+                .setMinimumLatency(atLeastMs.coerceAtLeast(60_000))
                 .build()
             context.getSystemService(JobScheduler::class.java).schedule(job)
         }
