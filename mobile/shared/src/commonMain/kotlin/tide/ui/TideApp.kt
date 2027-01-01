@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -61,9 +62,9 @@ import tide.ui.theme.TideTheme
 import tide.ui.theme.isLight
 import kotlin.math.roundToInt
 
-private val BarHeight = 62.dp
+private val BarHeight = 54.dp
 private val RailWidth = 84.dp
-private val JamBarHeight = 48.dp
+private val JamBarHeight = 54.dp
 
 /** The whole app. Hold one [graph] for the life of the process and pass the same one every time. */
 @Composable
@@ -115,6 +116,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
             }
             if (pane) NowPane(ui, edges, Modifier.padding(end = insets.calculateEndPadding(direction)))
         }
+        if (!rail) BottomFade(below + mini, mini, Modifier.align(Alignment.BottomCenter))
         if (jam) JamStrip(ui, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).padding(bottom = below + mini, start = if (rail) RailWidth + insets.calculateStartPadding(direction) else 0.dp))
         if (playing) PlayerSheet(below, rail, expansion, Modifier.hushed(covered))
         if (!rail) BottomBar(ui, under, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f })
@@ -136,7 +138,7 @@ private fun JamStrip(ui: TideUi, modifier: Modifier) {
     val state by jams.state.collectAsState()
     // The full player covers the strip, so its news has to reach the listener another way.
     LaunchedEffect(state.notice) { if (state.notice.isNotEmpty() && ui.playerOpen) ui.say(state.notice) }
-    JamBar(state, { ui.select(Tab.Jams) }, { jams.leave() }, modifier.height(JamBarHeight))
+    JamBar(state, { ui.select(Tab.Jams) }, { jams.leave() }, modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp).height(JamBarHeight - 6.dp).clip(RoundedCornerShape(14.dp)))
 }
 
 private fun Modifier.hushed(on: Boolean) = if (on) clearAndSetSemantics { } else this
@@ -185,10 +187,21 @@ private fun Tab.icon(on: Boolean): ImageVector = when (this) {
     Tab.Jams -> if (on) Icons.PeopleOn else Icons.People
 }
 
+/** The page sinks away under the floating player and the tabs, so neither needs a slab of its own. */
+@Composable
+private fun BottomFade(height: Dp, mini: Dp, modifier: Modifier) {
+    val ground = Tide.colors.window
+    val reach = 36.dp
+    Spacer(modifier.fillMaxWidth().height(height + reach).drawBehind {
+        // Solid before the tabs begin, so nothing shows through their labels.
+        val solid = (reach + mini * .8f).toPx() / size.height
+        drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0f), solid to ground, 1f to ground))
+    })
+}
+
 @Composable
 private fun BottomBar(ui: TideUi, under: Dp, modifier: Modifier) {
-    val c = Tide.colors
-    Row(modifier.fillMaxWidth().background(c.chrome).padding(bottom = under).height(BarHeight)) {
+    Row(modifier.fillMaxWidth().padding(bottom = under).height(BarHeight)) {
         ui.tabs.forEach { tab -> TabItem(tab, ui.tab == tab, Modifier.weight(1f).fillMaxHeight(), upright = false) { ui.select(tab) } }
     }
 }
@@ -201,23 +214,22 @@ private fun SideRail(ui: TideUi, modifier: Modifier, top: Dp, start: Dp) {
     }
 }
 
-/** Desktop marks the open page with a berry edge; the phone keeps it, on the side nearest the page. */
+/** The open page has a solid glyph in Tide's ink. The rail keeps desktop's berry edge as well. */
 @Composable
 private fun TabItem(tab: Tab, on: Boolean, modifier: Modifier, upright: Boolean, onClick: () -> Unit) {
     val c = Tide.colors
     val ink = if (on) c.accentInk else c.muted
     Column(
         modifier.selectable(on, role = Role.Tab, onClick = onClick).drawBehind {
-            if (on) {
+            if (on && upright) {
                 val long = 22.dp.toPx(); val thick = 3.dp.toPx()
-                if (upright) drawRoundRect(c.accent, Offset(if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 0f else size.width - thick, (size.height - long) / 2), Size(thick, long), androidx.compose.ui.geometry.CornerRadius(thick / 2))
-                else drawRoundRect(c.accent, Offset((size.width - long) / 2, 0f), Size(long, thick), androidx.compose.ui.geometry.CornerRadius(thick / 2))
+                drawRoundRect(c.accent, Offset(if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 0f else size.width - thick, (size.height - long) / 2), Size(thick, long), androidx.compose.ui.geometry.CornerRadius(thick / 2))
             }
         },
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         Icon(tab.icon(on), null, Modifier.size(24.dp), ink)
-        Words(tab.label, Tide.type.tiny, Modifier.padding(top = 3.dp), ink, align = TextAlign.Center)
+        Words(tab.label, Tide.type.tiny, Modifier.padding(top = 2.dp), ink, align = TextAlign.Center)
     }
 }
 

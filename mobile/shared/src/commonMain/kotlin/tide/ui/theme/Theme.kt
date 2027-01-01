@@ -102,17 +102,17 @@ class Type(display: FontFamily, sans: FontFamily) {
         textDirection = TextDirection.Content,
         lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
     )
-    val hero = style(display, 34, 38, FontWeight.Bold, (-.02).em)
-    val page = style(display, 29, 34, FontWeight.Bold, (-.02).em)
+    val hero = style(display, 28, 33, FontWeight.Bold, (-.02).em)
+    val page = style(display, 25, 30, FontWeight.Bold, (-.02).em)
     val lyric = style(display, 27, 35, FontWeight.Bold, (-.015).em)
-    val section = style(display, 21, 26, FontWeight.Bold, (-.01).em)
-    val card = style(display, 18, 23, FontWeight.Bold, (-.005).em)
-    val row = style(sans, 16, 21, FontWeight.Normal)
-    val strong = style(sans, 15, 20, FontWeight.SemiBold)
+    val section = style(display, 19, 24, FontWeight.Bold, (-.01).em)
+    val card = style(display, 17, 22, FontWeight.Bold, (-.005).em)
+    val row = style(sans, 15, 20, FontWeight.Normal)
+    val strong = style(sans, 14, 18, FontWeight.SemiBold)
     val body = style(sans, 15, 22, FontWeight.Normal)
-    val meta = style(sans, 14, 18, FontWeight.Normal)
+    val meta = style(sans, 13, 17, FontWeight.Normal)
     val label = style(sans, 13, 17, FontWeight.SemiBold)
-    val tiny = style(sans, 12, 15, FontWeight.SemiBold)
+    val tiny = style(sans, 11, 14, FontWeight.SemiBold)
     val time = style(sans, 13, 16, FontWeight.Normal).copy(fontFeatureSettings = "tnum")
 }
 

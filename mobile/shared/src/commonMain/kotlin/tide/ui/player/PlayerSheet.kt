@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -64,8 +65,11 @@ import tide.ui.theme.mix
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-val MiniHeight = 64.dp
-private val MiniArt = 48.dp
+/** The mini player floats over the page as a card; on wide screens it is a bar from edge to edge. */
+val MiniHeight = 56.dp
+val MiniMargin = 8.dp
+private val MiniCorner = 14.dp
+private val MiniArt = 40.dp
 private val MiniGap = 8.dp
 
 private fun lerp(from: Float, to: Float, t: Float) = from + (to - from) * t
@@ -102,6 +106,7 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
         val density = LocalDensity.current
         val rest = full - with(density) { (below + MiniHeight).toPx() }
         val anim = expansion
+        val margin = if (wide) 0.dp else MiniMargin
         val drag = rememberDraggableState { by -> scope.launch { anim.snapTo((anim.value - by / rest).coerceIn(0f, 1f)) } }
         val visible by remember { derivedStateOf { anim.value > 0f } }
         val ground = playerGround(track)
@@ -116,16 +121,25 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
                     ui.playerOpen = open
                 })
                 .drawBehind {
-                    drawRect(c.chrome)
                     val p = anim.value
-                    if (p < 1f) drawRect(Brush.horizontalGradient(listOf(ground.copy(alpha = .9f), ground.copy(alpha = .15f))), size = Size(size.width, MiniHeight.toPx()), alpha = 1f - p)
-                    if (p > 0f) drawRect(Brush.verticalGradient(0f to ground, .55f to ground.mix(c.window, .35f), 1f to c.window), alpha = (p * 2).coerceAtMost(1f))
+                    // A card at rest, which spreads to the whole screen in the first part of the pull.
+                    val spread = (p * 4).coerceAtMost(1f)
+                    val inset = margin.toPx() * (1f - spread)
+                    val tall = if (wide) size.height else lerp(MiniHeight.toPx(), size.height, spread)
+                    val box = Size(size.width - inset * 2, tall)
+                    val round = CornerRadius(if (wide) 0f else MiniCorner.toPx() * (1f - spread))
+                    drawRoundRect(c.raised, Offset(inset, 0f), box, round)
+                    if (p < 1f) {
+                        if (wide) drawRect(Brush.horizontalGradient(listOf(ground.copy(alpha = .9f), ground.copy(alpha = .15f))), size = Size(size.width, MiniHeight.toPx()), alpha = 1f - p)
+                        else drawRoundRect(ground, Offset(inset, 0f), box, round, alpha = 1f - p)
+                    }
+                    if (p > 0f) drawRoundRect(Brush.verticalGradient(0f to ground, .55f to ground.mix(c.window, .35f), 1f to c.window), Offset(inset, 0f), box, round, alpha = (p * 2).coerceAtMost(1f))
                 },
         ) {
             if (visible) {
                 // Keeps touches from reaching the page under the player.
                 Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, enabled = ui.playerOpen) {}.semantics { })
-                FullPlayer(track, now, { anim.value }, { root })
+                FullPlayer(track, now, { anim.value }, { root }, margin)
             }
             val miniThere by remember { derivedStateOf { anim.value < .5f } }
             if (miniThere) Box(Modifier.graphicsLayer { alpha = (1f - anim.value * 4).coerceIn(0f, 1f) }) { if (wide) WideBar(track, now, visible) else Mini(track, now, visible) }
@@ -153,7 +167,7 @@ private fun Mini(track: Track, now: NowPlaying, artHidden: Boolean) {
     val ui = LocalUi.current
     val scope = rememberCoroutineScope()
     val slide = remember { Animatable(0f) }
-    Box(Modifier.fillMaxWidth().height(MiniHeight)) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = MiniMargin).height(MiniHeight).clip(RoundedCornerShape(MiniCorner))) {
         Row(
             Modifier.fillMaxSize().clickable(onClickLabel = "Open the player", role = Role.Button) { ui.playerOpen = true }
                 .draggable(rememberDraggableState { scope.launch { slide.snapTo((slide.value + it * .6f).coerceIn(-160f, 160f)) } }, Orientation.Horizontal, onDragStopped = {
@@ -171,7 +185,7 @@ private fun Mini(track: Track, now: NowPlaying, artHidden: Boolean) {
             PlayGlyph(now, 26.dp)
             IconAction(Icons.Next, "Next song", glyph = 24.dp) { ui.player.next() }
         }
-        ProgressLine(Modifier.align(Alignment.TopCenter))
+        ProgressLine(Modifier.align(Alignment.BottomCenter).padding(horizontal = MiniGap).clip(CircleShape))
     }
 }
 
@@ -263,7 +277,7 @@ private fun DislikeButton(track: Track) {
 }
 
 @Composable
-private fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, root: () -> LayoutCoordinates?) {
+private fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp) {
     val ui = LocalUi.current
     val fade = Modifier.graphicsLayer { alpha = ((progress() - .35f) / .65f).coerceIn(0f, 1f) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -273,7 +287,7 @@ private fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, roo
         when {
             // A phone on its side: the cover, the words or the queue on one half, the controls on the other.
             landscape && short -> Row(safe.fillMaxSize().padding(horizontal = 20.dp)) {
-                Box(Modifier.weight(1f).fillMaxHeight().padding(vertical = 14.dp)) { Region(track, ui.panel, progress, root, fade) }
+                Box(Modifier.weight(1f).fillMaxHeight().padding(vertical = 14.dp)) { Region(track, ui.panel, progress, root, margin, fade) }
                 Spacer(Modifier.width(24.dp))
                 Column(Modifier.weight(1.15f).fillMaxHeight(), Arrangement.Center) {
                     TopBar(track, fade)
@@ -286,7 +300,7 @@ private fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, roo
             landscape -> Row(safe.fillMaxSize()) {
                 Column(Modifier.weight(1.1f).fillMaxHeight().padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     TopBar(track, fade)
-                    Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 16.dp)) { Region(track, PlayerPanel.Art, progress, root, fade) }
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 16.dp)) { Region(track, PlayerPanel.Art, progress, root, margin, fade) }
                     Column(Modifier.widthIn(max = 560.dp).padding(bottom = 20.dp)) { Title(track, now, false, fade); SeekBar(fade); Transport(now, fade, 72.dp); Extras(fade, panels = false) }
                 }
                 Column(Modifier.weight(1f).fillMaxHeight().then(fade).padding(top = 8.dp, end = 24.dp, bottom = 20.dp).clip(RoundedCornerShape(18.dp)).background(Tide.colors.window.copy(alpha = .45f))) {
@@ -300,12 +314,14 @@ private fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, roo
             }
             else -> Column(safe.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 val inner = Modifier.widthIn(max = 600.dp)
+                // Tall phones share the spare height between the cover and the controls instead of leaving it all around the cover.
+                val air = ((this@BoxWithConstraints.maxHeight - 720.dp) / 8).coerceIn(0.dp, 16.dp)
                 TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
-                Box(Modifier.weight(1f).fillMaxWidth()) { Region(track, ui.panel, progress, root, fade) }
-                Column(inner.padding(horizontal = 24.dp)) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(top = air)) { Region(track, ui.panel, progress, root, margin, fade) }
+                Column(inner.padding(start = 20.dp, end = 20.dp, bottom = air / 2)) {
                     Title(track, now, ui.panel != PlayerPanel.Art, fade)
                     SeekBar(fade)
-                    Transport(now, fade, 70.dp)
+                    Transport(now, fade.padding(vertical = air), 66.dp)
                     Extras(fade)
                 }
             }
@@ -330,9 +346,9 @@ private fun TopBar(track: Track, modifier: Modifier) {
 }
 
 @Composable
-private fun Region(track: Track, panel: PlayerPanel, progress: () -> Float, root: () -> LayoutCoordinates?, fade: Modifier) {
+private fun Region(track: Track, panel: PlayerPanel, progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp, fade: Modifier) {
     when (panel) {
-        PlayerPanel.Art -> ArtPager(progress, root)
+        PlayerPanel.Art -> ArtPager(progress, root, margin)
         PlayerPanel.Lyrics -> Box(fade.fillMaxSize(), Alignment.TopCenter) { LyricsPanel(track, Modifier.widthIn(max = 640.dp)) }
         PlayerPanel.Queue -> Box(fade.fillMaxSize(), Alignment.TopCenter) { QueuePanel(Modifier.widthIn(max = 640.dp).softEdges(0.dp, 28.dp), 24.dp, source = false, current = false) }
     }
@@ -340,7 +356,7 @@ private fun Region(track: Track, panel: PlayerPanel, progress: () -> Float, root
 
 /** The cover. Swipe for the next or the last song; it shrinks into the mini player as the sheet closes. */
 @Composable
-private fun ArtPager(progress: () -> Float, root: () -> LayoutCoordinates?) {
+private fun ArtPager(progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp) {
     val ui = LocalUi.current
     val state by ui.queue.collectAsState()
     val index = state.index.coerceAtLeast(0)
@@ -361,7 +377,7 @@ private fun ArtPager(progress: () -> Float, root: () -> LayoutCoordinates?) {
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val side = min(min(maxWidth - 48.dp, maxHeight - 12.dp), 560.dp).coerceAtLeast(80.dp)
+        val side = min(min(maxWidth - 40.dp, maxHeight - 12.dp), 560.dp).coerceAtLeast(80.dp)
         val density = LocalDensity.current
         val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         var shift by remember { mutableStateOf(Offset.Zero) }
@@ -373,7 +389,8 @@ private fun ArtPager(progress: () -> Float, root: () -> LayoutCoordinates?) {
                 val top = root() ?: return@onPlaced
                 val s = with(density) { side.toPx() }; val gap = with(density) { MiniGap.toPx() }
                 val at = top.localPositionOf(me, Offset((me.size.width - s) / 2, (me.size.height - s) / 2))
-                shift = Offset((if (rtl) top.size.width - gap - s * small else gap) - at.x, gap - at.y)
+                val edge = gap + with(density) { margin.toPx() }
+                shift = Offset((if (rtl) top.size.width - edge - s * small else edge) - at.x, gap - at.y)
             }.graphicsLayer {
                 val t = progress()
                 val scale = lerp(small, 1f, t)

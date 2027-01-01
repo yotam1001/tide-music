@@ -68,7 +68,6 @@ fun HomeScreen() {
                 item(key = " top", contentType = "top") {
                     Column(Modifier.glow(glow, Tide.colors.window, 440.dp).padding(top = edges.top)) {
                         HomeBar(account)
-                        Words(greeting(ui.clock.hour()), Tide.type.hero, Modifier.padding(start = edges.side, end = edges.side, top = 6.dp).semantics { heading() }, lines = 2)
                         Moods(home.moods, mood) { home.choose(if (it == mood) null else it) }
                         if (mood == null) Feature(account != null, shelves.items, wide)
                     }
@@ -99,8 +98,8 @@ fun MoreComing() = Box(Modifier.fillMaxWidth().height(72.dp).semantics { content
 private fun HomeBar(account: Account?) {
     val ui = LocalUi.current
     Row(Modifier.fillMaxWidth().padding(start = LocalEdges.current.side, end = 8.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.foundation.Image(rememberVectorPainter(Icons.Logo), null, Modifier.size(28.dp))
-        Words("Tide", Tide.type.card, Modifier.padding(start = 10.dp).weight(1f))
+        androidx.compose.foundation.Image(rememberVectorPainter(Icons.Logo), null, Modifier.size(30.dp))
+        Words(greeting(ui.clock.hour()), Tide.type.page, Modifier.padding(start = 12.dp).weight(1f).semantics { heading() })
         IconAction(Icons.Settings, "Settings") { ui.open(Route.Settings) }
         if (account != null) Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { ui.sheet = Sheet.Accounts }.semantics { contentDescription = "Account: ${account.name}" }, Alignment.Center) { Avatar(account, 30.dp) }
     }
@@ -118,7 +117,7 @@ fun Avatar(account: Account, side: Dp) {
 @Composable
 private fun Moods(moods: List<tide.model.MoodCategory>, chosen: tide.model.MoodCategory?, onChoose: (tide.model.MoodCategory) -> Unit) {
     if (moods.isEmpty()) { Spacer(Modifier.height(if (LocalUi.current.home.explore.loading) 60.dp else 16.dp)); return }
-    LazyRow(Modifier.padding(top = 6.dp, bottom = 6.dp), contentPadding = PaddingValues(horizontal = LocalEdges.current.side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(Modifier.padding(bottom = 2.dp), contentPadding = PaddingValues(horizontal = LocalEdges.current.side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(moods, key = { it.params }) { Chip(it.title, it == chosen) { onChoose(it) } }
     }
 }
@@ -191,9 +190,9 @@ private fun Invitation(modifier: Modifier) {
     val ui = LocalUi.current
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(Color(0xFF83203C), Color(0xFF3A1424))))) {
         Box(Modifier.matchParentSize().drawBehind { translate(top = size.height * .30f) { tideLines(Color(0xFFF7D9D2), lines = 11, turn = .4f, strength = .42f) } })
-        Column(Modifier.padding(20.dp)) {
-            Words("Bring your music", Tide.type.page, color = Color(0xFFFFF3EA), lines = 2)
-            Words("Sign in with your YouTube Music account for your playlists, likes and mixes. Or just look around.", Tide.type.body, Modifier.padding(top = 6.dp, bottom = 16.dp).widthIn(max = 420.dp), Color(0xFFF7DCD8), lines = 6)
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Words("Bring your music", Tide.type.section, color = Color(0xFFFFF3EA), lines = 2)
+            Words("Sign in with your YouTube Music account for your playlists, likes and mixes. Or just look around.", Tide.type.meta, Modifier.padding(top = 4.dp, bottom = 12.dp).widthIn(max = 420.dp), Color(0xFFF7DCD8), lines = 6)
             Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFFFFF3EA)).clickable(!ui.signingIn, role = Role.Button) { ui.signIn() }.padding(horizontal = 24.dp, vertical = 8.dp), Alignment.Center) {
                 Words(if (ui.signingIn) "Signing in" else "Sign in", Tide.type.strong, color = Color(0xFF6B1730))
             }
