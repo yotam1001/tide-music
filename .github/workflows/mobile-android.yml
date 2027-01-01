@@ -12,7 +12,14 @@ permissions:
   contents: read
 jobs:
   test:
-    name: Shared tests and screens
+    # The screens take as long as all the rest, so the two run side by side.
+    name: Shared ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: tests, only: "-Prenders=no" }
+          - { part: screens, only: "-Prenders=only" }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -21,12 +28,12 @@ jobs:
         with: { distribution: temurin, java-version: '21' }
       - uses: gradle/actions/setup-gradle@v4
       - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" > /dev/null
-      - run: xvfb-run -a ./gradlew --console=plain :shared:jvmTest
+      - run: xvfb-run -a ./gradlew --console=plain :shared:jvmTest ${{ matrix.only }}
         working-directory: mobile
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screens-and-results
+          name: ${{ matrix.part }}-and-results
           path: |
             mobile/shared/build/renders
             mobile/shared/build/test-results/jvmTest

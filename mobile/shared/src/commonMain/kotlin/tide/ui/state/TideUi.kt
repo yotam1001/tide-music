@@ -181,14 +181,16 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     // Songs.
 
-    /** Ratings seen or set this session. */
-    val ratings = mutableStateMapOf<String, Rating>()
+    /** Ratings seen or set this session, shared with the lock screen and the car. */
+    var ratings by mutableStateOf(graph.ratings.values.value); private set
+    private fun keep(videoId: String, rating: Rating) { graph.ratings.put(videoId, rating); ratings = graph.ratings.values.value }
     val artColors = mutableStateMapOf<String, Color>()
 
     fun learnRating(videoId: String) {
         if (videoId in ratings || graph.session.account.value == null) return
         scope.launch {
-            try { music.rating(videoId).let { if (videoId !in ratings) ratings[videoId] = it } } catch (e: CancellationException) { throw e } catch (_: Throwable) { }
+            try { val account = graph.session.account.value
+                music.rating(videoId).let { if (graph.session.account.value == account) graph.ratings.putIfAbsent(videoId, it) } } catch (e: CancellationException) { throw e } catch (_: Throwable) { }
         }
     }
 
@@ -196,9 +198,9 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         if (graph.session.account.value == null) { say("Sign in to like songs", "Sign in") { signIn() }; return }
         val before = ratings[track.videoId] ?: Rating.None
         val next = if (before == rating) Rating.None else rating
-        ratings[track.videoId] = next
+        keep(track.videoId, next)
         val done = when (next) { Rating.Liked -> "Added to Liked Songs"; Rating.Disliked -> "You'll hear less like this"; Rating.None -> "Rating removed" }
-        act("Couldn't rate the song", done, undo = { ratings[track.videoId] = before }) { music.rate(track.videoId, next) }
+        act("Couldn't rate the song", done, undo = { keep(track.videoId, before) }) { music.rate(track.videoId, next) }
     }
 
     fun play(tracks: List<Track>, index: Int = 0, title: String = "", playlistId: String? = null, shuffle: Boolean = false) {
@@ -280,11 +282,27 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     fun share(track: Track) = graph.platform.share("${track.title}, ${track.artist}\n${track.songUrl()}")
     fun share(card: Card) = graph.platform.share("${card.title}\n${card.url()}")
 
+    // The one thing Tide asks for.
+
+    var askingStar by mutableStateOf(false); private set
+    internal fun askStar() { askingStar = true }
+    fun answerStar(open: Boolean) {
+        askingStar = false
+        graph.settings.update { it.copy(starAnswered = true) }
+        if (open) graph.platform.openUrl(SOURCE_URL) else say("Closed for good. Tide won't ask again.")
+    }
+
     init {
+        if (!graph.settings.settings.value.starAnswered) {
+            graph.settings.update { it.copy(launches = (it.launches + 1).coerceAtMost(STAR_AFTER_LAUNCHES)) }
+            // As on desktop: on the third start, and well into it.
+            if (graph.settings.settings.value.launches >= STAR_AFTER_LAUNCHES) scope.launch { delay(STAR_DELAY_MS); askStar() }
+        }
+        scope.launch { graph.ratings.values.collect { ratings = it } }
         // A different listener means different pages.
         scope.launch {
             graph.session.account.map { it?.let { a -> a.index to (a.pageId ?: a.handle) } }.distinctUntilChanged().drop(1).collect {
-                details.clear(); ratings.clear()
+                details.clear(); graph.ratings.clear()
                 home.reset(); library.reset()
                 home.ensure()
                 currentId.value?.let(::learnRating)
@@ -310,6 +328,10 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         fun of(graph: AppGraph): TideUi = latest?.takeIf { it.graph === graph } ?: TideUi(graph).also { latest?.scope?.coroutineContext?.get(Job)?.cancel(); latest = it }
     }
 }
+
+const val SOURCE_URL = "https://github.com/yotam1001/tide-music"
+internal const val STAR_AFTER_LAUNCHES = 3
+internal const val STAR_DELAY_MS = 90_000L
 
 class LyricsResult(val lyrics: Lyrics?)
 

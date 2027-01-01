@@ -1,9 +1,11 @@
 package tide.ui.player
 
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
@@ -13,30 +15,36 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import tide.model.LyricLine
 import tide.model.Lyrics
@@ -44,19 +52,20 @@ import tide.model.Track
 import tide.ui.parts.*
 import tide.ui.theme.Icons
 import tide.ui.theme.Tide
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 
-/** What a line wears before, while and after it is sung. */
-class LyricInks(val sung: Color, val now: Color, val ahead: Color)
-
+/** [page] is the words on a page of their own: larger, and out of focus away from the line being sung. */
 @Composable
-fun LyricsPanel(track: Track, modifier: Modifier = Modifier, side: Dp = 24.dp, inks: LyricInks? = null) {
+fun LyricsPanel(track: Track, modifier: Modifier = Modifier, side: Dp = 24.dp, page: Boolean = false) {
     val ui = LocalUi.current
     val loader = remember(track.videoId) { ui.lyrics(track) }
     LaunchedEffect(loader) { loader.ensure() }
     val lyrics = loader.value?.lyrics
     Box(modifier.fillMaxSize()) {
         when {
-            lyrics != null && lyrics.lines.isNotEmpty() -> key(track.videoId) { Lines(lyrics, side, inks) }
+            lyrics != null && lyrics.lines.isNotEmpty() -> key(track.videoId) { Lines(lyrics, side, page) }
             loader.value != null -> Notice(Icons.Lyrics, "No lyrics for this song", "Nobody has added them yet, or it's an instrumental.", Modifier.align(Alignment.Center))
             loader.error != null -> Failed(loader.error!!, Modifier.align(Alignment.Center)) { loader.reload() }
             else -> Loading(Modifier.padding(horizontal = side, vertical = 28.dp)) { listOf(230, 280, 190, 260, 300, 170).forEach { Bone(it.dp, 24.dp, Modifier.padding(bottom = 26.dp)) } }
@@ -71,39 +80,93 @@ internal fun Modifier.softEdges(top: Dp, bottom: Dp = top) = graphicsLayer { com
     drawRect(Brush.verticalGradient(0f to if (from > 0f) Color.Transparent else Color.Black, from to Color.Black, to to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
 }
 
+/**
+ * Where each line still is on its way to its new place. The list itself jumps; the lines follow on springs, each a
+ * moment after the one above, so the verse rolls up like a wave instead of sliding as one sheet.
+ */
+private class Glide(count: Int) {
+    private val off = FloatArray(count)
+    private val speed = FloatArray(count)
+    private val wait = FloatArray(count)
+    private val tick = mutableIntStateOf(0)
+    val pushes = mutableIntStateOf(0)
+
+    /** Read while drawing, so a moving line costs no layout. */
+    fun at(i: Int): Float { tick.intValue; return off[i] }
+
+    fun push(by: Float, lines: IntRange, from: Int) {
+        for (i in lines) { off[i] += by; wait[i] = (i - from).coerceIn(0, 8) * .032f }
+        tick.intValue++; pushes.intValue++
+    }
+
+    suspend fun run() {
+        var last = withFrameNanos { it }
+        var moving = true
+        while (moving) withFrameNanos { now ->
+            var left = ((now - last) / 1e9f).coerceIn(0f, .05f); last = now
+            while (left > 0f) { val step = minOf(left, .004f); left -= step; for (i in off.indices) move(i, step) }
+            moving = off.indices.any { off[it] != 0f }
+            tick.intValue++
+        }
+    }
+
+    private fun move(i: Int, step: Float) {
+        if (off[i] == 0f) return
+        if (wait[i] > 0f) { wait[i] -= step; return }
+        speed[i] += (-120f * off[i] - 18.5f * speed[i]) * step
+        off[i] += speed[i] * step
+        if (abs(off[i]) < .3f && abs(speed[i]) < 4f) { off[i] = 0f; speed[i] = 0f }
+    }
+}
+
 @Composable
-private fun Lines(lyrics: Lyrics, side: Dp, given: LyricInks?) {
-    val c = Tide.colors
-    val inks = given ?: c.text.copy(alpha = if (c.light) .52f else .42f).let { LyricInks(it, c.text, it) }
+private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
     val ui = LocalUi.current
     val list = rememberLazyListState()
-    // Every frame only for songs whose words are timed: only those fill letter by letter.
-    val byWord = remember(lyrics) { lyrics.synced && lyrics.lines.any { it.words.isNotEmpty() } }
-    val position = rememberPosition(if (byWord) 0 else if (lyrics.synced) 120 else 1000)
+    val motion = Tide.motion
+    val position = rememberPosition(if (!lyrics.synced) 1000 else if (motion) 0 else 120)
     // A line that would fill half the page is easier to follow in parts.
-    val lines = remember(lyrics) { if (lyrics.synced) lyrics.lines.inParts { it.length <= 46 } else lyrics.lines }
-    val current by remember(lyrics) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 120 } else -1 } }
+    val lines = remember(lyrics) { if (lyrics.synced) lyrics.lines.inParts { it.length <= if (page) 40 else 46 }.withPauses() else lyrics.lines }
+    val current by remember(lines) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 120 } else -1 } }
+    val style = if (!lyrics.synced && !page) Tide.type.card.copy(lineHeight = Tide.type.lyric.lineHeight) else if (page && lyrics.synced) Tide.type.lyric.copy(fontSize = 32.sp, lineHeight = 39.sp) else Tide.type.lyric
     // The reader has the page until they ask to follow again, or leave it alone for a while.
     var reading by remember { mutableStateOf(false) }
     var touches by remember { mutableIntStateOf(0) }
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) { reading = true; touches++ } } }
     LaunchedEffect(touches, reading, list.isScrollInProgress) { if (reading && !list.isScrollInProgress) { delay(6000); reading = false } }
-    val motion = Tide.motion
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val lead = with(androidx.compose.ui.platform.LocalDensity.current) { (maxHeight * .26f).roundToPx() }
+    val glide = remember(lines) { Glide(lines.size) }
+    LaunchedEffect(glide, glide.pushes.intValue) { if (glide.pushes.intValue > 0) glide.run() }
+    BoxWithConstraints(Modifier.fillMaxSize().softEdges(if (page) 56.dp else 36.dp).clipToBounds()) {
+        val tall = maxHeight
+        val lead = with(LocalDensity.current) { (tall * .24f).roundToPx() }
+        // The list reaches past the page, so a line still gliding out of sight is not dropped halfway.
+        val past = if (motion && lyrics.synced) 160.dp else 0.dp
         var placed by remember { mutableStateOf(false) }
-        LaunchedEffect(current, reading) {
+        LaunchedEffect(current, reading, lines) {
             if (reading || !lyrics.synced) return@LaunchedEffect
             val to = current.coerceAtLeast(0)
-            if (placed && motion) list.animateScrollToItem(to, -lead) else list.scrollToItem(to, -lead)
+            val there = list.layoutInfo.visibleItemsInfo
+            val line = there.firstOrNull { it.index == to }
+            if (placed && motion && line != null) {
+                val moved = list.dispatchRawDelta((line.offset - lead).toFloat())
+                if (moved != 0f) glide.push(moved, (there.first().index - 4).coerceAtLeast(0)..(there.last().index + 4).coerceAtMost(lines.lastIndex), to)
+            } else list.scrollToItem(to, -lead)
             placed = true
         }
         LazyColumn(
-            Modifier.fillMaxSize().softEdges(36.dp),
-            list, contentPadding = PaddingValues(top = 28.dp, bottom = if (lyrics.synced) maxHeight * .6f else 48.dp),
+            Modifier.fillMaxWidth().wrapContentHeight(unbounded = true).height(tall + past * 2), list,
+            contentPadding = PaddingValues(top = past + 28.dp, bottom = past + if (lyrics.synced) tall * .6f else 48.dp),
         ) {
+            if (page && !lyrics.synced) item { Words("These words aren't timed to the music. Scroll as you listen.", Tide.type.meta, Modifier.padding(horizontal = side).padding(top = 24.dp, bottom = 10.dp), Tide.colors.muted, lines = 2) }
             itemsIndexed(lines, key = { i, _ -> i }) { i, line ->
-                Line(line, active = i == current, if (i < current) inks.sung else inks.ahead, inks.now, synced = lyrics.synced, position, side) {
+                val away = if (!lyrics.synced || reading) 0 else abs(i - current.coerceAtLeast(0))
+                Line(line, lines.getOrNull(i + 1)?.startMs, i == current, away, lyrics.synced, page && motion, style, position, side, if (lyrics.synced) Modifier.graphicsLayer { translationY = glide.at(i) } else if (!page) Modifier else Modifier.graphicsLayer {
+                    // Nobody knows which line is sung, so the light follows the reader: the middle of the page is brightest.
+                    val info = list.layoutInfo
+                    val me = info.visibleItemsInfo.firstOrNull { it.key == i } ?: return@graphicsLayer
+                    val at = (me.offset + me.size / 2f - info.viewportStartOffset) / (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
+                    alpha = (1.35f - abs(at - .42f) * 1.9f).coerceIn(.42f, 1f)
+                }) {
                     line.startMs?.let { ui.player.seekTo(it); reading = false; if (!ui.now.value.playing) ui.player.togglePlay() }
                 }
             }
@@ -115,77 +178,69 @@ private fun Lines(lyrics: Lyrics, side: Dp, given: LyricInks?) {
     }
 }
 
+/** [away] is how many lines lie between this one and the one being sung. */
 @Composable
-private fun Line(line: LyricLine, active: Boolean, rest: Color, lit: Color, synced: Boolean, position: LongState, side: Dp, onTap: () -> Unit) {
-    // Turning white softly rather than at once keeps the eye on the line.
-    val dim by animateColorAsState(rest, if (Tide.motion) tween(260) else snap())
+private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, synced: Boolean, focus: Boolean, style: TextStyle, position: LongState, side: Dp, modifier: Modifier, onTap: () -> Unit) {
+    val motion = Tide.motion
+    val c = Tide.colors
+    val ink = c.text
+    val rest = if (c.light) .52f else .44f
+    val pause = synced && line.text.isBlank()
+    val colour by animateColorAsState(if (active || !synced) ink else ink.copy(alpha = rest), if (motion) tween(420) else snap())
+    val near by animateFloatAsState(if (active || !synced) 1f else 0f, if (motion) spring(.62f, 170f) else snap())
+    val faint by animateFloatAsState(1f - .13f * (away - 1).coerceIn(0, 4), if (motion) tween(420) else snap())
+    val blur by animateFloatAsState(if (!focus || away == 0) 0f else .5f + .75f * (away - 1).coerceAtMost(3), if (motion) tween(420) else snap())
+    val measure = rememberTextMeasurer(cacheSize = 0)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val spans = remember(line) { wordSpans(line) }
-    val byWord = active && spans.isNotEmpty()
-    val filled = remember { Path() }
-    val places = remember(layout, spans, byWord) { if (byWord) layout?.takeIf { it.layoutInput.text.text == line.text }?.let { letters(it, spans) } else null }
+    val spans = remember(line, until, motion) { if (!synced || pause) emptyList() else wordSpans(line).ifEmpty { if (motion) sweep(line, until) else emptyList() } }
+    val words = remember(layout, spans, active, style) { if (active && spans.isNotEmpty()) layout?.takeIf { it.layoutInput.text.text == line.text }?.let { singled(it, spans, measure, style) } else null }
+    // Once the last word has settled the line has nothing left to draw until it is over.
+    val now = remember(spans) { derivedStateOf { if (spans.isEmpty()) 0L else position.longValue.coerceIn(spans.first().startMs - 1, spans.maxOf { it.endMs } + SETTLE) } }
+    val startsRight = layout?.let { it.layoutInput.text.isNotEmpty() && it.getParagraphDirection(0) == ResolvedTextDirection.Rtl } ?: false
     Box(
-        Modifier.fillMaxWidth().padding(horizontal = side - 10.dp).clip(RoundedCornerShape(10.dp))
+        modifier.fillMaxWidth().padding(horizontal = side - 10.dp)
+            .graphicsLayer {
+                val size = .94f + .06f * near
+                scaleX = size; scaleY = size
+                transformOrigin = TransformOrigin(if (startsRight) 1f else 0f, .5f)
+                alpha = faint
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+                renderEffect = if (blur > .05f) BlurEffect(blur * density, blur * density, TileMode.Decal) else null
+            }
+            .clip(RoundedCornerShape(10.dp))
             .then(if (synced && line.startMs != null) Modifier.clickable(onClickLabel = "Play from here", role = Role.Button, onClick = onTap) else Modifier)
-            .semantics { if (active) stateDescription = "Singing now" }.padding(horizontal = 10.dp, vertical = 10.dp),
+            .semantics { if (active) stateDescription = "Singing now" }.padding(horizontal = 10.dp, vertical = if (focus) 12.dp else 10.dp),
     ) {
-        if (line.text.isBlank()) Icon(Icons.Note, "Instrumental", Modifier.size(26.dp), if (active) lit else dim)
+        if (pause) Dots(line, until, active, position, ink)
         else Text(
             // Lyrics follow their own language: a Hebrew verse starts on the right.
             line.text, Modifier.fillMaxWidth().then(
-                if (byWord) Modifier.drawWithContent {
-                    drawContent()
-                    val text = layout ?: return@drawWithContent
-                    sung(filled, places ?: return@drawWithContent, spans, position.longValue)
-                    clipPath(filled) { drawText(text, lit) }
-                } else Modifier,
+                if (words != null) Modifier.drawWithContent { words.forEach { word(it, now.value, ink, rest, glows = !c.light, lifts = motion) } } else Modifier,
             ),
-            color = when { !synced -> lit; active && !byWord -> lit; else -> dim },
-            style = if (synced) Tide.type.lyric else Tide.type.card.copy(lineHeight = Tide.type.lyric.lineHeight), textAlign = TextAlign.Start, onTextLayout = { layout = it },
+            color = colour, style = style, textAlign = TextAlign.Start, onTextLayout = { layout = it },
         )
     }
 }
 
-internal class WordSpan(val from: Int, val to: Int, val startMs: Long, val endMs: Long)
-
-/** Finds each timed word inside the line's text, in order. */
-internal fun wordSpans(line: LyricLine): List<WordSpan> {
-    var at = 0
-    return line.words.mapNotNull { word ->
-        val text = word.text.trim()
-        val from = if (text.isEmpty()) -1 else line.text.indexOf(text, at)
-        if (from < 0) null else WordSpan(from, from + text.length, word.startMs, word.endMs).also { at = it.to }
-    }
-}
-
-/** Where a word's letters lie, looked up once per layout: asking the text for every letter in every frame was most of the work. */
-private class Letters(val from: Int, val boxes: Array<Rect>, val rtl: BooleanArray)
-
-private fun letters(text: TextLayoutResult, spans: List<WordSpan>): List<Letters> = spans.map { span ->
-    val range = span.from until minOf(span.to, text.layoutInput.text.length)
-    Letters(span.from, Array(range.count()) { text.getBoundingBox(span.from + it) }, BooleanArray(range.count()) { text.getBidiRunDirection(span.from + it) == ResolvedTextDirection.Rtl })
-}
-
-/** The part of a line already sung, letter by letter, in the direction each word is read. */
-private fun sung(path: Path, letters: List<Letters>, spans: List<WordSpan>, now: Long) {
-    path.rewind()
-    spans.forEachIndexed { n, span ->
-        if (now < span.startMs) return
-        val word = letters[n]
-        if (word.boxes.isEmpty()) return@forEachIndexed
-        val part = if (span.endMs <= span.startMs) 1f else ((now - span.startMs) / (span.endMs - span.startMs).toFloat()).coerceIn(0f, 1f)
-        val first = word.boxes.first(); val last = word.boxes.last()
-        if (part >= 1f && first.top == last.top && word.rtl.first() == word.rtl.last()) {
-            path.addRect(Rect(minOf(first.left, last.left), first.top, maxOf(first.right, last.right), first.bottom))
-            return@forEachIndexed
+/** Three dots that fill while nobody sings, so a long wait has an end in sight. */
+@Composable
+private fun Dots(line: LyricLine, until: Long?, active: Boolean, position: LongState, ink: Color) {
+    val motion = Tide.motion
+    val seen by animateFloatAsState(if (active) 1f else 0f, if (motion) tween(300) else snap())
+    Spacer(Modifier.size(72.dp, 34.dp).semantics { contentDescription = "Instrumental" }.drawBehind {
+        if (seen == 0f) return@drawBehind
+        val start = line.startMs ?: 0
+        val end = (line.endMs ?: until ?: (start + 1)).coerceAtLeast(start + 1)
+        val at = position.longValue
+        val done = ((at - start) / (end - start).toFloat()).coerceIn(0f, 1f)
+        // They breathe, and draw in just before the voice comes.
+        val breath = if (motion) 1f + .10f * sin((at - start) / 2400f * 2 * PI.toFloat()) else 1f
+        val leaving = ((end - at) / 350f).coerceIn(0f, 1f)
+        val radius = 6.dp.toPx() * breath * (.5f + .5f * leaving) * seen
+        for (i in 0..2) {
+            val lit = (done * 3 - i).coerceIn(0f, 1f)
+            val x = (7 + i * 22).dp.toPx()
+            drawCircle(ink.copy(alpha = (.28f + .72f * lit) * seen * leaving), radius * (.86f + .14f * lit), Offset(if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - x else x, size.height / 2))
         }
-        val done = part * word.boxes.size
-        for (i in word.boxes.indices) {
-            val share = (done - i).coerceIn(0f, 1f)
-            if (share <= 0f) break
-            val box = word.boxes[i]
-            val width = box.width * share
-            path.addRect(if (word.rtl[i]) Rect(box.right - width, box.top, box.right, box.bottom) else Rect(box.left, box.top, box.left + width, box.bottom))
-        }
-    }
+    })
 }

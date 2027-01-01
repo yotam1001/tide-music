@@ -61,7 +61,8 @@ object Songs {
     }, true, "LRCLIB")
 }
 
-class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false) : MusicService {
+/** [timed] is how closely the lyrics are timed: by word, by line or not at all. */
+class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word") : MusicService {
     val calls = mutableListOf<String>()
     private suspend fun <T> answer(call: String, value: () -> T): T { calls += call; if (hang) CompletableDeferred<Unit>().await(); fail?.let { throw it }; return value() }
     private fun cards(kind: CardKind, n: Int, from: Int = 0) = (from until from + n).map { Songs.card(kind, it) }
@@ -106,7 +107,7 @@ class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val heb
     override suspend fun history() = answer("history") { listOf("Today" to (0..3).map { Songs.track(it) }, "Yesterday" to (4..9).map { Songs.track(it) }) }
     override suspend fun radio(videoId: String) = answer("radio") { emptyList<Track>() }
     override suspend fun autoplay(videoId: String, playlistId: String?, exclude: Set<String>) = answer("autoplay") { emptyList<Track>() }
-    override suspend fun lyrics(track: Track) = answer("lyrics") { if (empty) null else if (track.videoId.startsWith("h")) Songs.hebrewLyrics else Songs.lyrics }
+    override suspend fun lyrics(track: Track) = answer("lyrics") { if (empty) null else if (track.videoId.startsWith("h")) Songs.hebrewLyrics else when (timed) { "line" -> Songs.lyrics.copy(lines = Songs.lyrics.lines.map { it.copy(words = emptyList()) }); "none" -> Songs.lyrics.copy(lines = Songs.lyrics.lines.filter { it.text.isNotEmpty() }.map { LyricLine(it.text) }, synced = false); else -> Songs.lyrics } }
     override suspend fun rating(videoId: String): Rating { calls += "rating $videoId"; return if (videoId == "v0") Rating.Liked else Rating.None }
     override suspend fun rate(videoId: String, rating: Rating) = answer("rate $videoId $rating") { }
     override suspend fun setAlbumSaved(audioPlaylistId: String, saved: Boolean) = answer("setAlbumSaved $saved") { }

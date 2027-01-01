@@ -71,3 +71,11 @@ compose.resources {
     packageOfResClass = "tide.resources"
     publicResClass = true
 }
+
+// -Prenders=no leaves the slow screen renders out, -Prenders=only runs nothing else; CI does the two side by side.
+tasks.withType<Test>().configureEach {
+    when (providers.gradleProperty("renders").orNull) {
+        "no" -> filter.excludeTestsMatching("*.RenderTest")
+        "only" -> filter.includeTestsMatching("*.RenderTest")
+    }
+}

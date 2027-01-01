@@ -31,6 +31,10 @@ data class Settings(
     val cacheLimitMb: Int = 512,
     val downloadOnWifiOnly: Boolean = true,
     val searchHistory: List<String> = emptyList(),
+    /** How often Tide has been started, counted until it has asked for a star. */
+    val launches: Int = 0,
+    /** Tide asks for a star on GitHub once. Any answer, closing it too, is the last. */
+    val starAnswered: Boolean = false,
 )
 
 interface SettingsStore {

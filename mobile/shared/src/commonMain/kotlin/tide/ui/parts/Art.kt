@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,14 +99,23 @@ fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifi
             val context = LocalPlatformContext.current
             val px = with(LocalDensity.current) { side.roundToPx() }
             var missing by remember(url) { mutableStateOf(false) }
+            var tries by remember(url) { mutableStateOf(0) }
+            var failed by remember(url) { mutableStateOf(false) }
+            // One lost request used to leave a cover blank for as long as its row was on screen.
+            if (failed) LaunchedEffect(url, tries) { delay(ART_RETRY_MS[tries.coerceAtMost(ART_RETRY_MS.lastIndex)]); tries++; failed = false }
             val still = if (px > 544 && !missing) largestStill(url) else null
-            val request = remember(url, still, px, ratio, motion) {
-                ImageRequest.Builder(context).data(still ?: sizedArt(url, px, ratio)).size(px, (px / ratio).toInt()).crossfade(if (motion) 140 else 0).build()
+            val request = remember(url, still, px, ratio, motion, tries) {
+                ImageRequest.Builder(context).data(still ?: if (tries % 2 == 1) url else sizedArt(url, px, ratio)).size(px, (px / ratio).toInt()).crossfade(if (motion) 140 else 0).build()
             }
-            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onSuccess = { loaded = true }, onError = { if (still != null) missing = true })
+            // Under a large cover lies the small one the lists already have: it is there at once, and stays if the large one fails.
+            if (px > 544 && !shown) AsyncImage(remember(url) { ImageRequest.Builder(context).data(sizedArt(url, 120)).size(120).build() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            key(tries) { AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onSuccess = { loaded = true }, onError = { println("Tide: a cover of $px px did not load: ${it.result.throwable}"); if (still != null) missing = true else failed = true }) }
         }
     }
 }
+
+/** Waits between attempts at a cover. Every other attempt asks for the size YouTube itself named. */
+private val ART_RETRY_MS = longArrayOf(1_500, 5_000, 15_000, 60_000)
 
 @Composable
 private fun Placeholder(seed: String, cover: Cover, side: Dp) {
@@ -202,7 +212,10 @@ fun rememberArtColor(url: String?): Color? {
     val ui = LocalUi.current
     val context = LocalPlatformContext.current
     LaunchedEffect(url) {
-        if (url != null && url !in ui.artColors) artColor(SingletonImageLoader.get(context), context, url)?.let { ui.artColors[url] = it }
+        var wait = 0
+        while (url != null && url !in ui.artColors) {
+            artColor(SingletonImageLoader.get(context), context, url)?.let { ui.artColors[url] = it } ?: delay(ART_RETRY_MS.getOrNull(wait++) ?: break)
+        }
     }
     return url?.let { ui.artColors[it] }
 }

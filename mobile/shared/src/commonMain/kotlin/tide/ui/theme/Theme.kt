@@ -46,11 +46,13 @@ data class Palette(
     val outline: Color, val divider: Color, val text: Color, val muted: Color, val accent: Color, val accentInk: Color,
     val selected: Color, val selectedInk: Color, val focus: Color, val cover: Color, val coverInk: Color, val rail: Color,
     val scrim: Color, val onAccent: Color = Color(0xFFFFF8F6),
+    /** The playing song's colour, when the listener lets it into every page. */
+    val wash: Color? = null,
 ) {
     /** Text and glyphs over photographs. */
     val onPhoto = Color(0xFFFFF8F6)
     /** The top of a page coloured by its artwork, or by Tide's berry. */
-    fun glow(art: Color?): Color = window.mix(art ?: if (light) Color(0xFFCF7F78) else Color(0xFF9A4A6C), if (light) .74f else .60f)
+    fun glow(art: Color?): Color = window.mix(art ?: wash ?: if (light) Color(0xFFCF7F78) else Color(0xFF9A4A6C), if (light) .74f else .60f)
 }
 
 private val Color.plain get() = maxOf(red, green, blue) - minOf(red, green, blue) < .08f
@@ -71,10 +73,10 @@ fun palette(light: Boolean, wash: Color? = null): Palette {
     val muted = Color(pick(0xFF645B66, 0xFFA3A7B0))
     return Palette(
         light = light,
-        window = of(pick(0xFFF4EEE6, 0xFF0E1014), 0xFF0F0F10, 0xFFF1EFEC, .955f, .93f),
-        chrome = of(pick(0xFFEEE5DB, 0xFF13161B), 0xFF151516, 0xFFEBE8E4, .94f, .92f),
-        surface = of(pick(0xFFF9F4EE, 0xFF191C22), 0xFF1B1B1D, 0xFFF8F6F4, .925f, .955f),
-        raised = of(pick(0xFFF4EDE5, 0xFF1D2128), 0xFF202022, 0xFFF2EFEC, .885f, .93f),
+        window = of(pick(0xFFF4EEE6, 0xFF0E1014), 0xFF0F0F10, 0xFFF1EFEC, .88f, .86f),
+        chrome = of(pick(0xFFEEE5DB, 0xFF13161B), 0xFF151516, 0xFFEBE8E4, .87f, .85f),
+        surface = of(pick(0xFFF9F4EE, 0xFF191C22), 0xFF1B1B1D, 0xFFF8F6F4, .84f, .90f),
+        raised = of(pick(0xFFF4EDE5, 0xFF1D2128), 0xFF202022, 0xFFF2EFEC, .80f, .86f),
         pressed = of(pick(0xFFDBC9C2, 0xFF2C2730), 0xFF2D2D2F, 0xFFDAD4CF, .82f, .88f),
         outline = of(pick(0xFFDED0C4, 0xFF2A2F38), 0xFF2E2E31, 0xFFDCD7D2, .88f, .90f),
         divider = of(pick(0xFFE1D7CE, 0xFF22262E), 0xFF272729, 0xFFDFDBD7, .90f, .91f),
@@ -90,7 +92,8 @@ fun palette(light: Boolean, wash: Color? = null): Palette {
         coverInk = Color(pick(0xFF956A61, 0xFFC4879A)),
         rail = Color(pick(0xFFB7A599, 0xFF3D414A)).let { if (wash == null) it else it.mix(wash, .9f) },
         scrim = Color(pick(0x52000000, 0x8C000000)),
-    )
+        wash = wash,
+    ).dressed(wash)
 }
 
 /** The full player's colours: white on dark over the cover, with one light accent taken from [art]. */
@@ -107,12 +110,12 @@ fun playerPalette(art: Color?): Palette {
     )
 }
 
-/** The lyrics page: flat colour from the cover, dark enough for white words and light enough for dark ones. */
+/** The lyrics page: white on the cover's own colours. */
 fun lyricsPalette(art: Color?): Palette {
     val ground = (if (art != null && art.plain) Color(0xFF6E6862) else art ?: Color(0xFFB0506F)).mix(Color.Black, .80f)
     return playerPalette(art).copy(
         window = ground, raised = ground.mix(Color.Black, .80f), accent = Color.White, accentInk = Color.White, onAccent = Color(0xFF151214),
-        muted = Color.White.copy(alpha = .78f), rail = Color.Black.copy(alpha = .30f), focus = Color.White,
+        muted = Color.White.copy(alpha = .78f), rail = Color.White.copy(alpha = .26f), focus = Color.White,
     )
 }
 
