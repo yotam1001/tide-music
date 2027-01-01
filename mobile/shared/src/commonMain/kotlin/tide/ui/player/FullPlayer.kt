@@ -255,10 +255,11 @@ private fun BleedCover(shown: Boolean, width: Dp, side: Dp, progress: () -> Floa
             drawContent()
             val t = progress()
             // The foot dissolves into the page, which carries on in the same colours.
-            val from = .62f
+            // It slows down as it goes: a fade that stops all at once shows as a line, however faint it is there.
+            fun left(part: Float) = Color.Black.copy(alpha = 1f - (1f - part) * t)
             // Only the clock lies on the cover, and it stays readable on a white one.
             drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .38f * t), Color.Transparent), endY = 96.dp.toPx()))
-            drawRect(Brush.verticalGradient(from to Color.Black, lerp(from, 1f, .55f) to Color.Black.copy(alpha = 1f - .52f * t), 1f to Color.Black.copy(alpha = 1f - t)), blendMode = BlendMode.DstIn)
+            drawRect(Brush.verticalGradient(.56f to Color.Black, .68f to left(.84f), .78f to left(.52f), .87f to left(.22f), .94f to left(.05f), .98f to left(0f), 1f to left(0f)), blendMode = BlendMode.DstIn)
         },
         beyondViewportPageCount = 1, key = { it }, userScrollEnabled = shown,
     ) { page ->
