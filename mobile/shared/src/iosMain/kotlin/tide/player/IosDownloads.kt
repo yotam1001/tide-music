@@ -127,10 +127,14 @@ class IosDownloads(
 
     override fun add(tracks: List<Track>) {
         scope.launch {
-            val kept = entries.filter { it.status != DownloadStatus.Failed || tracks.none { new -> new.videoId == it.track.videoId } }
+            val wanted = tracks.distinctBy { it.videoId }
+            val ids = wanted.map { it.videoId }.toSet()
+            // Asking again for a failed song continues it, keeping the pieces it has.
+            val kept = entries.map {
+                if (it.status == DownloadStatus.Failed && it.track.videoId in ids) it.copy(status = DownloadStatus.Queued) else it
+            }
             val known = kept.map { it.track.videoId }.toSet()
-            val new = tracks.distinctBy { it.videoId }.filter { it.videoId !in known }
-            save(kept + new.map { Entry(it.copy(setVideoId = null, recommended = false)) })
+            save(kept + wanted.filter { it.videoId !in known }.map { Entry(it.copy(setVideoId = null, recommended = false)) })
             wake.trySend(Unit)
         }
     }

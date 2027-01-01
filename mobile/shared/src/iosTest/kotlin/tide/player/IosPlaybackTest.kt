@@ -133,9 +133,11 @@ class IosPlaybackTest {
             }
             state.videoId == "b" && volumes == listOf(1f) && both > 0
         }
-        println("MEASURED crossfade: $both samples, power $lowest to $highest, b at ${state.positionMs} ms")
+        // The state is a snapshot; carry it forward as the interface does.
+        val position = state.positionMs + nowMs() - state.positionAtEpochMs
+        println("MEASURED crossfade: $both samples, power $lowest to $highest, over at $position ms")
         assertTrue(both > 20 && lowest > 0.95f && highest < 1.05f)
-        assertTrue(state.positionMs in 1_700..2_600, "faded until ${state.positionMs}")
+        assertTrue(position in 1_700..2_600, "faded until $position")
         assertEquals(listOf<EngineEvent>(EngineEvent.AdvancedToNext("b")), events)
     }
 
