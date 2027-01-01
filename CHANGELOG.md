@@ -6,6 +6,14 @@
   Before, it played on until the new one was ready, and Pause did nothing.
 - With crossfade on, Tide no longer looks up each next song twice, so the song
   after it is ready sooner.
+- Searching for a song and its artist, such as "one dance drake", puts that song
+  first when it is in the results, ahead of covers and the artist's other songs.
+- Search finds videos such as live sets, covers and remixes. They appear in All,
+  including as the top result, and have their own Videos filter. Before, Tide
+  left them out even when they were the best match.
+- Show more at the end of a filtered search adds the next results, up to 200.
+- In All search results, songs come right after the top result, and songs listed
+  with an artist show the artist's name.
 
 ## 1.0.3 - 2026-12-29
 

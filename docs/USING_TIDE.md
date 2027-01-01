@@ -116,9 +116,10 @@ keyboard and screen-reader input.
   does not mean your account needs reconnecting.
 - **Search:** stays separate from the queue until you select or queue a song.
   Small covers load on demand using the existing bounded thumbnail cache.
-  Use **Songs**, **Albums**, **Artists**, and **Playlists** to change category.
-  Signed-in Music search returns up to 40 results; the unconnected songs-only
-  fallback returns up to 20. Opening a collection shows its tracks or artist page.
+  Use **Songs**, **Albums**, **Artists**, **Playlists**, and **Videos** to change
+  category. Videos, such as live sets and covers, play as audio like any song.
+  Signed-in Music search lists 40 results at a time; **Show more** adds the next
+  ones, up to 200. The unconnected songs-only fallback returns up to 20. Opening a collection shows its tracks or artist page.
 - **Search this list:** filters playlist/artist tracks by title, artist or album.
   All words must match; playback order and duplicate entries are preserved.
 - **Search queue:** use the magnifying glass in Queue. Clear the search before

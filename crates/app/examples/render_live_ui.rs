@@ -352,12 +352,14 @@ fn run() -> Result<(), String> {
                 tide_provider::Request::Search {
                     query: query.clone(),
                     kind,
+                    continuation: None,
                 },
                 Arc::new(AtomicBool::new(false)),
             )?;
             let tide_provider::Response::Search {
                 kind: actual,
                 cards,
+                ..
             } = response
             else {
                 return Err("Search unavailable".into());

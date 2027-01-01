@@ -14,8 +14,38 @@ pub(super) enum Results {
     Collections(Vec<Card>),
 }
 
+/// Results with the token that fetches the page after them.
+#[derive(Clone)]
+pub(super) struct Page {
+    pub(super) results: Results,
+    pub(super) next: Option<String>,
+}
+
+/// "Show more" keeps a list bounded, however far YouTube Music could go on.
+const MAX_RESULTS: usize = 200;
+
+/// What the row under the results offers (`search-more` in `main.slint`).
+pub(super) mod more {
+    pub(crate) const NONE: i32 = 0;
+    pub(crate) const READY: i32 = 1;
+    pub(crate) const LOADING: i32 = 2;
+    pub(crate) const FAILED: i32 = 3;
+}
+
+/// Adds the results of a later page that are not listed yet.
+fn append<T>(shown: &mut Vec<T>, page: Vec<T>, id: impl Fn(&T) -> &str) {
+    for item in page {
+        if shown.len() >= MAX_RESULTS {
+            break;
+        }
+        if !shown.iter().any(|known| id(known) == id(&item)) {
+            shown.push(item);
+        }
+    }
+}
+
 type SearchCacheKey = (Option<tide_provider::SavedConnection>, String, SearchKind);
-type SearchCacheEntry = (SearchCacheKey, Results, Instant);
+type SearchCacheEntry = (SearchCacheKey, Page, Instant);
 
 type SuggestionCacheEntry = (
     tide_provider::SavedConnection,
@@ -29,11 +59,11 @@ thread_local! {
     static SUGGESTION_CACHE: RefCell<VecDeque<SuggestionCacheEntry>> = const { RefCell::new(VecDeque::new()) };
 }
 
-pub(super) fn cache_store(
+fn cache_store(
     connection: Option<tide_provider::SavedConnection>,
     query: &str,
     index: i32,
-    results: &Results,
+    page: Page,
 ) {
     let Some(kind) = kind(index) else {
         return;
@@ -45,7 +75,7 @@ pub(super) fn cache_store(
         if cache.len() >= SEARCH_CACHE_CAPACITY {
             cache.pop_front();
         }
-        cache.push_back((key, results.clone(), Instant::now()));
+        cache.push_back((key, page, Instant::now()));
     });
 }
 
@@ -53,7 +83,7 @@ fn cache_lookup(
     connection: &Option<tide_provider::SavedConnection>,
     query: &str,
     kind: SearchKind,
-) -> Option<Results> {
+) -> Option<Page> {
     SEARCH_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let pos = cache
@@ -73,7 +103,7 @@ pub(super) enum Failure {
     Session,
     Message(String),
 }
-pub(super) type Sender = mpsc::SyncSender<(u64, Result<Results, Failure>)>;
+pub(super) type Sender = mpsc::SyncSender<(u64, Result<Page, Failure>)>;
 
 /// Search opens on All, like other players; the chip index of YouTube
 /// Music's unfiltered mix.
@@ -85,14 +115,17 @@ fn kind(index: i32) -> Option<SearchKind> {
         2 => Some(SearchKind::Artists),
         3 => Some(SearchKind::Playlists),
         ALL => Some(SearchKind::All),
+        5 => Some(SearchKind::Videos),
         _ => None,
     }
 }
 fn accepts(kind: SearchKind, card: &Card) -> bool {
     matches!(
         (kind, card_navigation::action(card)),
-        (SearchKind::Songs, Some(card_navigation::Action::Song))
-            | (SearchKind::Albums, Some(card_navigation::Action::Album))
+        (
+            SearchKind::Songs | SearchKind::Videos,
+            Some(card_navigation::Action::Song)
+        ) | (SearchKind::Albums, Some(card_navigation::Action::Album))
             | (SearchKind::Artists, Some(card_navigation::Action::Artist))
             | (
                 SearchKind::Playlists,
@@ -112,36 +145,47 @@ fn accepts(kind: SearchKind, card: &Card) -> bool {
 fn fetch(
     query: String,
     kind: SearchKind,
+    continuation: Option<String>,
     provider: Option<tide_provider::Provider>,
     cancel: Arc<AtomicBool>,
-) -> Result<Results, Failure> {
+) -> Result<Page, Failure> {
     let Some(provider) = provider else {
         return if kind == SearchKind::Songs {
             search(query, cancel)
-                .map(Results::Songs)
+                .map(|tracks| Page {
+                    results: Results::Songs(tracks),
+                    next: None,
+                })
                 .map_err(Failure::Message)
         } else {
             Err(Failure::Message(
-                "Connect your YouTube Music account to search albums, artists and playlists."
+                "Connect your YouTube Music account to search albums, artists, playlists and videos."
                     .into(),
             ))
         };
     };
-    match provider.execute(Request::Search { query, kind }, cancel) {
+    let request = Request::Search {
+        query,
+        kind,
+        continuation,
+    };
+    match provider.execute(request, cancel) {
         Ok(Response::Search {
             kind: returned,
             cards,
+            continuation: next,
         }) if returned == kind => {
             let cards: Vec<_> = cards
                 .into_iter()
                 .take(40)
                 .filter(|card| accepts(kind, card))
                 .collect();
-            Ok(if kind == SearchKind::Songs {
+            let results = if kind == SearchKind::Songs {
                 Results::Songs(cards.iter().map(recommendation_track).collect())
             } else {
                 Results::Collections(cards)
-            })
+            };
+            Ok(Page { results, next })
         }
         Ok(Response::Error { code }) if code == "session" => Err(Failure::Session),
         _ => Err(Failure::Message(
@@ -180,6 +224,8 @@ pub(super) fn start(s: &mut State, ui: &AppWindow, tx: &Sender, query: String, i
     let generation = s.search_generation;
     let same_search = s.search_query == query && ui.get_search_kind() == index;
     s.search_query = query.clone();
+    s.search_next = None;
+    ui.set_search_more(more::NONE);
     if let Some(cached) = cache_lookup(&s.saved_connection, &query, kind) {
         s.search_tracks.clear();
         s.search_cards.clear();
@@ -188,7 +234,8 @@ pub(super) fn start(s: &mut State, ui: &AppWindow, tx: &Sender, query: String, i
         ui.set_search_open(true);
         ui.set_detail_open(false);
         ui.set_search_busy(false);
-        match cached {
+        offer_more(s, ui, cached.next);
+        match cached.results {
             Results::Songs(tracks) => {
                 ui.set_search_note(
                     if tracks.is_empty() {
@@ -234,8 +281,81 @@ pub(super) fn start(s: &mut State, ui: &AppWindow, tx: &Sender, query: String, i
     refresh_content_models(s, ui);
     let tx = tx.clone();
     s.search_worker = Some(std::thread::spawn(move || {
-        let _ = tx.try_send((generation, fetch(query, kind, provider, cancel)));
+        let _ = tx.try_send((generation, fetch(query, kind, None, provider, cancel)));
     }));
+}
+fn offer_more(s: &mut State, ui: &AppWindow, next: Option<String>) {
+    ui.set_search_more(if next.is_some() {
+        more::READY
+    } else {
+        more::NONE
+    });
+    s.search_next = next;
+}
+/// Fetches the page after the results on screen; they stay as they are.
+fn show_more(s: &mut State, ui: &AppWindow, tx: &Sender) {
+    let (Some(kind), Some(next)) = (kind(ui.get_search_kind()), s.search_next.clone()) else {
+        return;
+    };
+    if ui.get_search_busy() || ui.get_search_more() == more::LOADING {
+        return;
+    }
+    let Some(provider) = s
+        .provider
+        .clone()
+        .filter(|_| s.account_verified && s.pending_saved_connection.is_none())
+    else {
+        ui.set_search_more(more::FAILED);
+        return;
+    };
+    s.search_generation += 1;
+    let generation = s.search_generation;
+    let cancel = Arc::new(AtomicBool::new(false));
+    s.search_cancel = cancel.clone();
+    ui.set_search_more(more::LOADING);
+    let query = s.search_query.clone();
+    let tx = tx.clone();
+    s.search_worker = Some(std::thread::spawn(move || {
+        let result = fetch(query, kind, Some(next), Some(provider), cancel);
+        let _ = tx.try_send((generation, result));
+    }));
+}
+/// Shows a finished page: a new search replaces the results, and a page asked
+/// for with "Show more" goes under them without moving them.
+pub(super) fn finish(s: &mut State, ui: &AppWindow, page: Page) {
+    let adding = ui.get_search_more() == more::LOADING;
+    let Page { results, next } = page;
+    let (results, count) = match results {
+        Results::Songs(tracks) => {
+            if adding {
+                append(&mut s.search_tracks, tracks, |track| &track.source);
+            } else {
+                s.search_tracks = tracks;
+            }
+            let count = s.search_tracks.len();
+            ui.set_status_text(format!("{count} results").into());
+            (Results::Songs(s.search_tracks.clone()), count)
+        }
+        Results::Collections(cards) => {
+            if adding {
+                append(&mut s.search_cards, cards, |card| &card.id);
+            } else {
+                s.search_cards = cards;
+            }
+            let count = s.search_cards.len();
+            (Results::Collections(s.search_cards.clone()), count)
+        }
+    };
+    let next = next.filter(|_| count > 0 && count < MAX_RESULTS);
+    offer_more(s, ui, next.clone());
+    cache_store(
+        s.saved_connection.clone(),
+        &s.search_query,
+        ui.get_search_kind(),
+        Page { results, next },
+    );
+    ui.set_search_busy(false);
+    refresh_content_models(s, ui);
 }
 /// The song on card `index` of the All view, for its menu and artist link.
 pub(super) fn song(s: &State, index: usize) -> Option<Track> {
@@ -253,6 +373,8 @@ pub(super) fn invalidate(s: &mut State, ui: &AppWindow) {
     s.search_tracks.clear();
     s.search_cards.clear();
     s.search_query.clear();
+    s.search_next = None;
+    ui.set_search_more(more::NONE);
     ui.set_search_retryable(false);
     ui.set_search_busy(false);
     ui.set_search_note("".into());
@@ -533,6 +655,14 @@ pub(super) fn wire(
         }
     });
     let weak = ui.as_weak();
+    let more_state = state.clone();
+    let more_tx = tx.clone();
+    ui.on_show_more_results(move || {
+        if let Some(ui) = weak.upgrade() {
+            show_more(&mut more_state.borrow_mut(), &ui, &more_tx);
+        }
+    });
+    let weak = ui.as_weak();
     let s = state.clone();
     ui.on_select_search_kind(move |index| {
         if let Some(ui) = weak.upgrade() {
@@ -559,6 +689,18 @@ pub(super) fn wire(
 mod tests {
     use super::*;
     #[test]
+    fn a_later_page_keeps_shown_results_in_place_and_skips_repeats() {
+        let mut shown = vec!["a".to_string(), "b".into()];
+        append(&mut shown, vec!["b".into(), "c".into(), "c".into()], |id| {
+            id
+        });
+        assert_eq!(shown, ["a", "b", "c"]);
+        let page = (0..MAX_RESULTS).map(|id| id.to_string()).collect();
+        append(&mut shown, page, |id| id);
+        assert_eq!(shown.len(), MAX_RESULTS);
+        assert_eq!(shown[..3], ["a", "b", "c"]);
+    }
+    #[test]
     fn search_filters_do_not_accept_wrong_or_unplayable_identities() {
         let mut card = Card {
             id: "UC1234567890123456789012".into(),
@@ -576,7 +718,7 @@ mod tests {
         card.id = "https://example.test".into();
         assert!(!accepts(SearchKind::Artists, &card));
         assert!(kind(-1).is_none());
-        assert!(kind(5).is_none());
+        assert!(kind(6).is_none());
         assert!(accepts(
             SearchKind::All,
             &Card {
