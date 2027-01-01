@@ -8,7 +8,7 @@ Your downloads with their lyrics, settings, recent searches, pinned playlists, b
 
 Who Tide talks to
 
-Google and YouTube, for everything you browse, play, like or change. They receive your session while you are signed in, and your network address as any site does. You type your Google password on Google's own page; Tide never reads it. Tide adds what you play to your listening history only if you turn that on under Sound and lyrics.
+Google and YouTube, for everything you browse, play, like or change. They receive your session while you are signed in, and your network address as any site does. You type your Google password on Google's own page; Tide never reads it. While you are signed in, Tide adds what you play to your YouTube Music listening history, as YouTube's own apps do, so that recommendations learn from it. You can turn this off under Sound and lyrics.
 
 LRCLIB, a public lyrics library, when timed lyrics are needed and when you download a song. It receives the song's title, artist and length, and nothing about you. You can turn this off under Sound and lyrics.
 

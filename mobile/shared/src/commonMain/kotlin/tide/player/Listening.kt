@@ -46,7 +46,7 @@ internal class Listening {
     private companion object { const val MAX_GAP_MS = 12_000L }
 }
 
-/** Adds what is played to the account's listening history, for those who asked for it. Sent once; never repeated. */
+/** Adds what is played to the account's listening history, unless the listener turned that off. Sent once; never repeated. */
 fun reportListening(player: PlayerController, music: MusicService, settings: SettingsStore, session: SessionStore, scope: CoroutineScope, clock: () -> Long) {
     scope.launch {
         combine(settings.settings.map { it.reportHistory }, session.account.map { it != null }) { asked, signedIn -> asked && signedIn }
