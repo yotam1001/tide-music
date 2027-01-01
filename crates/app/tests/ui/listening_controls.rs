@@ -159,3 +159,33 @@ fn filtered_playlist_and_queue_keep_absolute_indices() {
         }
     }
 }
+
+#[test]
+fn the_sidebar_reports_which_playlists_are_on_screen() {
+    let (window, ui) = app();
+    ui.set_account_connected(true);
+    ui.set_library_playlists(ModelRc::new(VecModel::from(
+        (0..100)
+            .map(|i| PlaylistRow {
+                title: format!("Playlist {i}").into(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_sidebar_playlist_count(100);
+    ui.show().unwrap();
+    draw(&window, 1140, "sidebar-top");
+    assert!(ui.get_sidebar_artwork_visible());
+    let height = ui.get_sidebar_artwork_height();
+    assert!((100.0..800.0).contains(&height), "{height}");
+    ui.window().dispatch_event(WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(90.0, 600.0),
+        delta_x: 0.0,
+        delta_y: -520.0,
+    });
+    draw(&window, 1140, "sidebar-scrolled");
+    assert_eq!(ui.get_sidebar_artwork_y(), -520.0);
+    // Nothing to load while the list is not on screen.
+    ui.set_compact_mode(true);
+    assert!(!ui.get_sidebar_artwork_visible());
+}

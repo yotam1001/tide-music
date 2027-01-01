@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Sidebar playlists past the 40th show their covers, and Tide no longer loads
+  sidebar covers you have not scrolled to.
+
 - Searching for a song and its artist, such as "one dance drake", puts that song
   first when it is in the results, ahead of covers and the artist's other songs.
 - Search finds videos such as live sets, covers and remixes. They appear in All,
