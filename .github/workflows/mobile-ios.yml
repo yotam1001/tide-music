@@ -3,7 +3,7 @@ name: Mobile iOS
 # or by hand from the Actions tab.
 on:
   push:
-    branches: [feat/mobile, mobile/ios]
+    branches: [feat/mobile]
     paths: ['mobile/**', '.github/workflows/mobile-ios.yml']
   workflow_dispatch:
 concurrency:
