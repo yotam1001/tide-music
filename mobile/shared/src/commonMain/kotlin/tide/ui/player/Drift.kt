@@ -1,25 +1,22 @@
 package tide.ui.player
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import kotlinx.coroutines.delay
@@ -29,48 +26,85 @@ import tide.ui.theme.Tide
 import tide.ui.theme.pool
 import kotlin.math.hypot
 
+private const val WIDE = 60
+private const val TALL = 130
+private const val FADE_MS = 900f
+
 /**
  * The cover as coloured light under water: three copies of it, far out of focus, turning slowly over each other
- * while the music plays. Only the layers turn; nothing is drawn again.
+ * while the music plays. They are mixed on a picture of a few thousand pixels, which is then stretched over the page
+ * once: nothing in it is sharp, and the phone fills the screen once instead of five times.
  */
 @Composable
 internal fun Drift(url: String?, moving: Boolean, ground: Color, modifier: Modifier = Modifier) {
     val context = LocalPlatformContext.current
-    var pool by remember { mutableStateOf<Pool?>(null) }
-    LaunchedEffect(url) { pool = url?.let { pool(SingletonImageLoader.get(context), context, it) } }
     val motion = Tide.motion
-    val clock = remember { mutableFloatStateOf(0f) }
+    val water = remember { Water() }
+    val latest by rememberUpdatedState(ground)
+    LaunchedEffect(url) {
+        water.show(url?.let { pool(SingletonImageLoader.get(context), context, it) }, motion)
+        // One picture at once, and the whole change of colours even while the music rests.
+        water.mix(latest)
+        while (water.changing) { val from = withFrameMillis { it }; delay(25); withFrameMillis { water.pass(it - from, turns = false) }; water.mix(latest) }
+    }
     LaunchedEffect(moving && motion) {
         var last = 0L
         if (moving && motion) while (true) {
-            withFrameMillis { at -> if (last > 0) clock.floatValue += (at - last).coerceAtMost(90) / 1000f; last = at }
+            withFrameMillis { at -> if (last > 0) water.pass(at - last, turns = true); last = at; water.mix(latest) }
+            // Slow enough that half the frames look the same.
             delay(25)
         }
     }
-    BoxWithConstraints(modifier.fillMaxSize().clipToBounds().background(ground)) {
-        val width = maxWidth; val height = maxHeight
-        val across = hypot(width.value, height.value).dp
-        AnimatedContent(pool, Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(if (motion) 900 else 0)) togetherWith fadeOut(tween(if (motion) 900 else 0)) }) { now ->
-            if (now != null) Box(Modifier.fillMaxSize()) {
-                Turning(now.sheet, across * 1.06f, 0.dp, 0.dp, 0f, 5.5f, clock)
-                Turning(now.disc, across * .86f, width * -.34f, height * -.26f, 140f, -9f, clock)
-                Turning(now.disc, across * .74f, width * .38f, height * .24f, 250f, 12f, clock)
-                // White words have to stand on any cover, so a bright one is dimmed more.
-                val dim = (.16f + now.bright * .62f).coerceIn(.24f, .62f)
-                Spacer(Modifier.fillMaxSize().drawBehind {
-                    drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = dim + .06f), .4f to Color.Black.copy(alpha = dim), 1f to Color.Black.copy(alpha = (dim + .16f).coerceAtMost(.72f))))
-                })
-            }
-        }
-        Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Grain) })
-    }
+    Spacer(modifier.fillMaxSize().drawBehind {
+        val picture = water.picture.value
+        if (picture == null) drawRect(ground) else drawImage(picture, dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1), filterQuality = FilterQuality.High)
+        drawRect(Grain)
+    })
 }
 
-/** [pace] is in degrees a second. The turn is around a point off its middle, so it also wanders. */
-@Composable
-private fun BoxScope.Turning(picture: ImageBitmap, side: Dp, x: Dp, y: Dp, from: Float, pace: Float, clock: FloatState) {
-    Spacer(
-        Modifier.align(Alignment.Center).offset(x, y).requiredSize(side).graphicsLayer { rotationZ = from + clock.floatValue * pace }
-            .drawBehind { drawImage(picture, dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.High) },
-    )
+private class Water {
+    // Three in turn, so the one on screen is never the one being painted.
+    private val sheets = List(3) { ImageBitmap(WIDE, TALL) }
+    private val canvases = sheets.map(::Canvas)
+    private val scope = CanvasDrawScope()
+    private var turn = 0
+    private var clock = 0f
+    private var now: Pool? = null
+    private var before: Pool? = null
+    private var fade = 1f
+    val picture = mutableStateOf<ImageBitmap?>(null, neverEqualPolicy())
+    val changing get() = fade < 1f
+
+    fun show(pool: Pool?, slowly: Boolean) { before = now; now = pool; fade = if (slowly && before != null) 0f else 1f }
+
+    fun pass(ms: Long, turns: Boolean) {
+        val step = ms.coerceIn(0, 90)
+        if (turns) clock += step / 1000f
+        else fade = (fade + step / FADE_MS).coerceAtMost(1f)
+    }
+
+    fun mix(ground: Color) {
+        turn = (turn + 1) % sheets.size
+        scope.draw(Density(1f), LayoutDirection.Ltr, canvases[turn], Size(WIDE.toFloat(), TALL.toFloat())) {
+            drawRect(ground)
+            if (fade < 1f) before?.let { paint(it, 1f) }
+            now?.let { paint(it, fade) }
+        }
+        picture.value = sheets[turn]
+    }
+
+    private fun DrawScope.paint(pool: Pool, strength: Float) {
+        val across = hypot(size.width, size.height)
+        turned(pool.sheet, across * 1.06f, 0f, 0f, clock * 5.5f, strength)
+        turned(pool.disc, across * .86f, size.width * -.34f, size.height * -.26f, 140f - clock * 9f, strength)
+        turned(pool.disc, across * .74f, size.width * .38f, size.height * .24f, 250f + clock * 12f, strength)
+        // White words have to stand on any cover, so a bright one is dimmed more.
+        val dim = (.16f + pool.bright * .62f).coerceIn(.24f, .62f)
+        fun shade(by: Float) = Color.Black.copy(alpha = by.coerceAtMost(.72f) * strength)
+        drawRect(Brush.verticalGradient(0f to shade(dim + .06f), .4f to shade(dim), 1f to shade(dim + .16f)))
+    }
+
+    private fun DrawScope.turned(picture: ImageBitmap, side: Float, x: Float, y: Float, degrees: Float, strength: Float) = withTransform({
+        translate(size.width / 2 + x, size.height / 2 + y); rotate(degrees, androidx.compose.ui.geometry.Offset.Zero)
+    }) { drawImage(picture, dstOffset = IntOffset((-side / 2).toInt(), (-side / 2).toInt()), dstSize = IntSize(side.toInt(), side.toInt()), alpha = strength, filterQuality = FilterQuality.Medium) }
 }

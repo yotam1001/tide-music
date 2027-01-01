@@ -30,6 +30,7 @@ import tide.resources.Res
 import tide.resources.funnel_display_bold
 import tide.resources.funnel_sans_regular
 import tide.resources.funnel_sans_semibold
+import tide.resources.funnel_sans_bold
 
 /** Slint's `a.mix(b, keep)`: [keep] is how much of the receiver remains. */
 fun Color.mix(other: Color, keep: Float) = Color(
@@ -129,7 +130,7 @@ val ArtGradients = listOf(
 fun stableSeed(text: String): Int = text.encodeToByteArray().fold(-2128831035) { h, b -> (h xor (b.toInt() and 0xFF)) * 16777619 } and 0x7FFFFFFF
 
 @Immutable
-class Type(display: FontFamily, sans: FontFamily) {
+class Type(display: FontFamily, sans: FontFamily, lyrics: FontFamily) {
     private fun style(family: FontFamily, size: Int, line: Int, weight: FontWeight, tracking: TextUnit = 0.em) = TextStyle(
         fontFamily = family, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = tracking,
         // Hebrew and Arabic titles order themselves correctly inside an English page and the other way round.
@@ -138,7 +139,8 @@ class Type(display: FontFamily, sans: FontFamily) {
     )
     val hero = style(display, 28, 33, FontWeight.Bold, (-.02).em)
     val page = style(display, 25, 30, FontWeight.Bold, (-.02).em)
-    val lyric = style(display, 27, 35, FontWeight.Bold, (-.015).em)
+    /** Not the display face: the small feet on its b and n look like stray dots at this size. */
+    val lyric = style(lyrics, 27, 35, FontWeight.Bold, (-.015).em)
     val section = style(display, 19, 24, FontWeight.Bold, (-.01).em)
     val card = style(display, 17, 22, FontWeight.Bold, (-.005).em)
     val row = style(sans, 15, 20, FontWeight.Normal)
@@ -169,7 +171,8 @@ fun TideTheme(light: Boolean, wash: Color? = null, motion: Boolean = true, conte
     val colors = remember(light, wash) { palette(light, wash) }
     val display = FontFamily(Font(Res.font.funnel_display_bold, FontWeight.Bold))
     val sans = FontFamily(Font(Res.font.funnel_sans_regular, FontWeight.Normal), Font(Res.font.funnel_sans_semibold, FontWeight.SemiBold))
-    val type = remember(display, sans) { Type(display, sans) }
+    val lyrics = FontFamily(Font(Res.font.funnel_sans_bold, FontWeight.Bold))
+    val type = remember(display, sans, lyrics) { Type(display, sans, lyrics) }
     val scheme = remember(colors) {
         (if (light) lightColorScheme() else darkColorScheme()).copy(
             primary = colors.accent, onPrimary = colors.onAccent, background = colors.window, onBackground = colors.text,

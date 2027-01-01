@@ -33,8 +33,12 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextLayoutResult
@@ -136,11 +140,25 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
     LaunchedEffect(touches, reading, list.isScrollInProgress) { if (reading && !list.isScrollInProgress) { delay(6000); reading = false } }
     val glide = remember(lines) { Glide(lines.size) }
     LaunchedEffect(glide, glide.pushes.intValue) { if (glide.pushes.intValue > 0) glide.run() }
-    BoxWithConstraints(Modifier.fillMaxSize().softEdges(if (page) 56.dp else 36.dp).clipToBounds()) {
+    BoxWithConstraints(Modifier.fillMaxSize().then(if (page) Modifier else Modifier.softEdges(36.dp)).clipToBounds()) {
         val tall = maxHeight
         val lead = with(LocalDensity.current) { (tall * .24f).roundToPx() }
         // The list reaches past the page, so a line still gliding out of sight is not dropped halfway.
         val past = if (motion && lyrics.synced) 160.dp else 0.dp
+        val pastPx = with(LocalDensity.current) { past.toPx() }
+        val fade = with(LocalDensity.current) { 84.dp.toPx() }
+        /** How lit a line is by where it stands. On the page each line fades by itself, which spares a layer as large as the screen. */
+        fun lit(i: Int, shift: Float): Float {
+            if (!page) return 1f
+            val info = list.layoutInfo
+            val me = info.visibleItemsInfo.firstOrNull { it.key == i } ?: return 1f
+            val top = me.offset - info.viewportStartOffset - pastPx + shift
+            val middle = top + me.size / 2f
+            val high = info.viewportEndOffset - info.viewportStartOffset - pastPx * 2
+            val edge = minOf(middle / fade, (high - middle) / fade).coerceIn(0f, 1f)
+            // Nobody knows which line of plain lyrics is sung, so the light follows the reader: the middle is brightest.
+            return if (lyrics.synced) edge else edge * (1.35f - abs(middle / high - .42f) * 1.9f).coerceIn(.42f, 1f)
+        }
         var placed by remember { mutableStateOf(false) }
         LaunchedEffect(current, reading, lines) {
             if (reading || !lyrics.synced) return@LaunchedEffect
@@ -160,13 +178,7 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
             if (page && !lyrics.synced) item { Words("These words aren't timed to the music. Scroll as you listen.", Tide.type.meta, Modifier.padding(horizontal = side).padding(top = 24.dp, bottom = 10.dp), Tide.colors.muted, lines = 2) }
             itemsIndexed(lines, key = { i, _ -> i }) { i, line ->
                 val away = if (!lyrics.synced || reading) 0 else abs(i - current.coerceAtLeast(0))
-                Line(line, lines.getOrNull(i + 1)?.startMs, i == current, away, lyrics.synced, page && motion, style, position, side, if (lyrics.synced) Modifier.graphicsLayer { translationY = glide.at(i) } else if (!page) Modifier else Modifier.graphicsLayer {
-                    // Nobody knows which line is sung, so the light follows the reader: the middle of the page is brightest.
-                    val info = list.layoutInfo
-                    val me = info.visibleItemsInfo.firstOrNull { it.key == i } ?: return@graphicsLayer
-                    val at = (me.offset + me.size / 2f - info.viewportStartOffset) / (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
-                    alpha = (1.35f - abs(at - .42f) * 1.9f).coerceIn(.42f, 1f)
-                }) {
+                Line(line, lines.getOrNull(i + 1)?.startMs, i == current, away, lyrics.synced, page && motion, style, position, side, { glide.at(i) }, { lit(i, glide.at(i)) }) {
                     line.startMs?.let { ui.player.seekTo(it); reading = false; if (!ui.now.value.playing) ui.player.togglePlay() }
                 }
             }
@@ -180,7 +192,7 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
 
 /** [away] is how many lines lie between this one and the one being sung. */
 @Composable
-private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, synced: Boolean, focus: Boolean, style: TextStyle, position: LongState, side: Dp, modifier: Modifier, onTap: () -> Unit) {
+private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, synced: Boolean, focus: Boolean, style: TextStyle, position: LongState, side: Dp, shift: () -> Float, lit: () -> Float, onTap: () -> Unit) {
     val motion = Tide.motion
     val c = Tide.colors
     val ink = c.text
@@ -193,32 +205,38 @@ private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, sync
     val measure = rememberTextMeasurer(cacheSize = 0)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val spans = remember(line, until, motion) { if (!synced || pause) emptyList() else wordSpans(line).ifEmpty { if (motion) sweep(line, until) else emptyList() } }
+    val graphics = LocalGraphicsContext.current
     val words = remember(layout, spans, active, style) { if (active && spans.isNotEmpty()) layout?.takeIf { it.layoutInput.text.text == line.text }?.let { singled(it, spans, measure, style) } else null }
+    DisposableEffect(words) { onDispose { words?.forEach { it.release(graphics) } } }
     // Once the last word has settled the line has nothing left to draw until it is over.
     val now = remember(spans) { derivedStateOf { if (spans.isEmpty()) 0L else position.longValue.coerceIn(spans.first().startMs - 1, spans.maxOf { it.endMs } + SETTLE) } }
     val startsRight = layout?.let { it.layoutInput.text.isNotEmpty() && it.getParagraphDirection(0) == ResolvedTextDirection.Rtl } ?: false
     Box(
-        modifier.fillMaxWidth().padding(horizontal = side - 10.dp)
+        Modifier.fillMaxWidth().padding(horizontal = side - 10.dp)
             .graphicsLayer {
                 val size = .94f + .06f * near
                 scaleX = size; scaleY = size
                 transformOrigin = TransformOrigin(if (startsRight) 1f else 0f, .5f)
-                alpha = faint
+                translationY = shift()
+                alpha = faint * lit()
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 renderEffect = if (blur > .05f) BlurEffect(blur * density, blur * density, TileMode.Decal) else null
             }
-            .clip(RoundedCornerShape(10.dp))
-            .then(if (synced && line.startMs != null) Modifier.clickable(onClickLabel = "Play from here", role = Role.Button, onClick = onTap) else Modifier)
-            .semantics { if (active) stateDescription = "Singing now" }.padding(horizontal = 10.dp, vertical = if (focus) 12.dp else 10.dp),
+            .semantics(mergeDescendants = true) {
+                if (active) stateDescription = "Singing now"
+                if (synced && line.startMs != null) { role = Role.Button; onClick("Play from here") { onTap(); true } }
+            },
     ) {
-        if (pause) Dots(line, until, active, position, ink)
+        // Beside the words rather than around them, so that its rounded corners don't cut their glow.
+        if (synced && line.startMs != null) Spacer(Modifier.matchParentSize().clearAndSetSemantics { }.clip(RoundedCornerShape(10.dp)).clickable(onClick = onTap))
+        Box(Modifier.padding(horizontal = 10.dp, vertical = if (focus) 12.dp else 10.dp)) { if (pause) Dots(line, until, active, position, ink)
         else Text(
             // Lyrics follow their own language: a Hebrew verse starts on the right.
             line.text, Modifier.fillMaxWidth().then(
-                if (words != null) Modifier.drawWithContent { words.forEach { word(it, now.value, ink, rest, glows = !c.light, lifts = motion) } } else Modifier,
+                if (words != null) Modifier.drawWithContent { words.forEach { word(it, graphics, now.value, ink, rest, glows = !c.light, lifts = motion) } } else Modifier,
             ),
             color = colour, style = style, textAlign = TextAlign.Start, onTextLayout = { layout = it },
-        )
+        ) }
     }
 }
 

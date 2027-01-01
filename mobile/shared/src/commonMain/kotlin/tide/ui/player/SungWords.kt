@@ -3,16 +3,24 @@ package tide.ui.player
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.GraphicsContext
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import tide.model.LyricLine
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 internal class WordSpan(val from: Int, val to: Int, val startMs: Long, val endMs: Long)
 
@@ -61,7 +69,14 @@ internal fun List<LyricLine>.withPauses(): List<LyricLine> = buildList {
 }
 
 /** One word laid out by itself, so it can move, grow and glow without its neighbours. */
-internal class Single(val text: TextLayoutResult, val at: Offset, val rightToLeft: Boolean, val startMs: Long, val endMs: Long)
+internal class Single(val text: TextLayoutResult, val at: Offset, val rightToLeft: Boolean, val startMs: Long, val endMs: Long) {
+    /** Kept pictures of the word and its glow. Moving those is far cheaper than drawing and blurring letters in every frame. */
+    var body: GraphicsLayer? = null
+    var glow: GraphicsLayer? = null
+    var filled = false
+
+    fun release(graphics: GraphicsContext) { listOfNotNull(body, glow).forEach(graphics::releaseGraphicsLayer); body = null; glow = null; filled = false }
+}
 
 /** Null when a piece runs over two rows; the line then lights up as a whole. */
 internal fun singled(line: TextLayoutResult, spans: List<WordSpan>, measure: TextMeasurer, style: TextStyle): List<Single>? = spans.mapIndexed { n, span ->
@@ -81,25 +96,47 @@ internal fun singled(line: TextLayoutResult, spans: List<WordSpan>, measure: Tex
 private fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
 /** A word fills in the direction it is read, rising and glowing while it is sung; held notes do so the most. */
-internal fun DrawScope.word(word: Single, now: Long, ink: Color, rest: Float, glows: Boolean, lifts: Boolean) {
+internal fun DrawScope.word(word: Single, graphics: GraphicsContext, now: Long, ink: Color, rest: Float, glows: Boolean, lifts: Boolean) {
     val passed = now - word.startMs
     if (passed <= 0) { drawText(word.text, ink, word.at, rest); return }
     val length = (word.endMs - word.startMs).coerceAtLeast(120)
     val done = (passed / length.toFloat()).coerceAtMost(1f)
     val awake = if (lifts) smooth(passed / minOf(length, 380L).toFloat()) * (1f - smooth((passed - length) / SETTLE.toFloat())) else 0f
-    if (done >= 1f && awake == 0f) { drawText(word.text, ink, word.at); return }
+    if (done >= 1f && awake == 0f) { word.release(graphics); drawText(word.text, ink, word.at); return }
     val held = ((length - 450) / 1400f).coerceIn(0f, 1f)
     val wide = word.text.size.width.toFloat(); val tall = word.text.size.height.toFloat()
     val grown = 1f + (.03f + .07f * held) * awake
-    val glow = if (glows && awake > .01f) Shadow(ink.copy(alpha = (.45f + .45f * held) * awake), blurRadius = tall * (.22f + .22f * held)) else null
-    withTransform({ translate(word.at.x, word.at.y - tall * (.05f + .03f * held) * awake); scale(grown, grown, Offset(wide / 2, tall * .75f)) }) {
-        if (done >= 1f) drawText(word.text, ink, shadow = glow)
+    val lift = -tall * (.05f + .03f * held) * awake
+    val room = ceil(tall * .6f).toInt()
+    val frame = IntSize(word.text.size.width + room * 2, word.text.size.height + room * 2)
+    val corner = IntOffset(word.at.x.roundToInt() - room, word.at.y.roundToInt() - room)
+    fun GraphicsLayer.place(strength: Float) {
+        topLeft = corner; alpha = strength; translationY = lift; scaleX = grown; scaleY = grown
+        pivotOffset = Offset(room + wide / 2, room + tall * .75f)
+    }
+    if (glows && awake > .01f) {
+        val glow = word.glow ?: graphics.createGraphicsLayer().also {
+            it.record(this, layoutDirection, frame) { drawText(word.text, ink, Offset(room.toFloat(), room.toFloat())) }
+            val reach = tall * (.10f + .10f * held)
+            it.renderEffect = BlurEffect(reach, reach, TileMode.Decal)
+            word.glow = it
+        }
+        glow.place((.60f + .40f * held) * awake)
+        drawLayer(glow)
+    }
+    val body = word.body ?: graphics.createGraphicsLayer().also { it.compositingStrategy = CompositingStrategy.Offscreen; word.body = it }
+    if (!word.filled) body.record(this, layoutDirection, frame) {
+        val at = Offset(room.toFloat(), room.toFloat())
+        if (done >= 1f) drawText(word.text, ink, at)
         else {
             // A soft front instead of an edge that cuts through letters.
             val soft = .38f
             val front = done * (1f + soft)
             fun x(part: Float) = if (word.rightToLeft) wide * (1f - part) else wide * part
-            drawText(word.text, Brush.linearGradient(listOf(ink, ink.copy(alpha = ink.alpha * rest)), Offset(x(front - soft), 0f), Offset(x(front), 0f)), shadow = glow)
+            drawText(word.text, Brush.linearGradient(listOf(ink, ink.copy(alpha = ink.alpha * rest)), Offset(x(front - soft), 0f), Offset(x(front), 0f)), at)
         }
     }
+    word.filled = done >= 1f
+    body.place(1f)
+    drawLayer(body)
 }

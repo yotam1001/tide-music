@@ -103,7 +103,10 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
             // so that costs a twentieth of it on either side; the page carries on below in its colours.
             val side = min(maxWidth * 1.12f, maxHeight * .58f)
             val extended = rememberExtendedArt(track.artworkUrl, if (upright) 0f else .12f, if (upright) side / maxHeight else .6f)
-            Backdrop(
+            // The lyrics page has a ground of its own; drawing this one under it would be wasted.
+            val covered = !landscape && ui.panel == PlayerPanel.Lyrics
+            val under by animateFloatAsState(if (covered) 0f else 1f, if (Tide.motion) tween(if (covered) 360 else 0) else snap())
+            if (under > 0f) Backdrop(
                 extended, ui.panel != PlayerPanel.Art || landscape,
                 Modifier.graphicsLayer { alpha = ((progress() - .25f) / .45f).coerceIn(0f, 1f) },
             )
@@ -143,7 +146,7 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                         else if (targetState) (fadeIn(tween(220)) + slideInVertically(tween(320)) { it / 5 }) togetherWith fadeOut(tween(220))
                         else fadeIn(tween(220)) togetherWith (fadeOut(tween(200)) + slideOutVertically(tween(280)) { it / 5 })
                     }) { words ->
-                        if (words) LyricsPage(track, now, fade) else Upright(track, now, settings.fullScreenCover, width, height, side, progress, root, margin, fade, safe)
+                        if (words) LyricsPage(track, now, fade) else Box(Modifier.fillMaxSize()) { Upright(track, now, settings.fullScreenCover, width, height, side, progress, root, margin, fade, safe) } // The box lets the cover keep its own height.
                     }
                 }
             }
