@@ -46,7 +46,7 @@ class FlowTest {
     @Test fun miniPlayerDragsOpenAndPlayerDragsShut() = flow { fake ->
         onAllNodesWithText("Mira Vale").onLast().performTouchInput { swipe(center, center.copy(y = center.y - 900f), 300) }; waitForIdle()
         assertTrue(ui.playerOpen)
-        onNodeWithText("Playing from").performTouchInput { swipe(center, center.copy(y = center.y + 900f), 300) }; waitForIdle()
+        onNodeWithContentDescription("Close the player").performTouchInput { swipe(center, center.copy(y = center.y + 900f), 300) }; waitForIdle()
         assertFalse(ui.playerOpen)
         assertEquals(emptyList(), fake.player.calls)
     }

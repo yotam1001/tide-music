@@ -46,6 +46,8 @@ import tide.ui.theme.Icons
 import tide.ui.theme.Tide
 
 private val WideAt = 680.dp
+/** Artists' pictures are wide banners, often with a name across them; much narrower than this and the name is cut. */
+private const val Banner = 1.3f
 
 /**
  * The frame albums and playlists share. On a phone the heading scrolls away with the list;
@@ -308,21 +310,25 @@ fun ArtistScreen(route: Route.Artist) {
     val glow = c.glow(art)
     CompositionLocalProvider(LocalPalette provides remember(c, art) { c.dressed(art) }) { BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= WideAt
-        val photo = if (wide) min(maxHeight * .62f, 340.dp) else min(maxWidth * .92f, 400.dp)
+        val photo = if (wide) min(maxHeight * .62f, 340.dp) else maxWidth / Banner
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
             item(key = " top") {
-                Box(Modifier.fillMaxWidth().glow(glow, c.window, 900.dp)) {
-                    Box(Modifier.align(Alignment.TopEnd).then(if (wide) Modifier.width(photo * 1.25f) else Modifier.fillMaxWidth()).height(photo).then(if (wide) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier).drawWithContent {
+                Box(Modifier.fillMaxWidth().then(if (wide) Modifier.glow(glow, c.window, 900.dp) else Modifier.carriedDown(card.artworkUrl, photo, c.window))) {
+                    Box(Modifier.align(Alignment.TopEnd).then(if (wide) Modifier.width(photo * 1.25f) else Modifier.fillMaxWidth()).height(photo).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
                         drawContent()
                         // The photograph sinks into the page, so the name always has even ground.
                         if (wide) {
                             val rtl = layoutDirection == LayoutDirection.Rtl
                             drawRect(Brush.horizontalGradient(0f to if (rtl) Color.Black else Color.Transparent, .5f to Color.Black, 1f to if (rtl) Color.Transparent else Color.Black), blendMode = BlendMode.DstIn)
                             drawRect(Brush.verticalGradient(.55f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
-                        } else drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .44f), .26f to Color.Transparent, .42f to Color.Transparent, .8f to c.window.copy(alpha = .78f), 1f to c.window))
-                    }) { ArtFill(card.artworkUrl, card.title, Cover.Artist, photo) }
-                    Column(Modifier.fillMaxWidth().heightIn(min = photo).padding(horizontal = edges.side), Arrangement.Bottom) {
-                        Spacer(Modifier.height(edges.top + 110.dp))
+                        } else {
+                            drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .42f), .30f to Color.Transparent))
+                            drawRect(Brush.verticalGradient(.66f to Color.Black, .86f to Color.Black.copy(alpha = .42f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                        }
+                    }) { ArtFill(card.artworkUrl, card.title, Cover.Artist, if (wide) photo else photo * Banner, ratio = if (wide) 1f else Banner) }
+                    Column(Modifier.fillMaxWidth().then(if (wide) Modifier.heightIn(min = photo) else Modifier).padding(horizontal = edges.side), Arrangement.Bottom) {
+                        // On a phone the name comes under the picture, which may well have the same name on it.
+                        Spacer(Modifier.height(if (wide) edges.top + 110.dp else photo - 14.dp))
                         Words(card.title, Tide.type.hero.copy(fontSize = Tide.type.hero.fontSize * 1.2f, lineHeight = Tide.type.hero.lineHeight * 1.2f), Modifier.semantics { heading() }, lines = 3)
                         if (card.subtitle.isNotEmpty()) Words(card.subtitle, Tide.type.meta, Modifier.padding(top = 2.dp), c.text.copy(alpha = .8f), lines = 2)
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {

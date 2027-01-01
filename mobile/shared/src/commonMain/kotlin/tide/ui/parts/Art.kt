@@ -1,6 +1,5 @@
 package tide.ui.parts
 
-import tide.ui.theme.Extended
 import tide.ui.theme.extendedArt
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Text
@@ -87,7 +86,7 @@ fun Art(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifier =
 
 /** The same, filling whatever its parent gives it. [side] only chooses how large a copy to ask for. */
 @Composable
-fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifier = Modifier) {
+fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifier = Modifier, ratio: Float = 1f) {
     var shown by remember(url) { mutableStateOf(false) }
     var loaded by remember(url) { mutableStateOf(false) }
     val motion = Tide.motion
@@ -97,8 +96,8 @@ fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifi
         if (url != null) {
             val context = LocalPlatformContext.current
             val px = with(LocalDensity.current) { side.roundToPx() }
-            val request = remember(url, px, motion) {
-                ImageRequest.Builder(context).data(sizedArt(url, px)).size(px).crossfade(if (motion) 140 else 0).build()
+            val request = remember(url, px, ratio, motion) {
+                ImageRequest.Builder(context).data(sizedArt(url, px, ratio)).size(px, (px / ratio).toInt()).crossfade(if (motion) 140 else 0).build()
             }
             AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onSuccess = { loaded = true })
         }
@@ -216,9 +215,23 @@ fun rememberSoftArt(url: String?): ImageBitmap? {
 
 /** A cover continued over the whole screen; see [extendedArt]. */
 @Composable
-fun rememberExtendedArt(url: String?, top: Float, tall: Float): Extended? {
+fun rememberExtendedArt(url: String?, top: Float, tall: Float): ImageBitmap? {
     val context = LocalPlatformContext.current
-    var picture by remember { mutableStateOf<Extended?>(null) }
+    var picture by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url, top, tall) { picture = url?.let { extendedArt(SingletonImageLoader.get(context), context, it, top, tall) } }
     return picture
+}
+
+/** Ground for a page headed by a picture [tall] high: the picture's own colours carried down and into [window], with no seam between. */
+@Composable
+fun Modifier.carriedDown(url: String?, tall: Dp, window: Color): Modifier {
+    val whole = tall + 200.dp
+    val picture = rememberExtendedArt(url, 0f, tall / whole)
+    val light = Tide.colors.light
+    return drawBehind {
+        if (picture != null) drawImage(picture, dstSize = IntSize(size.width.toInt() + 1, whole.roundToPx()), filterQuality = FilterQuality.High)
+        val from = (tall.toPx() * .62f / size.height).coerceIn(0f, .9f)
+        // In the light theme dark words stand on this, so it turns to paper sooner.
+        drawRect(Brush.verticalGradient(0f to window.copy(alpha = if (picture == null) 1f else 0f), from to window.copy(alpha = if (light) .55f else .30f), (from + 1f) / 2 to window.copy(alpha = if (light) .90f else .66f), 1f to window))
+    }
 }

@@ -100,12 +100,12 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
             val insets = screenInsets()
             val safe = Modifier.padding(insets)
             val upright = !landscape
-            // Where the edge-to-edge cover sits: under the top bar, so nothing of ours lies on its lettering.
-            val start = insets.calculateTopPadding() + 54.dp
-            val side = min(maxWidth, maxHeight * .54f)
-            val extended = rememberExtendedArt(track.artworkUrl, if (upright) start / maxHeight else .12f, if (upright) side / maxHeight else .6f)
+            // The cover starts at the very top of the screen and is a little taller than wide. Covers are square,
+            // so that costs a twentieth of it on either side; the page carries on below in its colours.
+            val side = min(maxWidth * 1.12f, maxHeight * .58f)
+            val extended = rememberExtendedArt(track.artworkUrl, if (upright) 0f else .12f, if (upright) side / maxHeight else .6f)
             Backdrop(
-                extended?.picture, ui.panel != PlayerPanel.Art || landscape,
+                extended, ui.panel != PlayerPanel.Art || landscape,
                 Modifier.graphicsLayer { alpha = ((progress() - .25f) / .45f).coerceIn(0f, 1f) },
             )
             when {
@@ -136,7 +136,7 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                         if (panel == PlayerPanel.Lyrics) LyricsPanel(track, side = 24.dp) else QueuePanel(side = 20.dp, heading = false, current = false)
                     }
                 }
-                else -> Upright(track, now, settings.fullScreenCover, maxWidth, maxHeight, start, side, extended?.glare ?: 0f, progress, root, margin, fade, safe)
+                else -> Upright(track, now, settings.fullScreenCover, maxWidth, maxHeight, side, progress, root, margin, fade, safe)
             }
         }
     }
@@ -144,7 +144,7 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
 
 @Composable
 private fun Upright(
-    track: Track, now: NowPlaying, bleed: Boolean, width: Dp, height: Dp, start: Dp, side: Dp, glare: Float,
+    track: Track, now: NowPlaying, bleed: Boolean, width: Dp, height: Dp, side: Dp,
     progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp, fade: Modifier, safe: Modifier,
 ) {
     val ui = LocalUi.current
@@ -152,16 +152,17 @@ private fun Upright(
     // A tap on the cover puts everything else away.
     var bare by remember { mutableStateOf(false) }
     LaunchedEffect(ui.playerOpen, ui.panel) { if (!ui.playerOpen || ui.panel != PlayerPanel.Art) bare = false }
-    if (bleed) BleedCover(ui.panel == PlayerPanel.Art, bare, width, height, start, side, glare, progress, margin) { bare = !bare }
+    if (bleed) BleedCover(ui.panel == PlayerPanel.Art, bare, width, height, side, progress, margin) { bare = !bare }
     Column(safe.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val inner = Modifier.widthIn(max = 600.dp)
         val come = if (motion) fadeIn(tween(200)) else EnterTransition.None
         val go = if (motion) fadeOut(tween(160)) else ExitTransition.None
-        AnimatedVisibility(!bare, enter = come, exit = go) { TopBar(track, fade.then(inner).padding(horizontal = 8.dp)) }
+        val onCover = bleed && ui.panel == PlayerPanel.Art
+        AnimatedVisibility(!bare, enter = come, exit = go) { if (onCover) Handle(fade) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp)) }
         Box(Modifier.weight(1f).fillMaxWidth()) { if (!bleed || ui.panel != PlayerPanel.Art) Region(track, ui.panel, progress, root, margin, fade) }
         Column(inner.padding(horizontal = 24.dp)) {
-            Title(track, now, ui.panel != PlayerPanel.Art, fade, small = height < 700.dp)
-            WaveSeek(fade)
+            Title(track, now, ui.panel != PlayerPanel.Art, fade, small = height < 700.dp, menu = onCover)
+            WaveSeek(fade) { if (onCover) Unusual() }
             AnimatedVisibility(!bare, enter = if (motion) come + expandVertically(tween(260)) else come, exit = if (motion) go + shrinkVertically(tween(260)) else go) {
                 val air = ((height - 640.dp) / 14).coerceIn(4.dp, 16.dp)
                 Column {
@@ -224,20 +225,17 @@ private class Cut(val tall: Float, val radius: Float) : Shape {
 
 /** The cover from edge to edge. Swipe for another song, tap to see nothing else; it shrinks into the mini player as the sheet closes. */
 @Composable
-private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, start: Dp, side: Dp, glare: Float, progress: () -> Float, margin: Dp, onTap: () -> Unit) {
+private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, side: Dp, progress: () -> Float, margin: Dp, onTap: () -> Unit) {
     val ui = LocalUi.current
     val state by ui.queue.collectAsState()
     val pager = rememberCovers(state.queue.size, state.index.coerceAtLeast(0))
     val motion = Tide.motion
     val spread by animateFloatAsState(if (bare) 1f else 0f, if (motion) spring(stiffness = 260f) else snap())
     val seen by animateFloatAsState(if (shown) 1f else 0f, if (motion) tween(260) else snap())
-    val above = start * (1f - spread)
-    // A dark edge already matches the page, so lettering near it stays whole; a bright one needs room to fade.
-    val blend by animateFloatAsState(.05f + .24f * ((glare - .18f) / .45f).coerceIn(0f, 1f), if (motion) tween(400) else snap())
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     HorizontalPager(
         pager,
-        Modifier.padding(top = above).fillMaxWidth().height(side + (height - side) * spread).graphicsLayer {
+        Modifier.fillMaxWidth().height(side + (height - side) * spread).graphicsLayer {
             val t = progress()
             val small = MiniArt.toPx() / size.width
             val scale = lerp(small, 1f, t)
@@ -245,7 +243,7 @@ private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, sta
             transformOrigin = TransformOrigin(0f, 0f)
             scaleX = scale; scaleY = scale
             translationX = lerp(if (rtl) size.width - edge - MiniArt.toPx() else edge, 0f, t)
-            translationY = lerp((MiniGap - above).toPx(), 0f, t)
+            translationY = lerp(MiniGap.toPx(), 0f, t)
             // With the words or the queue open it only shows on its way down to the mini player.
             alpha = maxOf(seen, 1f - t * 3)
             clip = true
@@ -254,14 +252,10 @@ private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, sta
         }.drawWithContent {
             drawContent()
             val t = progress()
-            // The edges dissolve into the page, which carries on in the same colours.
-            val head = lerp(blend, 0f, spread)
-            val from = lerp(.70f, .60f, spread)
-            if (head > 0f) {
-                // Meets the page at the page's own darkness, then clears.
-                drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .20f * t), head * 1.3f to Color.Transparent))
-                drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = 1f - t), head * .35f to Color.Black.copy(alpha = 1f - .72f * t), head * .7f to Color.Black.copy(alpha = 1f - .22f * t), head to Color.Black), blendMode = BlendMode.DstIn)
-            }
+            // The foot dissolves into the page, which carries on in the same colours.
+            val from = lerp(.62f, .60f, spread)
+            // Only the clock lies on the cover, and it stays readable on a white one.
+            drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .38f * t), Color.Transparent), endY = 96.dp.toPx()))
             drawRect(Brush.verticalGradient(from to Color.Black, lerp(from, 1f, .55f) to Color.Black.copy(alpha = 1f - .52f * t), 1f to Color.Black.copy(alpha = 1f - t)), blendMode = BlendMode.DstIn)
         },
         beyondViewportPageCount = 1, key = { it }, userScrollEnabled = shown,
@@ -326,13 +320,36 @@ private fun CardCover(progress: () -> Float, root: () -> LayoutCoordinates?, mar
     }
 }
 
+/** All that lies on a full cover: something to pull, or to tap. */
 @Composable
-private fun TopBar(track: Track, modifier: Modifier) {
+private fun Handle(modifier: Modifier) {
+    val ui = LocalUi.current
+    Box(
+        modifier.size(96.dp, 48.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { ui.playerOpen = false }.semantics { contentDescription = "Close the player" },
+        Alignment.TopCenter,
+    ) { Box(Modifier.padding(top = 8.dp).size(38.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(Tide.colors.text.copy(alpha = .78f))) }
+}
+
+/** Only what is not as usual, so a running timer or a changed speed is never a surprise. */
+@Composable
+private fun Unusual(modifier: Modifier = Modifier) {
     val ui = LocalUi.current
     val state by ui.queue.collectAsState()
     val settings by ui.graph.settings.settings.collectAsState()
     val speed = settings.audio.speed
     val sleep = sleepWords(state.sleepAtEpochMs, state.sleepAfterTrack)
+    val words = listOfNotNull(sleep?.let { if (it == "This song") "Stops after this song" else "Stops in $it" }, if (speed != 1f) "Speed ${speedWords(speed)}" else null)
+    if (words.isNotEmpty()) Words(
+        words.joinToString("  ·  "), Tide.type.tiny,
+        modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { ui.sheet = if (sleep != null) Sheet.Sleep else Sheet.Speed }.padding(horizontal = 8.dp, vertical = 3.dp),
+        Tide.colors.accentInk, align = TextAlign.Center,
+    )
+}
+
+@Composable
+private fun TopBar(track: Track, modifier: Modifier) {
+    val ui = LocalUi.current
+    val state by ui.queue.collectAsState()
     Row(modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         IconAction(Icons.Down, "Close the player") { ui.playerOpen = false }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -340,20 +357,14 @@ private fun TopBar(track: Track, modifier: Modifier) {
                 Words("Playing from", Tide.type.tiny, color = Tide.colors.text.copy(alpha = .78f), align = TextAlign.Center)
                 Words(state.contextTitle, Tide.type.label, align = TextAlign.Center)
             }
-            // Only what is not as usual, so a running timer is never a surprise.
-            val unusual = listOfNotNull(sleep?.let { if (it == "This song") "Stops after this song" else "Stops in $it" }, if (speed != 1f) "Speed ${speedWords(speed)}" else null)
-            if (unusual.isNotEmpty()) Words(
-                unusual.joinToString("  ·  "), Tide.type.tiny,
-                Modifier.padding(top = 3.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { ui.sheet = if (sleep != null) Sheet.Sleep else Sheet.Speed }.padding(horizontal = 8.dp, vertical = 3.dp),
-                Tide.colors.accentInk, align = TextAlign.Center,
-            )
+            Unusual(Modifier.padding(top = 1.dp))
         }
         IconAction(Icons.More, "Options for ${track.title}") { ui.sheet = Sheet.Song(track, SongOrigin.Player) }
     }
 }
 
 @Composable
-private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Modifier, small: Boolean = false) {
+private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Modifier, small: Boolean = false, menu: Boolean = false) {
     val ui = LocalUi.current
     val c = Tide.colors
     Row(modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -370,6 +381,7 @@ private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Mod
             }
         }
         LikeButton(track)
+        if (menu) IconAction(Icons.More, "Options for ${track.title}", Modifier.offset(x = 12.dp)) { ui.sheet = Sheet.Song(track, SongOrigin.Player) }
     }
 }
 

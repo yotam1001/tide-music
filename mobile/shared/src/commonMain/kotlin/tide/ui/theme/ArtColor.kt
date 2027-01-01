@@ -142,15 +142,12 @@ private fun fromOklab(lightness: Double, a: Double, b: Double): Color {
 
 private const val TALL = 56
 
-/** [glare] is how bright the cover's top edge is, 0 to 1: the more, the longer it takes to fade into [picture]. */
-class Extended(val picture: ImageBitmap, val glare: Float)
-
 /**
  * A screen-shaped continuation of a cover that sits [top] of the way down and is [tall] of the screen high:
  * its own edge colours carried upwards, and downwards into its main colour, all out of focus.
  * So the artwork seems to fill the screen, and a black cover still gets a page with some colour in it.
  */
-suspend fun extendedArt(loader: ImageLoader, context: PlatformContext, url: String, top: Float, tall: Float): Extended? {
+suspend fun extendedArt(loader: ImageLoader, context: PlatformContext, url: String, top: Float, tall: Float): ImageBitmap? {
     val map = smallCopy(loader, context, url, SOFT)?.toPixelMap() ?: return null
     val last = SOFT - 1
     fun at(x: Int, y: Int) = map[x.coerceIn(0, last), y.coerceIn(0, last)].let { floatArrayOf(it.red, it.green, it.blue) }
@@ -178,8 +175,7 @@ suspend fun extendedArt(loader: ImageLoader, context: PlatformContext, url: Stri
             sum
         }
     }
-    val glare = (0..last).sumOf { x -> at(x, 0).let { .2126 * it[0] + .7152 * it[1] + .0722 * it[2] } }.toFloat() / SOFT
-    val bitmap = ImageBitmap(SOFT, TALL).also { bitmap ->
+    return ImageBitmap(SOFT, TALL).also { bitmap ->
         val canvas = Canvas(bitmap); val paint = Paint()
         rows.forEachIndexed { i, c ->
             val x = (i % SOFT).toFloat(); val y = (i / SOFT).toFloat()
@@ -189,7 +185,6 @@ suspend fun extendedArt(loader: ImageLoader, context: PlatformContext, url: Stri
             paint.color = Color((c[0] * keep).coerceIn(0f, 1f), (c[1] * keep).coerceIn(0f, 1f), (c[2] * keep).coerceIn(0f, 1f)); canvas.drawRect(x, y, x + 1, y + 1, paint)
         }
     }
-    return Extended(bitmap, glare)
 }
 
 /**
@@ -212,11 +207,11 @@ val Grain: Brush by lazy {
 private val SizeWh = Regex("=w\\d+-h\\d+")
 private val SizeS = Regex("=s\\d+")
 
-/** Asks Google's image host for a copy near the size drawn. Few sizes, so copies are shared between screens. */
-fun sizedArt(url: String, px: Int): String {
+/** Asks Google's image host for a copy near the size drawn. Few sizes, so copies are shared between screens. [ratio] is width over height. */
+fun sizedArt(url: String, px: Int, ratio: Float = 1f): String {
     val side = when { px <= 120 -> 120; px <= 240 -> 240; px <= 544 -> 544; else -> 1080 }
     return when {
-        SizeWh.containsMatchIn(url) -> url.replace(SizeWh, "=w$side-h$side")
+        SizeWh.containsMatchIn(url) -> url.replace(SizeWh, "=w$side-h${(side / ratio).toInt()}")
         "googleusercontent" in url || "ggpht" in url -> url.replace(SizeS, "=s$side")
         else -> url
     }

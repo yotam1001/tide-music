@@ -1,5 +1,6 @@
 package tide.ui.player
 
+import androidx.compose.ui.Alignment
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -74,7 +75,7 @@ fun rememberPosition(every: Long): MutableLongState {
  * Two swells at different speeds, so the line never quite repeats.
  */
 @Composable
-fun WaveSeek(modifier: Modifier = Modifier) {
+fun WaveSeek(modifier: Modifier = Modifier, between: @Composable () -> Unit = {}) {
     val ui = LocalUi.current
     val now by ui.now.collectAsState()
     val c = Tide.colors
@@ -128,5 +129,7 @@ fun WaveSeek(modifier: Modifier = Modifier) {
             Words(shown, Tide.type.time, color = if (finger != null) c.text else c.muted)
             Words(if (duration > 0) time(duration) else "", Tide.type.time, color = c.muted)
         }
+        // Between the times: what is unusual about this listening.
+        Box(Modifier.align(Alignment.BottomCenter)) { between() }
     } }
 }
