@@ -142,6 +142,7 @@ fun SettingsScreen() {
                 ThemeCard("Light", s.theme == ThemeMode.Light, listOf(true), Modifier.weight(1f)) { store.update { it.copy(theme = ThemeMode.Light) } }
                 ThemeCard("Automatic", s.theme == ThemeMode.System, listOf(false, true), Modifier.weight(1f)) { store.update { it.copy(theme = ThemeMode.System) } }
             }
+            SwitchRow("Floating tab bar", "The tabs hover over the page. Turn off for a bar along the bottom with every label.", s.floatingTabs) { on -> store.update { it.copy(floatingTabs = on) } }
             SwitchRow("Full-screen cover", "The player's cover runs from edge to edge. Turn off to see all of it, as a card.", s.fullScreenCover) { on -> store.update { it.copy(fullScreenCover = on) } }
             SwitchRow("Tint from artwork", "Every surface takes a little colour from the song that's playing", s.tintFromArtwork) { on -> store.update { it.copy(tintFromArtwork = on) } }
             SwitchRow("Animations", "Turn off for still screens. Your phone's own reduce motion setting is always followed.", s.animations) { on -> store.update { it.copy(animations = on) } }

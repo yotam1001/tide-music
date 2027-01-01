@@ -1,5 +1,9 @@
 package tide.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -63,6 +67,8 @@ import tide.ui.theme.isLight
 import kotlin.math.roundToInt
 
 private val BarHeight = 54.dp
+private val FloatHeight = 60.dp
+private val FloatGap = 8.dp
 private val RailWidth = 84.dp
 private val JamBarHeight = 54.dp
 
@@ -102,7 +108,11 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         val pane = maxWidth >= 1000.dp && maxHeight >= 560.dp && playing
         val under = insets.calculateBottomPadding()
         val mini = if (playing) MiniHeight else 0.dp
-        val below = if (rail) under else under + BarHeight
+        val settings by ui.graph.settings.settings.collectAsState()
+        val floats = settings.floatingTabs
+        // Phones with buttons instead of a gesture line still need air under a floating card.
+        val foot = if (floats) maxOf(under, FloatGap + 4.dp) else under
+        val below = if (rail) under else if (floats) foot + FloatHeight + FloatGap else under + BarHeight
         val jam = jamShown(ui)
         val edges = Edges(insets.calculateTopPadding(), below + mini + if (jam) JamBarHeight else 0.dp, if (rail) 24.dp else 16.dp)
         // A screen reader should only meet what is in front.
@@ -116,10 +126,11 @@ private fun Shell(ui: TideUi, playing: Boolean) {
             }
             if (pane) NowPane(ui, edges, Modifier.padding(end = insets.calculateEndPadding(direction)))
         }
-        if (!rail) BottomFade(below + mini, mini, Modifier.align(Alignment.BottomCenter))
+        if (!rail) BottomFade(below + mini, mini, floats, Modifier.align(Alignment.BottomCenter))
         if (jam) JamStrip(ui, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).padding(bottom = below + mini, start = if (rail) RailWidth + insets.calculateStartPadding(direction) else 0.dp))
         if (playing) PlayerSheet(below, rail, expansion, Modifier.hushed(covered))
-        if (!rail) BottomBar(ui, under, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f })
+        val away = Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f }
+        if (!rail) if (floats) FloatingBar(ui, foot, away) else BottomBar(ui, under, away)
         Toast(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
         SheetHost(ui.sheet, ::sheetTitle, { ui.sheet = null }) { SheetContent(it) }
     }
@@ -189,13 +200,14 @@ private fun Tab.icon(on: Boolean): ImageVector = when (this) {
 
 /** The page sinks away under the floating player and the tabs, so neither needs a slab of its own. */
 @Composable
-private fun BottomFade(height: Dp, mini: Dp, modifier: Modifier) {
+private fun BottomFade(height: Dp, mini: Dp, floats: Boolean, modifier: Modifier) {
     val ground = Tide.colors.window
     val reach = 36.dp
     Spacer(modifier.fillMaxWidth().height(height + reach).drawBehind {
         // Solid before the tabs begin, so nothing shows through their labels.
         val solid = (reach + mini * .8f).toPx() / size.height
-        drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0f), solid to ground, 1f to ground))
+        if (floats) drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0f), .55f to ground.copy(alpha = .62f), 1f to ground.copy(alpha = .96f)))
+        else drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0f), solid to ground, 1f to ground))
     })
 }
 
@@ -203,6 +215,33 @@ private fun BottomFade(height: Dp, mini: Dp, modifier: Modifier) {
 private fun BottomBar(ui: TideUi, under: Dp, modifier: Modifier) {
     Row(modifier.fillMaxWidth().padding(bottom = under).height(BarHeight)) {
         ui.tabs.forEach { tab -> TabItem(tab, ui.tab == tab, Modifier.weight(1f).fillMaxHeight(), upright = false) { ui.select(tab) } }
+    }
+}
+
+/** Tabs on a card of their own. The open one spells out its name; the others are told by their glyphs. */
+@Composable
+private fun FloatingBar(ui: TideUi, foot: Dp, modifier: Modifier) {
+    val c = Tide.colors
+    val shape = RoundedCornerShape(FloatHeight / 2)
+    Row(
+        modifier.padding(bottom = foot).padding(horizontal = 8.dp).widthIn(max = 460.dp).fillMaxWidth().height(FloatHeight)
+            .shadow(18.dp, shape).clip(shape).background(c.raised).border(1.dp, c.text.copy(alpha = .07f), shape).padding(6.dp),
+        Arrangement.SpaceBetween, Alignment.CenterVertically,
+    ) {
+        ui.tabs.forEach { tab ->
+            val on = ui.tab == tab
+            val ground by animateColorAsState(if (on) c.accentInk.copy(alpha = .17f) else Color.Transparent, if (Tide.motion) tween(180) else snap())
+            Row(
+                Modifier.fillMaxHeight().then(if (on) Modifier else Modifier.weight(1f)).clip(RoundedCornerShape(24.dp)).background(ground)
+                    .selectable(on, role = Role.Tab) { ui.select(tab) }.semantics { contentDescription = tab.label }.padding(horizontal = if (on) 20.dp else 4.dp),
+                Arrangement.Center, Alignment.CenterVertically,
+            ) {
+                Icon(tab.icon(on), null, Modifier.size(24.dp), if (on) c.accentInk else c.muted)
+                AnimatedVisibility(on, enter = if (Tide.motion) expandHorizontally(tween(220)) + fadeIn(tween(220)) else EnterTransition.None, exit = if (Tide.motion) shrinkHorizontally(tween(160)) + fadeOut(tween(90)) else ExitTransition.None) {
+                    Words(tab.label, Tide.type.strong, Modifier.padding(start = 9.dp).clearAndSetSemantics { }, c.accentInk)
+                }
+            }
+        }
     }
 }
 

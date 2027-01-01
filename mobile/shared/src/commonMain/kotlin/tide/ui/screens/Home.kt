@@ -1,5 +1,6 @@
 package tide.ui.screens
 
+import tide.ui.theme.dressed
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.FilterQuality
 import tide.ui.theme.playerPalette
@@ -61,23 +62,30 @@ fun HomeScreen() {
     LaunchedEffect(ui.topRequests) { if (ui.topRequests > 0) list.animateScrollToItem(0) }
     val mood = home.mood
     val shelves = home.shelves
+    val signedIn = account != null
+    // The endless mix leads when the account has one; otherwise whatever YouTube Music puts first.
+    val first = shelves.items.firstOrNull()
+    val lead = if (!signedIn) null else home.supermix ?: first?.cards?.firstOrNull { it.artworkUrl != null && it.kind != CardKind.Artist }
+    val label = if (lead != null && lead == home.supermix) "Made for you" else first?.title.orEmpty()
     if (mood == null) list.LoadMore(shelves.hasMore) { shelves.more() }
 
+    // What leads the page is not repeated right under it.
+    val shown = remember(shelves.items, lead) { shelves.items.mapIndexedNotNull { i, shelf -> if (i > 0 || lead == null) shelf else shelf.copy(cards = shelf.cards - lead).takeIf { it.cards.isNotEmpty() } } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
         val tile = if (maxWidth >= 600.dp) 164.dp else 146.dp
         Refreshable({ home.refresh() }) {
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
                 item(key = " top", contentType = "top") {
-                    Column(Modifier.softTop(now.track?.artworkUrl ?: shelves.items.firstOrNull()?.cards?.firstOrNull()?.artworkUrl, Tide.colors.window, 420.dp).padding(top = edges.top)) {
+                    Column(Modifier.softTop((if (signedIn) lead?.artworkUrl else null) ?: now.track?.artworkUrl, Tide.colors.window, 500.dp).padding(top = edges.top)) {
                         HomeBar(account)
                         Moods(home.moods, mood) { home.choose(if (it == mood) null else it) }
-                        if (mood == null) Feature(account != null, shelves.items, wide)
+                        if (mood == null) Feature(signedIn, lead, label, wide)
                     }
                 }
                 if (mood != null) moodShelves(ui, mood, tile)
                 else {
-                    itemsIndexed(shelves.items, key = { i, s -> "$i ${s.title}" }, contentType = { _, s -> if (s.songs) "songs" else "cards" }) { i, shelf -> ShelfView(shelf, if (i == 0) tile + 20.dp else tile, songsAsRows = true) }
+                    itemsIndexed(shown, key = { i, s -> "$i ${s.title}" }, contentType = { _, s -> if (s.songs) "songs" else "cards" }) { i, shelf -> ShelfView(shelf, if (i == 0) tile + 20.dp else tile, songsAsRows = true) }
                     val error = shelves.error
                     when {
                         shelves.initial -> item(key = " bones") { ShelfBones(3, tile) }
@@ -127,16 +135,13 @@ private fun Moods(moods: List<tide.model.MoodCategory>, chosen: tide.model.MoodC
 
 /** My Supermix and the six tiles, or an invitation to sign in. */
 @Composable
-private fun Feature(signedIn: Boolean, shelves: List<Shelf>, wide: Boolean) {
+private fun Feature(signedIn: Boolean, lead: Card?, label: String, wide: Boolean) {
     val ui = LocalUi.current
     val side = LocalEdges.current.side
     if (!signedIn) { Invitation(Modifier.padding(horizontal = side, vertical = 6.dp)); return }
     val supermix = ui.home.supermix
     val playlists = ui.library.playlists.items
     val tiles = remember(playlists, supermix) { (listOf(LikedSongs) + playlists.filter { it.id != supermix?.id }).take(6) }
-    // The endless mix leads when the account has one; otherwise whatever YouTube Music puts first.
-    val lead = supermix ?: shelves.firstOrNull()?.cards?.firstOrNull { it.artworkUrl != null && it.kind != CardKind.Artist }
-    val label = if (supermix != null) "Made for you" else shelves.firstOrNull()?.title.orEmpty()
     if (wide) Row(Modifier.padding(horizontal = side, vertical = 6.dp), Arrangement.spacedBy(12.dp)) {
         if (lead != null) Lead(lead, label, Modifier.weight(1f))
         QuickTiles(tiles, if (lead != null) 2 else 3, Modifier.weight(1f))
@@ -146,21 +151,17 @@ private fun Feature(signedIn: Boolean, shelves: List<Shelf>, wide: Boolean) {
     }
 }
 
-/** The one large thing on Home, in the colours of its own cover. */
+/** The one large thing on Home. The page takes its colours from this cover, so the card is only a pane of glass on it. */
 @Composable
 private fun Lead(card: Card, label: String, modifier: Modifier) {
     val ui = LocalUi.current
+    val page = Tide.colors
     val art = rememberArtColor(card.artworkUrl)
-    val soft = rememberSoftArt(card.artworkUrl)
-    val palette = remember(art) { playerPalette(art) }
-    CompositionLocalProvider(LocalPalette provides palette) {
+    CompositionLocalProvider(LocalPalette provides remember(page, art) { page.dressed(art) }) {
         val c = Tide.colors
+        val shape = RoundedCornerShape(22.dp)
         BoxWithConstraints(
-            modifier.heightIn(min = 176.dp).clip(RoundedCornerShape(22.dp)).drawBehind {
-                drawRect(c.window)
-                if (soft != null) drawImage(soft, dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1), filterQuality = FilterQuality.High)
-                drawRect(Brush.linearGradient(listOf(Color.Black.copy(alpha = .58f), Color.Black.copy(alpha = .16f))))
-            }.tap({ ui.tap(card) }, menuFor(card), "Open"),
+            modifier.heightIn(min = 176.dp).clip(shape).background(c.text.copy(alpha = if (c.light) .05f else .09f)).border(1.dp, c.text.copy(alpha = .07f), shape).tap({ ui.tap(card) }, menuFor(card), "Open"),
         ) {
             val large = LocalDensity.current.fontScale > 1.25f
             val cover = 132.dp

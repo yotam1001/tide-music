@@ -1,5 +1,6 @@
 package tide.ui.player
 
+import tide.ui.theme.Grain
 import tide.ui.theme.playerPalette
 import tide.ui.theme.LocalPalette
 import androidx.compose.material3.LocalContentColor
@@ -144,6 +145,7 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
                         drawRect(ground)
                         if (soft != null) drawImage(soft, IntOffset.Zero, IntSize(soft.width, soft.height), IntOffset(inset.toInt(), 0), IntSize(box.width.toInt() + 1, tall.toInt() + 1), filterQuality = FilterQuality.High)
                         drawRect(Color.Black.copy(alpha = if (wide) .68f else .44f))
+                        drawRect(Grain)
                     }
                 },
         ) {

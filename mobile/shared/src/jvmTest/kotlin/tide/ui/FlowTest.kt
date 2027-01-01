@@ -97,7 +97,7 @@ class FlowTest {
     }
 
     @Test fun searchKeepsRecentsAndNarrows() = flow { fake ->
-        tap("Search")
+        press("Search")
         onNodeWithContentDescription("Songs, artists, albums").performTextInput("mira"); waitForIdle()
         onNodeWithContentDescription("Songs, artists, albums").performImeAction(); waitForIdle()
         assertTrue("search mira All" in fake.music.calls)

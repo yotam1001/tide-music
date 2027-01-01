@@ -1,5 +1,9 @@
 package tide.ui.theme
 
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
@@ -134,6 +138,75 @@ private fun fromOklab(lightness: Double, a: Double, b: Double): Color {
         gamma(-1.2684380046 * l + 2.6097574011 * m - .3413193965 * s),
         gamma(-.0041960863 * l - .7034186147 * m + 1.7076147010 * s),
     )
+}
+
+private const val TALL = 56
+
+/** [glare] is how bright the cover's top edge is, 0 to 1: the more, the longer it takes to fade into [picture]. */
+class Extended(val picture: ImageBitmap, val glare: Float)
+
+/**
+ * A screen-shaped continuation of a cover that sits [top] of the way down and is [tall] of the screen high:
+ * its own edge colours carried upwards, and downwards into its main colour, all out of focus.
+ * So the artwork seems to fill the screen, and a black cover still gets a page with some colour in it.
+ */
+suspend fun extendedArt(loader: ImageLoader, context: PlatformContext, url: String, top: Float, tall: Float): Extended? {
+    val map = smallCopy(loader, context, url, SOFT)?.toPixelMap() ?: return null
+    val last = SOFT - 1
+    fun at(x: Int, y: Int) = map[x.coerceIn(0, last), y.coerceIn(0, last)].let { floatArrayOf(it.red, it.green, it.blue) }
+    fun blend(a: FloatArray, b: FloatArray, t: Float) = FloatArray(3) { a[it] * (1 - t) + b[it] * t }
+    val main = mainColor(SOFT * SOFT) { map[it % SOFT, it / SOFT] } ?: Color(.4f, .4f, .42f)
+    val deep = floatArrayOf(main.red * .62f, main.green * .62f, main.blue * .62f)
+    var rows = Array(SOFT * TALL) { i ->
+        val x = i % SOFT
+        val here = (i / SOFT + .5f) / TALL
+        when {
+            here < top -> blend(at(x, 0), at(x, 1), .5f)
+            here < top + tall -> at(x, ((here - top) / tall * SOFT).toInt())
+            else -> blend(blend(at(x, last), at(x, last - 1), .5f), deep, (.25f + (here - top - tall) / (1f - top - tall).coerceAtLeast(.01f) * 1.1f).coerceAtMost(.88f))
+        }
+    }
+    repeat(2) {
+        for (down in listOf(false, true)) rows = Array(SOFT * TALL) { i ->
+            val x = i % SOFT; val y = i / SOFT
+            val reach = if (down) 2 else 3
+            val sum = FloatArray(3)
+            for (step in -reach..reach) {
+                val from = rows[if (down) (y + step).coerceIn(0, TALL - 1) * SOFT + x else y * SOFT + (x + step).coerceIn(0, last)]
+                for (k in 0..2) sum[k] += from[k] / (reach * 2 + 1)
+            }
+            sum
+        }
+    }
+    val glare = (0..last).sumOf { x -> at(x, 0).let { .2126 * it[0] + .7152 * it[1] + .0722 * it[2] } }.toFloat() / SOFT
+    val bitmap = ImageBitmap(SOFT, TALL).also { bitmap ->
+        val canvas = Canvas(bitmap); val paint = Paint()
+        rows.forEachIndexed { i, c ->
+            val x = (i % SOFT).toFloat(); val y = (i / SOFT).toFloat()
+            // White text has to stand on this, so a white cover turns to a mid grey where it runs on.
+            val bright = .2126f * c[0] + .7152f * c[1] + .0722f * c[2]
+            val keep = if (bright > .50f) .50f / bright else 1f
+            paint.color = Color((c[0] * keep).coerceIn(0f, 1f), (c[1] * keep).coerceIn(0f, 1f), (c[2] * keep).coerceIn(0f, 1f)); canvas.drawRect(x, y, x + 1, y + 1, paint)
+        }
+    }
+    return Extended(bitmap, glare)
+}
+
+/**
+ * Fine grain, a few levels strong. Slow gradients between dark colours have too few steps on a screen and show
+ * as rings; a little noise hides the steps, and gives the page some tooth.
+ */
+val Grain: Brush by lazy {
+    val side = 96
+    val bitmap = ImageBitmap(side, side)
+    val canvas = Canvas(bitmap); val paint = Paint()
+    val random = kotlin.random.Random(7)
+    for (y in 0 until side) for (x in 0 until side) {
+        val level = random.nextInt(-9, 10)
+        paint.color = (if (level < 0) Color.Black else Color.White).copy(alpha = kotlin.math.abs(level) / 255f)
+        canvas.drawRect(x.toFloat(), y.toFloat(), x + 1f, y + 1f, paint)
+    }
+    ShaderBrush(ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated))
 }
 
 private val SizeWh = Regex("=w\\d+-h\\d+")

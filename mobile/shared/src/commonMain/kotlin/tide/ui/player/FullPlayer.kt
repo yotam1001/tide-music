@@ -1,5 +1,7 @@
 package tide.ui.player
 
+import androidx.compose.ui.graphics.ImageBitmap
+import tide.ui.theme.Grain
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -95,8 +97,17 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val landscape = maxWidth >= 600.dp && maxWidth > maxHeight
             val short = maxHeight < 560.dp
-            val safe = Modifier.padding(screenInsets())
-            Backdrop(track, ui.panel != PlayerPanel.Art || landscape, Modifier.graphicsLayer { alpha = ((progress() - .25f) / .45f).coerceIn(0f, 1f) })
+            val insets = screenInsets()
+            val safe = Modifier.padding(insets)
+            val upright = !landscape
+            // Where the edge-to-edge cover sits: under the top bar, so nothing of ours lies on its lettering.
+            val start = insets.calculateTopPadding() + 54.dp
+            val side = min(maxWidth, maxHeight * .54f)
+            val extended = rememberExtendedArt(track.artworkUrl, if (upright) start / maxHeight else .12f, if (upright) side / maxHeight else .6f)
+            Backdrop(
+                extended?.picture, ui.panel != PlayerPanel.Art || landscape,
+                Modifier.graphicsLayer { alpha = ((progress() - .25f) / .45f).coerceIn(0f, 1f) },
+            )
             when {
                 // A phone on its side: the cover, the words or the queue on one half, the controls on the other.
                 landscape && short -> Row(safe.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -125,7 +136,7 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                         if (panel == PlayerPanel.Lyrics) LyricsPanel(track, side = 24.dp) else QueuePanel(side = 20.dp, heading = false, current = false)
                     }
                 }
-                else -> Upright(track, now, settings.fullScreenCover, maxWidth, maxHeight, progress, root, margin, fade, safe)
+                else -> Upright(track, now, settings.fullScreenCover, maxWidth, maxHeight, start, side, extended?.glare ?: 0f, progress, root, margin, fade, safe)
             }
         }
     }
@@ -133,7 +144,7 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
 
 @Composable
 private fun Upright(
-    track: Track, now: NowPlaying, bleed: Boolean, width: Dp, height: Dp,
+    track: Track, now: NowPlaying, bleed: Boolean, width: Dp, height: Dp, start: Dp, side: Dp, glare: Float,
     progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp, fade: Modifier, safe: Modifier,
 ) {
     val ui = LocalUi.current
@@ -141,9 +152,7 @@ private fun Upright(
     // A tap on the cover puts everything else away.
     var bare by remember { mutableStateOf(false) }
     LaunchedEffect(ui.playerOpen, ui.panel) { if (!ui.playerOpen || ui.panel != PlayerPanel.Art) bare = false }
-    if (bleed) BleedCover(ui.panel == PlayerPanel.Art, bare, width, height, progress, margin) { bare = !bare }
-    // Buttons stay readable over a pale cover.
-    Spacer(fade.fillMaxWidth().height(132.dp).drawBehind { drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .42f), Color.Transparent))) })
+    if (bleed) BleedCover(ui.panel == PlayerPanel.Art, bare, width, height, start, side, glare, progress, margin) { bare = !bare }
     Column(safe.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val inner = Modifier.widthIn(max = 600.dp)
         val come = if (motion) fadeIn(tween(200)) else EnterTransition.None
@@ -167,19 +176,19 @@ private fun Upright(
 
 /** The cover's colours, far out of focus, and dark enough at the bottom for white text. */
 @Composable
-private fun Backdrop(track: Track, reading: Boolean, modifier: Modifier) {
+private fun Backdrop(picture: ImageBitmap?, reading: Boolean, modifier: Modifier) {
     // Words and lists need a darker page than a photograph does.
     val deep by animateFloatAsState(if (reading) 1f else 0f, if (Tide.motion) tween(300) else snap())
-    val soft = rememberSoftArt(track.artworkUrl)
     val ground = Tide.colors.window
     Box(modifier.fillMaxSize().background(ground)) {
-        AnimatedContent(soft, Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(600)) togetherWith fadeOut(tween(600)) }) { image ->
+        AnimatedContent(picture, Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(600)) togetherWith fadeOut(tween(600)) }) { image ->
             Spacer(Modifier.fillMaxSize().drawBehind {
                 if (image != null) drawImage(image, dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1), filterQuality = FilterQuality.High)
             })
         }
         Spacer(Modifier.fillMaxSize().drawBehind {
-            drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .22f + .28f * deep), .5f to Color.Black.copy(alpha = .40f + .14f * deep), .72f to Color.Black.copy(alpha = .58f), 1f to Color.Black.copy(alpha = .72f)))
+            drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .20f + .26f * deep), .5f to Color.Black.copy(alpha = .18f + .32f * deep), .78f to Color.Black.copy(alpha = .46f + .10f * deep), 1f to Color.Black.copy(alpha = .62f)))
+            drawRect(Grain)
         })
     }
 }
@@ -215,18 +224,20 @@ private class Cut(val tall: Float, val radius: Float) : Shape {
 
 /** The cover from edge to edge. Swipe for another song, tap to see nothing else; it shrinks into the mini player as the sheet closes. */
 @Composable
-private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, progress: () -> Float, margin: Dp, onTap: () -> Unit) {
+private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, start: Dp, side: Dp, glare: Float, progress: () -> Float, margin: Dp, onTap: () -> Unit) {
     val ui = LocalUi.current
     val state by ui.queue.collectAsState()
     val pager = rememberCovers(state.queue.size, state.index.coerceAtLeast(0))
     val motion = Tide.motion
     val spread by animateFloatAsState(if (bare) 1f else 0f, if (motion) spring(stiffness = 260f) else snap())
     val seen by animateFloatAsState(if (shown) 1f else 0f, if (motion) tween(260) else snap())
-    val rest = min(width * 1.2f, height * .60f)
+    val above = start * (1f - spread)
+    // A dark edge already matches the page, so lettering near it stays whole; a bright one needs room to fade.
+    val blend by animateFloatAsState(.05f + .24f * ((glare - .18f) / .45f).coerceIn(0f, 1f), if (motion) tween(400) else snap())
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     HorizontalPager(
         pager,
-        Modifier.fillMaxWidth().height(rest + (height - rest) * spread).graphicsLayer {
+        Modifier.padding(top = above).fillMaxWidth().height(side + (height - side) * spread).graphicsLayer {
             val t = progress()
             val small = MiniArt.toPx() / size.width
             val scale = lerp(small, 1f, t)
@@ -234,7 +245,7 @@ private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, pro
             transformOrigin = TransformOrigin(0f, 0f)
             scaleX = scale; scaleY = scale
             translationX = lerp(if (rtl) size.width - edge - MiniArt.toPx() else edge, 0f, t)
-            translationY = lerp(MiniGap.toPx(), 0f, t)
+            translationY = lerp((MiniGap - above).toPx(), 0f, t)
             // With the words or the queue open it only shows on its way down to the mini player.
             alpha = maxOf(seen, 1f - t * 3)
             clip = true
@@ -243,8 +254,15 @@ private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, pro
         }.drawWithContent {
             drawContent()
             val t = progress()
-            val from = lerp(.52f, .62f, spread)
-            drawRect(Brush.verticalGradient(from to Color.Black, lerp(from, 1f, .55f) to Color.Black.copy(alpha = 1f - .55f * t), 1f to Color.Black.copy(alpha = 1f - t)), blendMode = BlendMode.DstIn)
+            // The edges dissolve into the page, which carries on in the same colours.
+            val head = lerp(blend, 0f, spread)
+            val from = lerp(.70f, .60f, spread)
+            if (head > 0f) {
+                // Meets the page at the page's own darkness, then clears.
+                drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .20f * t), head * 1.3f to Color.Transparent))
+                drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = 1f - t), head * .35f to Color.Black.copy(alpha = 1f - .72f * t), head * .7f to Color.Black.copy(alpha = 1f - .22f * t), head to Color.Black), blendMode = BlendMode.DstIn)
+            }
+            drawRect(Brush.verticalGradient(from to Color.Black, lerp(from, 1f, .55f) to Color.Black.copy(alpha = 1f - .52f * t), 1f to Color.Black.copy(alpha = 1f - t)), blendMode = BlendMode.DstIn)
         },
         beyondViewportPageCount = 1, key = { it }, userScrollEnabled = shown,
     ) { page ->

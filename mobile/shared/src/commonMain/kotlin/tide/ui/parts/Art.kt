@@ -1,5 +1,8 @@
 package tide.ui.parts
 
+import tide.ui.theme.Extended
+import tide.ui.theme.Grain
+import tide.ui.theme.extendedArt
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Text
 import androidx.compose.ui.draw.drawBehind
@@ -171,7 +174,8 @@ fun Modifier.softTop(url: String?, window: Color, height: Dp): Modifier {
     return drawBehind {
         val h = height.toPx().coerceAtMost(size.height)
         if (soft != null) drawImage(soft, dstSize = IntSize(size.width.toInt() + 1, h.toInt() + 1), filterQuality = FilterQuality.High, alpha = if (light) .55f else .85f)
-        drawRect(Brush.verticalGradient(0f to window.copy(alpha = if (soft == null) 1f else .30f), .55f to window.copy(alpha = .72f), 1f to window, startY = 0f, endY = h), size = Size(size.width, h + 1))
+        drawRect(Brush.verticalGradient(0f to window.copy(alpha = if (soft == null) 1f else .34f), .6f to window.copy(alpha = .66f), 1f to window, startY = 0f, endY = h), size = Size(size.width, h + 1))
+        if (soft != null) drawRect(Grain, size = Size(size.width, h))
     }
 }
 
@@ -210,4 +214,13 @@ fun rememberSoftArt(url: String?): ImageBitmap? {
     var soft by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url) { soft = url?.let { softArt(SingletonImageLoader.get(context), context, it) } }
     return soft
+}
+
+/** A cover continued over the whole screen; see [extendedArt]. */
+@Composable
+fun rememberExtendedArt(url: String?, top: Float, tall: Float): Extended? {
+    val context = LocalPlatformContext.current
+    var picture by remember { mutableStateOf<Extended?>(null) }
+    LaunchedEffect(url, top, tall) { picture = url?.let { extendedArt(SingletonImageLoader.get(context), context, it, top, tall) } }
+    return picture
 }
