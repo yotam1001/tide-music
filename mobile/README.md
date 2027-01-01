@@ -27,6 +27,21 @@ mobile/scripts/install-iphone.sh                      # Mac: sign and install on
 
 `gradle.sh` allows one build at a time across checkouts. Linking and running the iOS app needs a Mac with Xcode and XcodeGen; see [docs/INSTALL_IPHONE.md](docs/INSTALL_IPHONE.md).
 
+## In a car (Android Auto)
+
+Tide shows up in Android Auto as a music app with Home, Playlists, Liked songs and Downloads, plus search and "Play … on Tide". Sign in on the phone first. Downloads play without a connection.
+
+Android Auto hides apps that did not come from a store. For an APK you installed yourself, turn on its developer setting once:
+
+1. On the phone open Settings > Apps > See all apps > Android Auto > Advanced > Additional settings in the app. Menu names differ a little between phones.
+2. Near the bottom, under About, tap **Version**, then tap **Version and permission info** 10 times. Accept "Allow development settings?".
+3. Open the overflow menu (three dots) > **Developer settings** and turn on **Unknown sources**.
+4. Connect the phone to the car again. If Tide is missing, check **Customize launcher** in the Android Auto settings.
+
+Google documents [steps 1 and 2](https://developer.android.com/training/cars/testing#developer-mode) and says the setting [applies to media apps](https://developer.android.com/training/cars/testing). It does not spell out the menu labels in steps 3 and 4.
+
+The browse logic is `CarLibrary.kt` in `commonMain` (tested in `CarLibraryTest`); `PlaybackService`, `CarItems` and `CarArtwork` hand it to Android. To check it without a car, follow [docs/ANDROID_AUTO_CHECKLIST.md](docs/ANDROID_AUTO_CHECKLIST.md).
+
 ## Rules
 
 - Signed-in playback works as on desktop: the listener's own session, no token forging.
