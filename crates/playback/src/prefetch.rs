@@ -278,6 +278,9 @@ impl Preparation {
     pub(super) fn inherit(&self, other: &Self) {
         let mut inherited = {
             let mut state = other.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.ready.is_some() {
+                state.stash_ready(); // Usually the song after the crossfaded one.
+            }
             std::mem::take(&mut state.recent)
         };
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -294,20 +297,23 @@ impl Preparation {
         }
     }
 
-    /// Take a ready stream without disturbing an unrelated in-flight extraction
+    /// Copy a ready stream without disturbing an unrelated in-flight extraction
     /// (used to hand a prefetched stream to a crossfade standby engine).
     pub(super) fn take_cached(&self, source: &str) -> Option<PreparedStream> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if self.closed.load(Ordering::Acquire) {
             return None;
         }
-        if state.source.as_deref() == Some(source) {
-            if let Some(stream) = state.ready.take().filter(PreparedStream::is_fresh) {
-                state.source = None;
-                return Some(stream);
-            }
+        if state.source.as_deref() == Some(source) && state.ready.is_some() {
+            // An expired stream must free the slot, or the song would look as
+            // if it were still being extracted.
+            state.stash_ready();
         }
-        state.take_fresh(source)
+        let stream = state.take_fresh(source)?;
+        // Keep it: preparing this song again would repeat the extraction, and a
+        // cancelled crossfade may still need it here.
+        state.remember(source.to_owned(), stream.clone());
+        Some(stream)
     }
 
     /// Hand a load the matching prepared stream. A matching extraction that is
@@ -1289,6 +1295,47 @@ mod tests {
         preparation.mark_played("other");
         let state = preparation.state.lock().unwrap();
         assert!(state.recent.iter().all(|(_, stream)| stream.played));
+    }
+
+    #[test]
+    fn a_crossfade_leaves_the_next_song_prepared() {
+        let (preparation, requests) = Preparation::new();
+        let prepare = |song: &str, stream| {
+            preparation.set(Some(song.into()));
+            let token = preparation.token.load(Ordering::Acquire);
+            preparation.complete(token, stream, Instant::now());
+        };
+        prepare("next", Some(stream()));
+        assert!(preparation.take_cached("next").is_some());
+        assert!(preparation.is_ready("next"));
+        // The app keeps asking for the next song; it is not extracted again.
+        preparation.set(Some("next".into()));
+        assert!(requests.borrow().source.is_none());
+        assert!(!preparation.is_running("next"));
+        // The song after it, prepared meanwhile, moves to the engine taking over.
+        prepare("after", Some(stream()));
+        let (standby, _requests) = Preparation::new();
+        standby.inherit(&preparation);
+        assert!(standby.is_ready("next") && standby.is_ready("after"));
+    }
+
+    #[test]
+    fn an_expired_stream_does_not_look_like_a_running_extraction() {
+        let (preparation, _requests) = Preparation::new();
+        preparation.set(Some("next".into()));
+        let mut expired = stream();
+        expired.prepared_at = Instant::now() - FRESH_FOR;
+        {
+            let mut state = preparation.state.lock().unwrap();
+            state.ready = Some(expired);
+        }
+        assert!(preparation.take_cached("next").is_none());
+        assert!(!preparation.is_running("next"));
+        assert!(preparation.take_for("next").is_none());
+        // A real one is left alone.
+        preparation.set(Some("later".into()));
+        assert!(preparation.take_cached("later").is_none());
+        assert!(preparation.is_running("later"));
     }
 
     #[test]
