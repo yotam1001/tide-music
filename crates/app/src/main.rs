@@ -3305,6 +3305,12 @@ fn next_track(s: &mut State, u: &AppWindow, tx: &mpsc::SyncSender<LibraryResult>
     }
 }
 
+/// Previous goes back to the start of a song that is under way, like other
+/// players; a second press, or one right at the start, goes to the song before.
+fn previous_restarts(generation: u64, p: &tide_core::PlaybackSnapshot) -> bool {
+    p.generation == generation && !p.loading && !p.ended && p.error.is_none() && p.position > 3.0
+}
+
 fn select_and_play(state: &mut State, ui: &AppWindow, index: usize) {
     if !local_controls_allowed(state) {
         return;
@@ -5191,6 +5197,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     bind!(on_previous_track, |s, u| {
+        if s.active_playback
+            && s.engine
+                .as_ref()
+                .is_some_and(|engine| previous_restarts(s.generation, &engine.snapshot()))
+        {
+            if send(&mut s, &u, PlaybackCommand::Seek(0.0)) {
+                u.set_position(0.0);
+            }
+            return;
+        }
         let previous = s.settings.queue.current;
         if s.settings.queue.previous_track().is_some() && !play(&mut s, &u) {
             s.settings.queue.current = previous;
@@ -8415,6 +8431,30 @@ mod tests {
         assert!(!preparation_eligible(true, 7, &p));
     }
 
+    #[test]
+    fn previous_restarts_a_song_under_way_and_then_goes_back() {
+        let playing = |position| tide_core::PlaybackSnapshot {
+            generation: 7,
+            position,
+            duration: 200.0,
+            ..Default::default()
+        };
+        assert!(previous_restarts(7, &playing(60.0)));
+        // The second press finds the song at its start again.
+        assert!(!previous_restarts(7, &playing(0.0)));
+        assert!(!previous_restarts(7, &playing(3.0)));
+        // An older song's position says nothing about the current one.
+        assert!(!previous_restarts(8, &playing(60.0)));
+        let mut loading = playing(60.0);
+        loading.loading = true;
+        let mut ended = playing(60.0);
+        ended.ended = true;
+        let mut failed = playing(60.0);
+        failed.error = Some("failed".into());
+        for p in [loading, ended, failed] {
+            assert!(!previous_restarts(7, &p));
+        }
+    }
     #[test]
     fn playback_bookmark_restores_only_for_the_selected_source() {
         let queue = Queue {
