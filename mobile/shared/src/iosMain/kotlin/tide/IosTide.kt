@@ -91,14 +91,15 @@ class IosTide {
     }
 
     private fun folder(which: ULong): Path = (NSSearchPathForDirectoriesInDomains(which, NSUserDomainMask, true).first() as String).toPath()
+}
 
-    private fun plainClient() = HttpClient(Darwin) {
-        engine {
-            configureSession {
-                HTTPShouldSetCookies = false
-                HTTPCookieStorage = null
-                URLCache = null
-            }
+/** No cookies kept or sent by the system: what Tide sends is what it put in the request. */
+internal fun plainClient() = HttpClient(Darwin) {
+    engine {
+        configureSession {
+            HTTPShouldSetCookies = false
+            HTTPCookieStorage = null
+            URLCache = null
         }
     }
 }

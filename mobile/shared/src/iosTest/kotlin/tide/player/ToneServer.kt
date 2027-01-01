@@ -49,6 +49,7 @@ import platform.posix.sockaddr_in
 import platform.posix.socket
 import platform.posix.socklen_tVar
 import kotlin.concurrent.AtomicInt
+import kotlin.concurrent.AtomicReference
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.sin
@@ -99,6 +100,8 @@ internal class ToneServer(path: String) {
     val refused = AtomicInt(0)
     /** Answer this many good requests, then refuse everything. */
     @Volatile var refuseAfter = Int.MAX_VALUE
+    /** The requests for /echo and /redirect, as they arrived. */
+    val requests = AtomicReference<List<List<String>>>(emptyList())
     val port: Int
 
     init {
@@ -145,6 +148,14 @@ internal class ToneServer(path: String) {
             request.append(chunk.decodeToString(0, count))
         }
         val lines = request.lines()
+        if ("/echo" in lines[0] || "/redirect" in lines[0]) {
+            while (true) { val before = requests.value; if (requests.compareAndSet(before, before + listOf(lines.takeWhile { it.isNotEmpty() }))) break }
+            val answer = if ("/redirect" in lines[0]) "302 Found\r\nLocation: ${url("echo")}" else
+                "200 OK\r\nSet-Cookie: a=1; Path=/; Expires=Fri, 01 Jan 2038 00:00:00 GMT\r\nSet-Cookie: b=2; Path=/; Secure"
+            write(client, "HTTP/1.1 $answer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encodeToByteArray())
+            close(client)
+            return
+        }
         val allowed = lines.any { it.equals("X-Tide-Test: yes", ignoreCase = true) }
         if (!allowed || "/expired" in lines[0] || served.value >= refuseAfter) {
             refused.incrementAndGet()

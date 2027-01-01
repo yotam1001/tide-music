@@ -38,6 +38,7 @@ import platform.UIKit.UIViewAutoresizingFlexibleWidth
 import platform.UIKit.UIViewController
 import platform.UIKit.modalInPresentation
 import platform.UIKit.navigationItem
+import platform.WebKit.WKHTTPCookieStore
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
@@ -158,14 +159,14 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         var seen = 0
         while (web === page) {
             delay(1000)
-            if (web !== page || !hasSession(cookies(page))) continue
+            if (web !== page || !hasSession(musicCookies(page.configuration.websiteDataStore.httpCookieStore))) continue
             if (seen++ == 0) note("session cookies are there, page is ${page.URL?.host}")
             if (seen >= 5) take(page)
         }
     }
 
     private suspend fun take(page: WKWebView) {
-        val cookies = cookies(page)
+        val cookies = musicCookies(page.configuration.websiteDataStore.httpCookieStore)
         if (web === page && hasSession(cookies)) adopt(cookies, userAgent ?: DESKTOP_USER_AGENT)
     }
 
@@ -247,18 +248,6 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         }
     }
 
-    /** The header a browser would send to music.youtube.com. */
-    private suspend fun cookies(webView: WKWebView): String = suspendCancellableCoroutine { continuation ->
-        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { all ->
-            continuation.resume(
-                all.orEmpty().filterIsInstance<NSHTTPCookie>()
-                    .filter { it.path == "/" && it.domain.removePrefix(".").let { domain -> domain == "youtube.com" || domain == "music.youtube.com" } }
-                    .filter { it.domain.startsWith(".") || it.domain == "music.youtube.com" }
-                    .joinToString("; ") { "${it.name}=${it.value}" },
-            )
-        }
-    }
-
     private fun adopt(cookies: String, agent: String) {
         if (adopting) return
         adopting = true
@@ -288,5 +277,16 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         alert.addAction(UIAlertAction.actionWithTitle("Paste a cookie header", UIAlertActionStyleDefault) { paste() })
         alert.addAction(UIAlertAction.actionWithTitle("Cancel", UIAlertActionStyleCancel) { done.complete(false) })
         presentViewController(alert, animated = true, completion = null)
+    }
+}
+
+/** The header a browser would send to music.youtube.com. */
+internal suspend fun musicCookies(store: WKHTTPCookieStore): String = suspendCancellableCoroutine { continuation ->
+    store.getAllCookies { all ->
+        continuation.resume(
+            all.orEmpty().filterIsInstance<NSHTTPCookie>()
+                .filter { it.path == "/" && (it.domain == ".youtube.com" || it.domain.removePrefix(".") == MUSIC_HOST) }
+                .joinToString("; ") { "${it.name}=${it.value}" },
+        )
     }
 }
