@@ -15,6 +15,8 @@
   including as the top result, and have their own Videos filter. Before, Tide
   left them out even when they were the best match.
 - Show more at the end of a filtered search adds the next results, up to 200.
+- Previous goes back to the start of the song after its first three seconds.
+  Press it again for the song before.
 - In All search results, songs come right after the top result, and songs listed
   with an artist show the artist's name.
 
