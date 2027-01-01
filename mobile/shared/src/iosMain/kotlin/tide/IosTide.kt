@@ -60,7 +60,7 @@ class IosTide {
     private val jams = JamController(plainClient(), queue, engine, scope, session)
     private val actions = IosPlatformActions { topViewController()?.let { signIn(it, session) } ?: false }
 
-    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams)
+    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, tide.data.Ratings())
 
     init {
         scope.launch {
