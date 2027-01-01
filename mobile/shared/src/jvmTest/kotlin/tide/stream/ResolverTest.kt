@@ -94,6 +94,8 @@ class ResolverTest {
     private fun resolver(answers: (client: String) -> Any): TideStreamResolver {
         val engine = MockEngine { request ->
             calls += request
+            // No server answers at once; if this one did, requests meant to overlap could run one after another.
+            kotlinx.coroutines.delay(5)
             val path = request.url.encodedPath
             when {
                 path == "/iframe_api" -> respond("""var scriptUrl = 'https:\/\/www.youtube.com\/s\/player\/$playerId\/www-widgetapi.vflset\/www-widgetapi.js';""")
