@@ -248,6 +248,14 @@ fun SoundSettingsScreen() {
             }
         }
         Group("Lyrics") {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                fun words(ms: Int) = if (ms == 0) "In time" else "${kotlin.math.abs(ms)} ms ${if (ms > 0) "earlier" else "later"}"
+                fun at(part: Float) = ((part * 2000 - 1000) / 50).roundToInt() * 50
+                var shift by remember(s.lyricsShiftMs) { mutableStateOf(s.lyricsShiftMs) }
+                Row { Words("Timing", Tide.type.row, Modifier.weight(1f)); Words(words(shift), Tide.type.label, color = Tide.colors.accentInk) }
+                Words("Move the lyrics later if they run ahead of what you hear, as wireless headphones can make them", Tide.type.meta, Modifier.padding(top = 2.dp), Tide.colors.muted, lines = 4)
+                Rail({ (shift + 1000) / 2000f }, "Lyrics timing", { words(at(it)) }, steps = 40, onChange = { shift = at(it) }) { v -> store.update { it.copy(lyricsShiftMs = at(v)) } }
+            }
             SwitchRow("Find more timed lyrics", "Asks lrclib.net when YouTube Music has none. It gets the song's title, artist and length, and nothing about you.", s.externalLyrics) { on -> store.update { it.copy(externalLyrics = on) } }
         }
     }

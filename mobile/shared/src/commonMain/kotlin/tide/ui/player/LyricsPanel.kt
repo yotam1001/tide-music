@@ -99,7 +99,7 @@ private class Glide(count: Int) {
     fun at(i: Int): Float { tick.intValue; return off[i] }
 
     fun push(by: Float, lines: IntRange, from: Int) {
-        for (i in lines) { off[i] += by; wait[i] = (i - from).coerceIn(0, 8) * .032f }
+        for (i in lines) { off[i] += by; wait[i] = (i - from).coerceIn(0, 8) * .020f }
         tick.intValue++; pushes.intValue++
     }
 
@@ -117,7 +117,7 @@ private class Glide(count: Int) {
     private fun move(i: Int, step: Float) {
         if (off[i] == 0f) return
         if (wait[i] > 0f) { wait[i] -= step; return }
-        speed[i] += (-120f * off[i] - 18.5f * speed[i]) * step
+        speed[i] += (-210f * off[i] - 26f * speed[i]) * step
         off[i] += speed[i] * step
         if (abs(off[i]) < .3f && abs(speed[i]) < 4f) { off[i] = 0f; speed[i] = 0f }
     }
@@ -132,15 +132,20 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
     val lines = remember(lyrics) { if (lyrics.synced) lyrics.lines.inParts { it.length <= if (page) 40 else 46 }.withPauses() else lyrics.lines }
     // Words need every frame. A line timed as a whole needs them only while light runs through it or its dots breathe.
     val byWord = remember(lines) { lines.any { it.words.isNotEmpty() } }
-    val position = rememberPosition(if (!lyrics.synced) 1000 else if (motion) 0 else 120) { at ->
+    val settings by ui.graph.settings.settings.collectAsState()
+    val position = rememberPosition(if (!lyrics.synced) 1000 else if (motion) 0 else 120, settings.lyricsShiftMs.toLong()) { at ->
         if (byWord) 0 else {
-            val i = lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= at + 120 }
+            val i = lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= at }
             val line = lines.getOrNull(i)
-            val calm = line == null || line.text.isNotBlank() && at > (line.startMs ?: 0) + SWEEP_MS + SETTLE
+            // Wide awake again before the next line, or it would start a moment late.
+            val soon = (lines.getOrNull(i + 1)?.startMs ?: Long.MAX_VALUE) - at < 500
+            val calm = !soon && (line == null || line.text.isNotBlank() && at > (line.startMs ?: 0) + SWEEP_MS + SETTLE)
             if (calm) 80 else 0
         }
     }
-    val current by remember(lines) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 120 } else -1 } }
+    val current by remember(lines) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue } else -1 } }
+    // The page starts moving just before the line is sung, so that it is in place for its first word.
+    val coming by remember(lines) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + LEAD_MS } else -1 } }
     val style = if (!lyrics.synced && !page) Tide.type.card.copy(lineHeight = Tide.type.lyric.lineHeight) else if (page && lyrics.synced) Tide.type.lyric.copy(fontSize = 32.sp, lineHeight = 39.sp) else Tide.type.lyric
     // The reader has the page until they ask to follow again, or leave it alone for a while.
     var reading by remember { mutableStateOf(false) }
@@ -173,9 +178,9 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
             return if (lyrics.synced) edge else edge * (1.35f - abs(middle / high - .42f) * 1.9f).coerceIn(.42f, 1f)
         }
         var placed by remember { mutableStateOf(false) }
-        LaunchedEffect(current, reading, lines) {
+        LaunchedEffect(coming, reading, lines) {
             if (reading || !lyrics.synced) return@LaunchedEffect
-            val to = current.coerceAtLeast(0)
+            val to = coming.coerceAtLeast(0)
             val there = list.layoutInfo.visibleItemsInfo
             val line = there.firstOrNull { it.index == to }
             if (placed && motion && line != null) {
@@ -192,7 +197,7 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
             itemsIndexed(lines, key = { i, _ -> i }) { i, line ->
                 val away = if (!lyrics.synced || reading) 0 else abs(i - current.coerceAtLeast(0))
                 Line(line, lines.getOrNull(i + 1)?.startMs, i == current, away, lyrics.synced, page && motion, style, position, side, { glide.at(i) }, { lit(i, glide.at(i)) }) {
-                    line.startMs?.let { ui.player.seekTo(it); reading = false; if (!ui.now.value.playing) ui.player.togglePlay() }
+                    line.startMs?.let { ui.player.seekTo((it - settings.lyricsShiftMs).coerceAtLeast(0)); reading = false; if (!ui.now.value.playing) ui.player.togglePlay() }
                 }
             }
             item(key = "source") { Words("Lyrics from ${lyrics.source.removePrefix("Source: ")}", Tide.type.meta, Modifier.graphicsLayer { alpha = lit("source", 0f) }.padding(horizontal = side, vertical = 24.dp), Tide.colors.muted) }
@@ -203,24 +208,31 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
     }
 }
 
+/** How long before a line the page starts to move to it. */
+private const val LEAD_MS = 280L
+
 /** [away] is how many lines lie between this one and the one being sung. */
 @Composable
-private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, synced: Boolean, focus: Boolean, style: TextStyle, position: LongState, side: Dp, shift: () -> Float, lit: () -> Float, onTap: () -> Unit) {
+private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, synced: Boolean, focus: Boolean, style: TextStyle, position: LongState, side: Dp, shift: () -> Float, seen: () -> Float, onTap: () -> Unit) {
     val motion = Tide.motion
     val c = Tide.colors
     val ink = c.text
     val rest = if (c.light) .52f else .44f
     val pause = synced && line.text.isBlank()
-    val colour by animateColorAsState(if (active || !synced) ink else ink.copy(alpha = rest), if (motion) tween(420) else snap())
-    val near by animateFloatAsState(if (active || !synced) 1f else 0f, if (motion) spring(.62f, 170f) else snap())
+    val timed = remember(line) { if (synced && !pause) wordSpans(line) else emptyList() }
+    // The last word is allowed to end, even when the next line has begun.
+    val finishing by remember(timed) { derivedStateOf { timed.isNotEmpty() && position.longValue in timed.first().startMs..timed.last().endMs + SETTLE } }
+    val lit = active || finishing && motion
+    val colour by animateColorAsState(if (lit || !synced) ink else ink.copy(alpha = rest), if (motion) tween(420) else snap())
+    val near by animateFloatAsState(if (lit || !synced) 1f else 0f, if (motion) spring(.75f, 220f) else snap())
     val faint by animateFloatAsState(1f - .13f * (away - 1).coerceIn(0, 4), if (motion) tween(420) else snap())
     // In steps: fading it would make a new blur for every line in every frame, and nobody sees the steps under the fade.
-    val blur = if (!focus || away == 0) 0f else .5f + .75f * (away - 1).coerceAtMost(3)
+    val blur = if (!focus || away == 0 || lit) 0f else .5f + .75f * (away - 1).coerceAtMost(3)
     val measure = rememberTextMeasurer(cacheSize = 0)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val spans = remember(line, until, motion) { if (!synced || pause) emptyList() else wordSpans(line).ifEmpty { if (motion) sweep(line, until) else emptyList() } }
+    val spans = remember(line, until, motion) { if (!synced || pause) emptyList() else timed.ifEmpty { if (motion) sweep(line, until) else emptyList() } }
     val graphics = LocalGraphicsContext.current
-    val words = remember(layout, spans, active, style) { if (active && spans.isNotEmpty()) layout?.takeIf { it.layoutInput.text.text == line.text }?.let { singled(it, spans, measure, style) } else null }
+    val words = remember(layout, spans, lit, style) { if (lit && spans.isNotEmpty()) layout?.takeIf { it.layoutInput.text.text == line.text }?.let { singled(it, spans, measure, style) } else null }
     DisposableEffect(words) { onDispose { words?.forEach { it.release(graphics) } } }
     // Once the last word has settled the line has nothing left to draw until it is over.
     val now = remember(spans) { derivedStateOf { if (spans.isEmpty()) 0L else position.longValue.coerceIn(spans.first().startMs - 1, spans.maxOf { it.endMs } + SETTLE) } }
@@ -232,7 +244,7 @@ private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, sync
                 scaleX = size; scaleY = size
                 transformOrigin = TransformOrigin(if (startsRight) 1f else 0f, .5f)
                 translationY = shift()
-                alpha = faint * lit()
+                alpha = faint * seen()
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 renderEffect = if (blur > .05f) BlurEffect(blur * density, blur * density, TileMode.Decal) else null
             }

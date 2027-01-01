@@ -36,16 +36,29 @@ class LyricPartsTest {
 
     @Test fun longSilencesGetALineOfTheirOwn() {
         val lines = listOf(LyricLine("one", 9000, 11_000), LyricLine("two", 12_000, 14_000), LyricLine("three", 20_000, 22_000)).withPauses()
-        assertEquals(listOf("", "one", "two", "", "three"), lines.map { it.text })
-        assertEquals(listOf(0L to 9000L, 14_000L to 20_000L), lines.filter { it.text.isEmpty() }.map { it.startMs to it.endMs })
-        assertEquals(1, listOf(LyricLine("one", 900, null)).withPauses().size)
+        assertEquals(listOf("", "one", "two", "", "three", ""), lines.map { it.text })
+        assertEquals(listOf(0L to 9000L, 14_000L to 20_000L), lines.filter { it.text.isEmpty() }.dropLast(1).map { it.startMs to it.endMs })
+        assertTrue(lines.last().startMs!! > 22_000, "The song ends after its last line, not with it")
+    }
+
+    @Test fun aSilenceThatIsOnlyLikelyHasToBeLong() {
+        fun texts(next: Long) = listOf(LyricLine("one two three", 1000), LyricLine("four", next)).withPauses().map { it.text }
+        assertEquals(listOf("one two three", "four", ""), texts(8_000))
+        assertEquals(listOf("one two three", "", "four", ""), texts(20_000))
+    }
+
+    @Test fun aShortWordBeforeALongBreathIsNotSungForSeconds() {
+        val line = LyricLine("yeah oh", 3800, 6676, listOf(LyricWord("yeah ", 3800, 4100), LyricWord("oh", 4100, 6676)))
+        val (yeah, oh) = wordSpans(line)
+        assertEquals(4100, yeah.endMs)
+        assertTrue(oh.endMs < 4700, "${oh.endMs}")
     }
 
     @Test fun lightRunsThroughAWholeLineEarlyAndInOrder() {
         val words = sweep(LyricLine("hold me while the evening falls", 10_000, 14_000), 15_000)
         assertEquals(6, words.size)
         assertEquals(10_000L, words.first().startMs)
-        assertTrue(words.zipWithNext().all { (a, b) -> a.startMs < b.startMs } && words.last().endMs < 12_000)
+        assertTrue(words.zipWithNext().all { (a, b) -> a.startMs < b.startMs } && words.last().endMs <= 10_000 + SWEEP_MS)
     }
 
     @Test fun everyWordSurvivesInAnyLanguage() {

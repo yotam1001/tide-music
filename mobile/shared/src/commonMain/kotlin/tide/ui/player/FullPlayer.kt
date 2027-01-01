@@ -465,7 +465,8 @@ private fun SungLine(track: Track, modifier: Modifier, quiet: Boolean) {
         val room = constraints.maxWidth
         val line = if (lyrics == null || quiet) null else {
             val parts = remember(lyrics, room, style) { lyrics.lines.inParts { measure.measure(it, style, maxLines = 1, softWrap = false).size.width <= room } }
-            val position = rememberPosition(150)
+            val settings by ui.graph.settings.settings.collectAsState()
+            val position = rememberPosition(150, settings.lyricsShiftMs.toLong())
             val at by remember(parts) { derivedStateOf { parts.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 200 } } }
             parts.getOrNull(at)?.text?.trim()?.takeIf { it.isNotEmpty() }
         }

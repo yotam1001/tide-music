@@ -30,6 +30,8 @@ data class Settings(
     val autoplay: Boolean = true,
     /** LRCLIB gets the song's title, artist and length, never account data. */
     val externalLyrics: Boolean = true,
+    /** Lyrics this much ahead of the music, or behind it when negative: wireless headphones are heard late. */
+    val lyricsShiftMs: Int = 0,
     /** Adds what is played to the account's YouTube Music history, as YouTube's own apps do. On by the owner's choice; desktop asks first. */
     val reportHistory: Boolean = true,
     val animations: Boolean = true,

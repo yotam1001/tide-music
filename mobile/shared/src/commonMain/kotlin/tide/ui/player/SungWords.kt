@@ -25,10 +25,16 @@ import kotlin.math.roundToInt
 internal class WordSpan(val from: Int, val to: Int, val startMs: Long, val endMs: Long)
 
 /** The longest that light takes through a line timed as a whole, its last word included. */
-internal const val SWEEP_MS = 1500L
+internal const val SWEEP_MS = 700L
 
 /** How long a word takes to come to rest after it is sung. */
 internal const val SETTLE = 460L
+
+/**
+ * How long a word is sung at most. Lyrics say when a word starts and not when it ends; the next start is a good guess
+ * inside a phrase, but before a breath or at the end of a line it would let one short word fill for seconds.
+ */
+internal fun sungFor(word: String): Long = (180L + 95L * word.count(Char::isLetterOrDigit)).coerceIn(320, 1300)
 
 /** Finds each timed word inside the line's text, in order. */
 internal fun wordSpans(line: LyricLine): List<WordSpan> {
@@ -36,38 +42,57 @@ internal fun wordSpans(line: LyricLine): List<WordSpan> {
     return line.words.mapNotNull { word ->
         val text = word.text.trim()
         val from = if (text.isEmpty()) -1 else line.text.indexOf(text, at)
-        if (from < 0) null else WordSpan(from, from + text.length, word.startMs, word.endMs).also { at = it.to }
+        if (from < 0) null else WordSpan(from, from + text.length, word.startMs, minOf(word.endMs, word.startMs + sungFor(text))).also { at = it.to }
     }
 }
 
 /**
- * For a line timed only as a whole: light runs through its words as it begins. It is quick, so that it reads as the
- * line waking up and never as a claim about when each word is sung.
+ * For a line timed only as a whole: it lights up at once, with just enough of a ripple to feel alive. Any slower and
+ * it would look like words being timed, and be wrong.
  */
 internal fun sweep(line: LyricLine, until: Long?): List<WordSpan> {
     val start = line.startMs ?: return emptyList()
     val length = ((listOfNotNull(line.endMs, until).filter { it > start }.minOrNull() ?: (start + 3000)) - start)
-    val run = (length * .4f).toLong().coerceIn(200, SWEEP_MS - 400)
+    val run = (length * .2f).toLong().coerceIn(120, SWEEP_MS - 320)
     val words = Regex("\\S+").findAll(line.text).map { it.range }.toList()
     return words.map { word ->
         val at = start + run * word.first / line.text.length.coerceAtLeast(1)
-        WordSpan(word.first, word.last + 1, at, at + (run * 2 / words.size.coerceAtLeast(1)).coerceIn(160, 420))
+        WordSpan(word.first, word.last + 1, at, at + 320)
     }
 }
 
 private const val INTRO = 4000L
 private const val GAP = 3500L
+private const val OUTRO = 1500L
 
-/** Adds an empty line wherever nobody sings for a while, before the first line too. */
+/** When a line's singing is over, and whether that is known or only likely. */
+private fun LyricLine.over(): Pair<Long, Boolean>? {
+    val start = startMs ?: return null
+    val last = wordSpans(this).lastOrNull()?.endMs
+    return when {
+        endMs != null -> endMs to true
+        last != null -> last to true
+        else -> start + 1_200 + 100L * text.length to false
+    }
+}
+
+/**
+ * Adds an empty line wherever nobody sings for a while, before the first line too, and one after the last, so that a
+ * verse or the song itself ends instead of staying lit.
+ */
 internal fun List<LyricLine>.withPauses(): List<LyricLine> = buildList {
-    val first = this@withPauses.firstOrNull { it.startMs != null }?.startMs ?: 0
-    if (first >= INTRO && this@withPauses.first().text.isNotBlank()) add(LyricLine("", 0, first))
-    this@withPauses.forEachIndexed { i, line ->
+    val all = this@withPauses
+    val first = all.firstOrNull { it.startMs != null }?.startMs ?: 0
+    if (first >= INTRO && all.first().text.isNotBlank()) add(LyricLine("", 0, first))
+    all.forEachIndexed { i, line ->
         add(line)
-        val end = line.endMs ?: return@forEachIndexed
-        val next = this@withPauses.getOrNull(i + 1) ?: return@forEachIndexed
+        if (line.text.isBlank()) return@forEachIndexed
+        val (end, known) = line.over() ?: return@forEachIndexed
+        val next = all.getOrNull(i + 1)
+        if (next == null) { add(LyricLine("", end + OUTRO, end + OUTRO + 1)); return@forEachIndexed }
         val resumes = next.startMs ?: return@forEachIndexed
-        if (line.text.isNotBlank() && next.text.isNotBlank() && resumes - end >= GAP) add(LyricLine("", end, resumes))
+        // A guess has to be well clear of the next line before it counts as a silence.
+        if (next.text.isNotBlank() && resumes - end >= if (known) GAP else GAP * 2) add(LyricLine("", end, resumes))
     }
 }
 

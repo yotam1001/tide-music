@@ -49,23 +49,23 @@ import tide.ui.theme.Tide
 /**
  * The playing position, for drawing. Read it inside draw or a derived state, never straight in composition.
  * [every] is how often it moves; 0 means each frame, but no more than about 60 a second. [rest] may ask for a pause
- * from the position reached. It rests while paused and while the app is hidden.
+ * from the position reached. [shift] moves everything earlier or later, for lyrics and headphones that disagree. It rests while paused and while the app is hidden.
  */
 @Composable
-fun rememberPosition(every: Long, rest: (Long) -> Long = { 0 }): MutableLongState {
+fun rememberPosition(every: Long, shift: Long = 0, rest: (Long) -> Long = { 0 }): MutableLongState {
     val ui = LocalUi.current
-    val position = remember { mutableLongStateOf(ui.position()) }
+    val position = remember { mutableLongStateOf(ui.position() + shift) }
     val now by ui.now.collectAsState()
-    LaunchedEffect(ui) {
+    LaunchedEffect(ui, shift) {
         // Seeks and engine reports land here even while paused.
-        ui.player.state.distinctUntilChangedBy { it.engine.positionMs to it.engine.positionAtEpochMs }.collect { position.longValue = ui.position() }
+        ui.player.state.distinctUntilChangedBy { it.engine.positionMs to it.engine.positionAtEpochMs }.collect { position.longValue = ui.position() + shift }
     }
-    LaunchedEffect(ui, now.playing, now.buffering, now.index, every) {
-        position.longValue = ui.position()
+    LaunchedEffect(ui, now.playing, now.buffering, now.index, every, shift) {
+        position.longValue = ui.position() + shift
         if (now.playing && !now.buffering) while (true) {
             delay(maxOf(every, rest(position.longValue), 8))
             withFrameMillis { }
-            position.longValue = ui.position()
+            position.longValue = ui.position() + shift
         }
     }
     return position
