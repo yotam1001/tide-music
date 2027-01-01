@@ -23,7 +23,6 @@ pub fn release_ui(ui: &crate::AppWindow) {
     ui.set_lyrics_active(-1);
     ui.set_lyrics_words(slint::ModelRc::default());
     ui.set_lyrics_gap_next(-1);
-    ui.set_lyrics_gap_progress(0.0);
     ui.set_lyrics_synced(false);
     ui.set_lyrics_source("".into());
     ui.set_lyrics_backdrop(Image::default());

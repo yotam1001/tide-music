@@ -11,92 +11,88 @@ export global LyricsBackdrop {
     pure callback compose(image, color, bool, float, float, float) -> image;
 }
 
-// A word of the line being sung. The fill crosses it with a soft edge while the
-// word rises and glows, more so the longer it is held. Everything follows
-// `fill`, so nothing is left to animate once the word is over.
+// A word of the line being sung. The fill crosses it with a soft edge and a held
+// word glows. The letters never move, and no pixel of them is painted twice:
+// the renderer places text on whole pixels, so moving it would stutter, and
+// painting the fill over the quiet letters would make them look heavier.
 component SungWord inherits Rectangle {
-    in property <string> text;
-    in property <float> fill;
-    in property <float> emphasis;
+    in property <LyricWord> word;
+    in property <float> sung;
     in property <length> size;
     in property <color> ink;
     in property <color> quiet-ink;
     in property <bool> glows;
-    in property <bool> lively;
-    in property <bool> glides;
-    property <float> sung: root.fill;
-    animate sung { duration: root.glides ? 100ms : 0ms; easing: linear; }
     property <bool> singing: root.sung > 0 && root.sung < 1;
-    property <float> swell: root.singing && root.lively ? sin(root.sung * 180deg) * root.emphasis : 0;
-    property <length> feather: root.size * 0.5;
-    property <length> edge: root.sung * (root.width + root.feather);
+    property <length> feather: root.size * 0.7;
+    property <length> front: root.sung * (root.width + root.feather);
+    property <int> steps: 12;
     // Text widths are rounded up. Measured large, the error is too small to
     // push the words out of line with the same text drawn in one piece.
-    large := Text { visible: false; text: root.text; font-size: root.size * 8; font-weight: 750; }
+    large := Text { visible: false; text: root.word.text; font-size: root.size * 8; font-weight: 750; }
     width: large.preferred-width / 8;
     height: letters.preferred-height;
-    Rectangle {
-        y: -root.swell * root.size * 0.1;
-        width: parent.width; height: parent.height;
-        letters := Text {
-            x: 0px; y: 0px;
-            visible: root.sung < 1;
-            text: root.text; font-size: root.size; font-weight: 750; color: root.quiet-ink;
-        }
-        // The renderer has no blur: faint copies around the word add up to one.
-        if root.glows && root.swell > 0 : Rectangle {
-            x: -8px; y: -8px; width: 8px + clamp(root.edge - root.feather / 2, 0px, root.width + 8px); height: root.height + 16px;
-            clip: true;
-            for at in [
-                { x: 2, y: 0 }, { x: -2, y: 0 }, { x: 0, y: 2 }, { x: 0, y: -2 },
-                { x: 3, y: 3 }, { x: -3, y: 3 }, { x: 3, y: -3 }, { x: -3, y: -3 },
-                { x: 5, y: 0 }, { x: -5, y: 0 }, { x: 0, y: 5 }, { x: 0, y: -5 },
-            ] : Text {
-                x: 8px + at.x * 1px; y: 8px + at.y * 1px;
-                text: root.text; font-size: root.size; font-weight: 750;
-                color: root.ink.with-alpha(0.07 * root.swell);
+    // The renderer has no blur: faint copies around the word add up to one.
+    if root.glows && root.singing : Rectangle {
+        property <float> strength: sin(root.sung * 180deg) * root.word.emphasis;
+        x: -10px; y: -10px; width: root.width + 20px; height: root.height + 20px;
+        for ring in 2 : Rectangle {
+            for spoke in 8 : Text {
+                x: 10px + cos(spoke * 45deg + ring * 22.5deg) * (3px + ring * 3px);
+                y: 10px + sin(spoke * 45deg + ring * 22.5deg) * (3px + ring * 3px);
+                text: root.word.text; font-size: root.size; font-weight: 750;
+                color: root.ink.with-alpha((ring == 0 ? 0.045 : 0.03) * strength);
             }
         }
-        if root.sung > 0 : Rectangle {
-            x: 0px; y: 0px; height: root.height;
-            width: root.sung >= 1 ? root.width : clamp(root.edge - root.feather, 0px, root.width);
-            clip: root.singing;
-            Text { x: 0px; y: 0px; text: root.text; font-size: root.size; font-weight: 750; color: root.ink; }
-        }
-        for step in root.singing ? 4 : 0 : Rectangle {
-            property <length> start: root.edge - root.feather + root.feather * step / 4;
-            x: clamp(self.start, 0px, root.width); y: 0px; height: root.height;
-            width: clamp(self.start + root.feather / 4, 0px, root.width) - self.x;
-            clip: true;
-            Text { x: -parent.x; y: 0px; text: root.text; font-size: root.size; font-weight: 750; color: root.ink.with-alpha(0.8 - step * 0.2); }
+    }
+    letters := Text {
+        x: 0px; y: 0px; visible: !root.singing;
+        text: root.word.text; font-size: root.size; font-weight: 750;
+        color: root.sung >= 1 ? root.ink : root.quiet-ink;
+    }
+    // Slices side by side: sung, the soft edge in steps, not sung yet.
+    for step in root.singing ? root.steps + 2 : 0 : Rectangle {
+        x: step == 0 ? 0px : step > root.steps ? clamp(root.front, 0px, root.width)
+            : clamp(root.front - root.feather * (root.steps + 1 - step) / root.steps, 0px, root.width);
+        width: (step == 0 ? clamp(root.front - root.feather, 0px, root.width) : step > root.steps ? root.width
+            : clamp(root.front - root.feather * (root.steps - step) / root.steps, 0px, root.width)) - self.x;
+        y: 0px; height: root.height; clip: true;
+        Text {
+            x: -parent.x; y: 0px; text: root.word.text; font-size: root.size; font-weight: 750;
+            color: root.ink.mix(root.quiet-ink, clamp(1 - step / (root.steps + 1), 0, 1));
         }
     }
 }
 
 // Three dots that light up one after another across an instrumental break.
 component BreakDots inherits Rectangle {
-    in property <bool> current;
     in property <float> progress;
+    in property <bool> current;
     in property <length> size;
     in property <color> ink;
     in property <bool> glows;
     in property <bool> lively;
-    in property <bool> glides;
-    property <float> passed: root.current ? root.progress : 0;
-    animate passed { duration: root.glides && root.current ? 100ms : 0ms; easing: linear; }
     for dot in 3 : light := Rectangle {
-        property <float> lit: clamp(root.passed * 3 - dot, 0, 1);
-        property <float> swell: root.lively && self.lit < 1 ? sin(self.lit * 180deg) : 0;
-        x: dot * root.size * 1.55; y: (parent.height - self.height) / 2 - self.swell * root.size * 0.35;
+        property <float> lit: clamp(root.progress * 3 - dot, 0, 1);
+        // Eased at both ends, unlike a plain half wave.
+        property <float> lift: root.lively && self.lit < 1 ? (1 - cos(self.lit * 360deg)) / 2 : 0;
+        x: dot * root.size * 1.55; y: (parent.height - self.height) / 2;
         width: root.size; height: root.size;
         if root.glows && light.lit > 0 : Rectangle {
             width: root.size * 2.2; height: self.width; border-radius: self.width / 2;
             background: @radial-gradient(circle, root.ink.with-alpha(0.4 * light.lit) 0%, root.ink.with-alpha(0.12 * light.lit) 45%, root.ink.with-alpha(0) 70%);
         }
-        Rectangle {
-            width: root.size * (0.8 + 0.2 * light.lit + 0.12 * light.swell); height: self.width;
-            border-radius: self.width / 2;
-            background: root.ink.with-alpha((root.current ? 0.35 : 0.2) + (root.current ? 0.65 : 0) * light.lit);
+        // A path, because rectangles move and grow by whole pixels.
+        Path {
+            property <float> radius: 20 + 4 * light.lit;
+            property <float> level: 50 - 16 * light.lift;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            width: root.size * 2; height: root.size * 2;
+            viewbox-width: 100; viewbox-height: 100;
+            fill: root.ink.with-alpha(root.current ? 0.35 + 0.65 * light.lit : 0.2);
+            MoveTo { x: 50 - radius; y: level; }
+            ArcTo { x: 50 + radius; y: level; radius-x: radius; radius-y: radius; sweep: true; }
+            ArcTo { x: 50 - radius; y: level; radius-x: radius; radius-y: radius; sweep: true; }
+            Close { }
         }
     }
 }
@@ -106,7 +102,9 @@ export component LyricsPage inherits Rectangle {
     in property <[LyricRow]> lines;
     in property <[LyricWord]> words;
     in property <int> gap-next: -1;
-    in property <float> gap-progress;
+    in property <float> gap-start;
+    in property <float> gap-end;
+    in property <float> position;
     in property <int> active: -1;
     in property <bool> synced;
     in property <bool> seek-enabled;
@@ -140,6 +138,22 @@ export component LyricsPage inherits Rectangle {
     private property <length> lyric-size: root.width < 780px ? 27px : 40px;
     private property <color> sung-ink: root.light-mode ? #693143 : #fff7fa;
     private property <bool> glides: root.motion-enabled && root.playing;
+    // The song's position arrives about ten times a second. Run on smoothly from
+    // it, correcting small errors little by little so nothing jerks.
+    private property <float> ahead;
+    private property <float> now: root.glides ? animation-tick() / 1ms + root.ahead : root.position;
+    function keep-time(smooth: bool) {
+        if root.glides {
+            if smooth && abs(root.position - animation-tick() / 1ms - root.ahead) < 250 {
+                root.ahead += (root.position - animation-tick() / 1ms - root.ahead) * 0.1;
+            } else {
+                root.ahead = root.position - animation-tick() / 1ms;
+            }
+        }
+    }
+    init => { root.keep-time(false); }
+    changed position => { root.keep-time(true); }
+    changed glides => { root.keep-time(false); }
     function follow-current() {
         if root.following && root.synced && root.focus-centre >= 0px {
             lyric-list.content-y = -clamp(root.focus-centre - lyric-list.visible-height / 2, 0px, max(0px, lyric-list.content-height - lyric-list.visible-height));
@@ -207,7 +221,7 @@ export component LyricsPage inherits Rectangle {
             horizontal-scrollbar-policy: always-off;
             content-width: self.visible-width;
             content-height: lyric-rows.preferred-height;
-            animate content-y { duration: root.motion-enabled && root.settled ? 520ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            animate content-y { duration: root.motion-enabled && root.settled ? 480ms : 0ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
             changed visible-height => { root.follow-current(); }
             lyric-rows := VerticalLayout {
                 x: 0px; y: 0px; width: parent.visible-width;
@@ -219,6 +233,11 @@ export component LyricsPage inherits Rectangle {
                     property <length> dots-height: line.break-before && root.synced ? root.lyric-size * 1.6 : 0px;
                     property <length> margin: root.lyric-size * 0.3;
                     property <bool> current: index == root.active;
+                    // Watched, so that it is known while separate words hide the
+                    // line, which can then fade out from fully lit.
+                    property <float> lit: self.current ? 1 : 0;
+                    animate lit { duration: root.motion-enabled ? 350ms : 0ms; easing: ease-in-out; }
+                    changed lit => { }
                     property <bool> karaoke: self.current && line.word-timed && root.words.length > 0;
                     property <bool> seekable: root.synced && root.seek-enabled;
                     property <length> centre: !root.placed || index != root.focus-index ? -1px
@@ -232,14 +251,15 @@ export component LyricsPage inherits Rectangle {
                         : index < root.focus-index ? (root.light-mode ? 0.66 : 0.42) : (root.light-mode ? 0.74 : 0.55));
                     // A row away from the page only needs to know its height.
                     property <bool> near: self.middle > -lyric-list.visible-height && self.middle < 2 * lyric-list.visible-height;
-                    height: self.dots-height + words-text.preferred-height + 2 * self.margin;
+                    // Whole pixels, so every part of the page scrolls in step.
+                    height: round((self.dots-height + words-text.preferred-height + 2 * self.margin) / 1phx) * 1phx;
                     if line.break-before && root.synced && lyric-row.near : BreakDots {
                         x: 20px; y: 0px; width: 100px; height: lyric-row.dots-height;
                         opacity: lyric-row.nearness;
                         current: index == root.gap-next && root.active < 0;
-                        progress: root.gap-progress;
+                        progress: self.current ? clamp((root.now - root.gap-start) / max(1, root.gap-end - root.gap-start), 0, 1) : 0;
                         size: root.lyric-size * 0.46; ink: root.sung-ink;
-                        glows: !root.light-mode; lively: root.motion-enabled; glides: root.glides;
+                        glows: !root.light-mode; lively: root.motion-enabled;
                     }
                     words-text := Text {
                         x: 20px; y: lyric-row.dots-height + lyric-row.margin;
@@ -248,9 +268,8 @@ export component LyricsPage inherits Rectangle {
                         text: line.text; wrap: word-wrap;
                         horizontal-alignment: left;
                         font-size: root.lyric-size; font-weight: 750;
-                        color: lyric-row.current ? root.sung-ink : lyric-row.quiet-ink;
+                        color: root.sung-ink.mix(lyric-row.quiet-ink, lyric-row.lit);
                         opacity: lyric-row.nearness;
-                        animate color { duration: root.motion-enabled ? 300ms : 0ms; easing: ease-out; }
                     }
                     if lyric-row.karaoke : FlexboxLayout {
                         x: words-text.x; y: words-text.y; width: words-text.width; height: words-text.height;
@@ -258,10 +277,12 @@ export component LyricsPage inherits Rectangle {
                         spacing-vertical: 0px;
                         cross-axis-line-alignment: start;
                         cross-axis-alignment: start;
+                        opacity: lyric-row.nearness;
                         for word in root.words : SungWord {
-                            text: word.text; fill: word.fill; emphasis: word.emphasis;
+                            word: word;
+                            sung: word.phase != 1 ? word.phase / 2 : clamp((root.now - word.start) / max(1, word.end - word.start), 0, 1);
                             size: root.lyric-size; ink: root.sung-ink; quiet-ink: lyric-row.quiet-ink;
-                            glows: !root.light-mode; lively: root.motion-enabled; glides: root.glides;
+                            glows: !root.light-mode && root.motion-enabled;
                         }
                     }
                     keys := FocusScope {

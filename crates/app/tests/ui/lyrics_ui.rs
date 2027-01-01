@@ -9,19 +9,22 @@ fn draw(window: &MinimalSoftwareWindow, width: u32, height: u32, name: &str) -> 
     snapshot(window, width, height, &format!("lyrics-{name}-{width}"))
 }
 
-/// A line's words with the first `sung` of them filled.
-fn words(text: &str, sung: f32) -> ModelRc<LyricWord> {
-    ModelRc::new(VecModel::from(
+/// Show a line's words, a second each, with the first `sung` of them filled.
+fn sing(ui: &AppWindow, text: &str, sung: f32) {
+    ui.set_lyrics_position(sung * 1000.0);
+    ui.set_lyrics_words(ModelRc::new(VecModel::from(
         text.split(' ')
             .enumerate()
             .map(|(i, word)| LyricWord {
                 text: word.into(),
-                fill: (sung - i as f32).clamp(0.0, 1.0),
+                start: i as f32 * 1000.0,
+                end: (i + 1) as f32 * 1000.0,
+                phase: (sung > i as f32) as i32 + (sung >= (i + 1) as f32) as i32,
                 emphasis: 1.0,
                 spaced: true,
             })
             .collect::<Vec<_>>(),
-    ))
+    )));
 }
 
 #[test]
@@ -59,9 +62,9 @@ fn lyrics_follow_seek_and_close_in_both_themes_and_window_sizes() {
         ui.set_lyrics_active(0);
         draw(&window, width, height, "initial");
         ui.set_lyrics_active(25);
-        ui.set_lyrics_words(words("Lyric line 25: some words to follow", 0.0));
+        sing(&ui, "Lyric line 25: some words to follow", 0.0);
         let unlit = draw(&window, width, height, "before-word");
-        ui.set_lyrics_words(words("Lyric line 25: some words to follow", 3.0));
+        sing(&ui, "Lyric line 25: some words to follow", 3.0);
         let pixels = draw(&window, width, height, if light { "light" } else { "dark" });
         assert!(
             pixels != unlit,
@@ -136,13 +139,15 @@ fn breaks_show_dots_that_light_up_and_held_words_glow_past_their_letters() {
     ui.set_track_title("Lyrics fixture".into());
     ui.set_lyrics_synced(true);
     ui.set_lyrics_gap_next(1);
-    ui.set_paused(false);
+    ui.set_lyrics_gap_end(4000.0);
+    // Paused, the page shows exactly the position it is given.
+    ui.set_paused(true);
     ui.set_lyrics_open(true);
     ui.show().unwrap();
     // Opens in the middle of a break, already scrolled to its dots.
     let mut shown = Vec::new();
     for (name, passed) in [("start", 0.0), ("middle", 0.5), ("end", 1.0)] {
-        ui.set_lyrics_gap_progress(passed);
+        ui.set_lyrics_position(passed * 4000.0);
         draw(&window, 1140, 800, "settling");
         crate::support::advance_ms(700);
         shown.push(draw(&window, 1140, 800, &format!("dots-{name}")));
@@ -167,7 +172,7 @@ fn breaks_show_dots_that_light_up_and_held_words_glow_past_their_letters() {
         ("light", 11.5, true),
     ] {
         ui.set_light_mode(light);
-        ui.set_lyrics_words(words(lines[1].0, sung));
+        sing(&ui, lines[1].0, sung);
         draw(&window, 1140, 800, "settling");
         crate::support::advance_ms(700);
         let pixels = draw(&window, 1140, 800, &format!("word-{name}"));
@@ -175,8 +180,32 @@ fn breaks_show_dots_that_light_up_and_held_words_glow_past_their_letters() {
             ui.set_lyrics_motion_enabled(false);
             crate::support::advance_ms(700);
             let still = draw(&window, 1140, 800, "word-still");
-            assert!(pixels != still, "Motion on must lift and light the word");
+            assert!(pixels != still, "Motion on must light up a held word");
             ui.set_lyrics_motion_enabled(true);
         }
     }
+    // Letters keep their weight and place: only their colour changes.
+    ui.set_light_mode(false);
+    ui.set_lyrics_motion_enabled(false);
+    let ink = |sung| {
+        sing(&ui, lines[1].0, sung);
+        crate::support::advance_ms(700);
+        draw(&window, 1140, 800, "settling")
+    };
+    let (before, during, after) = (ink(3.0), ink(3.5), ink(4.0));
+    for ((a, b), c) in before.iter().zip(&during).zip(&after) {
+        assert!(a.r <= b.r && b.r <= c.r, "{a:?} {b:?} {c:?}");
+    }
+    // Playing, the fill advances by itself between position updates.
+    ui.set_lyrics_motion_enabled(true);
+    ui.set_paused(false);
+    sing(&ui, lines[1].0, 3.2);
+    let first = draw(&window, 1140, 800, "settling");
+    crate::support::advance_ms(300);
+    let later = draw(&window, 1140, 800, "settling");
+    let light = |p: &[Rgb8Pixel]| p.iter().map(|p| p.r as u64).sum::<u64>();
+    assert!(
+        light(&later) > light(&first),
+        "The fill waited for an update"
+    );
 }

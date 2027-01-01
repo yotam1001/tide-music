@@ -163,8 +163,10 @@ export component AppWindow inherits Window {
     in property <[LyricWord]> lyrics-words;
     // The next line during an instrumental gap; -1 otherwise.
     in property <int> lyrics-gap-next: -1;
-    // How much of that gap has passed, 0 to 1.
-    in property <float> lyrics-gap-progress;
+    // When that gap begins and ends, and the song's position, in milliseconds.
+    in property <float> lyrics-gap-start;
+    in property <float> lyrics-gap-end;
+    in property <float> lyrics-position;
     in property <int> lyrics-active: -1;
     in property <bool> lyrics-synced;
     in property <string> lyrics-status: "Play a YouTube Music song to see its lyrics.";
@@ -1944,7 +1946,7 @@ export component AppWindow inherits Window {
 
                 if root.lyrics-presented : LyricsPage {
                     width: parent.width; height: parent.height;
-                    light-mode: root.light-mode; lines: root.lyrics-lines; active: root.lyrics-active; words: root.lyrics-words; gap-next: root.lyrics-gap-next; gap-progress: root.lyrics-gap-progress;
+                    light-mode: root.light-mode; lines: root.lyrics-lines; active: root.lyrics-active; words: root.lyrics-words; gap-next: root.lyrics-gap-next; gap-start: root.lyrics-gap-start; gap-end: root.lyrics-gap-end; position: root.lyrics-position;
                     synced: root.lyrics-synced; status: root.lyrics-status; source: root.lyrics-source;
                     song: root.track-title; artist: root.track-artist; seek-enabled: !root.jam-guest;
                     effects-active: root.lyrics-effects-active; motion-enabled: root.lyrics-motion-enabled;
