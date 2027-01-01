@@ -100,11 +100,19 @@ fn library_sections_keep_collection_and_history_actions_at_every_size() {
             );
             *radio.borrow_mut() = None;
             ui.set_account_busy(true);
-            click(&ui, left + 44.0, tabs_y);
+            click(&ui, left + 134.0, tabs_y);
             assert_eq!(
                 ui.get_library_section(),
-                3,
-                "Busy request changed browsing section"
+                1,
+                "A tab click was lost while another request ran"
+            );
+            draw(&window, width, height);
+            opened.set(-1);
+            click(&ui, left + 30.0, list_y + 32.0);
+            assert_eq!(
+                opened.get(),
+                0,
+                "An album click was lost while another request ran"
             );
             ui.set_account_busy(false);
         }

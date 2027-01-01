@@ -569,6 +569,8 @@ fn connect_picker(
     }
 }
 const FETCHING_MUSIC: &str = "Fetching YouTube Music…";
+/// Shown when a playlist or album waits for the request before it.
+const OPENING_SOON: &str = "Opening this next, after the current request finishes…";
 
 fn request_library(
     s: &mut State,
@@ -631,12 +633,18 @@ fn request_library_view(
             // one opens as soon as the helper exits.
             if loading_page {
                 s.library_cancel.store(true, Ordering::Release);
+            } else if opens_collection(&request) {
+                // Other pages show that they are loading; this one opens later.
+                music_feedback::notice(s, u, OPENING_SOON);
             }
             s.queued_library_request = Some(request);
         }
         return;
     }
     s.queued_library_request = None;
+    if u.get_feedback_notice() == OPENING_SOON {
+        u.set_feedback_notice("".into());
+    }
     let connecting = matches!(
         request,
         tide_provider::Request::Connect { .. } | tide_provider::Request::SwitchAccount { .. }
@@ -865,6 +873,15 @@ fn is_navigation(request: &tide_provider::Request) -> bool {
             | Home
             | Artist { .. }
             | Artists { .. }
+    )
+}
+
+/// A page of songs that only opens once its own request starts.
+fn opens_collection(request: &tide_provider::Request) -> bool {
+    use tide_provider::Request::{Album, Liked, Playlist, Supermix};
+    matches!(
+        request,
+        Album { .. } | Playlist { .. } | Liked { .. } | Supermix
     )
 }
 
@@ -6266,6 +6283,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // listener chose while the Library was loading.
                             let chosen = s.queued_library_request.take();
                             request_library(&mut s, &u, &library_tx, tide_provider::Request::Home);
+                            if matches!(chosen, Some(tide_provider::Request::Artist { .. } | tide_provider::Request::Artists { .. })) {
+                                // That page is open already and still waits for Home.
+                                u.set_detail_busy(true);
+                            }
                             s.queued_library_request = chosen;
                         }
                         Ok(tide_provider::Response::Explore { cards, categories, categories_available, truncated }) => {
