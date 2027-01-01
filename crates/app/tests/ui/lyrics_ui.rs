@@ -3,28 +3,48 @@ use crate::harness::{app, click, key, snapshot, stepped_app};
 use slint::platform::{software_renderer::MinimalSoftwareWindow, Key};
 use slint::{ComponentHandle, ModelRc, Rgb8Pixel, VecModel};
 use std::{cell::Cell, rc::Rc};
-use tide_music::*;
+use tide_music::{
+    lyrics_canvas::{Canvas, Line, TimedWord},
+    lyrics_view::LyricsView,
+    *,
+};
 
 fn draw(window: &MinimalSoftwareWindow, width: u32, height: u32, name: &str) -> Vec<Rgb8Pixel> {
     snapshot(window, width, height, &format!("lyrics-{name}-{width}"))
 }
 
-/// Show a line's words, a second each, with the first `sung` of them filled.
-fn sing(ui: &AppWindow, text: &str, sung: f32) {
-    ui.set_lyrics_position(sung * 1000.0);
-    ui.set_lyrics_words(ModelRc::new(VecModel::from(
-        text.split(' ')
-            .enumerate()
-            .map(|(i, word)| LyricWord {
-                text: word.into(),
-                start: i as f32 * 1000.0,
-                end: (i + 1) as f32 * 1000.0,
-                phase: (sung > i as f32) as i32 + (sung >= (i + 1) as f32) as i32,
-                emphasis: 1.0,
-                spaced: true,
+/// A line whose words take `each` milliseconds.
+fn sung(text: &str, start: f64, each: f64) -> Line {
+    let words: Vec<_> = text
+        .split(' ')
+        .enumerate()
+        .map(|(i, word)| TimedWord {
+            text: word.into(),
+            start: start + each * i as f64,
+            end: start + each * (i + 1) as f64,
+            joined: false,
+        })
+        .collect();
+    Line {
+        text: text.into(),
+        start,
+        end: start + each * words.len() as f64,
+        words,
+    }
+}
+/// Give the page and its canvas the same lines.
+fn show(ui: &AppWindow, view: &LyricsView, lines: Vec<Line>) {
+    ui.set_lyrics_lines(ModelRc::new(VecModel::from(
+        lines
+            .iter()
+            .map(|line| LyricRow {
+                text: line.text.clone().into(),
+                word_timed: true,
             })
             .collect::<Vec<_>>(),
     )));
+    ui.set_lyrics_synced(true);
+    view.set_lines(lines, true);
 }
 
 #[test]
@@ -34,15 +54,14 @@ fn lyrics_follow_seek_and_close_in_both_themes_and_window_sizes() {
     ui.set_lyrics_motion_enabled(false);
     ui.set_track_title("A long song title for the lyrics panel".into());
     ui.set_track_artist("Artist name".into());
-    ui.set_lyrics_lines(ModelRc::new(VecModel::from(
-        (0..40)
-            .map(|i| LyricRow {
-                text: format!("Lyric line {i}: some words to follow").into(),
-                word_timed: true,
-                break_before: false,
-            })
-            .collect::<Vec<_>>(),
-    )));
+    let view = LyricsView::install(&ui);
+    let lines = (0..40)
+        .map(|i| {
+            let text = format!("Lyric line {i}: some words to follow");
+            sung(&text, f64::from(i) * 4000.0, 500.0)
+        })
+        .collect();
+    show(&ui, &view, lines);
     ui.set_lyrics_status("Synced lyrics".into());
     ui.set_lyrics_source("Source: native test fixture".into());
     ui.set_lyrics_synced(true);
@@ -59,32 +78,26 @@ fn lyrics_follow_seek_and_close_in_both_themes_and_window_sizes() {
     ] {
         ui.set_light_mode(light);
         ui.set_lyrics_open(true);
-        ui.set_lyrics_active(0);
+        view.set_position(0.0, false);
         draw(&window, width, height, "initial");
-        ui.set_lyrics_active(25);
-        sing(&ui, "Lyric line 25: some words to follow", 0.0);
+        view.set_position(100_000.0, false);
         let unlit = draw(&window, width, height, "before-word");
-        sing(&ui, "Lyric line 25: some words to follow", 3.0);
+        view.set_position(101_500.0, false);
         let pixels = draw(&window, width, height, if light { "light" } else { "dark" });
         assert!(
             pixels != unlit,
-            "The timed prefix must change the rendered lyric"
+            "The timed words must change the rendered lyric"
         );
-        // The active line must have been scrolled into view, not left below
-        // the viewport. Restrict the probe to the full-page lyrics surface.
-        let background = if light {
-            Rgb8Pixel::new(105, 49, 67)
-        } else {
-            Rgb8Pixel::new(255, 247, 250)
-        };
+        // The line being sung must have been scrolled into view: the strongest
+        // ink on the page is where its first words are.
         let left = ((width as usize).saturating_sub(1140) / 2) + 30;
-        let (x, y) = (110..height as usize - 110)
-            .find_map(|y| {
-                (left..left + 140)
-                    .find(|x| pixels[y * width as usize + x] == background)
-                    .map(|x| (x, y))
-            })
-            .expect("Current lyric did not scroll into view");
+        let strength = |p: Rgb8Pixel| if light { 255 - p.g } else { p.g };
+        // Below the page's own header.
+        let top = if height < 500 { 100 } else { 190 };
+        let (x, y) = (top..height as usize - 120)
+            .flat_map(|y| (left + 20..left + 140).map(move |x| (x, y)))
+            .max_by_key(|(x, y)| strength(pixels[y * width as usize + x]))
+            .unwrap();
         selected.set(-1);
         click(&ui, x as f32, y as f32);
         assert_eq!(
@@ -114,98 +127,130 @@ fn lyrics_follow_seek_and_close_in_both_themes_and_window_sizes() {
 }
 
 #[test]
-fn breaks_show_dots_that_light_up_and_held_words_glow_past_their_letters() {
+fn dots_light_up_words_rise_and_glow_and_a_paused_page_rests() {
     let (window, ui) = stepped_app();
-    let lines = [
-        ("Baby, I like your style", false),
-        (
-            "Grips on your waist, front way, back way, and a line that has to wrap",
-            true,
-        ),
-        ("You know that I don't play", false),
-        ("Streets not safe, but I never run away", false),
-        ("Even when I'm away", true),
-        ("Tell me when you get this on your way", false),
-    ];
-    ui.set_lyrics_lines(ModelRc::new(VecModel::from(
-        lines
-            .map(|(text, break_before)| LyricRow {
-                text: text.into(),
-                word_timed: true,
-                break_before,
-            })
-            .to_vec(),
-    )));
+    let view = LyricsView::install(&ui);
+    show(
+        &ui,
+        &view,
+        vec![
+            sung("Baby I like your style", 6000.0, 400.0),
+            sung("Grips on your waaaist front way back way", 8100.0, 1200.0),
+            sung("You know that I do not play", 18000.0, 400.0),
+        ],
+    );
     ui.set_track_title("Lyrics fixture".into());
-    ui.set_lyrics_synced(true);
-    ui.set_lyrics_gap_next(1);
-    ui.set_lyrics_gap_end(4000.0);
-    // Paused, the page shows exactly the position it is given.
-    ui.set_paused(true);
     ui.set_lyrics_open(true);
     ui.show().unwrap();
-    // Opens in the middle of a break, already scrolled to its dots.
-    let mut shown = Vec::new();
-    for (name, passed) in [("start", 0.0), ("middle", 0.5), ("end", 1.0)] {
-        ui.set_lyrics_position(passed * 4000.0);
-        draw(&window, 1140, 800, "settling");
-        crate::support::advance_ms(700);
-        shown.push(draw(&window, 1140, 800, &format!("dots-{name}")));
-    }
-    let lit = |pixels: &[Rgb8Pixel]| {
-        (300..500)
-            .flat_map(|y| (20..160).map(move |x| y * 1140 + x))
-            .filter(|&i| pixels[i].r > 240)
+    // Plays from `from` for a second, then shows the page there.
+    let play = |from: f64, name: &str| {
+        ui.set_paused(false);
+        view.set_position(from, true);
+        for _ in 0..60 {
+            crate::support::advance_ms(16);
+            slint::platform::update_timers_and_animations();
+            window.draw_if_needed(|_| {});
+        }
+        draw(&window, 1140, 800, name)
+    };
+    let bright = |pixels: &[Rgb8Pixel], over: u8| {
+        pixels[1140 * 190..1140 * 690]
+            .iter()
+            .filter(|p| p.r > over)
             .count()
     };
-    let lit: Vec<_> = shown.iter().map(|pixels| lit(pixels)).collect();
-    assert!(
-        lit[0] == 0 && lit[1] > 100 && lit[2] > lit[1] * 2,
-        "{lit:?}"
-    );
+    draw(&window, 1140, 800, "settling");
+    let dots: Vec<_> = [(0.0, "start"), (1800.0, "middle"), (4200.0, "end")]
+        .map(|(at, name)| bright(&play(at, &format!("dots-{name}")), 200))
+        .into();
+    assert!(dots[0] < dots[1] && dots[1] < dots[2], "{dots:?}");
 
-    ui.set_lyrics_gap_next(-1);
-    ui.set_lyrics_active(1);
-    for (name, sung, light) in [
-        ("held", 3.5, false),
-        ("wrapped", 11.5, false),
-        ("light", 11.5, true),
-    ] {
-        ui.set_light_mode(light);
-        sing(&ui, lines[1].0, sung);
-        draw(&window, 1140, 800, "settling");
-        crate::support::advance_ms(700);
-        let pixels = draw(&window, 1140, 800, &format!("word-{name}"));
-        if name == "held" {
-            ui.set_lyrics_motion_enabled(false);
-            crate::support::advance_ms(700);
-            let still = draw(&window, 1140, 800, "word-still");
-            assert!(pixels != still, "Motion on must light up a held word");
-            ui.set_lyrics_motion_enabled(true);
+    // The held word is lit in part, and its glow reaches past the letters.
+    let held = play(11900.0, "word-held");
+    ui.set_lyrics_motion_enabled(false);
+    let still = play(11900.0, "word-still");
+    assert!(held != still, "Motion must move and light a held word");
+    ui.set_lyrics_motion_enabled(true);
+
+    // Between reports of the position the words move on by themselves.
+    let first = play(13000.0, "playing");
+    crate::support::advance_ms(90);
+    assert!(draw(&window, 1140, 800, "later") != first);
+
+    // Paused, everything settles and no more frames are asked for.
+    ui.set_paused(true);
+    view.set_position(13500.0, false);
+    for _ in 0..400 {
+        crate::support::advance_ms(16);
+        slint::platform::update_timers_and_animations();
+        window.draw_if_needed(|_| {});
+    }
+    assert!(!ui.global::<LyricsCanvas>().get_moving());
+    let paused = draw(&window, 1140, 800, "paused");
+    crate::support::advance_ms(500);
+    assert!(draw(&window, 1140, 800, "paused") == paused);
+}
+
+#[test]
+fn the_canvas_follows_seeks_and_handles_any_text() {
+    let mut canvas = Canvas::default();
+    canvas.resize(600, 400, 1.0);
+    let pictures = |canvas: &mut Canvas, path: &[f64]| {
+        for &at in path {
+            canvas.frame(at, 0.016);
+        }
+        // Let the page finish gliding, with the song standing still.
+        for _ in 0..600 {
+            canvas.frame(path[path.len() - 1], 0.016);
+        }
+        assert!(!canvas.moving());
+        canvas.light().0.to_vec()
+    };
+    let lines = vec![
+        sung("One two three", 1000.0, 300.0),
+        sung("Four five six", 2000.0, 1500.0),
+        sung("Seven eight", 12000.0, 300.0),
+    ];
+    canvas.set_lines(lines.clone(), true);
+    let straight = pictures(&mut canvas, &[2700.0]);
+    assert!(straight.iter().any(|&light| light > 200));
+    // Seeking back from later on leaves nothing behind.
+    let back = pictures(&mut canvas, &[12100.0, 12116.0, 2700.0]);
+    let far = straight
+        .iter()
+        .zip(&back)
+        .filter(|(a, b)| a.abs_diff(**b) > 3)
+        .count();
+    assert_eq!(far, 0);
+    // A place for every line, one below the other.
+    let places = canvas.places();
+    assert!(places
+        .windows(2)
+        .all(|p| p[0].top + p[0].height <= p[1].top));
+
+    // Right to left, combining, without spaces, emoji, empty, and endless words.
+    let odd = [
+        "\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd}",
+        "\u{645}\u{631}\u{62d}\u{628}\u{627}",
+        "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947}",
+        "\u{541b}\u{306e}\u{58f0}\u{304c}",
+        "\u{1f30a} wave",
+        "",
+        &"a".repeat(300),
+    ];
+    for synced in [true, false] {
+        let lines = odd
+            .iter()
+            .enumerate()
+            .map(|(i, text)| sung(text, i as f64 * 2000.0, 1200.0))
+            .collect();
+        canvas.set_lines(lines, synced);
+        for at in 0..20 {
+            canvas.frame(f64::from(at) * 700.0, 0.016);
         }
     }
-    // Letters keep their weight and place: only their colour changes.
-    ui.set_light_mode(false);
-    ui.set_lyrics_motion_enabled(false);
-    let ink = |sung| {
-        sing(&ui, lines[1].0, sung);
-        crate::support::advance_ms(700);
-        draw(&window, 1140, 800, "settling")
-    };
-    let (before, during, after) = (ink(3.0), ink(3.5), ink(4.0));
-    for ((a, b), c) in before.iter().zip(&during).zip(&after) {
-        assert!(a.r <= b.r && b.r <= c.r, "{a:?} {b:?} {c:?}");
-    }
-    // Playing, the fill advances by itself between position updates.
-    ui.set_lyrics_motion_enabled(true);
-    ui.set_paused(false);
-    sing(&ui, lines[1].0, 3.2);
-    let first = draw(&window, 1140, 800, "settling");
-    crate::support::advance_ms(300);
-    let later = draw(&window, 1140, 800, "settling");
-    let light = |p: &[Rgb8Pixel]| p.iter().map(|p| p.r as u64).sum::<u64>();
-    assert!(
-        light(&later) > light(&first),
-        "The fill waited for an update"
-    );
+    canvas.resize(1, 1, 2.0);
+    canvas.frame(0.0, 0.016);
+    canvas.resize(0, 0, 1.0);
+    canvas.frame(0.0, 0.016);
 }

@@ -37,14 +37,10 @@ export struct RecommendationRow {
     shelf: string,
 }
 
-// `break-before`: an instrumental break precedes the line, so it gets dots.
-export struct LyricRow { text: string, word-timed: bool, break-before: bool }
+export struct LyricRow { text: string, word-timed: bool }
 
-// One word of the line being sung, timed in milliseconds. `phase` is 0 before
-// it, 1 around it and 2 after it, so only the word being sung follows the clock.
-// `emphasis` is how long it is held (0 to 1). `spaced` is false for scripts that
-// do not put spaces between words.
-export struct LyricWord { text: string, start: float, end: float, phase: int, emphasis: float, spaced: bool }
+// Where a lyric line is, in device pixels, before scrolling.
+export struct LyricPlace { top: float, height: float }
 
 export struct HomeBrowseRow { start: int, count: int, title: string, layout: string }
 

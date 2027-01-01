@@ -6,7 +6,9 @@ use slint::{
 };
 use std::{cell::RefCell, rc::Rc};
 use tide_music::{
+    lyrics_canvas::{Line, TimedWord},
     lyrics_effects::{Backdrop, BACKDROP_BYTES},
+    lyrics_view::LyricsView,
     AppWindow, LyricRow,
 };
 
@@ -99,9 +101,12 @@ fn repeated_open_mini_minimize_and_close_release_view_resources() {
     let backdrop = Rc::new(RefCell::new(Backdrop::default()));
     let weak = ui.as_weak();
     let released = backdrop.clone();
+    let view = LyricsView::install(&ui);
+    let closed = view.clone();
     ui.on_lyrics_visibility_changed(move |visible| {
         if !visible {
             released.borrow_mut().clear();
+            closed.clear();
             if let Some(ui) = weak.upgrade() {
                 tide_music::lyrics_effects::release_ui(&ui);
             }
@@ -135,16 +140,34 @@ fn repeated_open_mini_minimize_and_close_release_view_resources() {
                 .map(|i| LyricRow {
                     text: format!("Synthetic line {i} for lifecycle testing").into(),
                     word_timed: false,
-                    break_before: i % 10 == 0,
                 })
                 .collect::<Vec<_>>(),
         )));
+        view.set_lines(
+            (0..100)
+                .map(|i| {
+                    let start = f64::from(i) * 4000.0;
+                    Line {
+                        text: format!("Synthetic {i}"),
+                        start,
+                        end: start + 4000.0,
+                        words: vec![TimedWord {
+                            text: "Synthetic".into(),
+                            start,
+                            end: start + 2000.0,
+                            joined: false,
+                        }],
+                    }
+                })
+                .collect(),
+            true,
+        );
         ui.set_lyrics_synced(true);
-        ui.set_lyrics_active(12);
+        view.set_position(48_500.0, false);
         render(&window, &mut pixels);
         if cycle == 0 {
             ui.set_lyrics_motion_enabled(false);
-            ui.set_lyrics_active(25);
+            view.set_position(100_500.0, false);
             support::advance_ms(450);
             render(&window, &mut pixels);
             let stopped = pixels.clone();

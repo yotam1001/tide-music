@@ -1,5 +1,5 @@
 import { AboutSlint, Button, ComboBox, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
-import { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, LyricWord, HomeBrowseRow } from "model.slint";
+import { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, HomeBrowseRow } from "model.slint";
 import { ControlMotion, Theme, LayoutMetrics, TideSlider, LibraryButton, LibraryTab, NavigationButton, EqualizerBars, PreferenceRow } from "theme.slint";
 import { Cover, PlaylistTile, SkeletonRows, SkeletonGrid, SkeletonHome, EmptyState, ArtistLink, SongRow, LibraryEntry, HomeCard, UpdateAction, SidebarCollection, QuickTile, MixHero, TideField, PinnedTile, CollectionArt, BrowseTile, MoodChip, RatingButton, SongActions } from "components.slint";
 import { QueueDrawer } from "queue.slint";
@@ -7,9 +7,9 @@ import { SettingsPage, SettingsIcons, SettingsTheme, SettingsNavItem, SettingsRa
 import { PlayerBar } from "player.slint";
 import { LyricsPage } from "lyrics.slint";
 
-export { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, LyricWord, HomeBrowseRow, MenuAction } from "model.slint";
+export { TrackRow, JamMemberRow, ArtistRow, PlaylistRow, RecommendationRow, LyricRow, HomeBrowseRow, MenuAction } from "model.slint";
 export { ControlMotion, Theme, LayoutMetrics } from "theme.slint";
-export { LyricsBackdrop } from "lyrics.slint";
+export { LyricsBackdrop, LyricsCanvas } from "lyrics.slint";
 export { SettingsPage } from "settings.slint";
 export { SongActions } from "components.slint";
 
@@ -159,14 +159,6 @@ export component AppWindow inherits Window {
     out property <bool> lyrics-wanted: root.lyrics-presented || root.now-playing-presented;
     changed lyrics-wanted => { root.lyrics-visibility-changed(root.lyrics-wanted); }
     in property <[LyricRow]> lyrics-lines;
-    // The words of the active line, when it has word timing.
-    in property <[LyricWord]> lyrics-words;
-    // The next line during an instrumental gap; -1 otherwise.
-    in property <int> lyrics-gap-next: -1;
-    // When that gap begins and ends, and the song's position, in milliseconds.
-    in property <float> lyrics-gap-start;
-    in property <float> lyrics-gap-end;
-    in property <float> lyrics-position;
     in property <int> lyrics-active: -1;
     in property <bool> lyrics-synced;
     in property <string> lyrics-status: "Play a YouTube Music song to see its lyrics.";
@@ -1946,7 +1938,7 @@ export component AppWindow inherits Window {
 
                 if root.lyrics-presented : LyricsPage {
                     width: parent.width; height: parent.height;
-                    light-mode: root.light-mode; lines: root.lyrics-lines; active: root.lyrics-active; words: root.lyrics-words; gap-next: root.lyrics-gap-next; gap-start: root.lyrics-gap-start; gap-end: root.lyrics-gap-end; position: root.lyrics-position;
+                    light-mode: root.light-mode; lines: root.lyrics-lines; active: root.lyrics-active;
                     synced: root.lyrics-synced; status: root.lyrics-status; source: root.lyrics-source;
                     song: root.track-title; artist: root.track-artist; seek-enabled: !root.jam-guest;
                     effects-active: root.lyrics-effects-active; motion-enabled: root.lyrics-motion-enabled;

@@ -1,5 +1,9 @@
 //! On-demand lyrics. One cancellable worker, one song, no disk cache.
 use super::*;
+use tide_music::{
+    lyrics_canvas::{Line, TimedWord, BREAK_MS},
+    lyrics_view::LyricsView,
+};
 use tide_provider::{LyricLine, Response, SavedConnection};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -22,8 +26,7 @@ struct Runtime {
     attempted: bool,
     external_after: Option<Instant>,
     clock: Clock,
-    /// The line whose words are on screen, and those words.
-    sung: Option<(usize, Vec<Word>, Rc<VecModel<LyricWord>>)>,
+    view: Option<LyricsView>,
     backdrop: tide_music::lyrics_effects::Backdrop,
 }
 impl Runtime {
@@ -37,7 +40,9 @@ impl Runtime {
         }
         self.key = None;
         self.lines = Vec::new();
-        self.sung = None;
+        if let Some(view) = &self.view {
+            view.clear();
+        }
         self.attempted = false;
         self.backdrop.clear();
     }
@@ -153,100 +158,42 @@ impl Clock {
     }
 }
 
-/// Choose the line one timer tick ahead, so it is never late.
-const TICK_MS: u64 = 100;
-/// A shorter pause between lines is a breath, not an instrumental break.
-const BREAK_MS: u64 = 2000;
-
-/// When the singing of line `index` stops: its own end, or the empty line that
-/// marks a break. `None` if it simply lasts until the next line.
-fn sung_until(lines: &[LyricLine], index: usize) -> Option<u64> {
-    lines[index].end_ms.or_else(|| {
-        lines
-            .get(index + 1)
-            .filter(|next| next.text.is_empty())
-            .and_then(|next| next.start_ms)
-    })
-}
-
-/// When the instrumental break before line `index` begins, if there is one.
-fn break_before(lines: &[LyricLine], index: usize) -> Option<u64> {
-    let start = lines[index].start_ms?;
-    if lines[index].text.is_empty() {
-        return None;
-    }
-    let begins = match lines[..index]
-        .iter()
-        .rposition(|line| !line.text.is_empty())
-    {
-        Some(previous) => sung_until(lines, previous)?,
-        None => 0,
-    };
-    (start.saturating_sub(begins) >= BREAK_MS).then_some(begins)
-}
-
-/// Where a synced song is: the line being sung or, in a gap, the next line and
-/// when the gap began.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Stage {
-    Nothing,
-    Line(usize),
-    Gap(usize, u64),
-}
-fn stage(lines: &[LyricLine], position: f64) -> Stage {
+/// The line being sung, or the last one until the next starts. Long breaks and
+/// the time before the first line have none.
+fn active_line(lines: &[LyricLine], position: f64) -> i32 {
     if !position.is_finite() || position < 0.0 || lines.first().is_none_or(|l| l.start_ms.is_none())
     {
-        return Stage::Nothing;
+        return -1;
     }
     let now = position * 1000.0;
     let started = lines.partition_point(|l| l.start_ms.unwrap_or(u64::MAX) as f64 <= now);
-    let current = lines[..started].iter().rposition(|l| !l.text.is_empty());
-    if let Some(index) = current {
-        if sung_until(lines, index).is_none_or(|end| now < end as f64) {
-            return Stage::Line(index);
-        }
-    }
-    let next = lines[started..]
-        .iter()
-        .position(|l| !l.text.is_empty())
-        .map(|offset| started + offset);
-    let Some(next) = next else {
-        return Stage::Nothing;
+    let Some(index) = lines[..started].iter().rposition(|l| !l.text.is_empty()) else {
+        return -1;
     };
-    match (break_before(lines, next), current) {
-        (Some(begins), _) => Stage::Gap(next, begins),
-        // Keep the last line lit through a breath instead of blinking.
-        (None, Some(index)) => Stage::Line(index),
-        (None, None) => Stage::Gap(next, 0),
+    let end = sung_until(lines, index);
+    let next = next_start(lines, index);
+    if now < end || next.is_some_and(|next| next - end < BREAK_MS) {
+        index as i32
+    } else {
+        -1
     }
 }
-
-/// A word on screen and when it is sung, in milliseconds.
-#[derive(Clone, Debug, PartialEq)]
-struct Word {
-    text: String,
-    start: f64,
-    end: f64,
-    emphasis: f32,
-    spaced: bool,
+fn next_start(lines: &[LyricLine], index: usize) -> Option<f64> {
+    lines[index + 1..]
+        .iter()
+        .find(|line| !line.text.is_empty())
+        .and_then(|line| line.start_ms)
+        .map(|start| start as f64)
 }
-impl Word {
-    /// Before, around or after the word. The page's own clock may be slightly
-    /// off, so it follows the word from a little before to a little after.
-    fn phase(&self, position: f64) -> i32 {
-        let now = position * 1000.0;
-        if now + 250.0 < self.start {
-            0
-        } else if now < self.end + 250.0 {
-            1
-        } else {
-            2
-        }
-    }
-}
-
-fn visible_chars(text: &str) -> usize {
-    text.chars().filter(|c| !c.is_whitespace()).count()
+/// When a line stops, in milliseconds: its own end, the empty line that marks a
+/// break, or the next line.
+fn sung_until(lines: &[LyricLine], index: usize) -> f64 {
+    let line = &lines[index];
+    let marked = lines.get(index + 1).and_then(|next| next.start_ms);
+    line.end_ms.or(marked).map_or_else(
+        || line.start_ms.unwrap_or(0) as f64 + 5000.0,
+        |ms| ms as f64,
+    )
 }
 
 /// The timed pieces of a line: text, start and end in milliseconds.
@@ -270,88 +217,49 @@ fn pieces(line: &LyricLine) -> impl Iterator<Item = (&str, f64, f64)> {
     })
 }
 
-/// Split a word-timed line into the words to draw. Empty when one of them might
-/// not fit the page: a word cannot wrap, so the whole line is lit instead.
-fn words(line: &LyricLine) -> Vec<Word> {
-    // Chinese, Japanese and similar text has no spaces to wrap at.
+/// A timed piece may be a word, part of one, or several. Cut them at spaces,
+/// sharing out the time by length, and note which ones belong together.
+fn timed_words(line: &LyricLine) -> Vec<TimedWord> {
+    // Chinese, Japanese and similar text has no spaces, and wraps anywhere.
     let wide = |c: char| c >= '\u{2e80}';
-    let spaced = line.text.contains(char::is_whitespace) || !line.text.contains(wide);
-    let parts: Vec<&str> = if spaced {
-        line.text.split_whitespace().collect()
-    } else {
-        pieces(line).map(|(text, ..)| text).collect()
-    };
-    let width = |text: &str| -> usize { text.chars().map(|c| 1 + usize::from(wide(c))).sum() };
-    if line.words.is_empty() || parts.iter().any(|part| width(part) > 24) {
-        return Vec::new();
+    let mut words: Vec<TimedWord> = Vec::new();
+    for (piece, begins, ends) in pieces(line) {
+        if let (Some(last), Some(first)) = (words.last_mut(), piece.chars().next()) {
+            last.joined &= !first.is_whitespace() && !last.text.ends_with(wide) && !wide(first);
+        }
+        let parts: Vec<&str> = piece.split_whitespace().collect();
+        let total = parts.iter().map(|part| part.chars().count()).sum::<usize>() as f64;
+        let mut at = 0.0;
+        for (i, part) in parts.iter().enumerate() {
+            let length = part.chars().count() as f64;
+            let time = |share: f64| begins + (ends - begins).max(0.0) * share / total;
+            words.push(TimedWord {
+                text: (*part).to_owned(),
+                start: time(at),
+                end: time(at + length),
+                joined: i + 1 == parts.len() && !piece.ends_with(char::is_whitespace),
+            });
+            at += length;
+        }
     }
-    let mut from = 0.0;
-    parts
-        .into_iter()
-        .map(|text| {
-            let length = visible_chars(text) as f64;
-            // Timing may cover syllables or several words at once.
-            let (mut at, mut start, mut end) = (0.0, None, 0.0);
-            for (piece, begins, ends) in pieces(line) {
-                let count = visible_chars(piece) as f64;
-                let (first, last) = (f64::max(from, at), f64::min(from + length, at + count));
-                if last > first {
-                    let time = |char: f64| begins + (ends - begins).max(0.0) * (char - at) / count;
-                    start.get_or_insert(time(first));
-                    end = time(last);
-                }
-                at += count;
-            }
-            from += length;
-            let start = start.unwrap_or(end);
-            Word {
-                text: text.to_owned(),
-                start,
-                end,
-                // Quick words pass without a glow.
-                emphasis: ((end - start - 250.0) / 650.0).clamp(0.0, 1.0) as f32,
-                spaced,
-            }
+    if let Some(last) = words.last_mut() {
+        last.joined = false;
+    }
+    words
+}
+fn canvas_lines(lines: &[LyricLine], synced: bool) -> Vec<Line> {
+    (0..lines.len())
+        .map(|index| Line {
+            text: lines[index].text.clone(),
+            start: lines[index].start_ms.unwrap_or(0) as f64,
+            end: if synced {
+                sung_until(lines, index)
+            } else {
+                0.0
+            },
+            words: timed_words(&lines[index]),
         })
         .collect()
-}
-
-/// Publish the words of the active line, then only phases that change.
-fn show_words(r: &mut Runtime, ui: &AppWindow, active: Option<usize>, position: f64) {
-    let Some((index, line)) = active.and_then(|i| r.lines.get(i).map(|line| (i, line))) else {
-        if r.sung.take().is_some() {
-            ui.set_lyrics_words(ModelRc::default());
-        }
-        return;
-    };
-    if let Some((shown, words, model)) = &r.sung {
-        if *shown == index {
-            for (row, word) in words.iter().enumerate() {
-                let phase = word.phase(position);
-                if let Some(mut data) = model.row_data(row).filter(|data| data.phase != phase) {
-                    data.phase = phase;
-                    model.set_row_data(row, data);
-                }
-            }
-            return;
-        }
-    }
-    let words = words(line);
-    let model = Rc::new(VecModel::from(
-        words
-            .iter()
-            .map(|word| LyricWord {
-                text: word.text.clone().into(),
-                start: word.start as f32,
-                end: word.end as f32,
-                phase: word.phase(position),
-                emphasis: word.emphasis,
-                spaced: word.spaced,
-            })
-            .collect::<Vec<_>>(),
-    ));
-    ui.set_lyrics_words(model.clone().into());
-    r.sung = Some((index, words, model));
 }
 
 fn clear(ui: &AppWindow) {
@@ -360,7 +268,10 @@ fn clear(ui: &AppWindow) {
 
 pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
     tide_music::lyrics_effects::install(ui);
-    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let runtime = Rc::new(RefCell::new(Runtime {
+        view: Some(LyricsView::install(ui)),
+        ..Runtime::default()
+    }));
     {
         let runtime = runtime.clone();
         let weak = ui.as_weak();
@@ -381,7 +292,9 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
             if r.worker.is_none() {
                 r.attempted = false;
                 r.lines = Vec::new();
-                r.sung = None;
+                if let Some(view) = &r.view {
+                    view.clear();
+                }
                 // `clear` drops the page's backdrop; publish it again.
                 r.backdrop.clear();
                 if let Some(ui) = weak.upgrade() {
@@ -429,7 +342,7 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
         let weak = ui.as_weak();
         timer.start(
             slint::TimerMode::Repeated,
-            Duration::from_millis(TICK_MS),
+            Duration::from_millis(100),
             move || {
                 let Some(ui) = weak.upgrade() else {
                     return;
@@ -551,14 +464,15 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
                                 ui.set_lyrics_lines(ModelRc::new(VecModel::from(
                                     lines
                                         .iter()
-                                        .enumerate()
-                                        .map(|(index, l)| LyricRow {
+                                        .map(|l| LyricRow {
                                             text: l.text.clone().into(),
                                             word_timed: !l.words.is_empty(),
-                                            break_before: break_before(&lines, index).is_some(),
                                         })
                                         .collect::<Vec<_>>(),
                                 )));
+                                if let Some(view) = &r.view {
+                                    view.set_lines(canvas_lines(&lines, synced), synced);
+                                }
                                 r.lines = lines;
                             }
                             _ => ui.set_lyrics_status("Couldn’t load lyrics. Try again.".into()),
@@ -626,34 +540,11 @@ pub fn install(state: &Rc<RefCell<State>>, ui: &AppWindow) -> Lyrics {
                             let at = r.clock.read(p.generation, p.position, running, now);
                             (at, running)
                         });
-                    let ahead = if running {
-                        TICK_MS as f64 / 1000.0
-                    } else {
-                        0.0
-                    };
-                    let (active, gap, begins) = match stage(&r.lines, position + ahead) {
-                        Stage::Nothing => (-1, -1, 0),
-                        Stage::Line(index) => (index as i32, -1, 0),
-                        Stage::Gap(next, begins) => (-1, next as i32, begins),
-                    };
-                    // Only the lyrics page draws separate words.
-                    let sung = usize::try_from(active)
-                        .ok()
-                        .filter(|_| ui.get_lyrics_presented());
-                    show_words(&mut r, &ui, sung, position);
-                    if position.is_finite() {
-                        ui.set_lyrics_position((position * 1000.0) as f32);
-                    }
-                    if let Some(ends) = usize::try_from(gap)
-                        .ok()
-                        .and_then(|next| r.lines.get(next))
-                        .and_then(|line| line.start_ms)
-                    {
-                        ui.set_lyrics_gap_start(begins as f32);
-                        ui.set_lyrics_gap_end(ends as f32);
-                    }
-                    if ui.get_lyrics_gap_next() != gap {
-                        ui.set_lyrics_gap_next(gap);
+                    let active = active_line(&r.lines, position);
+                    if let Some(view) = r.view.as_ref().filter(|_| position.is_finite()) {
+                        if ui.get_lyrics_presented() {
+                            view.set_position(position * 1000.0, running);
+                        }
                     }
                     if ui.get_lyrics_active() != active {
                         ui.set_lyrics_active(active);
@@ -785,26 +676,21 @@ mod tests {
             line(Some(5000), ""),
             line(Some(7000), "Next"),
         ];
-        assert_eq!(stage(&lines, 0.5), Stage::Gap(0, 0));
-        assert_eq!(stage(&lines, 1.0), Stage::Line(0));
-        assert_eq!(stage(&lines, 6.0), Stage::Gap(2, 5000));
-        assert_eq!(stage(&lines, 7.0), Stage::Line(2));
-        assert_eq!(stage(&lines, 2.0), Stage::Line(0));
-        assert_eq!(stage(&lines, f64::NAN), Stage::Nothing);
-        assert_eq!(stage(&[line(None, "Plain")], 10.0), Stage::Nothing);
-        let ends = |end| LyricLine {
-            end_ms: Some(end),
+        assert_eq!(active_line(&lines, 0.5), -1);
+        assert_eq!(active_line(&lines, 1.0), 0);
+        assert_eq!(active_line(&lines, 6.0), 0, "A breath is not a break");
+        assert_eq!(active_line(&lines, 7.0), 2);
+        assert_eq!(active_line(&lines, f64::NAN), -1);
+        assert_eq!(active_line(&[line(None, "Plain")], 10.0), -1);
+        let ended = LyricLine {
+            end_ms: Some(1500),
             ..line(Some(1000), "Finished line")
         };
-        assert_eq!(stage(&[ends(1500)], 1.6), Stage::Nothing);
-        // A breath keeps the line lit; a long pause is a break.
-        let next = || line(Some(4000), "Next");
-        assert_eq!(stage(&[ends(3500), next()], 3.7), Stage::Line(0));
-        assert_eq!(stage(&[ends(1500), next()], 2.75), Stage::Gap(1, 1500));
-        assert_eq!(break_before(&[ends(3500), next()], 1), None);
-        // Without an end or an empty line there is no telling.
-        assert_eq!(break_before(&[line(Some(0), "a"), next()], 1), None);
-        assert_eq!(break_before(&[next()], 0), Some(0));
+        assert_eq!(active_line(&[ended.clone()], 1.6), -1);
+        assert_eq!(active_line(&[ended, line(Some(9000), "Next")], 1.6), -1);
+        // The canvas gets an end for every line.
+        let ends: Vec<_> = canvas_lines(&lines, true).iter().map(|l| l.end).collect();
+        assert_eq!(ends, [5000.0, 7000.0, 12000.0]);
     }
     #[test]
     fn the_clock_counts_between_reports_and_follows_seeks_and_pauses() {
@@ -835,27 +721,39 @@ mod tests {
         }
     }
     #[test]
-    fn words_take_their_time_from_syllables_and_scripts_without_spaces() {
-        let times = |line: &LyricLine| -> Vec<(f64, f64)> {
-            words(line).iter().map(|w| (w.start, w.end)).collect()
+    fn timings_are_cut_into_words_and_joined_syllables() {
+        let cut = |line: &LyricLine| -> Vec<(String, f64, f64, bool)> {
+            timed_words(line)
+                .into_iter()
+                .map(|w| (w.text, w.start, w.end, w.joined))
+                .collect()
         };
-        // "He" and "llo " are timed apart but drawn as one word.
-        let sung = timed("Hello there", 4000, &[(1000, 2), (2000, 6), (3000, 11)]);
-        assert_eq!(times(&sung), [(1000.0, 3000.0), (3000.0, 4000.0)]);
-        // One timing can cover two words.
-        let pair = timed("ab cd", 2000, &[(1000, 5)]);
-        assert_eq!(times(&pair), [(1000.0, 1500.0), (1500.0, 2000.0)]);
-        let phases: Vec<_> = [0.5, 1.2, 9.0].map(|at| words(&pair)[0].phase(at)).into();
-        assert_eq!(phases, [0, 1, 2]);
-        // A held word glows; a quick one does not.
-        let paced = words(&timed("Go home", 3000, &[(1000, 3), (1200, 7)]));
-        assert_eq!((paced[0].emphasis, paced[1].emphasis), (0.0, 1.0));
+        let word = |text: &str, start, end, joined| (text.to_owned(), start, end, joined);
+        // "He" and "llo " are two syllables of one word.
+        assert_eq!(
+            cut(&timed(
+                "Hello there",
+                4000,
+                &[(1000, 2), (2000, 6), (3000, 11)]
+            )),
+            [
+                word("He", 1000.0, 2000.0, true),
+                word("llo", 2000.0, 3000.0, false),
+                word("there", 3000.0, 4000.0, false),
+            ]
+        );
+        // One timing can cover two words, and a space can start a piece.
+        assert_eq!(
+            cut(&timed("ab cd ef", 3000, &[(1000, 5), (2000, 8)])),
+            [
+                word("ab", 1000.0, 1500.0, false),
+                word("cd", 1500.0, 2000.0, false),
+                word("ef", 2000.0, 3000.0, false),
+            ]
+        );
         let japanese = timed("君の声", 4000, &[(1000, 3), (2000, 6), (3000, 9)]);
-        assert_eq!(words(&japanese).len(), 3);
-        assert!(!words(&japanese)[0].spaced);
-        // Too long to fit a line by itself: light the whole line instead.
-        assert!(words(&timed(&"a".repeat(40), 2000, &[(1000, 40)])).is_empty());
-        assert!(words(&line(Some(0), "No word timing")).is_empty());
+        assert!(timed_words(&japanese).iter().all(|word| !word.joined));
+        assert!(timed_words(&line(Some(0), "No word timing")).is_empty());
     }
     #[test]
     fn rejects_oversized_mixed_and_unordered_timings() {

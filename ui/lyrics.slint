@@ -1,6 +1,5 @@
 // Full-screen lyrics.
-import { ScrollView } from "std-widgets.slint";
-import { LyricRow, LyricWord } from "model.slint";
+import { LyricRow, LyricPlace } from "model.slint";
 import { Theme, LibraryButton } from "theme.slint";
 import { EmptyState } from "components.slint";
 
@@ -11,100 +10,24 @@ export global LyricsBackdrop {
     pure callback compose(image, color, bool, float, float, float) -> image;
 }
 
-// A word of the line being sung. The fill crosses it with a soft edge and a held
-// word glows. The letters never move, and no pixel of them is painted twice:
-// the renderer places text on whole pixels, so moving it would stutter, and
-// painting the fill over the quiet letters would make them look heavier.
-component SungWord inherits Rectangle {
-    in property <LyricWord> word;
-    in property <float> sung;
-    in property <length> size;
-    in property <color> ink;
-    in property <color> quiet-ink;
-    in property <bool> glows;
-    property <bool> singing: root.sung > 0 && root.sung < 1;
-    property <length> feather: root.size * 0.7;
-    property <length> front: root.sung * (root.width + root.feather);
-    property <int> steps: 12;
-    // Text widths are rounded up. Measured large, the error is too small to
-    // push the words out of line with the same text drawn in one piece.
-    large := Text { visible: false; text: root.word.text; font-size: root.size * 8; font-weight: 750; }
-    width: large.preferred-width / 8;
-    height: letters.preferred-height;
-    // The renderer has no blur: faint copies around the word add up to one.
-    if root.glows && root.singing : Rectangle {
-        property <float> strength: sin(root.sung * 180deg) * root.word.emphasis;
-        x: -10px; y: -10px; width: root.width + 20px; height: root.height + 20px;
-        for ring in 2 : Rectangle {
-            for spoke in 8 : Text {
-                x: 10px + cos(spoke * 45deg + ring * 22.5deg) * (3px + ring * 3px);
-                y: 10px + sin(spoke * 45deg + ring * 22.5deg) * (3px + ring * 3px);
-                text: root.word.text; font-size: root.size; font-weight: 750;
-                color: root.ink.with-alpha((ring == 0 ? 0.045 : 0.03) * strength);
-            }
-        }
-    }
-    letters := Text {
-        x: 0px; y: 0px; visible: !root.singing;
-        text: root.word.text; font-size: root.size; font-weight: 750;
-        color: root.sung >= 1 ? root.ink : root.quiet-ink;
-    }
-    // Slices side by side: sung, the soft edge in steps, not sung yet.
-    for step in root.singing ? root.steps + 2 : 0 : Rectangle {
-        x: step == 0 ? 0px : step > root.steps ? clamp(root.front, 0px, root.width)
-            : clamp(root.front - root.feather * (root.steps + 1 - step) / root.steps, 0px, root.width);
-        width: (step == 0 ? clamp(root.front - root.feather, 0px, root.width) : step > root.steps ? root.width
-            : clamp(root.front - root.feather * (root.steps - step) / root.steps, 0px, root.width)) - self.x;
-        y: 0px; height: root.height; clip: true;
-        Text {
-            x: -parent.x; y: 0px; text: root.word.text; font-size: root.size; font-weight: 750;
-            color: root.ink.mix(root.quiet-ink, clamp(1 - step / (root.steps + 1), 0, 1));
-        }
-    }
-}
-
-// Three dots that light up one after another across an instrumental break.
-component BreakDots inherits Rectangle {
-    in property <float> progress;
-    in property <bool> current;
-    in property <length> size;
-    in property <color> ink;
-    in property <bool> glows;
-    in property <bool> lively;
-    for dot in 3 : light := Rectangle {
-        property <float> lit: clamp(root.progress * 3 - dot, 0, 1);
-        // Eased at both ends, unlike a plain half wave.
-        property <float> lift: root.lively && self.lit < 1 ? (1 - cos(self.lit * 360deg)) / 2 : 0;
-        x: dot * root.size * 1.55; y: (parent.height - self.height) / 2;
-        width: root.size; height: root.size;
-        if root.glows && light.lit > 0 : Rectangle {
-            width: root.size * 2.2; height: self.width; border-radius: self.width / 2;
-            background: @radial-gradient(circle, root.ink.with-alpha(0.4 * light.lit) 0%, root.ink.with-alpha(0.12 * light.lit) 45%, root.ink.with-alpha(0) 70%);
-        }
-        // A path, because rectangles move and grow by whole pixels.
-        Path {
-            property <float> radius: 20 + 4 * light.lit;
-            property <float> level: 50 - 16 * light.lift;
-            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-            width: root.size * 2; height: root.size * 2;
-            viewbox-width: 100; viewbox-height: 100;
-            fill: root.ink.with-alpha(root.current ? 0.35 + 0.65 * light.lit : 0.2);
-            MoveTo { x: 50 - radius; y: level; }
-            ArcTo { x: 50 + radius; y: level; radius-x: radius; radius-y: radius; sweep: true; }
-            ArcTo { x: 50 - radius; y: level; radius-x: radius; radius-y: radius; sweep: true; }
-            Close { }
-        }
-    }
+// The moving text, painted by `lyrics_canvas.rs`. This renderer cannot scale or
+// blur text or move it by less than a pixel, so the page shows pictures of it,
+// in bands so that a word being sung repaints only its own part of the page.
+export global LyricsCanvas {
+    in property <[image]> bands;
+    in property <[LyricPlace]> places;
+    in property <float> scrolled;
+    // Something is still on its way, even with the song paused.
+    in-out property <bool> moving;
+    // (time in ms, width, height, device pixels per pixel, light theme, motion,
+    // following, line under the pointer). Sizes are in device pixels.
+    callback frame(float, float, float, float, bool, bool, bool, int);
+    callback scroll(float);
 }
 
 export component LyricsPage inherits Rectangle {
     in property <bool> light-mode;
     in property <[LyricRow]> lines;
-    in property <[LyricWord]> words;
-    in property <int> gap-next: -1;
-    in property <float> gap-start;
-    in property <float> gap-end;
-    in property <float> position;
     in property <int> active: -1;
     in property <bool> synced;
     in property <bool> seek-enabled;
@@ -129,46 +52,22 @@ export component LyricsPage inherits Rectangle {
     callback close;
     callback retry;
     callback seek-line(int);
-    // The line being sung or, between lines, the one that comes next.
-    private property <int> focus-index: root.active >= 0 ? root.active : root.gap-next;
-    // Rows report where the focused one is, once new rows have been laid out.
-    private property <bool> placed: false;
-    private property <bool> settled: false;
-    private property <length> focus-centre: -1px;
-    private property <length> lyric-size: root.width < 780px ? 27px : 40px;
-    private property <color> sung-ink: root.light-mode ? #693143 : #fff7fa;
-    private property <bool> glides: root.motion-enabled && root.playing;
-    // The song's position arrives about ten times a second. Run on smoothly from
-    // it, correcting small errors little by little so nothing jerks.
-    private property <float> ahead;
-    private property <float> now: root.glides ? animation-tick() / 1ms + root.ahead : root.position;
-    function keep-time(smooth: bool) {
-        if root.glides {
-            if smooth && abs(root.position - animation-tick() / 1ms - root.ahead) < 250 {
-                root.ahead += (root.position - animation-tick() / 1ms - root.ahead) * 0.1;
-            } else {
-                root.ahead = root.position - animation-tick() / 1ms;
-            }
+    private property <int> hovered: -1;
+    // Frames are only asked for while the text moves.
+    private property <bool> ticking: root.lines.length > 0 && (LyricsCanvas.moving || (root.synced && root.playing && root.motion-enabled));
+    private property <float> tick: root.ticking ? animation-tick() / 1ms : -1;
+    function paint() {
+        if root.lines.length > 0 {
+            LyricsCanvas.frame(animation-tick() / 1ms, lyric-view.width / 1phx, lyric-view.height / 1phx, 1px / 1phx, root.light-mode, root.motion-enabled, root.following, root.seek-enabled ? root.hovered : -1);
         }
     }
-    init => { root.keep-time(false); }
-    changed position => { root.keep-time(true); }
-    changed glides => { root.keep-time(false); }
-    function follow-current() {
-        if root.following && root.synced && root.focus-centre >= 0px {
-            lyric-list.content-y = -clamp(root.focus-centre - lyric-list.visible-height / 2, 0px, max(0px, lyric-list.content-height - lyric-list.visible-height));
-        }
-    }
-    changed lines => { root.placed = false; root.settled = false; root.focus-centre = -1px; }
-    changed focus-centre => { root.follow-current(); }
-    Timer {
-        interval: 1ms;
-        running: root.lines.length > 0 && !root.settled;
-        // The first jump to the current line is not worth watching.
-        triggered => { if root.placed { root.settled = true; } else { root.placed = true; } }
-    }
-    space-probe := Text { visible: false; text: "n n"; font-size: root.lyric-size * 8; font-weight: 750; }
-    solid-probe := Text { visible: false; text: "nn"; font-size: root.lyric-size * 8; font-weight: 750; }
+    changed tick => { if root.ticking { root.paint(); } }
+    changed lines => { LyricsCanvas.moving = true; }
+    changed light-mode => { LyricsCanvas.moving = true; }
+    changed motion-enabled => { LyricsCanvas.moving = true; }
+    changed hovered => { LyricsCanvas.moving = true; }
+    changed following => { LyricsCanvas.moving = true; }
+    init => { LyricsCanvas.moving = true; }
     background: Theme.window;
     clip: true;
     callback toggle-motion;
@@ -199,7 +98,7 @@ export component LyricsPage inherits Rectangle {
             LibraryButton { width: 84px; height: 32px; light-mode: root.light-mode; caption: "Back"; leading-icon: "M 20 12 L 4 12 M 10 6 L 4 12 L 10 18"; label: "Back from lyrics"; clicked => { root.close(); } }
             Text { horizontal-stretch: 1; text: "Lyrics"; font-size: 22px; font-weight: 650; color: Theme.text; }
             LibraryButton { width: 86px; height: 30px; caption: root.motion-enabled ? "Motion on" : "Motion off"; active: root.motion-enabled; label: "Toggle lyrics animation"; light-mode: root.light-mode; clicked => { root.toggle-motion(); } }
-            if root.synced && root.lines.length > 0 : LibraryButton { width: 82px; height: 30px; caption: root.following ? "Following" : "Follow"; active: root.following; label: root.following ? "Pause lyrics auto-scroll" : "Follow current lyric line"; light-mode: root.light-mode; clicked => { root.following = !root.following; root.follow-current(); } }
+            if root.synced && root.lines.length > 0 : LibraryButton { width: 82px; height: 30px; caption: root.following ? "Following" : "Follow"; active: root.following; label: root.following ? "Pause lyrics auto-scroll" : "Follow current lyric line"; light-mode: root.light-mode; clicked => { root.following = !root.following; } }
             LibraryButton { width: 32px; height: 32px; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 20 7 L 20 3 M 20 7 L 16 7 M 20 7 A 9 9 0 1 0 21 14"; label: "Retry lyrics"; clicked => { root.retry(); } }
         }
         HorizontalLayout {
@@ -214,94 +113,41 @@ export component LyricsPage inherits Rectangle {
         if !root.short && root.lines.length > 0 : Text { text: root.status; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; color: Theme.muted; }
         Rectangle { height: 1px; background: Theme.outline; }
         if root.lines.length == 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: root.status; detail: ""; }
-        lyric-list := ScrollView {
+        lyric-view := Rectangle {
             visible: root.lines.length > 0;
-            vertical-stretch: 1; accessible-role: list; accessible-label: "Song lyrics";
-            // Long lines wrap, so the list never needs to scroll sideways.
-            horizontal-scrollbar-policy: always-off;
-            content-width: self.visible-width;
-            content-height: lyric-rows.preferred-height;
-            animate content-y { duration: root.motion-enabled && root.settled ? 480ms : 0ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-            changed visible-height => { root.follow-current(); }
-            lyric-rows := VerticalLayout {
-                x: 0px; y: 0px; width: parent.visible-width;
-                alignment: start;
-                // Room for the first and last line to reach the middle.
-                padding-top: root.synced ? max(0px, lyric-list.visible-height / 2 - root.lyric-size) : 0px;
-                padding-bottom: self.padding-top;
-                for line[index] in root.lines : lyric-row := Rectangle {
-                    property <length> dots-height: line.break-before && root.synced ? root.lyric-size * 1.6 : 0px;
-                    property <length> margin: root.lyric-size * 0.3;
-                    property <bool> current: index == root.active;
-                    // Watched, so that it is known while separate words hide the
-                    // line, which can then fade out from fully lit.
-                    property <float> lit: self.current ? 1 : 0;
-                    animate lit { duration: root.motion-enabled ? 350ms : 0ms; easing: ease-in-out; }
-                    changed lit => { }
-                    property <bool> karaoke: self.current && line.word-timed && root.words.length > 0;
-                    property <bool> seekable: root.synced && root.seek-enabled;
-                    property <length> centre: !root.placed || index != root.focus-index ? -1px
-                        : self.y + (self.current ? (self.dots-height + self.height) / 2 : line.break-before ? self.dots-height / 2 : self.height / 2);
-                    changed centre => { if self.centre >= 0px { root.focus-centre = self.centre; } }
-                    // Lines fade out towards the top and bottom of the page.
-                    property <length> middle: self.y + self.height / 2 + lyric-list.content-y;
-                    property <float> nearness: root.synced ? clamp(min(self.middle, lyric-list.visible-height - self.middle) / (root.lyric-size * 2), 0.15, 1) : 1;
-                    property <color> quiet-ink: root.sung-ink.with-alpha(!root.synced ? 0.92
-                        : touch.has-hover && self.seekable ? 0.9
-                        : index < root.focus-index ? (root.light-mode ? 0.66 : 0.42) : (root.light-mode ? 0.74 : 0.55));
-                    // A row away from the page only needs to know its height.
-                    property <bool> near: self.middle > -lyric-list.visible-height && self.middle < 2 * lyric-list.visible-height;
-                    // Whole pixels, so every part of the page scrolls in step.
-                    height: round((self.dots-height + words-text.preferred-height + 2 * self.margin) / 1phx) * 1phx;
-                    if line.break-before && root.synced && lyric-row.near : BreakDots {
-                        x: 20px; y: 0px; width: 100px; height: lyric-row.dots-height;
-                        opacity: lyric-row.nearness;
-                        current: index == root.gap-next && root.active < 0;
-                        progress: self.current ? clamp((root.now - root.gap-start) / max(1, root.gap-end - root.gap-start), 0, 1) : 0;
-                        size: root.lyric-size * 0.46; ink: root.sung-ink;
-                        glows: !root.light-mode; lively: root.motion-enabled;
+            vertical-stretch: 1; clip: true;
+            changed width => { LyricsCanvas.moving = true; }
+            changed height => { LyricsCanvas.moving = true; }
+            for band[index] in LyricsCanvas.bands : Image {
+                x: 0px; y: index * 64phx; width: self.source.width * 1phx; height: self.source.height * 1phx;
+                source: band; image-fit: fill; accessible-role: none;
+            }
+            TouchArea {
+                accessible-role: list; accessible-label: "Song lyrics";
+                scroll-event(event) => {
+                    LyricsCanvas.scroll(-event.delta-y / 1phx);
+                    return accept;
+                }
+                for place[index] in LyricsCanvas.places : keys := FocusScope {
+                    x: 0px; width: parent.width;
+                    y: (place.top - LyricsCanvas.scrolled) * 1phx; height: place.height * 1phx;
+                    enabled: root.synced && root.seek-enabled;
+                    accessible-role: button;
+                    accessible-label: root.synced ? "Seek to lyric: " + root.lines[index].text : root.lines[index].text;
+                    accessible-enabled: self.enabled;
+                    accessible-action-default => { root.seek-line(index); }
+                    key-pressed(event) => {
+                        if event.text == Key.Return || event.text == Key.Space { root.seek-line(index); return accept; }
+                        return reject;
                     }
-                    words-text := Text {
-                        x: 20px; y: lyric-row.dots-height + lyric-row.margin;
-                        width: max(0px, lyric-row.width - 40px);
-                        visible: !lyric-row.karaoke;
-                        text: line.text; wrap: word-wrap;
-                        horizontal-alignment: left;
-                        font-size: root.lyric-size; font-weight: 750;
-                        color: root.sung-ink.mix(lyric-row.quiet-ink, lyric-row.lit);
-                        opacity: lyric-row.nearness;
-                    }
-                    if lyric-row.karaoke : FlexboxLayout {
-                        x: words-text.x; y: words-text.y; width: words-text.width; height: words-text.height;
-                        spacing-horizontal: root.words[0].spaced ? (space-probe.preferred-width - solid-probe.preferred-width) / 8 : 0px;
-                        spacing-vertical: 0px;
-                        cross-axis-line-alignment: start;
-                        cross-axis-alignment: start;
-                        opacity: lyric-row.nearness;
-                        for word in root.words : SungWord {
-                            word: word;
-                            sung: word.phase != 1 ? word.phase / 2 : clamp((root.now - word.start) / max(1, word.end - word.start), 0, 1);
-                            size: root.lyric-size; ink: root.sung-ink; quiet-ink: lyric-row.quiet-ink;
-                            glows: !root.light-mode && root.motion-enabled;
+                    touch := TouchArea {
+                        enabled: keys.enabled; mouse-cursor: pointer;
+                        clicked => { root.seek-line(index); }
+                        changed has-hover => {
+                            if self.has-hover { root.hovered = index; } else if root.hovered == index { root.hovered = -1; }
                         }
                     }
-                    keys := FocusScope {
-                        width: parent.width; height: parent.height;
-                        enabled: lyric-row.seekable;
-                        accessible-role: button;
-                        accessible-label: "Seek to lyric: " + line.text;
-                        accessible-enabled: lyric-row.seekable;
-                        accessible-action-default => { root.seek-line(index); }
-                        key-pressed(event) => {
-                            if event.text == Key.Return || event.text == Key.Space { root.seek-line(index); return accept; }
-                            return reject;
-                        }
-                        touch := TouchArea {
-                            enabled: lyric-row.seekable; mouse-cursor: pointer;
-                            clicked => { root.seek-line(index); }
-                        }
-                    }
-                    Rectangle { width: parent.width; height: parent.height; border-radius: 8px; border-width: keys.has-focus ? 2px : 0px; border-color: Theme.focus; }
+                    Rectangle { width: parent.width; height: parent.height; border-radius: 16px; border-width: keys.has-focus ? 2px : 0px; border-color: Theme.focus; }
                 }
             }
         }
