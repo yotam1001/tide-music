@@ -67,7 +67,6 @@ versioned installation folder. Settings are saved by atomic replacement, with
 one recovery backup. An unreadable queue does not reset your other preferences.
 History reporting and Discord sharing stay off by default until you enable them.
 
-Preview 1 and preview 2 can discover stable **0.1.3** through this updater.
 The updater skips prerelease targets and drafts; it does not skip an installed
 preview when a newer stable version exists. If needed, download **TideSetup.exe**,
 close Tide and run setup again without uninstalling first. Copies without an
