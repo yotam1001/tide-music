@@ -48,6 +48,8 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var playback: AndroidPlayback
     private val library get() = playback.library
     private var asked = 0
+    /** How many tabs the car last said it has room for. */
+    private var tabs = 4
     private var session: MediaLibrarySession? = null
     private val ratings get() = playback.ratings
 
@@ -229,6 +231,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> {
+            params?.extras?.getInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT)?.takeIf { it > 0 }?.let { tabs = minOf(it, 4) }
             // What the car asked for comes back with how lists are drawn when a folder doesn't say.
             val answer = LibraryParams.Builder().setRecent(params?.isRecent == true).setOffline(params?.isOffline == true).setSuggested(params?.isSuggested == true)
                 .setExtras(contentStyle(covers = false)).build()
@@ -240,10 +243,9 @@ class PlaybackService : MediaLibraryService() {
             Futures.immediateFuture(library.item(mediaId)?.let { LibraryResult.ofItem(it.mediaItem(this@PlaybackService), null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
 
         override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            val tabs = params?.extras?.getInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, 4)?.takeIf { it > 0 } ?: 4
             // Cars ask for everything at once, as page 0 of the largest size.
             val wanted = ((page + 1L) * pageSize).let { if (it >= Int.MAX_VALUE) CarLibrary.SHOWN else it.toInt() }
-            return page(params, page, pageSize) { library.children(parentId, wanted, minOf(tabs, 4)) }
+            return page(params, page, pageSize) { library.children(parentId, wanted, tabs) }
         }
 
         override fun onSearch(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?): ListenableFuture<LibraryResult<Void>> {
@@ -267,10 +269,10 @@ class PlaybackService : MediaLibraryService() {
             // Nobody else tells the listener why nothing plays.
             return answer({ if (mine == asked && it !is UnsupportedOperationException) mediaSession.sendError(controller, explain(it)); throw it }) {
                 val item = mediaItems.getOrNull(startIndex.coerceAtLeast(0)) ?: throw UnsupportedOperationException()
-                val spoken = if (item.mediaId.isEmpty()) spoken(item.requestMetadata.searchQuery, item.requestMetadata.extras) else null
+                val voice = if (item.mediaId.isEmpty()) spoken(item.requestMetadata.searchQuery, item.requestMetadata.extras) else null
                 // "Play music" without a name carries on with the queue.
-                if (spoken?.query?.isEmpty() == true && playback.player.state.value.current != null) return@answer start(item)
-                val request = (if (spoken != null) library.request(spoken) else library.request(item.mediaId))
+                if (voice?.query?.isEmpty() == true && playback.player.state.value.current != null) return@answer start(item)
+                val request = (if (voice != null) library.request(voice) else library.request(item.mediaId))
                     ?: throw MusicError.Unavailable(getString(R.string.car_nothing_found))
                 // A slow answer must not replace what was chosen after it.
                 if (mine != asked) throw UnsupportedOperationException()

@@ -222,18 +222,17 @@ internal class CarLibrary(
         return downloads().filter { track -> "${track.title} ${track.artist} ${track.album}".lowercase().let { text -> words.all { it in text } } }
     }
 
-    private fun Songs.request(node: String, at: Int, shuffle: Boolean = false) = PlayRequest(
-        tracks, at, title, playlistId, shuffle = shuffle,
-        rest = if (next == null) null else {
+    private fun Songs.request(node: String, at: Int, shuffle: Boolean = false): PlayRequest {
+        val asked = generation
+        return PlayRequest(tracks, at, title, playlistId, shuffle = shuffle, rest = if (next == null) null else {
             {
-                val asked = generation
                 var list = this
                 while (asked == generation) list = try { more(node, list) ?: break } catch (_: MusicError) { break }
                 // The next listener's songs have no place in this one's queue.
                 if (asked == generation) list.tracks.drop(tracks.size) else emptyList()
             }
-        },
-    )
+        })
+    }
 
     /** [shown] asks for the list a car already has on its screen, however old. */
     private suspend fun songsIn(node: String, shown: Boolean = false): Songs {

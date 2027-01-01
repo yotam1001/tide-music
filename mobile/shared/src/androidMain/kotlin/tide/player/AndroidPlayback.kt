@@ -72,12 +72,12 @@ class AndroidPlayback(
     fun playFromSearch(intent: Intent) {
         asking?.cancel()
         asking = scope.launch {
-            val spoken = spoken(intent.getStringExtra(SearchManager.QUERY), intent.extras)
-            if (spoken.query.isEmpty() && player.state.value.current != null) {
+            val voice = spoken(intent.getStringExtra(SearchManager.QUERY), intent.extras)
+            if (voice.query.isEmpty() && player.state.value.current != null) {
                 if (!player.state.value.engine.playing) player.togglePlay()
                 return@launch
             }
-            val request = try { library.request(spoken) } catch (_: MusicError) { null } ?: return@launch
+            val request = try { library.request(voice) } catch (_: MusicError) { null } ?: return@launch
             player.start(request, scope)
         }
     }
