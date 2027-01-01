@@ -46,6 +46,8 @@ class IosPlatformActions(private val openSignIn: suspend () -> Boolean) : Platfo
     /** AVPlayer's only equaliser hook runs on the real-time audio thread, where Kotlin must not. */
     override val supportsEqualizer = false
     override val supportsSkipSilence = false
+    /** AVPlayer keeps what it streams to itself. */
+    override val supportsSongCache = false
 }
 
 /** The controller on screen, to present from. Call on the main thread. */

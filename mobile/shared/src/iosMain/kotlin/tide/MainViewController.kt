@@ -7,7 +7,11 @@ import tide.ui.FollowTheme
 import tide.ui.StatusBar
 import tide.ui.TideApp
 
-private val tideForProcess by lazy { IosTide() }
+internal val tideForProcess by lazy { IosTide() }
+
+/** Before any screen: a car or headset may start Tide in the background, and its play button must be heard. */
+@Suppress("unused") // Called from Swift.
+fun startTide() { tideForProcess }
 
 @Suppress("FunctionName", "unused", "DEPRECATION") // Called from Swift.
 fun MainViewController() = ComposeUIViewController(configure = { delegate = StatusBar }) {

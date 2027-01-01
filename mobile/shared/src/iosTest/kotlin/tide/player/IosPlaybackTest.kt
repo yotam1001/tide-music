@@ -15,6 +15,7 @@ import okio.SYSTEM
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
 import platform.AVFAudio.AVAudioSessionInterruptionOptionKey
+import platform.AVFAudio.AVAudioSessionInterruptionReasonKey
 import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
@@ -231,6 +232,16 @@ class IosPlaybackTest {
         until("sound") { !state.buffering && state.positionMs > 300 }
         post(AVAudioSessionRouteChangeNotification, mapOf(AVAudioSessionRouteChangeReasonKey to 2uL))
         until("pause") { !state.playing }
+    }
+
+    @Test fun a_car_that_drove_off_does_not_restart_the_music() {
+        engine.load(track("a"))
+        until("sound") { !state.buffering && state.positionMs > 300 }
+        interruption(mapOf(AVAudioSessionInterruptionTypeKey to 1uL, AVAudioSessionInterruptionReasonKey to 4uL))
+        until("pause") { !state.playing }
+        interruption(mapOf(AVAudioSessionInterruptionTypeKey to 0uL, AVAudioSessionInterruptionOptionKey to 1uL))
+        pump(0.5)
+        assertFalse(state.playing)
     }
 
     @Test fun loudness_and_speed_are_applied() {

@@ -67,7 +67,7 @@ internal class NowPlaying(
         if (next.artworkUrl != track?.artworkUrl || artwork == null) {
             artwork = null
             loading?.cancel()
-            loading = next.artworkUrl?.let { NSURL.URLWithString(lockScreenSize(it)) }?.let { url ->
+            loading = next.artworkUrl?.let { NSURL.URLWithString(artworkAt(it, 600)) }?.let { url ->
                 session.dataTaskWithURL(url) { data, _, _ ->
                     val image = data?.let { UIImage(data = it) } ?: return@dataTaskWithURL
                     dispatch_async(dispatch_get_main_queue()) {
@@ -112,5 +112,5 @@ internal class NowPlaying(
 }
 
 /** Google serves any size asked for in the address; list rows ask for thumbnails. */
-internal fun lockScreenSize(url: String): String =
-    url.replace(Regex("=w\\d+-h\\d+"), "=w600-h600").replace(Regex("=s\\d+"), "=s600")
+internal fun artworkAt(url: String, side: Int): String =
+    url.replace(Regex("=w\\d+-h\\d+"), "=w$side-h$side").replace(Regex("=s\\d+"), "=s$side")

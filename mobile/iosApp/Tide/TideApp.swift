@@ -1,3 +1,4 @@
+import CarPlay
 import TideShared
 import UIKit
 
@@ -5,11 +6,24 @@ import UIKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
+        MainViewControllerKt.startTide()
+        return true
+    }
+
+    func application(
         _ application: UIApplication, configurationForConnecting session: UISceneSession,
         options: UIScene.ConnectionOptions
     ) -> UISceneConfiguration {
         let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
-        configuration.delegateClass = SceneDelegate.self
+        if session.role == .carTemplateApplication {
+            // Only builds with TIDE_CARPLAY=YES get here.
+            configuration.sceneClass = CPTemplateApplicationScene.self
+            configuration.delegateClass = CarSceneDelegate.self
+        } else {
+            configuration.delegateClass = SceneDelegate.self
+        }
         return configuration
     }
 }
@@ -24,5 +38,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = MainViewControllerKt.MainViewController()
         window.makeKeyAndVisible()
         self.window = window
+    }
+}
+
+final class CarSceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
+    func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect controller: CPInterfaceController) {
+        CarPlayKt.connectCar(controller: controller)
+    }
+
+    func templateApplicationScene(
+        _ scene: CPTemplateApplicationScene, didDisconnectInterfaceController controller: CPInterfaceController
+    ) {
+        CarPlayKt.disconnectCar()
     }
 }

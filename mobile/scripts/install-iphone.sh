@@ -2,6 +2,7 @@
 # Builds Tide, signs it with your own (free) Apple ID and installs it on a connected iPhone.
 # Usage: mobile/scripts/install-iphone.sh [--build-only]
 # Optional: TIDE_TEAM=<team id>, TIDE_BUNDLE_ID=<unique id>, TIDE_DEVICE=<iPhone UDID>.
+# TIDE_CARPLAY=YES adds Tide's own CarPlay screens; it needs a paid account with Apple's CarPlay approval.
 # Written for the bash 3.2 that comes with macOS.
 set -eu
 cd "$(dirname "$0")/.."
@@ -115,7 +116,7 @@ echo "Building Tide for $name. The first build takes a while."
 if ! xcodebuild -quiet -project iosApp/Tide.xcodeproj -scheme Tide -configuration Release \
   -destination "id=$device" -derivedDataPath iosApp/build \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-  DEVELOPMENT_TEAM="$team" TIDE_BUNDLE_ID="$bundle" build; then
+  DEVELOPMENT_TEAM="$team" TIDE_BUNDLE_ID="$bundle" TIDE_CARPLAY="${TIDE_CARPLAY:-NO}" build; then
   echo
   echo "The build failed; the reason is above. Common ones:"
   echo "  - \"No Account for Team\": sign in again in Xcode > Settings > Accounts."

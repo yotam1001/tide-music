@@ -33,6 +33,26 @@ The script tells you what is missing if a step was skipped. `--build-only` signs
 
 A paid Apple Developer account removes the first two limits. Tide does not need one.
 
+## In the car (CarPlay)
+
+**With any build, also from a free Apple ID.** Start a song in Tide on the iPhone, then connect it to the car.
+The music plays through the car. CarPlay's **Now Playing** screen shows the song and its cover, and the steering
+wheel and Siri ("next song", "pause") control it. Playback pauses when the iPhone leaves the car. Tide has no icon
+on the car's screen, so choose what to play on the iPhone before you drive.
+
+**Tide's own icon and lists** (Home, Playlists, Liked songs, Downloads) need permission from Apple:
+
+1. Join the paid Apple Developer Program.
+2. Ask for the **CarPlay audio** entitlement at [developer.apple.com/carplay](https://developer.apple.com/carplay)
+   and accept the addendum. Apple decides, and may refuse.
+3. Once granted, register an app id of your own, switch the CarPlay audio capability on for it, and make a
+   development provisioning profile that includes this iPhone. Install the profile in Xcode.
+4. Build with `TIDE_CARPLAY=YES TIDE_TEAM=<team> TIDE_BUNDLE_ID=<that id> mobile/scripts/install-iphone.sh`.
+   If automatic signing does not pick up the entitlement, open `mobile/iosApp/Tide.xcodeproj`, choose the
+   profile under **Signing & Capabilities**, set `TIDE_CARPLAY` to `YES` in the build settings and run it from there.
+
+Leave `TIDE_CARPLAY` alone otherwise: a free Apple ID cannot sign that entitlement, and the build would fail.
+
 ## Without a Mac
 
 Use [AltStore Classic](https://altstore.io) or [SideStore](https://sidestore.io). They sign apps with your
