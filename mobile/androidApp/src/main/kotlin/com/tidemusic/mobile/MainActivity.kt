@@ -27,9 +27,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // Some launchers and older Androids put a second one on top of what is open, such as the sign-in page.
-        val above = getSystemService(ActivityManager::class.java).appTasks.any { it.taskInfo.id == taskId && it.taskInfo.baseActivity == componentName }
-        if (!isTaskRoot && above) return finish()
+        if (!isTaskRoot && isSecond()) return finish()
         val graph = tide.graph
         setContent {
             val settings by graph.settings.settings.collectAsState()
@@ -49,6 +47,13 @@ class MainActivity : ComponentActivity() {
             graph.downloads.items.first { it.size > before }
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    /** Some launchers and older Androids put another one on top of what is open, such as the sign-in page. */
+    private fun isSecond() = getSystemService(ActivityManager::class.java).appTasks.any {
+        // A task can be gone by the time it is asked about.
+        val task = try { it.taskInfo } catch (_: IllegalArgumentException) { null }
+        task != null && task.id == taskId && task.baseActivity == componentName
     }
 
     override fun onStart() {
