@@ -1,5 +1,8 @@
 package tide.ui.parts
 
+import androidx.compose.runtime.LaunchedEffect
+import tide.data.MusicError
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -82,16 +85,29 @@ fun Notice(icon: ImageVector, title: String, body: String, modifier: Modifier = 
 @Composable
 fun Failed(error: Throwable, modifier: Modifier = Modifier, onRetry: () -> Unit) {
     val ui = LocalUi.current
+    ComesBack(error, onRetry)
     val what = problem(error)
     Notice(when (what.fix) { Fix.Downloads -> Icons.Offline; Fix.SignIn -> Icons.Lock; Fix.Retry -> Icons.Refresh }, what.title, what.body, modifier) {
-        if (what.fix == Fix.SignIn) MainButton("Sign in") { ui.signIn() } else MainButton("Try again", onClick = onRetry)
+        if (what.fix == Fix.SignIn) MainButton("Sign in") { ui.signIn() } else MainButton("Try again") { ui.quietRetries = 0; onRetry() }
         if (what.fix == Fix.Downloads) TextAction("Open downloads", Modifier.padding(top = 4.dp)) { ui.library.section = LibrarySection.Downloads; if (ui.tab != Tab.Library) ui.select(Tab.Library) }
+    }
+}
+
+/** A page that failed for want of a connection tries again by itself, less and less often. */
+@Composable
+private fun ComesBack(error: Throwable, onRetry: () -> Unit) {
+    val ui = LocalUi.current
+    if (error is MusicError.Offline) LaunchedEffect(error) {
+        delay((4_000L shl ui.quietRetries.coerceAtMost(3)))
+        ui.quietRetries++
+        onRetry()
     }
 }
 
 /** A failed page inside a list that already has content. */
 @Composable
 fun FailedRow(error: Throwable, onRetry: () -> Unit) {
+    ComesBack(error, onRetry)
     Row(Modifier.fillMaxWidth().padding(horizontal = LocalEdges.current.side, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Words(problem(error).title, Tide.type.meta, Modifier.weight(1f), Tide.colors.muted, lines = 2)
         TextAction("Try again", onClick = onRetry)

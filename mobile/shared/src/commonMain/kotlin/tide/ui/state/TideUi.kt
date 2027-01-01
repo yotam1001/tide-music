@@ -96,6 +96,9 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         return true
     }
 
+    /** How often a page has retried by itself since the listener last asked. */
+    var quietRetries = 0
+
     fun savedPlace(): Pair<Tab, List<Route>> = tab to stacks.getValue(tab).toList()
     fun restore(place: Pair<Tab, List<Route>>) {
         if (depth > 1 || tab != Tab.Home || place.first !in tabs) return

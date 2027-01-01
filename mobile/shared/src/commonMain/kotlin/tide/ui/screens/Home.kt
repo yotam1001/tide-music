@@ -89,7 +89,7 @@ fun HomeScreen() {
                     val error = shelves.error
                     when {
                         shelves.initial -> item(key = " bones") { ShelfBones(3, tile) }
-                        error != null && shelves.items.isEmpty() -> item(key = " error") { Failed(error) { shelves.retry(); home.explore.ensure() } }
+                        error != null && shelves.items.isEmpty() -> item(key = " error") { Failed(error) { shelves.retry(); home.explore.ensure(); ui.library.playlists.run { if (error != null) retry() } } }
                         error != null -> item(key = " more") { FailedRow(error) { shelves.retry() } }
                         shelves.hasMore -> item(key = " more") { MoreComing() }
                         shelves.items.isEmpty() -> item(key = " empty") { Notice(Icons.Home, "Nothing here yet", "Play a few songs and your mixes will show up here.") { MainButton("Find music", icon = Icons.Search) { ui.select(Tab.Search) } } }

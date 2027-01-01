@@ -53,10 +53,12 @@ data class Palette(
     fun glow(art: Color?): Color = window.mix(art ?: if (light) Color(0xFFCF7F78) else Color(0xFF9A4A6C), if (light) .74f else .60f)
 }
 
+private val Color.plain get() = maxOf(red, green, blue) - minOf(red, green, blue) < .08f
+
 /** The same page with its accent taken from a cover, so an album's buttons belong to the album. */
 fun Palette.dressed(art: Color?): Palette {
     if (art == null) return this
-    val accent = if (light) art.mix(Color.Black, .66f) else art.mix(Color.White, .50f)
+    val accent = if (light) art.mix(Color.Black, .66f) else if (art.plain) Color(0xFFEFE7E1) else art.mix(Color.White, .50f)
     return copy(accent = accent, accentInk = accent, focus = accent, onAccent = if (light) Color(0xFFFFFBF8) else Color(0xFF141113))
 }
 
@@ -94,7 +96,8 @@ fun palette(light: Boolean, wash: Color? = null): Palette {
 /** The full player's colours: white on dark over the cover, with one light accent taken from [art]. */
 fun playerPalette(art: Color?): Palette {
     val base = palette(false)
-    val tint = (art ?: Color(0xFFD9698C)).mix(Color.White, .46f)
+    // A cover without colour gets a warm white: grey would look switched off.
+    val tint = if (art != null && art.plain) Color(0xFFEFE7E1) else (art ?: Color(0xFFD9698C)).mix(Color.White, .46f)
     val text = Color(0xFFFAF7F5)
     return Palette(
         light = false, window = (art ?: Color(0xFF7D3A55)).mix(Color(0xFF0B0B0D), .24f), chrome = base.chrome, surface = base.surface,

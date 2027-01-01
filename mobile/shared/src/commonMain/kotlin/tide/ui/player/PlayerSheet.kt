@@ -1,5 +1,6 @@
 package tide.ui.player
 
+import androidx.compose.ui.graphics.drawscope.Stroke
 import tide.ui.theme.Grain
 import tide.ui.theme.playerPalette
 import tide.ui.theme.LocalPalette
@@ -147,6 +148,8 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
                         drawRect(Color.Black.copy(alpha = if (wide) .68f else .44f))
                         drawRect(Grain)
                     }
+                    // Keeps a black cover's card from sinking into a black page.
+                    if (!wide && p < 1f) drawRoundRect(Color.White.copy(alpha = .10f * (1f - p)), Offset(inset, 0f), box, round, Stroke(1.dp.toPx()))
                 },
         ) {
             if (visible) {
