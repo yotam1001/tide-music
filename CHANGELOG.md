@@ -7,6 +7,8 @@
 - Playlist and album pages have a button that copies their YouTube Music link.
 - Skipping to a song Tide is still getting ready stops the old song at once.
   Before, it played on until the new one was ready, and Pause did nothing.
+- Play next, Add to queue, shuffling and clearing the queue now show a short
+  confirmation. Before, nothing on screen changed unless the queue was open.
 - With crossfade on, Tide no longer looks up each next song twice, so the song
   after it is ready sooner.
 - Searching for a song and its artist, such as "one dance drake", puts that song

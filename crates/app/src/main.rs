@@ -2357,6 +2357,25 @@ fn start_detail_tracks(s: &mut State, u: &AppWindow, index: usize, shuffle: bool
     }
 }
 
+/// The queue is usually closed when a song is added, so say what happened.
+fn queued_notice(title: &str, play_next: bool) -> String {
+    const LONGEST: usize = 60; // The notice has room for about three lines.
+    let mut name: String = title.trim().chars().take(LONGEST).collect();
+    if name.is_empty() {
+        name = "Song".into();
+    } else {
+        if title.trim().chars().count() > LONGEST {
+            name = format!("{}…", name.trim_end());
+        }
+        name = format!("“{name}”");
+    }
+    if play_next {
+        format!("{name} plays next")
+    } else {
+        format!("{name} added to your queue")
+    }
+}
+
 fn queue_choice(s: &mut State, u: &AppWindow, track: Track, play_next: bool) {
     #[cfg(feature = "experimental-jams")]
     if jam::following(s) {
@@ -2367,6 +2386,7 @@ fn queue_choice(s: &mut State, u: &AppWindow, track: Track, play_next: bool) {
         return;
     }
     let was_empty = s.settings.queue.tracks.is_empty();
+    let confirmation = queued_notice(&track.title, play_next);
     if s.settings.queue.insert_manual(track, play_next) {
         advance_playback_intent(s, u);
         if was_empty {
@@ -2375,14 +2395,7 @@ fn queue_choice(s: &mut State, u: &AppWindow, track: Track, play_next: bool) {
         }
         refresh(u, s);
         save(&s.settings);
-        u.set_status_text(
-            if play_next {
-                "Will play next"
-            } else {
-                "Added to your queue"
-            }
-            .into(),
-        );
+        music_feedback::notice(s, u, &confirmation);
     } else {
         music_feedback::notice(s, u, "Queue limit reached (2,000 tracks)");
     }
@@ -5205,7 +5218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         s.settings.queue.shuffle_upcoming(seed);
         refresh(&u, &s);
         save(&s.settings);
-        u.set_status_text("Upcoming tracks shuffled".into());
+        music_feedback::notice(&mut s, &u, "Upcoming songs shuffled");
     });
     bind!(on_toggle_repeat, |s, u| {
         s.settings.repeat = !s.settings.repeat;
@@ -5476,7 +5489,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         u.set_position(0.0);
         u.set_duration(0.0);
         u.set_paused(true);
-        u.set_status_text("Queue cleared".into());
+        music_feedback::notice(&mut s, &u, "Queue cleared");
         save(&s.settings);
     });
     {
@@ -7937,6 +7950,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn adding_a_song_is_confirmed_by_name_within_the_space_of_the_notice() {
+        assert_eq!(
+            queued_notice(" Still Here ", false),
+            "“Still Here” added to your queue"
+        );
+        assert_eq!(queued_notice("Still Here", true), "“Still Here” plays next");
+        assert_eq!(queued_notice("  ", true), "Song plays next");
+        let long = queued_notice(&"שיר ".repeat(40), false);
+        assert!(long.ends_with("…” added to your queue") && long.chars().count() < 90);
+    }
     #[test]
     fn a_repeated_press_on_the_loading_page_is_recognised() {
         use tide_provider::Request::{Album, Liked, Playlist, Supermix};
