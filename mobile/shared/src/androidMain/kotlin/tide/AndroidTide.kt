@@ -33,6 +33,7 @@ import tide.secret.KeystoreSecretStore
 import tide.stream.PlayerScriptCache
 import tide.stream.TideStreamResolver
 import tide.stream.WebViewJsEngine
+import tide.ui.parts.installCovers
 
 /** Builds the app once per process, on the main thread. */
 class AndroidTide(context: Context) {
@@ -68,6 +69,7 @@ class AndroidTide(context: Context) {
     fun opened() { _incoming.value = null }
 
     init {
+        installCovers()
         scope.launch {
             session.load()
             // The opening page needs the connection and the processor first.
