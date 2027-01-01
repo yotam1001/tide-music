@@ -92,6 +92,8 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         super.viewDidLoad()
         view.backgroundColor = UIColor.blackColor
         host.lineBreakMode = NSLineBreakByTruncatingHead
+        // The bar is black in light mode too.
+        host.textColor = UIColor.whiteColor
         navigationItem.titleView = host
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             UIBarButtonSystemItem.UIBarButtonSystemItemCancel, this, NSSelectorFromString("cancel"),

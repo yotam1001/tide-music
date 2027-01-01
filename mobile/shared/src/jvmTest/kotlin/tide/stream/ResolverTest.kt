@@ -350,5 +350,10 @@ class ResolverTest {
         assertFalse(hasSession(null))
         assertTrue(isRefusedByGoogle("https://accounts.google.com/v3/signin/rejected?x=1"))
         assertFalse(isRefusedByGoogle("https://music.youtube.com/"))
+        assertTrue(opensYouTubeApp("music.youtube.com"))
+        // Google's own steps, which no app claims and which must run untouched.
+        assertFalse(opensYouTubeApp("accounts.google.com"))
+        assertFalse(opensYouTubeApp("accounts.youtube.com"))
+        assertFalse(opensYouTubeApp(null))
     }
 }
