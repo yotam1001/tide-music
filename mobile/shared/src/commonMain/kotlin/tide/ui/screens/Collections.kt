@@ -77,7 +77,7 @@ private fun CollectionFrame(title: String, artUrl: String?, list: androidx.compo
                         compositingStrategy = CompositingStrategy.Offscreen
                     }.drawWithContent {
                         drawContent()
-                        drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .44f), .28f to Color.Transparent))
+                        drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .68f), .10f to Color.Black.copy(alpha = .46f), .30f to Color.Transparent))
                         drawRect(Brush.verticalGradient(.40f to Color.Black, .74f to Color.Black.copy(alpha = .34f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                     }) { picture(across) }
                     Column(Modifier.padding(top = across * .70f)) { heading(false) }
@@ -226,7 +226,8 @@ fun PlaylistScreen(route: Route.Playlist) {
         Column {
             Heading(
                 card, "Playlist",
-                { val about = page?.description.orEmpty(); if (about.isNotBlank()) Words(about, Tide.type.body, Modifier.padding(top = 4.dp), Tide.colors.text.copy(alpha = .8f), lines = 3) },
+                { // YouTube's words about Liked Songs speak of its own settings.
+                    val about = page?.description.orEmpty().takeIf { card.id != LIKED_ID }.orEmpty(); if (about.isNotBlank()) Words(about, Tide.type.body, Modifier.padding(top = 4.dp), Tide.colors.text.copy(alpha = .8f), lines = 3) },
                 if (page == null) card.subtitle else if (model.tracks.hasMore) card.subtitle.ifEmpty { "Playlist" } else joined(count(all.size, "song"), all.sumOf { it.durationSeconds ?: 0 }.takeIf { it > 0 }?.let(::length)), wide,
             ) {
                 DownloadAll(all, "playlist")
@@ -322,7 +323,7 @@ fun ArtistScreen(route: Route.Artist) {
                             drawRect(Brush.horizontalGradient(0f to if (rtl) Color.Black else Color.Transparent, .5f to Color.Black, 1f to if (rtl) Color.Transparent else Color.Black), blendMode = BlendMode.DstIn)
                             drawRect(Brush.verticalGradient(.55f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                         } else {
-                            drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .42f), .30f to Color.Transparent))
+                            drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .66f), .12f to Color.Black.copy(alpha = .44f), .32f to Color.Transparent))
                             drawRect(Brush.verticalGradient(.66f to Color.Black, .86f to Color.Black.copy(alpha = .42f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                         }
                     }) { ArtFill(card.artworkUrl, card.title, Cover.Artist, if (wide) photo else photo * Banner, ratio = if (wide) 1f else Banner) }
