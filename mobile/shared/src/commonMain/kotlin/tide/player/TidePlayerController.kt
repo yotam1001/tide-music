@@ -347,6 +347,7 @@ class TidePlayerController(
         when (event) {
             EngineEvent.SkipNext -> next()
             EngineEvent.SkipPrevious -> previous()
+            EngineEvent.Play -> if (parkedAt != null) togglePlay()
             is EngineEvent.AdvancedToNext -> onAdvanced(event.videoId)
             is EngineEvent.Ended -> if (isCurrent(event.videoId)) onEnded()
             is EngineEvent.Failed -> if (isCurrent(event.videoId)) onFailed(event.error)

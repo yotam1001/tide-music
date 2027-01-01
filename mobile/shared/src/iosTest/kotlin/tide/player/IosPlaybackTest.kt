@@ -73,7 +73,7 @@ class IosPlaybackTest {
         assertEquals("Song a", shown?.get(MPMediaItemPropertyTitle))
 
         engine.pause()
-        until("pause") { !state.playing }
+        assertFalse(state.playing, "a Jam reads the state right after pausing")
         val held = state.positionMs
         pump(0.6)
         engine.seekTo(4_000)
@@ -174,6 +174,42 @@ class IosPlaybackTest {
         assertIs<MusicError.NeedsSignIn>(assertIs<EngineEvent.Failed>(events.single()).error)
     }
 
+    @Test fun a_refused_lookup_is_not_repeated() {
+        for (error in listOf(MusicError.RateLimited(5), MusicError.Unexpected("no address"), IllegalStateException())) {
+            events.clear()
+            resolver.asked.clear()
+            resolver.error = error
+            engine.load(track("a"))
+            until("failure") { events.isNotEmpty() }
+            pump(0.5)
+            assertEquals(listOf(false), resolver.asked, "$error")
+            val reported = assertIs<EngineEvent.Failed>(events.single()).error
+            if (error is MusicError) assertEquals<Throwable>(error, reported)
+        }
+    }
+
+    @Test fun play_outside_the_app_reaches_the_queue_after_a_stop() {
+        fun shown() = MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo
+        engine.playFromOutside()
+        until("play handed on") { events == listOf<EngineEvent>(EngineEvent.Play) }
+        events.clear()
+        engine.load(track("a"))
+        until("sound") { !state.buffering && state.positionMs > 300 }
+        engine.rest(track("b"), 0)
+        assertEquals("Song a", shown()?.get(MPMediaItemPropertyTitle), "a loaded song was replaced")
+        engine.stop()
+        assertEquals(EngineState(), state)
+        assertEquals("Song a", shown()?.get(MPMediaItemPropertyTitle))
+        assertEquals(0.0, shown()?.get(MPNowPlayingInfoPropertyPlaybackRate))
+        engine.playFromOutside()
+        until("play handed on again") { events == listOf<EngineEvent>(EngineEvent.Play) }
+        assertEquals(EngineState(), state)
+        engine.rest(track("b"), 2_000)
+        assertEquals("Song b", shown()?.get(MPMediaItemPropertyTitle))
+        engine.rest(null, 0)
+        assertEquals(null, shown()?.get(MPMediaItemPropertyTitle))
+    }
+
     @Test fun a_call_pauses_and_playback_returns_after_it() {
         engine.load(track("a"))
         until("sound") { !state.buffering && state.positionMs > 300 }
@@ -257,6 +293,25 @@ class IosPlaybackTest {
         until("removal") { second.items.value.size == 1 && !FileSystem.SYSTEM.exists(local.path.toPath()) }
         second.close()
         FileSystem.SYSTEM.deleteRecursively(folder)
+    }
+
+    /** An exception outside a download's own handler ends the whole test program, as it would the app. */
+    @Test fun a_full_disk_fails_the_download_and_not_the_app() {
+        val files = FileSystem.SYSTEM
+        val folder = "${NSTemporaryDirectory()}tide-downloads-${NSUUID().UUIDString}".toPath()
+        // Folders where the files should go: every write is refused.
+        files.createDirectories(folder / "downloads.json.new")
+        files.createDirectories(folder / "a.part" / "in the way")
+        repeat(2) {
+            val downloads = IosDownloads(resolver, FakeSettings(), network, folder)
+            downloads.add(listOf(track("a")))
+            until("failure") { downloads.items.value.singleOrNull()?.status == DownloadStatus.Failed }
+            downloads.remove(setOf("a"))
+            until("removal") { downloads.items.value.isEmpty() }
+            pump(0.2)
+            downloads.close()
+        }
+        files.deleteRecursively(folder)
     }
 
     private val state get() = engine.state.value
