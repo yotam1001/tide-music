@@ -133,7 +133,6 @@ class JamEngine(private val real: AudioEngine, scope: CoroutineScope) : AudioEng
     /** This phone alone is paused: by its listener, a call, or headphones pulled out. */
     internal var held = false
         private set
-    private var heldByListener = false
 
     internal fun follow() {
         real.stop()
@@ -176,21 +175,17 @@ class JamEngine(private val real: AudioEngine, scope: CoroutineScope) : AudioEng
 
     internal fun hold() {
         held = true
-        heldByListener = true
         pauseShared()
     }
 
-    internal fun release() {
-        held = false
-        heldByListener = false
-    }
+    internal fun release() { held = false }
 
     /** Notices when the phone, not the Jam, stopped or resumed the sound. */
     internal fun observe(now: Long) {
         val sound = real.state.value
         if (sound.videoId != target || ended || failed) return
         if (held) {
-            if (!sound.playing || heldByListener) return
+            if (!sound.playing) return
             // The call ended, or play was pressed on the lock screen.
             release()
             playing = true

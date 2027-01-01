@@ -204,6 +204,20 @@ class JamControllerTest {
         assertSynced(host, guest)
     }
 
+    @Test fun playOnTheLockScreenReturnsToTheJam() = jam { _, host, guest ->
+        together(host, guest)
+        guest.player.togglePlay()
+        pass(5_000)
+        assertTrue(guest.jam.held)
+        guest.sound.play() // Straight to the phone's player, past the Jam.
+        pass(1_000)
+        assertFalse(guest.jam.held, "the sound escaped the Jam")
+        assertSynced(host, guest)
+        host.player.togglePlay()
+        pass(2_000)
+        assertFalse(guest.sound.state.value.playing, "the host's pause did not reach this phone")
+    }
+
     @Test fun aSongThisPhoneCannotPlayIsWaitedOut() = jam { _, host, guest ->
         guest.sound.unplayable += song("two").videoId
         together(host, guest)
