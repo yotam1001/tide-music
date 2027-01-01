@@ -209,10 +209,15 @@ private val SizeS = Regex("=s\\d+")
 
 /** Asks Google's image host for a copy near the size drawn. Few sizes, so copies are shared between screens. [ratio] is width over height. */
 fun sizedArt(url: String, px: Int, ratio: Float = 1f): String {
-    val side = when { px <= 120 -> 120; px <= 240 -> 240; px <= 544 -> 544; else -> 1080 }
+    val side = when { px <= 120 -> 120; px <= 240 -> 240; px <= 544 -> 544; px <= 1080 -> 1080; else -> 1440 }
     return when {
         SizeWh.containsMatchIn(url) -> url.replace(SizeWh, "=w$side-h${(side / ratio).toInt()}")
         "googleusercontent" in url || "ggpht" in url -> url.replace(SizeS, "=s$side")
         else -> url
     }
 }
+
+private val VideoStill = Regex("^https://i\\.ytimg\\.com/vi(?:_webp)?/([\\w-]{11})/")
+
+/** The largest still of a music video, for where it is shown large. Not every video has one. */
+fun largestStill(url: String): String? = VideoStill.find(url)?.let { "https://i.ytimg.com/vi/${it.groupValues[1]}/maxresdefault.jpg" }

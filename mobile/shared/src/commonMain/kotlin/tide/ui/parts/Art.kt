@@ -1,5 +1,6 @@
 package tide.ui.parts
 
+import tide.ui.theme.largestStill
 import tide.ui.theme.extendedArt
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Text
@@ -96,10 +97,12 @@ fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifi
         if (url != null) {
             val context = LocalPlatformContext.current
             val px = with(LocalDensity.current) { side.roundToPx() }
-            val request = remember(url, px, ratio, motion) {
-                ImageRequest.Builder(context).data(sizedArt(url, px, ratio)).size(px, (px / ratio).toInt()).crossfade(if (motion) 140 else 0).build()
+            var missing by remember(url) { mutableStateOf(false) }
+            val still = if (px > 544 && !missing) largestStill(url) else null
+            val request = remember(url, still, px, ratio, motion) {
+                ImageRequest.Builder(context).data(still ?: sizedArt(url, px, ratio)).size(px, (px / ratio).toInt()).crossfade(if (motion) 140 else 0).build()
             }
-            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onSuccess = { loaded = true })
+            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onSuccess = { loaded = true }, onError = { if (still != null) missing = true })
         }
     }
 }
