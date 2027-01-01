@@ -292,9 +292,9 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     init {
         if (!graph.settings.settings.value.starAnswered) {
-            graph.settings.update { it.copy(launches = (it.launches + 1).coerceAtMost(STAR_AFTER_LAUNCHES)) }
-            // As on desktop: on the third start, and well into it.
-            if (graph.settings.settings.value.launches >= STAR_AFTER_LAUNCHES) scope.launch { delay(STAR_DELAY_MS); askStar() }
+            graph.settings.update { it.copy(launches = (it.launches + 1).coerceAtMost(STAR_AFTER_LAUNCHES), firstOpenedMs = if (it.firstOpenedMs == 0L) clock.now() else it.firstOpenedMs) }
+            // Only someone who keeps coming back is asked, and never as they arrive.
+            if (starDue(graph.settings.settings.value, clock.now())) scope.launch { delay(STAR_DELAY_MS); askStar() }
         }
         scope.launch { graph.ratings.values.collect { ratings = it } }
         // A different listener means different pages.
@@ -326,8 +326,13 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 }
 
 const val SOURCE_URL = "https://github.com/yotam1001/tide-music"
-internal const val STAR_AFTER_LAUNCHES = 3
-internal const val STAR_DELAY_MS = 90_000L
+internal const val STAR_AFTER_LAUNCHES = 12
+private const val STAR_AFTER_MS = 7 * 24 * 60 * 60_000L
+private const val STAR_DELAY_MS = 10 * 60_000L
+
+/** A dozen starts over at least a week. Phones close and reopen apps far more often than computers do. */
+internal fun starDue(settings: tide.Settings, now: Long) =
+    !settings.starAnswered && settings.launches >= STAR_AFTER_LAUNCHES && settings.firstOpenedMs > 0 && now - settings.firstOpenedMs >= STAR_AFTER_MS
 
 class LyricsResult(val lyrics: Lyrics?)
 

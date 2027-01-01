@@ -59,6 +59,15 @@ class FlowTest {
         assertTrue(fake.platform.calls.isEmpty())
     }
 
+    @Test fun theStarWaitsForSomeoneWhoKeepsComingBack() {
+        val day = 24 * 60 * 60_000L
+        val regular = tide.Settings(launches = tide.ui.state.STAR_AFTER_LAUNCHES, firstOpenedMs = day)
+        assertTrue(tide.ui.state.starDue(regular, 9 * day))
+        assertFalse(tide.ui.state.starDue(regular, 3 * day))
+        assertFalse(tide.ui.state.starDue(regular.copy(launches = 4), 9 * day))
+        assertFalse(tide.ui.state.starDue(regular.copy(starAnswered = true), 9 * day))
+    }
+
     @Test fun theTabHighlightCanBeDragged() = flow {
         // Slowly, so that it is where it stops that counts and not how hard it was thrown.
         onNodeWithContentDescription("Home").performTouchInput { down(center); repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(width * .15f, 0f)); advanceEventTime(30) }; advanceEventTime(300); up() }; waitForIdle()

@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import platform.Foundation.NSError
 import platform.Foundation.NSHTTPCookie
 import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSURL
@@ -141,12 +142,35 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         view.addSubview(page)
         web = page
         showHost("accounts.google.com")
+        watch(page)
         // Asked of the still empty view, before any page is open.
         page.evaluateJavaScript("navigator.userAgent") { agent, _ ->
             userAgent = agent as? String
             if (web === page) page.loadRequest(NSURLRequest(NSURL(string = SIGN_IN_URL)))
         }
     }
+
+    /**
+     * Google sets YouTube's cookies before it sends the page on, and that last step can go wrong: another app may take
+     * the link, or the page may never finish. So the cookies themselves decide. A few seconds let the page add its own.
+     */
+    private fun watch(page: WKWebView) = scope.launch {
+        var seen = 0
+        while (web === page) {
+            delay(1000)
+            if (web !== page || !hasSession(cookies(page))) continue
+            if (seen++ == 0) note("session cookies are there, page is ${page.URL?.host}")
+            if (seen >= 5) take(page)
+        }
+    }
+
+    private suspend fun take(page: WKWebView) {
+        val cookies = cookies(page)
+        if (web === page && hasSession(cookies)) adopt(cookies, userAgent ?: DESKTOP_USER_AGENT)
+    }
+
+    /** For finding out on a phone why a sign-in stopped. Hosts and outcomes only: never an address, a cookie or a name. */
+    private fun note(text: String) = println("Tide sign-in: $text")
 
     private fun closePage() {
         web?.run {
@@ -183,6 +207,7 @@ private class LoginController(private val session: SessionStore) : UIViewControl
                 if (address == opened) opened = null
                 else {
                     opened = address
+                    note("opening ${request.URL?.host} here instead of in its app")
                     decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
                     request.URL?.let { webView.loadRequest(NSURLRequest(it)) }
                     return
@@ -197,6 +222,7 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         @ObjCSignatureOverride
         override fun webView(webView: WKWebView, didCommitNavigation: WKNavigation?) {
             showHost(webView.URL?.host.orEmpty())
+            note("at ${webView.URL?.host}")
             // YouTube Music is a heavy page and may take long to finish, but its cookies are there from the start.
             if (webView.URL?.host == MUSIC_HOST) scope.launch {
                 repeat(20) { delay(700); if (webView !== web || webView.URL?.host != MUSIC_HOST) return@launch; take(webView) }
@@ -212,10 +238,8 @@ private class LoginController(private val session: SessionStore) : UIViewControl
             } else if (address.scheme == "https" && address.host == MUSIC_HOST) scope.launch { take(webView) }
         }
 
-        private suspend fun take(webView: WKWebView) {
-            val cookies = cookies(webView)
-            if (webView === web && hasSession(cookies)) adopt(cookies, userAgent ?: DESKTOP_USER_AGENT)
-        }
+        @ObjCSignatureOverride
+        override fun webView(webView: WKWebView, didFailProvisionalNavigation: WKNavigation?, withError: NSError) = note("page failed, ${withError.domain} ${withError.code}")
 
         override fun webViewWebContentProcessDidTerminate(webView: WKWebView) {
             closePage()
@@ -243,11 +267,14 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         showHost("Signing in")
         scope.launch {
             try {
+                note("asking YouTube Music about the account")
                 session.adopt(cookies, agent)
+                note("done")
                 done.complete(true)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                note("refused: ${error::class.simpleName} ${(error as? MusicError)?.message.orEmpty()}")
                 explain((error as? MusicError)?.message?.let { "Sign-in didn't finish: $it." } ?: "Sign-in didn't finish.")
             } finally {
                 adopting = false
