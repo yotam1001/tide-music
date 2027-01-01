@@ -52,6 +52,8 @@ interface PlatformActions {
     /** False hides a control this phone cannot honour. */
     val supportsEqualizer: Boolean
     val supportsSkipSilence: Boolean
+    /** Streamed songs are kept for the next time, within a limit the listener sets. */
+    val supportsSongCache: Boolean get() = true
 }
 
 /** Everything the interface needs. Each platform builds one; previews and tests use fakes. */

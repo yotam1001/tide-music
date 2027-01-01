@@ -345,7 +345,7 @@ private fun Storage(s: Settings) {
                 if (kept + cached > 0) { drawRect(c.accentInk.copy(alpha = .55f)); drawRect(c.accent, size = Size(size.width * (kept / total), size.height)) }
             }
             FlowRow(Modifier.padding(top = 10.dp), Arrangement.spacedBy(18.dp)) {
-                Legend(c.accent, "Downloads ${bytes(kept)}"); Legend(c.accentInk.copy(alpha = .55f), "Cache ${bytes(cached)}")
+                Legend(c.accent, "Downloads ${bytes(kept)}"); if (ui.graph.platform.supportsSongCache) Legend(c.accentInk.copy(alpha = .55f), "Cache ${bytes(cached)}")
             }
         }
         LinkRow("Downloaded songs", value = if (items.isEmpty()) "None" else count(items.size, "song")) { ui.library.section = LibrarySection.Downloads; ui.select(Tab.Library) }
@@ -353,7 +353,7 @@ private fun Storage(s: Settings) {
     Group("Downloads") {
         SwitchRow("Download on Wi-Fi only", null, s.downloadOnWifiOnly) { on -> ui.graph.settings.update { it.copy(downloadOnWifiOnly = on) } }
     }
-    Group("Cache") {
+    if (ui.graph.platform.supportsSongCache) Group("Cache") {
         Choice("Limit", "Songs you just heard start faster and use less data", listOf(256 to "256 MB", 512 to "512 MB", 1024 to "1 GB", 2048 to "2 GB"), s.cacheLimitMb) { mb -> ui.graph.settings.update { it.copy(cacheLimitMb = mb) } }
         LinkRow("Clear cache", "Your downloads stay") { ui.act("Couldn't clear the cache", "Cache cleared") { ui.graph.downloads.clearCache(); round++ } }
     }
