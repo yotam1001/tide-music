@@ -24,12 +24,37 @@ import androidx.media3.datasource.cache.SimpleCache
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.runBlocking
+import tide.data.MusicError
 
 /** The service gave other bytes for this song than the ones already cached or saved. */
 internal class StreamChanged : IOException("The song's format changed")
+
+internal fun Throwable.causes(): List<Throwable> = generateSequence(this) { it.cause }.take(10).toList()
+
+/** What the connection or the service had to say, in words without addresses. Null for a fault in the audio itself. */
+internal fun Throwable.musicError(): MusicError? {
+    val causes = causes()
+    causes.firstNotNullOfOrNull { it as? MusicError }?.let { return it }
+    causes.firstNotNullOfOrNull { it as? HttpDataSource.InvalidResponseCodeException }?.let { refusal ->
+        return when (refusal.responseCode) {
+            429 -> MusicError.RateLimited(
+                refusal.headerFields.entries.firstOrNull { it.key.equals("Retry-After", true) }?.value?.firstOrNull()?.trim()?.toIntOrNull()?.coerceIn(1, 86_400),
+            )
+            in 500..599 -> MusicError.ServerTrouble()
+            else -> MusicError.Unavailable("YouTube refused to send it")
+        }
+    }
+    val network = causes.any {
+        it is HttpDataSource.HttpDataSourceException || it is UnknownHostException || it is SocketException || it is SocketTimeoutException
+    }
+    return if (network) MusicError.Offline() else null
+}
 
 /** One song at one quality. Its address is looked up only when bytes are really needed. */
 internal data class SongKey(val videoId: String, val quality: AudioQuality) {
