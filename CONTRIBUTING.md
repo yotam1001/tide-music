@@ -1,5 +1,36 @@
 # Contributing
 
+## Quick start (Windows)
+
+You need Windows x64, [stable Rust](https://rustup.rs) with the Visual Studio C++
+build tools, Git and about 10 GB of free disk space. For macOS, follow the
+[developer guide](docs/DEVELOPMENT.md#macos).
+
+```powershell
+git clone https://github.com/yotam1001/tide-music.git
+cd tide-music
+powershell -ExecutionPolicy Bypass -File scripts/setup-runtime.ps1   # pinned mpv, yt-dlp and Deno
+./scripts/cargo-local.ps1 -CargoArgs @('run','-p','tide-music')      # build and open Tide
+./scripts/cargo-local.ps1 -CargoArgs @('test','-p','tide-music','--test','ui')
+```
+
+To see the interface with made-up data and no account, render it to image files:
+
+```powershell
+./scripts/cargo-local.ps1 -CargoArgs @('run','-p','tide-music','--','--smoke-ui','.local/screens','--smoke-populated')
+```
+
+Then pick an issue, comment that you are taking it, and open a pull request
+against `main`.
+
+| Label | Meaning |
+| --- | --- |
+| [`good first issue`](https://github.com/yotam1001/tide-music/labels/good%20first%20issue) | Small, and needs little knowledge of the code. |
+| [`help wanted`](https://github.com/yotam1001/tide-music/labels/help%20wanted) | Open for anyone to take. |
+| [`testing`](https://github.com/yotam1001/tide-music/labels/testing) | Trying Tide on real hardware or writing tests. Often needs no code. |
+| [`performance`](https://github.com/yotam1001/tide-music/labels/performance) | Speed, memory or CPU use. Needs numbers from before and after. |
+| [`packaging`](https://github.com/yotam1001/tide-music/labels/packaging) | Installers, signing and distribution. |
+
 ## Which branch should I use?
 
 `main` is Tide's integration branch for Windows, macOS, Jams and the release tools.
