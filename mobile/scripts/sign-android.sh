@@ -8,5 +8,5 @@ tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
 store=$(sed -n 's/^storeFile=//p' "$keys")
 TIDE_KEY_PASSWORD=$(sed -n 's/^password=//p' "$keys"); export TIDE_KEY_PASSWORD
 "$tools"/zipalign* -P 16 -f 4 "$1" "$2"
-java -jar "$tools/lib/apksigner.jar" sign --ks "$store" --ks-key-alias tide --ks-pass env:TIDE_KEY_PASSWORD --key-pass env:TIDE_KEY_PASSWORD "$2"
-java -jar "$tools/lib/apksigner.jar" verify "$2" && echo "Signed: $2"
+java -Xmx256m -jar "$tools/lib/apksigner.jar" sign --ks "$store" --ks-key-alias tide --ks-pass env:TIDE_KEY_PASSWORD --key-pass env:TIDE_KEY_PASSWORD "$2"
+java -Xmx256m -jar "$tools/lib/apksigner.jar" verify "$2" && echo "Signed: $2"
