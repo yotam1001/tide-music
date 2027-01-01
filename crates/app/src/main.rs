@@ -322,6 +322,8 @@ struct State {
     generation: u64,
     playback_intent: u64,
     active_playback: bool,
+    /// Unavailable songs passed over since one last played.
+    unavailable_skipped: u8,
     load_requested_at: Option<(u64, Instant)>,
     command_error: Option<String>,
     search_generation: u64,
@@ -2985,6 +2987,51 @@ fn second_queue_index(s: &State, next: usize) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
+/// Stop after this many unavailable songs in a row: YouTube also answers
+/// "unavailable" when it is limiting this connection, and that must not run
+/// through the whole queue.
+const MAX_UNAVAILABLE_SKIPS: u8 = 3;
+
+/// The song to continue with when the current one is removed, private or
+/// blocked here. Other failures may pass, so they wait for the listener.
+fn after_unavailable(
+    p: &tide_core::PlaybackSnapshot,
+    skipped: u8,
+    current: Option<usize>,
+    next: Option<usize>,
+) -> Option<usize> {
+    let gone = p.error.is_some()
+        && !p.output_unavailable
+        && p.source_failure == Some(tide_core::SourceFailure::Unavailable);
+    next.filter(|_| gone && !p.paused && skipped < MAX_UNAVAILABLE_SKIPS)
+        .filter(|_| current != next)
+}
+
+/// Continue with the next song and say why. Returns false if nothing started.
+fn skip_unavailable(s: &mut State, u: &AppWindow, p: &tide_core::PlaybackSnapshot) -> bool {
+    let current = s.settings.queue.current;
+    let next = next_queue_index(s).filter(|_| s.sleep_timer != Some(SleepTimer::EndOfSong));
+    let Some(index) = after_unavailable(p, s.unavailable_skipped, current, next) else {
+        return false;
+    };
+    let title = current
+        .and_then(|index| s.settings.queue.tracks.get(index))
+        .map(|track| track.title.chars().take(60).collect::<String>())
+        .unwrap_or_default();
+    s.settings.queue.select(index);
+    if !play_at(s, u, 0.0) {
+        s.settings.queue.current = current;
+        return false;
+    }
+    s.unavailable_skipped += 1;
+    music_feedback::notice(
+        s,
+        u,
+        &format!("Skipped “{title}”: it isn't available on YouTube here"),
+    );
+    true
+}
+
 // Queue and transport changes can supersede a shuffle without loading a new engine generation.
 fn advance_playback_intent(state: &mut State, ui: &AppWindow) {
     state.playback_intent = state.playback_intent.wrapping_add(1);
@@ -3191,6 +3238,7 @@ fn seek_before_playback(settings: &mut Settings, requested: f64) -> Option<f64> 
 
 fn play(state: &mut State, ui: &AppWindow) -> bool {
     advance_playback_intent(state, ui);
+    state.unavailable_skipped = 0;
     play_at(state, ui, 0.0)
 }
 
@@ -3806,6 +3854,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         library_retry: None,
         radio_requests: radio::RadioRequests::default(),
         autoplay_recent: std::collections::VecDeque::new(),
+        unavailable_skipped: 0,
         sleep_timer: None,
         queue_context: None,
         crossfade: crossfade::Crossfade::default(),
@@ -6721,6 +6770,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     u.set_paused(p.paused);
                     let failed = p.error.is_some();
+                    if !failed && !p.loading && p.position > 0.0 {
+                        s.unavailable_skipped = 0;
+                    }
                     let status: &str = if let Some(e) = &p.error {
                         e.as_str()
                     } else if let Some(error) = &s.command_error {
@@ -6802,7 +6854,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 );
                             }
                         }
-                    } else if failed {
+                    } else if failed && !skip_unavailable(&mut s, &u, &p) {
                         s.active_playback = false;
                         u.set_paused(true);
                         if !s.account_error {
@@ -8398,6 +8450,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn only_an_unavailable_song_is_passed_over_and_only_a_few_in_a_row() {
+        use tide_core::SourceFailure::*;
+        let failed = |failure| tide_core::PlaybackSnapshot {
+            error: Some("failed".into()),
+            source_failure: failure,
+            paused: false,
+            ..Default::default()
+        };
+        let gone = failed(Some(Unavailable));
+        assert_eq!(after_unavailable(&gone, 0, Some(1), Some(2)), Some(2));
+        assert_eq!(after_unavailable(&gone, 2, Some(1), Some(2)), Some(2));
+        assert_eq!(
+            after_unavailable(&gone, MAX_UNAVAILABLE_SKIPS, Some(1), Some(2)),
+            None
+        );
+        // The end of the queue, and a lone song on repeat.
+        assert_eq!(after_unavailable(&gone, 0, Some(1), None), None);
+        assert_eq!(after_unavailable(&gone, 0, Some(1), Some(1)), None);
+        // Signing in, updating or waiting may fix these.
+        for failure in [None, Some(SignInRequired), Some(NoStream), Some(Other)] {
+            assert_eq!(
+                after_unavailable(&failed(failure), 0, Some(1), Some(2)),
+                None
+            );
+        }
+        let paused = tide_core::PlaybackSnapshot {
+            paused: true,
+            ..failed(Some(Unavailable))
+        };
+        assert_eq!(after_unavailable(&paused, 0, Some(1), Some(2)), None);
+        let output = tide_core::PlaybackSnapshot {
+            output_unavailable: true,
+            ..failed(Some(Unavailable))
+        };
+        assert_eq!(after_unavailable(&output, 0, Some(1), Some(2)), None);
+    }
     #[test]
     fn preparation_survives_eof_until_queue_handoff_but_not_stop_or_failure() {
         let mut p = tide_core::PlaybackSnapshot {

@@ -14,6 +14,9 @@
 - Search finds videos such as live sets, covers and remixes. They appear in All,
   including as the top result, and have their own Videos filter. Before, Tide
   left them out even when they were the best match.
+- A song that was removed, made private or blocked in your region no longer stops
+  the music: Tide says so and plays the next one. After three in a row it stops
+  and shows the error, as before.
 - Show more at the end of a filtered search adds the next results, up to 200.
 - In All search results, songs come right after the top result, and songs listed
   with an artist show the artist's name.
