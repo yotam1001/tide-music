@@ -110,6 +110,10 @@ export component AppWindow inherits Window {
     // The first rows of library-playlists that are real playlists; the sidebar
     // lists only these, leaving Blends and mixes to the Library page.
     in property <int> sidebar-playlist-count;
+    // The part of the sidebar's playlists on screen, so only its covers load.
+    in-out property <length> sidebar-artwork-y;
+    out property <length> sidebar-artwork-height;
+    out property <bool> sidebar-artwork-visible: root.full-sidebar && root.account-connected && !root.collapsed;
     in property <[RecommendationRow]> recommendations;
     in property <[HomeBrowseRow]> home-browse-rows;
     // Height of Home's greeting and quick tiles above the shelves.
@@ -919,6 +923,8 @@ export component AppWindow inherits Window {
                                 if root.library-playlists.length > 0 : ListView {
                                     vertical-stretch: 1;
                                     accessible-label: "Your playlists";
+                                    content-y <=> root.sidebar-artwork-y;
+                                    changed visible-height => { root.sidebar-artwork-height = self.visible-height; }
                                     horizontal-scrollbar-policy: always-off;
                                     for index in min(root.sidebar-playlist-count, root.library-playlists.length) : SidebarCollection {
                                         height: 52px;
