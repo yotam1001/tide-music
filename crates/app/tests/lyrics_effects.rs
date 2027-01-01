@@ -135,6 +135,7 @@ fn repeated_open_mini_minimize_and_close_release_view_resources() {
                 .map(|i| LyricRow {
                     text: format!("Synthetic line {i} for lifecycle testing").into(),
                     word_timed: false,
+                    break_before: i % 10 == 0,
                 })
                 .collect::<Vec<_>>(),
         )));

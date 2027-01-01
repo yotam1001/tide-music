@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Lyrics: instrumental breaks show three large dots that light up one after
+  another until the singing starts again.
+- Lyrics: with word timing, each word fills with a soft edge, rises and glows
+  as it is sung, including in lines that wrap. The highlight now keeps time
+  with the song instead of trailing it by up to a quarter second.
+- Lyrics: long lines keep their full size, the current line stays centered, and
+  a short pause between lines no longer makes the highlight blink.
+
 ## 1.0.3 - 2026-12-29
 
 - Windows: if the Microsoft Edge WebView2 Runtime is missing, Tide now says so

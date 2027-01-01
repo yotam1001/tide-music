@@ -1,6 +1,6 @@
 // Full-screen lyrics.
-import { Button, ListView } from "std-widgets.slint";
-import { LyricRow } from "model.slint";
+import { ScrollView } from "std-widgets.slint";
+import { LyricRow, LyricWord } from "model.slint";
 import { Theme, LibraryButton } from "theme.slint";
 import { EmptyState } from "components.slint";
 
@@ -11,13 +11,102 @@ export global LyricsBackdrop {
     pure callback compose(image, color, bool, float, float, float) -> image;
 }
 
+// A word of the line being sung. The fill crosses it with a soft edge while the
+// word rises and glows, more so the longer it is held. Everything follows
+// `fill`, so nothing is left to animate once the word is over.
+component SungWord inherits Rectangle {
+    in property <string> text;
+    in property <float> fill;
+    in property <float> emphasis;
+    in property <length> size;
+    in property <color> ink;
+    in property <color> quiet-ink;
+    in property <bool> glows;
+    in property <bool> lively;
+    in property <bool> glides;
+    property <float> sung: root.fill;
+    animate sung { duration: root.glides ? 100ms : 0ms; easing: linear; }
+    property <bool> singing: root.sung > 0 && root.sung < 1;
+    property <float> swell: root.singing && root.lively ? sin(root.sung * 180deg) * root.emphasis : 0;
+    property <length> feather: root.size * 0.5;
+    property <length> edge: root.sung * (root.width + root.feather);
+    // Text widths are rounded up. Measured large, the error is too small to
+    // push the words out of line with the same text drawn in one piece.
+    large := Text { visible: false; text: root.text; font-size: root.size * 8; font-weight: 750; }
+    width: large.preferred-width / 8;
+    height: letters.preferred-height;
+    Rectangle {
+        y: -root.swell * root.size * 0.1;
+        width: parent.width; height: parent.height;
+        letters := Text {
+            x: 0px; y: 0px;
+            visible: root.sung < 1;
+            text: root.text; font-size: root.size; font-weight: 750; color: root.quiet-ink;
+        }
+        // The renderer has no blur: faint copies around the word add up to one.
+        if root.glows && root.swell > 0 : Rectangle {
+            x: -8px; y: -8px; width: 8px + clamp(root.edge - root.feather / 2, 0px, root.width + 8px); height: root.height + 16px;
+            clip: true;
+            for at in [
+                { x: 2, y: 0 }, { x: -2, y: 0 }, { x: 0, y: 2 }, { x: 0, y: -2 },
+                { x: 3, y: 3 }, { x: -3, y: 3 }, { x: 3, y: -3 }, { x: -3, y: -3 },
+                { x: 5, y: 0 }, { x: -5, y: 0 }, { x: 0, y: 5 }, { x: 0, y: -5 },
+            ] : Text {
+                x: 8px + at.x * 1px; y: 8px + at.y * 1px;
+                text: root.text; font-size: root.size; font-weight: 750;
+                color: root.ink.with-alpha(0.07 * root.swell);
+            }
+        }
+        if root.sung > 0 : Rectangle {
+            x: 0px; y: 0px; height: root.height;
+            width: root.sung >= 1 ? root.width : clamp(root.edge - root.feather, 0px, root.width);
+            clip: root.singing;
+            Text { x: 0px; y: 0px; text: root.text; font-size: root.size; font-weight: 750; color: root.ink; }
+        }
+        for step in root.singing ? 4 : 0 : Rectangle {
+            property <length> start: root.edge - root.feather + root.feather * step / 4;
+            x: clamp(self.start, 0px, root.width); y: 0px; height: root.height;
+            width: clamp(self.start + root.feather / 4, 0px, root.width) - self.x;
+            clip: true;
+            Text { x: -parent.x; y: 0px; text: root.text; font-size: root.size; font-weight: 750; color: root.ink.with-alpha(0.8 - step * 0.2); }
+        }
+    }
+}
+
+// Three dots that light up one after another across an instrumental break.
+component BreakDots inherits Rectangle {
+    in property <bool> current;
+    in property <float> progress;
+    in property <length> size;
+    in property <color> ink;
+    in property <bool> glows;
+    in property <bool> lively;
+    in property <bool> glides;
+    property <float> passed: root.current ? root.progress : 0;
+    animate passed { duration: root.glides && root.current ? 100ms : 0ms; easing: linear; }
+    for dot in 3 : light := Rectangle {
+        property <float> lit: clamp(root.passed * 3 - dot, 0, 1);
+        property <float> swell: root.lively && self.lit < 1 ? sin(self.lit * 180deg) : 0;
+        x: dot * root.size * 1.55; y: (parent.height - self.height) / 2 - self.swell * root.size * 0.35;
+        width: root.size; height: root.size;
+        if root.glows && light.lit > 0 : Rectangle {
+            width: root.size * 2.2; height: self.width; border-radius: self.width / 2;
+            background: @radial-gradient(circle, root.ink.with-alpha(0.4 * light.lit) 0%, root.ink.with-alpha(0.12 * light.lit) 45%, root.ink.with-alpha(0) 70%);
+        }
+        Rectangle {
+            width: root.size * (0.8 + 0.2 * light.lit + 0.12 * light.swell); height: self.width;
+            border-radius: self.width / 2;
+            background: root.ink.with-alpha((root.current ? 0.35 : 0.2) + (root.current ? 0.65 : 0) * light.lit);
+        }
+    }
+}
+
 export component LyricsPage inherits Rectangle {
     in property <bool> light-mode;
     in property <[LyricRow]> lines;
-    in property <string> sung-prefix;
-    in property <string> sung-before;
-    in property <float> word-progress: 1;
+    in property <[LyricWord]> words;
     in property <int> gap-next: -1;
+    in property <float> gap-progress;
     in property <int> active: -1;
     in property <bool> synced;
     in property <bool> seek-enabled;
@@ -42,12 +131,30 @@ export component LyricsPage inherits Rectangle {
     callback close;
     callback retry;
     callback seek-line(int);
+    // The line being sung or, between lines, the one that comes next.
+    private property <int> focus-index: root.active >= 0 ? root.active : root.gap-next;
+    // Rows report where the focused one is, once new rows have been laid out.
+    private property <bool> placed: false;
+    private property <bool> settled: false;
+    private property <length> focus-centre: -1px;
+    private property <length> lyric-size: root.width < 780px ? 27px : 40px;
+    private property <color> sung-ink: root.light-mode ? #693143 : #fff7fa;
+    private property <bool> glides: root.motion-enabled && root.playing;
     function follow-current() {
-        // Between lines, keep the upcoming one in view.
-        if root.following && (root.active >= 0 || root.gap-next >= 0) {
-            lyric-list.content-y = -max(0px, (root.active >= 0 ? root.active : root.gap-next) * 108px - max(0px, (lyric-list.visible-height - 108px) / 2));
+        if root.following && root.synced && root.focus-centre >= 0px {
+            lyric-list.content-y = -clamp(root.focus-centre - lyric-list.visible-height / 2, 0px, max(0px, lyric-list.content-height - lyric-list.visible-height));
         }
     }
+    changed lines => { root.placed = false; root.settled = false; root.focus-centre = -1px; }
+    changed focus-centre => { root.follow-current(); }
+    Timer {
+        interval: 1ms;
+        running: root.lines.length > 0 && !root.settled;
+        // The first jump to the current line is not worth watching.
+        triggered => { if root.placed { root.settled = true; } else { root.placed = true; } }
+    }
+    space-probe := Text { visible: false; text: "n n"; font-size: root.lyric-size * 8; font-weight: 750; }
+    solid-probe := Text { visible: false; text: "nn"; font-size: root.lyric-size * 8; font-weight: 750; }
     background: Theme.window;
     clip: true;
     callback toggle-motion;
@@ -69,8 +176,6 @@ export component LyricsPage inherits Rectangle {
         width: self.source.width * root.texel; height: self.source.height * root.texel;
         image-fit: fill;
     }
-    changed active => { root.follow-current(); }
-    changed gap-next => { root.follow-current(); }
     VerticalLayout {
         x: max(0px, (parent.width - 1140px) / 2);
         width: min(parent.width, 1140px); height: parent.height;
@@ -95,66 +200,88 @@ export component LyricsPage inherits Rectangle {
         if !root.short && root.lines.length > 0 : Text { text: root.status; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; color: Theme.muted; }
         Rectangle { height: 1px; background: Theme.outline; }
         if root.lines.length == 0 : EmptyState { vertical-stretch: 1; light-mode: root.light-mode; heading: root.status; detail: ""; }
-        lyric-list := ListView {
+        lyric-list := ScrollView {
             visible: root.lines.length > 0;
-            vertical-stretch: 1; accessible-label: "Song lyrics";
+            vertical-stretch: 1; accessible-role: list; accessible-label: "Song lyrics";
             // Long lines wrap, so the list never needs to scroll sideways.
             horizontal-scrollbar-policy: always-off;
-            animate content-y { duration: root.motion-enabled ? 420ms : 0ms; easing: ease-out; }
+            content-width: self.visible-width;
+            content-height: lyric-rows.preferred-height;
+            animate content-y { duration: root.motion-enabled && root.settled ? 520ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
             changed visible-height => { root.follow-current(); }
-            for line[index] in root.lines : lyric-row := Rectangle {
-                height: 108px;
-                property <length> lyric-size: root.width < 780px ? 27px : 40px;
-                property <length> lyric-width: max(0px, self.width - 40px);
-                property <color> sung-ink: root.light-mode ? #693143 : #fff7fa;
-                property <bool> karaoke: index == root.active && line.word-timed && measure.preferred-width <= self.lyric-width;
-                // One line keeps the full size; longer lines shrink so their
-                // wrapped text fits the row instead of being cut off.
-                property <length> fit-size: measure.preferred-width <= self.lyric-width ? self.lyric-size
-                    : measure.preferred-width <= self.lyric-width * 2.6 ? self.lyric-size * 0.7 : self.lyric-size * 0.55;
-                measure := Text {
-                    visible: false; text: line.text; font-size: parent.lyric-size; font-weight: 750;
-                }
-                Text {
-                    x: 20px; y: 10px; width: parent.lyric-width; height: 88px;
-                    text: line.text; wrap: word-wrap; overflow: elide;
-                    horizontal-alignment: left; vertical-alignment: center;
-                    font-size: parent.fit-size; font-weight: 750;
-                    color: index == root.active && !parent.karaoke ? parent.sung-ink : (root.light-mode ? #695764 : #aaa0ac);
-                    opacity: !root.synced || root.active < 0 || index == root.active ? 1 : (abs(index - root.active) <= 1 ? 0.8 : 0.62);
-                    animate color, opacity { duration: root.motion-enabled ? 220ms : 0ms; easing: ease-out; }
-                }
-                // Instrumental gap: breathing dots above the line that comes next.
-                if index == root.gap-next && root.active < 0 && root.synced : HorizontalLayout {
-                    x: 20px; y: 0px; height: 14px; spacing: 8px; alignment: start;
-                    for dot in 3 : Rectangle {
-                        width: 9px; height: 9px; border-radius: 4.5px; y: 2px;
-                        background: lyric-row.sung-ink;
-                        opacity: root.motion-enabled && root.playing
-                            ? 0.3 + 0.7 * abs(sin((root.phase * 24 - dot * 0.3) * 180deg)) : 0.6;
+            lyric-rows := VerticalLayout {
+                x: 0px; y: 0px; width: parent.visible-width;
+                alignment: start;
+                // Room for the first and last line to reach the middle.
+                padding-top: root.synced ? max(0px, lyric-list.visible-height / 2 - root.lyric-size) : 0px;
+                padding-bottom: self.padding-top;
+                for line[index] in root.lines : lyric-row := Rectangle {
+                    property <length> dots-height: line.break-before && root.synced ? root.lyric-size * 1.6 : 0px;
+                    property <length> margin: root.lyric-size * 0.3;
+                    property <bool> current: index == root.active;
+                    property <bool> karaoke: self.current && line.word-timed && root.words.length > 0;
+                    property <bool> seekable: root.synced && root.seek-enabled;
+                    property <length> centre: !root.placed || index != root.focus-index ? -1px
+                        : self.y + (self.current ? (self.dots-height + self.height) / 2 : line.break-before ? self.dots-height / 2 : self.height / 2);
+                    changed centre => { if self.centre >= 0px { root.focus-centre = self.centre; } }
+                    // Lines fade out towards the top and bottom of the page.
+                    property <length> middle: self.y + self.height / 2 + lyric-list.content-y;
+                    property <float> nearness: root.synced ? clamp(min(self.middle, lyric-list.visible-height - self.middle) / (root.lyric-size * 2), 0.15, 1) : 1;
+                    property <color> quiet-ink: root.sung-ink.with-alpha(!root.synced ? 0.92
+                        : touch.has-hover && self.seekable ? 0.9
+                        : index < root.focus-index ? (root.light-mode ? 0.66 : 0.42) : (root.light-mode ? 0.74 : 0.55));
+                    // A row away from the page only needs to know its height.
+                    property <bool> near: self.middle > -lyric-list.visible-height && self.middle < 2 * lyric-list.visible-height;
+                    height: self.dots-height + words-text.preferred-height + 2 * self.margin;
+                    if line.break-before && root.synced && lyric-row.near : BreakDots {
+                        x: 20px; y: 0px; width: 100px; height: lyric-row.dots-height;
+                        opacity: lyric-row.nearness;
+                        current: index == root.gap-next && root.active < 0;
+                        progress: root.gap-progress;
+                        size: root.lyric-size * 0.46; ink: root.sung-ink;
+                        glows: !root.light-mode; lively: root.motion-enabled; glides: root.glides;
                     }
+                    words-text := Text {
+                        x: 20px; y: lyric-row.dots-height + lyric-row.margin;
+                        width: max(0px, lyric-row.width - 40px);
+                        visible: !lyric-row.karaoke;
+                        text: line.text; wrap: word-wrap;
+                        horizontal-alignment: left;
+                        font-size: root.lyric-size; font-weight: 750;
+                        color: lyric-row.current ? root.sung-ink : lyric-row.quiet-ink;
+                        opacity: lyric-row.nearness;
+                        animate color { duration: root.motion-enabled ? 300ms : 0ms; easing: ease-out; }
+                    }
+                    if lyric-row.karaoke : FlexboxLayout {
+                        x: words-text.x; y: words-text.y; width: words-text.width; height: words-text.height;
+                        spacing-horizontal: root.words[0].spaced ? (space-probe.preferred-width - solid-probe.preferred-width) / 8 : 0px;
+                        spacing-vertical: 0px;
+                        cross-axis-line-alignment: start;
+                        cross-axis-alignment: start;
+                        for word in root.words : SungWord {
+                            text: word.text; fill: word.fill; emphasis: word.emphasis;
+                            size: root.lyric-size; ink: root.sung-ink; quiet-ink: lyric-row.quiet-ink;
+                            glows: !root.light-mode; lively: root.motion-enabled; glides: root.glides;
+                        }
+                    }
+                    keys := FocusScope {
+                        width: parent.width; height: parent.height;
+                        enabled: lyric-row.seekable;
+                        accessible-role: button;
+                        accessible-label: "Seek to lyric: " + line.text;
+                        accessible-enabled: lyric-row.seekable;
+                        accessible-action-default => { root.seek-line(index); }
+                        key-pressed(event) => {
+                            if event.text == Key.Return || event.text == Key.Space { root.seek-line(index); return accept; }
+                            return reject;
+                        }
+                        touch := TouchArea {
+                            enabled: lyric-row.seekable; mouse-cursor: pointer;
+                            clicked => { root.seek-line(index); }
+                        }
+                    }
+                    Rectangle { width: parent.width; height: parent.height; border-radius: 8px; border-width: keys.has-focus ? 2px : 0px; border-color: Theme.focus; }
                 }
-                // The fill grows through the current word, gliding between the
-                // app's 100ms updates.
-                if lyric-row.karaoke : Rectangle {
-                    x: 20px; y: 10px; height: 88px;
-                    width: min(parent.lyric-width, before.preferred-width + (prefix.preferred-width - before.preferred-width) * root.word-progress);
-                    clip: true;
-                    animate width { duration: root.motion-enabled && root.playing ? 100ms : 0ms; easing: linear; }
-                    before := Text {
-                        visible: false; text: root.sung-before; font-size: lyric-row.lyric-size; font-weight: 750;
-                    }
-                    prefix := Text {
-                        visible: false; text: root.sung-prefix; font-size: lyric-row.lyric-size; font-weight: 750;
-                    }
-                    Text {
-                        x: 0px; y: 0px; width: lyric-row.lyric-width; height: parent.height;
-                        text: line.text; horizontal-alignment: left; vertical-alignment: center;
-                        font-size: lyric-row.lyric-size; font-weight: 750; color: lyric-row.sung-ink;
-                    }
-                }
-                control := Button { width: parent.width; height: parent.height; opacity: 0; enabled: root.synced && root.seek-enabled; accessible-label: "Seek to lyric: " + line.text; clicked => { root.seek-line(index); } }
-                Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: transparent; border-width: control.has-focus ? 2px : 0px; border-color: Theme.focus; }
             }
         }
         if root.source != "" : Text { text: root.source; horizontal-alignment: center; font-size: 11px; overflow: elide; color: Theme.muted; }

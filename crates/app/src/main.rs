@@ -7650,6 +7650,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .map(|text| LyricRow {
                                 text: text.into(),
                                 word_timed: false,
+                                break_before: false,
                             })
                             .to_vec(),
                         )));

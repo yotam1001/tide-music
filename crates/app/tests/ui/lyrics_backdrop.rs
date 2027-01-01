@@ -123,6 +123,7 @@ fn the_page_paints_one_opaque_backdrop_that_follows_theme_size_and_lifetime() {
             LyricRow {
                 text: "Synthetic line".into(),
                 word_timed: false,
+                break_before: false,
             };
             20
         ])));
