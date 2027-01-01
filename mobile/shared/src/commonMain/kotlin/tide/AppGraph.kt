@@ -30,8 +30,8 @@ data class Settings(
     val autoplay: Boolean = true,
     /** LRCLIB gets the song's title, artist and length, never account data. */
     val externalLyrics: Boolean = true,
-    /** Adds what is played to the account's YouTube Music history. Off unless asked for, as on desktop. */
-    val reportHistory: Boolean = false,
+    /** Adds what is played to the account's YouTube Music history, as YouTube's own apps do. On by the owner's choice; desktop asks first. */
+    val reportHistory: Boolean = true,
     val animations: Boolean = true,
     val cacheLimitMb: Int = 512,
     val downloadOnWifiOnly: Boolean = true,
