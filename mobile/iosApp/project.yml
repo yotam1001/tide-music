@@ -42,7 +42,12 @@ targets:
             /usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home; do
             if [ -x "$home/bin/java" ]; then export JAVA_HOME="$home"; break; fi
           done
-          bash "$SRCROOT/../scripts/gradle.sh" :shared:embedAndSignAppleFrameworkForXcode
+          set -- :shared:embedAndSignAppleFrameworkForXcode
+          # Optimising the whole app needs more memory than the project's small default.
+          if [ "$CONFIGURATION" = Release ]; then
+            set -- "$@" "-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          fi
+          bash "$SRCROOT/../scripts/gradle.sh" "$@"
 schemes:
   Tide:
     build:
