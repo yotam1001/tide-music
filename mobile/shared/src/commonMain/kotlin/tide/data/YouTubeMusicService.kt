@@ -2,6 +2,7 @@ package tide.data
 
 import io.ktor.client.HttpClient
 import kotlin.random.Random
+import kotlin.time.Clock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -449,7 +450,11 @@ class YouTubeMusicService(
     override suspend fun markHeard(videoId: String) {
         val id = videoId(videoId) ?: return
         val auth = session.authenticated(MUSIC_ORIGIN) ?: throw MusicError.NeedsSignIn()
-        val body = buildJsonObject { put("videoId", id) }
+        val body = buildJsonObject {
+            // As ytmusicapi does on desktop: yesterday, counted in days.
+            putJsonObject("playbackContext") { putJsonObject("contentPlaybackContext") { put("signatureTimestamp", Clock.System.now().epochSeconds / 86_400 - 1) } }
+            put("videoId", id)
+        }
         val address = request("player", body, needsAccount = true).json["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].string
         if (address == null || !isPlaybackRecord(address)) throw MusicError.Unexpected(UNCONFIRMED)
         val nonce = (1..16).map { NONCE[Random.nextInt(NONCE.length)] }.joinToString("")
