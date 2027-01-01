@@ -405,12 +405,20 @@ pub fn install(
         let mut s = copy_state.borrow_mut();
         let text = match song_link(&key) {
             None => "Only YouTube Music songs have a link to copy.",
-            Some(link) => match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
-                Ok(()) => "Song link copied",
-                Err(_) => "Couldn't copy the link. Try again.",
-            },
+            Some(link) => copy_link(link, "Song link copied"),
         };
         notice(&mut s, &u, text);
+    });
+    let copy_state = state.clone();
+    let weak = ui.as_weak();
+    ui.on_copy_detail_link(move || {
+        let Some(u) = weak.upgrade() else {
+            return;
+        };
+        let mut s = copy_state.borrow_mut();
+        if let Some(link) = s.detail_save_target.as_deref().and_then(collection_link) {
+            notice(&mut s, &u, copy_link(link, "Link copied"));
+        }
     });
     let dismiss_state = state.clone();
     let weak = ui.as_weak();
@@ -692,6 +700,32 @@ pub fn update_choices(s: &State, u: &AppWindow) {
 
 /// A public YouTube Music link for a song row key, which is the video id for
 /// YouTube songs. Anything else (local files, odd keys) has no shareable link.
+fn copy_link(link: String, copied: &'static str) -> &'static str {
+    match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
+        Ok(()) => copied,
+        Err(_) => "Couldn't copy the link. Try again.",
+    }
+}
+
+/// The public address of a playlist or album page. Liked Songs and other lists
+/// that open as the visitor's own have none worth sharing.
+pub(super) fn collection_link(id: &str) -> Option<String> {
+    let id = id.strip_prefix("VL").unwrap_or(id);
+    if !tide_provider::valid_identifier(id, 160) {
+        return None;
+    }
+    if id.starts_with("MPRE") {
+        Some(format!("https://music.youtube.com/browse/{id}"))
+    } else if ["PL", "RDCLAK", "OLAK5uy_"]
+        .iter()
+        .any(|prefix| id.len() > prefix.len() && id.starts_with(prefix))
+    {
+        Some(format!("https://music.youtube.com/playlist?list={id}"))
+    } else {
+        None
+    }
+}
+
 fn song_link(key: &str) -> Option<String> {
     (key.len() == 11
         && key
@@ -1266,6 +1300,32 @@ mod tests {
         assert_eq!(song_link("C:/music/song.mp3"), None);
         assert_eq!(song_link("abc"), None);
         assert_eq!(song_link("dQw4w9WgXc&"), None);
+    }
+
+    #[test]
+    fn collection_links_only_for_public_playlists_and_albums() {
+        for (id, link) in [
+            ("PLfixture_1-a", "playlist?list=PLfixture_1-a"),
+            ("VLPLfixture", "playlist?list=PLfixture"),
+            ("RDCLAK5uy_fixture", "playlist?list=RDCLAK5uy_fixture"),
+            ("OLAK5uy_fixture", "playlist?list=OLAK5uy_fixture"),
+            ("MPREb_fixture", "browse/MPREb_fixture"),
+        ] {
+            let expected = format!("https://music.youtube.com/{link}");
+            assert_eq!(collection_link(id), Some(expected));
+        }
+        for id in [
+            "",
+            "LM",
+            "VLLM",
+            "SE",
+            "PL",
+            "PLa&si=b",
+            "PLa b",
+            "RDTMAK5uy_mine",
+        ] {
+            assert_eq!(collection_link(id), None, "{id}");
+        }
     }
 
     #[test]
