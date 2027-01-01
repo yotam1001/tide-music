@@ -45,6 +45,7 @@ import tide.secret.secretsOf
 import tide.stream.JavaScriptCoreEngine
 import tide.stream.PlayerScriptCache
 import tide.stream.TideStreamResolver
+import tide.ui.parts.installCovers
 
 /** Builds the app once per process, on the main thread. The counterpart of `AndroidTide`. */
 class IosTide {
@@ -86,6 +87,7 @@ class IosTide {
     private val modes = RemoteModes(jams.player, likes, scope)
 
     init {
+        installCovers()
         scope.launch {
             sessionLoaded.join()
             session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->

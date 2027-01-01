@@ -109,13 +109,19 @@ fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifi
             }
             // Under a large cover lies the small one the lists already have: it is there at once, and stays if the large one fails.
             if (px > 544 && !shown) AsyncImage(remember(url) { ImageRequest.Builder(context).data(sizedArt(url, 120)).size(120).build() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            key(tries) { AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onSuccess = { loaded = true }, onError = { println("Tide: a cover of $px px did not load: ${it.result.throwable}"); if (still != null) missing = true else failed = true }) }
+            key(tries) { AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onSuccess = { loaded = true }, onError = { 
+                val why = it.result.throwable.message.orEmpty()
+                if (tries == 0) println("Tide: a cover of $px px did not load: ${it.result.throwable::class.simpleName} $why")
+                if (still != null) missing = true else if ("HTTP 4" !in why || tries < GONE_TRIES) failed = true
+             }) }
         }
     }
 }
 
 /** Waits between attempts at a cover. Every other attempt asks for the size YouTube itself named. */
-private val ART_RETRY_MS = longArrayOf(1_500, 5_000, 15_000, 60_000)
+private val ART_RETRY_MS = longArrayOf(1_500, 4_000, 8_000)
+/** An address that leads nowhere gets this many tries; a lost connection gets as many as it takes. */
+private const val GONE_TRIES = 3
 
 @Composable
 private fun Placeholder(seed: String, cover: Cover, side: Dp) {

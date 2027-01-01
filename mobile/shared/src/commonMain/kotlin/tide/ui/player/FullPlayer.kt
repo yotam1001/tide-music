@@ -79,6 +79,7 @@ import tide.ui.theme.playerPalette
 import kotlin.math.abs
 
 private fun lerp(from: Float, to: Float, t: Float) = from + (to - from) * t
+private val OFFLINE = tide.data.MusicError.Offline().message
 
 /**
  * The full player. It is always dark and takes its one accent from the cover, so every song has its own.
@@ -379,7 +380,12 @@ private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Mod
             )
             Row(Modifier.clickable(onClickLabel = "Go to artist") { ui.openArtist(track) }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (track.explicit) { Explicit(); Spacer(Modifier.width(7.dp)) }
-                Words(if (now.error != null) "This song won't play. Skip it or try again." else track.artist, Tide.type.row, color = if (now.error != null) c.accentInk else c.text.copy(alpha = .78f))
+                Words(when (now.error) {
+                    null -> track.artist
+                    // It is the connection and not the song, and it mends itself.
+                    OFFLINE -> "No connection. Plays on when it's back."
+                    else -> now.error
+                }, Tide.type.row, color = if (now.error != null) c.accentInk else c.text.copy(alpha = .78f))
             }
         }
         LikeButton(track)
