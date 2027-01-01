@@ -159,7 +159,9 @@ class PlaybackService : MediaLibraryService() {
 
     /** Swiping the app away ends a paused session but not a playing one. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!playback.player.state.value.engine.playing) pauseAllPlayersAndStopSelf()
+        if (playback.player.state.value.engine.playing) return
+        playback.stayStopped()
+        pauseAllPlayersAndStopSelf()
     }
 
     override fun onDestroy() {
@@ -172,10 +174,11 @@ class PlaybackService : MediaLibraryService() {
     private fun buttons(): List<CommandButton> {
         val now = playback.player.state.value
         val liked = now.current?.let { ratings.values.value[it.videoId] } == Rating.Liked
-        fun button(icon: Int, name: Int, command: SessionCommand) =
-            CommandButton.Builder(icon).setDisplayName(getString(name)).setSessionCommand(command).setSlots(CommandButton.SLOT_OVERFLOW).build()
+        fun button(icon: Int, name: Int, command: SessionCommand, vararg slots: Int = intArrayOf(CommandButton.SLOT_OVERFLOW)) =
+            CommandButton.Builder(icon).setDisplayName(getString(name)).setSessionCommand(command).setSlots(*slots).build()
         return listOf(
-            button(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED, if (liked) R.string.unlike else R.string.like, LIKE),
+            // Right after the next button where there is a place for it, and otherwise the first of the extra ones.
+            button(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED, if (liked) R.string.unlike else R.string.like, LIKE, CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW),
             button(if (now.shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF, R.string.shuffle, SHUFFLE),
             button(
                 when (now.repeat) {
@@ -209,10 +212,11 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class Callbacks : MediaLibrarySession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val commands = if (session.mayBrowse(controller)) MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
-            else MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+            // Liking changes the listener's account, which is theirs alone too.
+            val commands = if (session.mayBrowse(controller)) MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(LIKE)
+            else MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(commands.buildUpon().add(LIKE).add(SHUFFLE).add(REPEAT).build())
+                .setAvailableSessionCommands(commands.add(SHUFFLE).add(REPEAT).build())
                 .build()
         }
 

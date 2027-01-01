@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -192,6 +193,16 @@ class JamController internal constructor(
     private fun notice(message: String) {
         noticedAt = clock.now()
         _state.value = _state.value.copy(notice = message)
+        if (over) fadeNotice()
+    }
+
+    /** Nothing ticks any more once a Jam is over, so its last notice needs an end of its own. */
+    private fun fadeNotice() {
+        ticker?.cancel()
+        ticker = if (_state.value.notice == "") null else scope.launch {
+            delay(NOTICE_MS)
+            _state.value = _state.value.copy(notice = "")
+        }
     }
 
     private fun begin(role: JamRole, status: String, work: suspend JamSession.() -> Unit) {
@@ -281,9 +292,12 @@ class JamController internal constructor(
             engine.pauseShared()
             show()
         }
+        // This can end the very tick that got here, which has nothing left to do.
+        fadeNotice()
     }
 
     private fun tick() {
+        if (over) return
         val wall = clock.wall()
         // What was heard before the phone slept says nothing about now.
         if (wall - tickedAt > SLEPT_MS) seen = null
@@ -295,7 +309,6 @@ class JamController internal constructor(
             if (sleep == null && due != null && wall >= due - 1_000) return leave("Sleep timer ended · left the Jam")
             sleepAt = sleep
         }
-        if (over) return
         if (_state.value.role == JamRole.Host) lead() else follow()
     }
 

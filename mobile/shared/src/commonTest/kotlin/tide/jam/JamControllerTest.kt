@@ -140,6 +140,14 @@ class JamControllerTest {
         pass(33_000)
         assertEquals(JamPhase.Ended, guest.jam.phase)
         assertEquals("Jam disconnected after bounded retries", guest.jam.status)
+        pass(10_000)
+        val looks = guest.clock.looks
+        pass(60_000)
+        assertEquals(looks, guest.clock.looks, "a finished Jam rests")
+        guest.player.next()
+        assertNotEquals("", guest.jam.notice)
+        pass(7_000)
+        assertEquals("", guest.jam.notice)
         relay.offline += "host"
         pass(112_000)
         assertEquals(JamPhase.Ended, host.jam.phase)

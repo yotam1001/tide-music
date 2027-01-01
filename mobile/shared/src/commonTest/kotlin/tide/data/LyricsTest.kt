@@ -1,6 +1,10 @@
 package tide.data
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toPath
+import okio.fakefilesystem.FakeFileSystem
 import tide.model.*
 import kotlin.test.*
 
@@ -27,6 +31,7 @@ plain: |
   - ignored
 """
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class LyricsTest {
     private val track = Track("aaaaaaaaaaa", "Example (Live)", "Some One", durationSeconds = 200)
 
@@ -111,6 +116,26 @@ class LyricsTest {
         server.seen.clear()
         off.lyrics(track)
         assertTrue(server.seen.none { it.host == "lrclib.net" })
+    }
+
+    @Test fun savedLyricsNeedNoRequest() = runTest {
+        val files = FakeFileSystem()
+        val store = LyricsStore(files, "/downloads".toPath(), UnconfinedTestDispatcher(testScheduler))
+        val server = FakeServer { json("{}", 500) }
+        val service = YouTubeMusicService(server.client, FakeSession(false), store) { true }
+        val words = Lyrics(listOf(LyricLine("Hello", 1_000, 2_000, listOf(LyricWord("Hello", 1_000, 2_000)))), true, "Source: LRCLIB")
+        store.write(track.videoId, words)
+        assertEquals(words, service.lyrics(track))
+        assertTrue(server.seen.isEmpty())
+        files.write("/downloads/${track.videoId}.lyrics".toPath()) { writeUtf8("{\"lines\":") }
+        assertNull(store.read(track.videoId))
+        store.write(track.videoId, words)
+        store.delete(track.videoId)
+        store.delete(track.videoId)
+        assertNull(store.read(track.videoId))
+        store.write("../../secret", words)
+        assertNull(store.read("../../secret"))
+        assertTrue(files.list("/downloads".toPath()).isEmpty())
     }
 
     @Test fun artworkSizes() {

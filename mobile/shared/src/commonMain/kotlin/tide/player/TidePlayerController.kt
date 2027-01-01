@@ -6,9 +6,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import tide.SettingsStore
 import tide.data.MusicError
@@ -23,6 +25,10 @@ import tide.model.Track
  *
  * `play(shuffle = true)` with `startIndex = 0` starts on a random song; with another index it starts
  * there and shuffles the rest.
+ *
+ * [online] says when the connection is lost and when it is back. Music that an outage stopped then
+ * goes on by itself, once, unless the listener did something since, it took more than a few minutes,
+ * or [mayResume] says no, as when another app plays by then.
  */
 class TidePlayerController(
     private val engine: AudioEngine,
@@ -32,6 +38,8 @@ class TidePlayerController(
     private val scope: CoroutineScope,
     private val clock: () -> Long,
     private val random: Random = Random.Default,
+    online: Flow<Boolean> = emptyFlow(),
+    private val mayResume: () -> Boolean = { true },
 ) : PlayerController {
     /** A place in the queue. The same song can hold several. */
     private class Entry(val id: Long, val track: Track)
@@ -55,6 +63,11 @@ class TidePlayerController(
     private var prepared: Entry? = null
     private var startedAt = 0L
     private var failures = 0
+    private var connected = false
+    /** When an outage stopped music that was wanted. Null again once anything else happens. */
+    private var cutOffAt: Long? = null
+    /** It already went on by itself, and has not really played since. */
+    private var resumedAlone = false
 
     /** Changes with every new queue; answers for an older one are dropped. */
     private var generation = 0
@@ -89,6 +102,7 @@ class TidePlayerController(
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.events.collect(::onEvent) }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect(::onEngine) }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { online.collect { connected = it; if (it) onConnection() } }
     }
 
     // Queue
@@ -297,7 +311,10 @@ class TidePlayerController(
         when {
             current == null -> return
             waiting -> load(index, to)
-            parkedAt != null -> parkedAt = to
+            parkedAt != null -> {
+                stayStopped()
+                parkedAt = to
+            }
             else -> {
                 startedAt = to
                 engine.seekTo(to)
@@ -329,6 +346,7 @@ class TidePlayerController(
                 delay(SLEEP_STEP_MS)
             }
             sleepAt = null
+            stayStopped()
             if (waiting) finish() else if (parkedAt == null) engine.pause()
             engine.setVolume(1f)
             commit()
@@ -350,7 +368,7 @@ class TidePlayerController(
             EngineEvent.Play -> if (parkedAt != null) togglePlay()
             is EngineEvent.AdvancedToNext -> onAdvanced(event.videoId)
             is EngineEvent.Ended -> if (isCurrent(event.videoId)) onEnded()
-            is EngineEvent.Failed -> if (isCurrent(event.videoId)) onFailed(event.error)
+            is EngineEvent.Failed -> if (isCurrent(event.videoId)) onFailed(event.error, event.wanted)
         }
     }
 
@@ -388,17 +406,39 @@ class TidePlayerController(
         commit()
     }
 
-    private fun onFailed(cause: Throwable) {
+    /** Keeps music that an outage stopped from coming back by itself, for instance once the headphones are gone. */
+    fun stayStopped() { cutOffAt = null }
+
+    private fun onConnection() {
+        val at = cutOffAt ?: return
+        val from = parkedAt ?: return
+        stayStopped()
+        if (clock() - at !in 0..RESUME_WITHIN_MS || !mayResume()) return
+        error = null
+        resume(from)
+        commit()
+    }
+
+    private fun resume(fromMs: Long) {
+        resumedAlone = true
+        load(index, fromMs)
+    }
+
+    private fun onFailed(cause: Throwable, wanted: Boolean) {
         val reason = generateSequence(cause) { it.cause }.take(8).filterIsInstance<MusicError>().firstOrNull()
         failures++
         val title = current?.track?.title.orEmpty()
+        val outage = reason is MusicError.Offline && wanted && !resumedAlone
         when {
+            // The connection came back while the last of the buffer played, too late for the engine to notice.
+            outage && connected -> resume(position())
             // Skipping cannot help with these, and would only repeat the request.
             reason is MusicError.NeedsSignIn || reason is MusicError.SignedOut || reason is MusicError.Offline ||
                 reason is MusicError.RateLimited || reason is MusicError.ServerTrouble -> {
                 error = reason.message
                 failures = 0
                 park(position())
+                if (outage) cutOffAt = clock()
             }
             failures >= MAX_FAILURES -> {
                 error = "Stopped: $MAX_FAILURES songs in a row couldn't be played"
@@ -423,7 +463,10 @@ class TidePlayerController(
         if (now.videoId != null && now.videoId != current?.track?.videoId && now.videoId == prepared?.track?.videoId) return
         if (isCurrent(now.videoId.orEmpty()) && now.playing && !now.buffering) {
             val played = now.positionMs - startedAt
-            if (played >= STEADY_MS) failures = 0
+            if (played >= STEADY_MS) {
+                failures = 0
+                resumedAlone = false
+            }
             if (played >= FORGET_ERROR_MS) error = null
         }
         publish()
@@ -455,12 +498,14 @@ class TidePlayerController(
     private fun arrived(fromMs: Long) {
         waiting = false
         parkedAt = null
+        stayStopped()
         startedAt = fromMs
         current?.let { remember(it.track.videoId) }
     }
 
     private fun park(atMs: Long) {
         waiting = false
+        stayStopped()
         parkedAt = atMs
         prepared = null
         engine.stop()
@@ -577,6 +622,8 @@ class TidePlayerController(
     private fun clearTrouble() {
         error = null
         failures = 0
+        stayStopped()
+        resumedAlone = false
     }
 
     private fun entry(track: Track) = Entry(nextId++, track)
@@ -672,6 +719,8 @@ class TidePlayerController(
         /** This much real playback clears earlier failures. */
         const val STEADY_MS = 1_000L
         const val FORGET_ERROR_MS = 5_000L
+        /** After longer than this, music out of nowhere would be a surprise. */
+        const val RESUME_WITHIN_MS = 5 * 60_000L
         const val SAVE_EVERY_MS = 10_000L
         const val SLEEP_FADE_MS = 10_000L
         const val SLEEP_STEP_MS = 250L
