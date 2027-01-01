@@ -1,5 +1,6 @@
 package tide.ui.screens
 
+import androidx.compose.ui.graphics.graphicsLayer
 import tide.ui.theme.dressed
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.FilterQuality
@@ -97,6 +98,10 @@ fun HomeScreen() {
                 }
             }
         }
+        // What scrolls away sinks under the clock instead of running through it.
+        val ground = Tide.colors.window
+        Spacer(Modifier.fillMaxWidth().height(edges.top + 12.dp).graphicsLayer { alpha = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / (48 * density)).coerceIn(0f, 1f) }
+            .drawBehind { drawRect(Brush.verticalGradient(0f to ground.copy(alpha = .94f), .7f to ground.copy(alpha = .80f), 1f to ground.copy(alpha = 0f))) })
     }
 }
 
