@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Search finds videos such as live sets, covers and remixes. They appear in All,
+  including as the top result, and have their own Videos filter. Before, Tide
+  left them out even when they were the best match.
+- Show more at the end of a filtered search adds the next results, up to 200.
+- In All search results, songs come right after the top result, and songs listed
+  with an artist show the artist's name.
+
 ## 1.0.3 - 2026-12-29
 
 - Windows: if the Microsoft Edge WebView2 Runtime is missing, Tide now says so

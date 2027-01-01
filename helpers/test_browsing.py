@@ -1,5 +1,6 @@
 """Read-only discovery contracts; no credentials, network, or account writes."""
 import copy
+import importlib.util
 import json
 import unittest
 from types import SimpleNamespace
@@ -76,18 +77,23 @@ class BrowsingTests(unittest.TestCase):
             ("albums", "album", {"browseId": "MPREb_fixture", "title": "Album", "artist": "Band"}),
             ("artists", "artist", {"browseId": self.artist, "artist": "Band"}),
             ("playlists", "playlist", {"browseId": "VLPLfixture", "title": "Playlist", "author": "Listener"}),
+            ("videos", "video", {"videoId": self.video, "title": "Live set", "artists": [{"name": "Band"}]}),
         ]
         for kind, result_type, fields in cases:
             with self.subTest(kind=kind):
                 item = dict(fields, resultType=result_type, feedbackToken="private-fixture-token",
                             thumbnails=[{"url": self.art, "width": 160, "height": 160}])
                 original = copy.deepcopy(item)
-                client = SimpleNamespace(search=MagicMock(return_value=[item, dict(item, resultType="podcast")]))
+                client = SimpleNamespace(_send_request=MagicMock(), search=MagicMock(return_value=[
+                    item, dict(item, resultType="podcast"),
+                    dict(item, videoType="MUSIC_VIDEO_TYPE_PODCAST_EPISODE")]))
                 result = run(client, {"action": "search", "query": " Band ", "kind": kind})
                 client.search.assert_called_once_with("Band", filter=kind, limit=40)
                 self.assertEqual((result["type"], result["kind"]), ("search", kind))
                 self.assertEqual(len(result["cards"]), 1)
-                self.assertEqual(result["cards"][0]["kind"], result_type)
+                # A video is played, queued and saved like any song.
+                self.assertEqual(result["cards"][0]["kind"], "song" if kind == "videos" else result_type)
+                self.assertIsNone(result["continuation"])
                 self.assertEqual(item, original)
                 self.assertNotIn("private-fixture-token", json.dumps(result))
                 if kind == "playlists":
@@ -97,14 +103,52 @@ class BrowsingTests(unittest.TestCase):
                     self.assertEqual(result["cards"][0]["subtitle"], "Band")
 
     def test_search_rejects_malformed_inputs_before_any_request(self):
-        client = SimpleNamespace(search=MagicMock())
+        client = SimpleNamespace(_send_request=MagicMock(), search=MagicMock())
         for kind, query in [("video", "Band"), ({}, "Band"), ("songs", ""), ("songs", "a\nheader"),
                             ("songs", "א" * 257), ("songs", None)]:
             self.assertEqual(run(client, {"action": "search", "query": query, "kind": kind}),
                              {"type": "error", "code": "search_unavailable"})
+        for kind, token in [("songs", "a&key=b"), ("songs", ""), ("songs", 7), ("songs", "a" * 4097), ("all", "page2")]:
+            self.assertEqual(run(client, {"action": "search", "query": "Band", "kind": kind, "continuation": token}),
+                             {"type": "error", "code": "search_unavailable"})
         client.search.assert_not_called()
+        client._send_request.assert_not_called()
         client.search.return_value = [{"resultType": "song", "videoId": self.video, "title": "Song"}] * 100
         self.assertEqual(len(run(client, {"action": "search", "query": "Band", "kind": "songs"})["cards"]), 40)
+
+    @unittest.skipUnless(importlib.util.find_spec("ytmusicapi"), "provider dependency is installed by helpers CI")
+    def test_search_pages_continue_where_the_last_one_ended(self):
+        from ytmusicapi import YTMusic
+
+        def shelf(first, token):
+            rows = [{"musicResponsiveListItemRenderer": {
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": f"Song {n}"}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Band"}]}}}],
+                "overlay": {"musicItemThumbnailOverlayRenderer": {"content": {"musicPlayButtonRenderer": {
+                    "playNavigationEndpoint": {"watchEndpoint": {"videoId": f"{n:011d}"}}}}}}}}
+                for n in range(first, first + 20)]
+            return {"contents": rows, **({"continuations": [
+                {"nextContinuationData": {"continuation": token}}]} if token else {})}
+
+        def more(first, token):
+            return {"continuationContents": {"musicShelfContinuation": shelf(first, token)}}
+
+        client = YTMusic()
+        opening = {"contents": {"tabbedSearchResultsRenderer": {"tabs": [{"tabRenderer": {"content": {
+            "sectionListRenderer": {"contents": [{"musicShelfRenderer": shelf(0, "to20")}]}}}}]}}}
+        client._send_request = MagicMock(side_effect=[opening, more(20, "to40"), more(40, "to60"), more(60, None)])
+        request = {"action": "search", "query": "Band", "kind": "songs"}
+        first = run(client, request)
+        self.assertEqual([int(card["id"]) for card in first["cards"]], list(range(40)))
+        self.assertEqual(first["continuation"], "to40")
+        second = run(client, {**request, "continuation": first["continuation"]})
+        self.assertEqual([int(card["id"]) for card in second["cards"]], list(range(40, 80)))
+        self.assertIsNone(second["continuation"])
+        sent = client._send_request.call_args_list
+        self.assertEqual([call.args[2] for call in sent[1:]],
+                         [f"&ctoken=to{n}&continuation=to{n}" for n in (20, 40, 60)])
+        self.assertEqual(sent[2].args[1], sent[0].args[1])
 
     def test_saved_albums_are_bounded_deduplicated_and_strictly_normalized(self):
         item = {"browseId": "MPREb_fixture", "title": "Album\n",

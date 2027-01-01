@@ -37,6 +37,8 @@ MAX_HOME_CARDS = MAX_HOME_SHELVES * MAX_HOME_ITEMS_PER_SHELF
 MAX_SUPERMIX_SHELVES = 20
 MAX_LIBRARY_CARDS = 1000
 MAX_SEARCH_CARDS = 40
+# The All view's first section when its best match is a video, not a song.
+TOP_VIDEO = "Top video"
 MAX_EXPLORE_CATEGORIES = 128
 ARTWORK_SIDE = 160  # Match the bounded native thumbnail cache, not full-size artwork.
 ARTWORK_HOSTS = ("ytimg.com", "ggpht.com", "googleusercontent.com")
@@ -971,6 +973,53 @@ def browse_cards(items, kind, shelf):
     return cards
 
 
+def search_token(value):
+    """A search continuation token, which goes into a request URL as it is."""
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_%=-]{1,4096}", value) else None
+
+
+def next_search_token(response):
+    """Where the page after this raw search response starts, if there is one."""
+    from ytmusicapi.navigation import SECTION_LIST, nav
+    shelf = nav(response, ["continuationContents", "musicShelfContinuation"], True)
+    if shelf is None:
+        contents = nav(response, ["contents"], True) or {}
+        contents = nav(contents, ["tabbedSearchResultsRenderer", "tabs", 0, "tabRenderer", "content"], True) or contents
+        shelf = next((section["musicShelfRenderer"] for section in nav(contents, SECTION_LIST, True) or []
+                      if "continuations" in section.get("musicShelfRenderer", {})), None)
+    return search_token(nav(shelf, ["continuations", 0, "nextContinuationData", "continuation"], True))
+
+
+def search_page(client, query, kind, result_type, token):
+    """One page of a filtered search, and the token that continues it.
+
+    The client follows continuations itself but never returns them, so the
+    last raw response is kept to read where the next page starts.
+    """
+    send = client._send_request
+    last = [None]
+
+    def observed(endpoint, body, *args):
+        last[0] = send(endpoint, body, *args)
+        return last[0]
+
+    if token is None:
+        client._send_request = observed
+        try:
+            items = client.search(query, filter=kind, limit=MAX_SEARCH_CARDS)
+        finally:
+            client._send_request = send
+    else:
+        from ytmusicapi.continuations import get_continuations
+        from ytmusicapi.parsers.search import get_search_params, parse_search_results
+        body = {"query": query, "params": get_search_params(kind, None, False)}
+        start = {"continuations": [{"nextContinuationData": {"continuation": token}}]}
+        items = get_continuations(start, "musicShelfContinuation", MAX_SEARCH_CARDS,
+                                  lambda extra: observed("search", body, extra),
+                                  lambda contents: parse_search_results(contents, result_type))
+    return items, next_search_token(last[0])
+
+
 def playlist_entry(value):
     return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", value) else None
 
@@ -1615,19 +1664,24 @@ def run(client, request, partial=None):
         return {"type": "suggestions", "items": [item for item in suggestions if item][:5]}
     if action == "search":
         kind, query = request.get("kind"), request.get("query")
-        kinds = {"songs": "song", "albums": "album", "artists": "artist", "playlists": "playlist"}
+        kinds = {"songs": "song", "albums": "album", "artists": "artist", "playlists": "playlist",
+                 "videos": "video"}
+        token = request.get("continuation")
         if (not isinstance(kind, str) or (kind not in kinds and kind != "all") or not isinstance(query, str)
-                or not query.strip() or len(query.encode("utf-8")) > 512 or any(ord(c) < 32 for c in query)):
+                or not query.strip() or len(query.encode("utf-8")) > 512 or any(ord(c) < 32 for c in query)
+                or (token is not None and (kind == "all" or not search_token(token)))):
             return {"type": "error", "code": "search_unavailable"}
         if kind == "all":
             # Unfiltered search: YouTube Music's own mix of a top result and
-            # a few songs, albums, artists and playlists, in its order.
+            # a few songs, videos, albums, artists and playlists.
             items = client.search(query.strip(), limit=MAX_SEARCH_CARDS)
             cards = []
             seen_keys = set()
-            order_map = {}
-            for item in items[:MAX_SEARCH_CARDS * 2] if isinstance(items, list) else []:
+            order_map = {"Top result": 0, TOP_VIDEO: 0, "Songs": 1}
+            top_artist = None
+            for index, item in enumerate(items[:MAX_SEARCH_CARDS * 2] if isinstance(items, list) else []):
                 if not isinstance(item, dict) or item.get("resultType") not in kinds.values():
+                    top_artist = None
                     continue
                 item = dict(item)
                 result = item["resultType"]
@@ -1643,21 +1697,38 @@ def run(client, request, partial=None):
                     first = names[0] if names and isinstance(names[0], dict) else {}
                     item["artist"] = clean(first.get("name")) or clean(item.get("title"))
                     item["browseId"] = item.get("browseId") or first.get("id")
+                top = index == 0 and item.get("category") == "Top result"
+                if top and result == "artist":
+                    top_artist = {"name": item["artist"], "id": item["browseId"]}
+                elif top_artist and result == "song" and not artist_names(item):
+                    # The songs inside an artist's Top result leave the name out.
+                    item["artists"] = [top_artist]
+                else:
+                    top_artist = None
                 section = clean(item.get("category")) or result.title() + "s"
-                for card in browse_cards([item], result, section):
+                if result == "video":
+                    if item.get("videoType") == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE":
+                        continue
+                    section = TOP_VIDEO if top else "Videos"
+                # A video plays, queues and saves exactly like a song.
+                for card in browse_cards([item], "song" if result == "video" else result, section):
                     card["shelf"] = section
+                    if result == "artist" and card["subtitle"] == card["title"]:
+                        card["subtitle"] = ""
                     key = (card["kind"], card["id"])
                     if key not in seen_keys:
                         seen_keys.add(key)
                         order_map.setdefault(section, len(order_map))
                         cards.append(card)
-            # Keep each section together, in the order YouTube Music ranks them.
+            # Keep each section together, in the order YouTube Music ranks them,
+            # except that songs always directly follow the top result.
             cards.sort(key=lambda card: order_map[card["shelf"]])
             return {"type": "search", "kind": kind, "cards": cards[:MAX_SEARCH_CARDS]}
-        items = client.search(query.strip(), filter=kind, limit=MAX_SEARCH_CARDS)
+        items, following = search_page(client, query.strip(), kind, kinds[kind], token)
         normalized = []
         for item in items[:MAX_SEARCH_CARDS] if isinstance(items, list) else []:
-            if not isinstance(item, dict) or item.get("resultType") != kinds[kind]:
+            if (not isinstance(item, dict) or item.get("resultType") != kinds[kind]
+                    or item.get("videoType") == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"):
                 continue
             item = dict(item)
             if kind == "playlists" and isinstance(item.get("browseId"), str):
@@ -1667,8 +1738,9 @@ def run(client, request, partial=None):
                 if isinstance(author, str):
                     item["artists"] = [{"name": author}]
             normalized.append(item)
-        return {"type": "search", "kind": kind,
-                "cards": browse_cards(normalized, kinds[kind], "Search results")[:MAX_SEARCH_CARDS]}
+        card_kind = "song" if kind == "videos" else kinds[kind]
+        return {"type": "search", "kind": kind, "continuation": following,
+                "cards": browse_cards(normalized, card_kind, "Search results")[:MAX_SEARCH_CARDS]}
     if action in ("libraryalbums", "libraryartists", "history"):
         if action == "libraryalbums":
             items = client.get_library_albums(limit=MAX_LIBRARY_CARDS + 1)

@@ -273,11 +273,41 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(result["kind"], "all")
         self.assertEqual([(c["kind"], c["shelf"]) for c in result["cards"]], [
             ("artist", "Top result"), ("song", "Songs"), ("song", "Songs"), ("artist", "Artists"),
-            ("album", "Albums"), ("playlist", "Community playlists")])
+            ("song", "Videos"), ("album", "Albums"), ("playlist", "Community playlists")])
         self.assertEqual(result["cards"][0]["id"], "UC1234567890123456789012")
         self.assertEqual(result["cards"][0]["title"], "Band")
-        self.assertEqual(result["cards"][5]["id"], "PLfixture")
-        self.assertEqual(result["cards"][4]["subtitle"], "Band")
+        self.assertEqual(result["cards"][0]["subtitle"], "", "An artist must not repeat its own name")
+        self.assertEqual(result["cards"][6]["id"], "PLfixture")
+        self.assertEqual(result["cards"][5]["subtitle"], "Band")
+
+    def test_all_search_keeps_a_video_top_result_and_puts_songs_next(self):
+        client = SimpleNamespace(search=MagicMock(return_value=[
+            {"category": "Top result", "resultType": "video", "videoId": "00000000001", "title": "Live set",
+             "artists": [{"name": "Band"}]},
+            {"category": "More from YouTube", "resultType": "video", "videoId": "00000000002", "title": "Cover"},
+            {"category": None, "resultType": "artist", "artist": "Other", "browseId": "UC0000000000000000000000"},
+            {"category": None, "resultType": "video", "videoId": "00000000003", "title": "Talk",
+             "videoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"},
+            {"category": None, "resultType": "song", "videoId": "00000000004", "title": "Hit"},
+        ]))
+        cards = run(client, {"action": "search", "kind": "all", "query": "band"})["cards"]
+        self.assertEqual([(c["kind"], c["shelf"], c["title"]) for c in cards], [
+            ("song", "Top video", "Live set"), ("song", "Songs", "Hit"),
+            ("song", "Videos", "Cover"), ("artist", "Artists", "Other")])
+        self.assertEqual(cards[1]["subtitle"], "")
+
+    def test_all_search_names_the_artist_of_songs_under_an_artist_top_result(self):
+        artist = {"name": "Band", "id": "UC1234567890123456789012"}
+        client = SimpleNamespace(search=MagicMock(return_value=[
+            {"category": "Top result", "resultType": "artist", "artists": [artist]},
+            {"category": None, "resultType": "song", "videoId": "00000000001", "title": "Hit", "artists": []},
+            {"category": None, "resultType": "album", "browseId": "MPREb_fixture", "title": "Record"},
+            {"category": None, "resultType": "song", "videoId": "00000000002", "title": "Unknown", "artists": []},
+        ]))
+        cards = run(client, {"action": "search", "kind": "all", "query": "band"})["cards"]
+        self.assertEqual([(c["title"], c["subtitle"]) for c in cards],
+                         [("Band", ""), ("Hit", "Band"), ("Unknown", ""), ("Record", "")])
+        self.assertEqual(cards[1]["artists"], [artist])
 
     def test_home_adds_a_varied_recent_listening_shelf_after_two_shelves(self):
         shelves = [{"title": "Quick picks", "contents": [{"videoId": "00000000001", "title": "Pick"}]},
