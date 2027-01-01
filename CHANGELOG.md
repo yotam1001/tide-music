@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Skipping to a song Tide is still getting ready stops the old song at once.
+  Before, it played on until the new one was ready, and Pause did nothing.
+- With crossfade on, Tide no longer looks up each next song twice, so the song
+  after it is ready sooner.
+
 ## 1.0.3 - 2026-12-29
 
 - Windows: if the Microsoft Edge WebView2 Runtime is missing, Tide now says so
