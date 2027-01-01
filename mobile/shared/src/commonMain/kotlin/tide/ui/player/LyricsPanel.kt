@@ -160,14 +160,15 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
         val pastPx = with(LocalDensity.current) { past.toPx() }
         val fade = with(LocalDensity.current) { 84.dp.toPx() }
         /** How lit a line is by where it stands. On the page each line fades by itself, which spares a layer as large as the screen. */
-        fun lit(i: Int, shift: Float): Float {
+        fun lit(i: Any, shift: Float): Float {
             if (!page) return 1f
             val info = list.layoutInfo
-            val me = info.visibleItemsInfo.firstOrNull { it.key == i } ?: return 1f
+            val me = info.visibleItemsInfo.firstOrNull { it.key == i } ?: return if (i is String) 0f else 1f
             val top = me.offset - info.viewportStartOffset - pastPx + shift
             val middle = top + me.size / 2f
             val high = info.viewportEndOffset - info.viewportStartOffset - pastPx * 2
-            val edge = minOf(middle / fade, (high - middle) / fade).coerceIn(0f, 1f)
+            // By its own edges, so that a line of three rows is gone before the page would cut it.
+            val edge = minOf((top + me.size * .25f) / (fade * .7f), (high - top - me.size) / (fade * .8f)).coerceIn(0f, 1f)
             // Nobody knows which line of plain lyrics is sung, so the light follows the reader: the middle is brightest.
             return if (lyrics.synced) edge else edge * (1.35f - abs(middle / high - .42f) * 1.9f).coerceIn(.42f, 1f)
         }
@@ -194,7 +195,7 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
                     line.startMs?.let { ui.player.seekTo(it); reading = false; if (!ui.now.value.playing) ui.player.togglePlay() }
                 }
             }
-            item { Words("Lyrics from ${lyrics.source.removePrefix("Source: ")}", Tide.type.meta, Modifier.padding(horizontal = side, vertical = 24.dp), Tide.colors.muted) }
+            item(key = "source") { Words("Lyrics from ${lyrics.source.removePrefix("Source: ")}", Tide.type.meta, Modifier.graphicsLayer { alpha = lit("source", 0f) }.padding(horizontal = side, vertical = 24.dp), Tide.colors.muted) }
         }
         AnimatedVisibility(reading && lyrics.synced, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), fadeIn(), fadeOut()) {
             MainButton("Follow the song") { reading = false }

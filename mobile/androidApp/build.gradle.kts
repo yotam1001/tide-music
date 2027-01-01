@@ -12,8 +12,9 @@ android {
         applicationId = "com.tidemusic.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
         versionName = "0.1.0"
+        // Android refuses an update whose number isn't higher, so it follows from the name: 1.2.3 is 10203.
+        versionCode = versionName!!.split('.').fold(0) { sum, part -> sum * 100 + part.toInt() }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

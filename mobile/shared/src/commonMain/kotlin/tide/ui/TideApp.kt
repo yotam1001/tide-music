@@ -1,5 +1,6 @@
 package tide.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -153,7 +154,11 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         if (!rail) BottomFade(below + mini, mini, floats, Modifier.align(Alignment.BottomCenter))
         if (jam) JamStrip(ui, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).padding(bottom = below + mini, start = if (rail) RailWidth + insets.calculateStartPadding(direction) else 0.dp))
         if (playing) PlayerSheet(below, rail, expansion, Modifier.hushed(covered))
-        val away = Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f }
+        val choosing = ui.chosen != null
+        // The choosing bar takes the tabs' place: leaving the page would lose what was chosen.
+        val tabsSeen by animateFloatAsState(if (choosing) 0f else 1f, if (Tide.motion) tween(160) else snap())
+        val away = Modifier.hushed(covered || ui.playerOpen || choosing).align(Alignment.BottomCenter).graphicsLayer { translationY = (expansion.value + (1f - tabsSeen)) * size.height * 1.2f }
+        ChoosingBar(ui, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f }.padding(bottom = foot))
         if (!rail) if (floats) FloatingBar(ui, foot, away) else BottomBar(ui, under, away)
         StarCard(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
         Toast(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
@@ -385,12 +390,38 @@ private fun Rejected(ui: TideUi, top: Dp) {
     }
 }
 
+/** What can be done with the songs chosen in a list. */
+@Composable
+private fun ChoosingBar(ui: TideUi, modifier: Modifier) {
+    val motion = Tide.motion
+    val c = Tide.colors
+    val shape = RoundedCornerShape(FloatHeight / 2)
+    var last by remember { mutableStateOf(emptyList<tide.model.Track>()) }
+    ui.chosen?.let { last = it }
+    val downloaded by ui.downloaded.collectAsState()
+    AnimatedVisibility(ui.chosen != null, modifier, if (motion) fadeIn(tween(180)) + slideInVertically(tween(240)) { it } else EnterTransition.None, if (motion) fadeOut(tween(120)) + androidx.compose.animation.slideOutVertically(tween(200)) { it } else ExitTransition.None) {
+        Row(
+            Modifier.padding(horizontal = 8.dp).widthIn(max = 460.dp).fillMaxWidth().height(FloatHeight).shadow(18.dp, shape).clip(shape).background(c.raised).border(1.dp, c.text.copy(alpha = .09f), shape).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconAction(Icons.Close, "Stop selecting") { ui.stopChoosing() }
+            Words(count(last.size, "song"), Tide.type.strong, Modifier.weight(1f).padding(start = 2.dp).semantics { liveRegion = LiveRegionMode.Polite })
+            IconAction(Icons.PlayNext, "Play next") { ui.withChosen(ui::playNext) }
+            IconAction(Icons.AddToQueue, "Add to queue") { ui.withChosen(ui::addToQueue) }
+            IconAction(Icons.AddToPlaylist, "Add to playlist") { ui.withChosen { ui.sheet = Sheet.AddToPlaylist(it) } }
+            if (last.isNotEmpty() && last.all { it.videoId in downloaded }) IconAction(Icons.Trash, "Remove downloads") {
+                ui.withChosen { songs -> ui.graph.downloads.remove(songs.mapTo(HashSet()) { it.videoId }); ui.say("Removed ${count(songs.size, "song")}", "Undo") { ui.graph.downloads.add(songs) } }
+            } else IconAction(Icons.Download, "Download") { ui.withChosen(ui::download) }
+        }
+    }
+}
+
 /** Asks once for a star on GitHub. Whatever the answer, it is never asked again, and the card says so. */
 @Composable
 private fun StarCard(ui: TideUi, modifier: Modifier) {
     val motion = Tide.motion
     val c = Tide.colors
-    val shown = ui.askingStar && !ui.playerOpen && ui.sheet == null && ui.message == null
+    val shown = ui.askingStar && ui.chosen == null && !ui.playerOpen && ui.sheet == null && ui.message == null
     AnimatedVisibility(shown, modifier, if (motion) fadeIn(tween(220)) + slideInVertically(tween(300)) { it / 3 } else EnterTransition.None, if (motion) fadeOut(tween(160)) else ExitTransition.None) {
         val shape = RoundedCornerShape(18.dp)
         Column(Modifier.padding(horizontal = 12.dp).widthIn(max = 460.dp).shadow(18.dp, shape).clip(shape).background(c.raised).border(1.dp, c.text.copy(alpha = .09f), shape).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 14.dp)) {

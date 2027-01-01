@@ -127,6 +127,8 @@ class RenderTest {
         phones.forEach { render("library", it) { select(Tab.Library) } }
         render("library", tablet) { select(Tab.Library) }
         for (section in LibrarySection.entries.drop(1)) render("library-${section.label.lowercase()}", dark, Fake(downloads = mixed)) { select(Tab.Library); library.section = section }
+        render("library-downloads-artist", dark, Fake(downloads = mixed)) { select(Tab.Library); library.section = LibrarySection.Downloads; library.downloadOrder = DownloadOrder.Artist }
+        for (look in listOf(dark, light)) render("library-choosing", look) { select(Tab.Library); library.section = LibrarySection.Songs; choose(Songs.track(1)); choose(Songs.track(3)) }
         render("library-signed-out", dark, Fake(session = FakeSession(false), player = FakePlayer())) { select(Tab.Library) }
     }
 

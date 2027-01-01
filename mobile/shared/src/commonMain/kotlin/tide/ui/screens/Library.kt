@@ -173,9 +173,15 @@ private fun LazyListScope.history(loader: Loader<List<Pair<String, List<Track>>>
 
 private fun LazyListScope.downloads(ui: TideUi, items: List<Download>, current: String?, playing: Boolean) {
     if (items.isEmpty()) { item { Notice(Icons.Download, "No downloads yet", "Download songs, albums or playlists from their menus to play them without a connection.") }; return }
-    val ready = items.filter { it.status == DownloadStatus.Done }.map { it.track }
+    val order = ui.library.downloadOrder
+    val groups = arranged(items, order)
+    // Plays in the order on the page.
+    val ready = groups.flatMap { it.second }.filter { it.status == DownloadStatus.Done }.map { it.track }
     if (ready.isNotEmpty()) item(key = " play") { PlayBar(ready.size, false, ready, "Downloads") }
-    items(items, key = { it.track.videoId }) { item ->
+    if (items.size > 1) item(key = " order") { ChipRow(DownloadOrder.entries.map { it.label }, order.ordinal) { ui.library.downloadOrder = DownloadOrder.entries[it] } }
+    groups.forEach { (heading, songs) ->
+        if (heading.isNotEmpty()) item(key = " of $heading") { SectionTitle(heading, Modifier.padding(top = 18.dp, bottom = 2.dp)) }
+        items(songs, key = { it.track.videoId }) { item ->
         val track = item.track
         val done = item.status == DownloadStatus.Done
         SongRow(
@@ -188,6 +194,7 @@ private fun LazyListScope.downloads(ui: TideUi, items: List<Download>, current: 
             },
             onMenu = { ui.sheet = Sheet.Song(track, SongOrigin.Downloads) },
         ) { if (done) ui.play(ready, ready.indexOf(track).coerceAtLeast(0), "Downloads") else ui.say("This song is still downloading") }
+    }
     }
 }
 

@@ -1,5 +1,9 @@
 package tide.ui.parts
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
@@ -66,14 +70,28 @@ fun LevelBars(moving: Boolean, side: Dp, ink: Color, modifier: Modifier = Modifi
 @Composable
 fun SongRow(
     track: Track, active: Boolean, playing: Boolean, modifier: Modifier = Modifier, number: Int? = null, showTime: Boolean = false, downloaded: Boolean = false,
-    side: Dp = LocalEdges.current.side, detail: String = track.artist, trailing: (@Composable RowScope.() -> Unit)? = null, onMenu: (() -> Unit)?, onClick: () -> Unit,
+    side: Dp = LocalEdges.current.side, detail: String = track.artist, trailing: (@Composable RowScope.() -> Unit)? = null,
+    /** False where a row is not one of many to choose from, such as the queue. */
+    choosable: Boolean = true, onMenu: (() -> Unit)?, onClick: () -> Unit,
 ) {
     val c = Tide.colors
+    val ui = LocalUi.current
+    val choosing = choosable && ui.chosen != null
+    val chosen = choosing && ui.chosen.orEmpty().any { it.videoId == track.videoId }
     Row(
-        modifier.fillMaxWidth().tap(onClick, onMenu, "Play").semantics { if (active) stateDescription = if (playing) "Playing" else "Paused" }.heightIn(min = 64.dp).padding(start = side, end = if (onMenu != null || trailing != null) (side - 12.dp).coerceAtLeast(0.dp) else side),
+        modifier.fillMaxWidth().then(
+            if (choosing) Modifier.background(if (chosen) c.accentInk.copy(alpha = .12f) else Color.Transparent).toggleable(chosen, role = Role.Checkbox) { ui.choose(track) }
+            else Modifier.tap(onClick, onMenu, "Play"),
+        ).semantics { if (active) stateDescription = if (playing) "Playing" else "Paused" }.heightIn(min = 64.dp).padding(start = side, end = if (onMenu != null || trailing != null) (side - 12.dp).coerceAtLeast(0.dp) else side),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (number != null) {
+        if (choosing) {
+            Box(Modifier.width(if (number != null) 30.dp else 61.dp), Alignment.CenterStart) {
+                Box(Modifier.size(26.dp).clip(CircleShape).then(if (chosen) Modifier.background(c.accent) else Modifier.border(2.dp, c.muted, CircleShape)), Alignment.Center) {
+                    if (chosen) Icon(Icons.Check, null, Modifier.size(18.dp), c.onAccent)
+                }
+            }
+        } else if (number != null) {
             Box(Modifier.width(30.dp), Alignment.CenterStart) { if (active) LevelBars(playing, 18.dp, c.accentInk) else Words("$number", Tide.type.time, color = c.muted) }
         } else {
             Box {
@@ -94,7 +112,7 @@ fun SongRow(
             }
         }
         if (showTime && track.durationSeconds != null) Words(time(track.durationSeconds * 1000L), Tide.type.time, Modifier.padding(start = 10.dp), c.muted)
-        if (trailing != null) trailing() else if (onMenu != null) IconAction(Icons.More, "Options for ${track.title}", tint = c.muted, onClick = onMenu)
+        if (choosing) Spacer(Modifier.width(12.dp)) else if (trailing != null) trailing() else if (onMenu != null) IconAction(Icons.More, "Options for ${track.title}", tint = c.muted, onClick = onMenu)
     }
 }
 

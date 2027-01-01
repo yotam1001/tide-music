@@ -51,7 +51,7 @@ fun QueuePanel(modifier: Modifier = Modifier, side: Dp = 20.dp, heading: Boolean
             }
             if (song != null) item(key = " now") {
                 SongRow(
-                    song, active = true, playing = now.playing, Modifier.padding(horizontal = side - 12.dp, vertical = 6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(c.selected), side = 12.dp, showTime = true,
+                    song, choosable = false, active = true, playing = now.playing, modifier = Modifier.padding(horizontal = side - 12.dp, vertical = 6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(c.selected), side = 12.dp, showTime = true,
                     onMenu = { ui.sheet = Sheet.Song(song, SongOrigin.Player) },
                 ) { ui.player.togglePlay() }
             }
@@ -62,8 +62,8 @@ fun QueuePanel(modifier: Modifier = Modifier, side: Dp = 20.dp, heading: Boolean
                 val at = range.first + offset
                 SwipeAway({ ui.player.removeAt(first + source) }, Modifier.then(if (reorder.heldKey == key || !Tide.motion) Modifier else Modifier.animateItem()).lifted(reorder, key)) {
                     SongRow(
-                        track, active = false, playing = false,
-                        Modifier.background(if (reorder.heldKey == key) c.raised else androidx.compose.ui.graphics.Color.Transparent).semantics {
+                        track, choosable = false, active = false, playing = false,
+                        modifier = Modifier.background(if (reorder.heldKey == key) c.raised else androidx.compose.ui.graphics.Color.Transparent).semantics {
                             customActions = listOfNotNull(
                                 if (at > 0) CustomAccessibilityAction("Move up") { ui.player.move(first + source, first + source - 1); true } else null,
                                 if (at < order.lastIndex) CustomAccessibilityAction("Move down") { ui.player.move(first + source, first + source + 1); true } else null,
