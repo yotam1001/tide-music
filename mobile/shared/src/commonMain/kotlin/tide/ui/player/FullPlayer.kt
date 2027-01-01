@@ -135,7 +135,17 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                         if (panel == PlayerPanel.Lyrics) LyricsPanel(track, side = 24.dp) else QueuePanel(side = 20.dp, heading = false, current = false)
                     }
                 }
-                else -> Upright(track, now, settings.fullScreenCover, maxWidth, maxHeight, side, progress, root, margin, fade, safe)
+                else -> {
+                    val width = maxWidth; val height = maxHeight
+                    val motion = Tide.motion
+                    AnimatedContent(ui.panel == PlayerPanel.Lyrics, Modifier.fillMaxSize(), transitionSpec = {
+                        if (!motion) EnterTransition.None togetherWith ExitTransition.None
+                        else if (targetState) (fadeIn(tween(220)) + slideInVertically(tween(320)) { it / 5 }) togetherWith fadeOut(tween(220))
+                        else fadeIn(tween(220)) togetherWith (fadeOut(tween(200)) + slideOutVertically(tween(280)) { it / 5 })
+                    }) { words ->
+                        if (words) LyricsPage(track, now, fade) else Upright(track, now, settings.fullScreenCover, width, height, side, progress, root, margin, fade, safe)
+                    }
+                }
             }
         }
     }

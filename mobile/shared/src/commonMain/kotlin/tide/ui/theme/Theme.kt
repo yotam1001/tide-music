@@ -107,6 +107,15 @@ fun playerPalette(art: Color?): Palette {
     )
 }
 
+/** The lyrics page: flat colour from the cover, dark enough for white words and light enough for dark ones. */
+fun lyricsPalette(art: Color?): Palette {
+    val ground = (if (art != null && art.plain) Color(0xFF6E6862) else art ?: Color(0xFFB0506F)).mix(Color.Black, .80f)
+    return playerPalette(art).copy(
+        window = ground, raised = ground.mix(Color.Black, .80f), accent = Color.White, accentInk = Color.White, onAccent = Color(0xFF151214),
+        muted = Color.White.copy(alpha = .78f), rail = Color.Black.copy(alpha = .30f), focus = Color.White,
+    )
+}
+
 /** Placeholder art: a stable pair per title instead of a grey square. */
 val ArtGradients = listOf(
     Color(0xFFC43F68) to Color(0xFF6A3FB5), Color(0xFF2F6FD6) to Color(0xFF45B8E0), Color(0xFFF0904A) to Color(0xFFD9475A),

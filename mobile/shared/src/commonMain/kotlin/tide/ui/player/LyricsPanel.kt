@@ -1,5 +1,8 @@
 package tide.ui.player
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -42,15 +45,18 @@ import tide.ui.parts.*
 import tide.ui.theme.Icons
 import tide.ui.theme.Tide
 
+/** What a line wears before, while and after it is sung. */
+class LyricInks(val sung: Color, val now: Color, val ahead: Color)
+
 @Composable
-fun LyricsPanel(track: Track, modifier: Modifier = Modifier, side: Dp = 24.dp) {
+fun LyricsPanel(track: Track, modifier: Modifier = Modifier, side: Dp = 24.dp, inks: LyricInks? = null) {
     val ui = LocalUi.current
     val loader = remember(track.videoId) { ui.lyrics(track) }
     LaunchedEffect(loader) { loader.ensure() }
     val lyrics = loader.value?.lyrics
     Box(modifier.fillMaxSize()) {
         when {
-            lyrics != null && lyrics.lines.isNotEmpty() -> key(track.videoId) { Lines(lyrics, side) }
+            lyrics != null && lyrics.lines.isNotEmpty() -> key(track.videoId) { Lines(lyrics, side, inks) }
             loader.value != null -> Notice(Icons.Lyrics, "No lyrics for this song", "Nobody has added them yet, or it's an instrumental.", Modifier.align(Alignment.Center))
             loader.error != null -> Failed(loader.error!!, Modifier.align(Alignment.Center)) { loader.reload() }
             else -> Loading(Modifier.padding(horizontal = side, vertical = 28.dp)) { listOf(230, 280, 190, 260, 300, 170).forEach { Bone(it.dp, 24.dp, Modifier.padding(bottom = 26.dp)) } }
@@ -66,7 +72,9 @@ internal fun Modifier.softEdges(top: Dp, bottom: Dp = top) = graphicsLayer { com
 }
 
 @Composable
-private fun Lines(lyrics: Lyrics, side: Dp) {
+private fun Lines(lyrics: Lyrics, side: Dp, given: LyricInks?) {
+    val c = Tide.colors
+    val inks = given ?: c.text.copy(alpha = if (c.light) .52f else .42f).let { LyricInks(it, c.text, it) }
     val ui = LocalUi.current
     val list = rememberLazyListState()
     val position = rememberPosition(if (lyrics.synced) 0 else 1000)
@@ -93,7 +101,7 @@ private fun Lines(lyrics: Lyrics, side: Dp) {
             list, contentPadding = PaddingValues(top = 28.dp, bottom = if (lyrics.synced) maxHeight * .6f else 48.dp),
         ) {
             itemsIndexed(lines, key = { i, _ -> i }) { i, line ->
-                Line(line, active = i == current, synced = lyrics.synced, position, side) {
+                Line(line, active = i == current, if (i < current) inks.sung else inks.ahead, inks.now, synced = lyrics.synced, position, side) {
                     line.startMs?.let { ui.player.seekTo(it); reading = false; if (!ui.now.value.playing) ui.player.togglePlay() }
                 }
             }
@@ -106,9 +114,9 @@ private fun Lines(lyrics: Lyrics, side: Dp) {
 }
 
 @Composable
-private fun Line(line: LyricLine, active: Boolean, synced: Boolean, position: LongState, side: Dp, onTap: () -> Unit) {
-    val c = Tide.colors
-    val dim = c.text.copy(alpha = if (c.light) .52f else .42f)
+private fun Line(line: LyricLine, active: Boolean, rest: Color, lit: Color, synced: Boolean, position: LongState, side: Dp, onTap: () -> Unit) {
+    // Turning white softly rather than at once keeps the eye on the line.
+    val dim by animateColorAsState(rest, if (Tide.motion) tween(260) else snap())
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val spans = remember(line) { wordSpans(line) }
     val byWord = active && spans.isNotEmpty()
@@ -117,17 +125,17 @@ private fun Line(line: LyricLine, active: Boolean, synced: Boolean, position: Lo
             .then(if (synced && line.startMs != null) Modifier.clickable(onClickLabel = "Play from here", role = Role.Button, onClick = onTap) else Modifier)
             .semantics { if (active) stateDescription = "Singing now" }.padding(horizontal = 10.dp, vertical = 10.dp),
     ) {
-        if (line.text.isBlank()) Icon(Icons.Note, "Instrumental", Modifier.size(26.dp), if (active) c.text else dim)
+        if (line.text.isBlank()) Icon(Icons.Note, "Instrumental", Modifier.size(26.dp), if (active) lit else dim)
         else Text(
             // Lyrics follow their own language: a Hebrew verse starts on the right.
             line.text, Modifier.fillMaxWidth().then(
                 if (byWord) Modifier.drawWithContent {
                     drawContent()
                     val text = layout ?: return@drawWithContent
-                    clipPath(sung(text, spans, position.longValue)) { drawText(text, c.text) }
+                    clipPath(sung(text, spans, position.longValue)) { drawText(text, lit) }
                 } else Modifier,
             ),
-            color = when { !synced -> c.text; active && !byWord -> c.text; else -> dim },
+            color = when { !synced -> lit; active && !byWord -> lit; else -> dim },
             style = if (synced) Tide.type.lyric else Tide.type.card.copy(lineHeight = Tide.type.lyric.lineHeight), textAlign = TextAlign.Start, onTextLayout = { layout = it },
         )
     }
