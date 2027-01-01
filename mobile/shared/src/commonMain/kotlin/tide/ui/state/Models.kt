@@ -1,0 +1,185 @@
+package tide.ui.state
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import tide.model.*
+
+@Stable
+class HomeModel(private val ui: TideUi) {
+    val shelves = Pager(ui.scope) { ui.music.home(it) }
+    val explore = Loader(ui.scope) { ui.music.explore() }
+    var mood by mutableStateOf<MoodCategory?>(null); private set
+
+    fun ensure() { shelves.ensure(); explore.ensure(); if (ui.graph.session.account.value != null) ui.library.playlists.ensure() }
+    fun refresh(): Job = ui.scope.launch { explore.reload(); ui.library.playlists.takeIf { ui.graph.session.account.value != null }?.reload(); shelves.reload().join() }
+    fun choose(next: MoodCategory?) { mood = next; next?.let { ui.mood(it.params).ensure() } }
+    fun reset() { mood = null; shelves.reset() }
+
+    /** The desktop order, then whatever else the service lists as a mood. */
+    val moods: List<MoodCategory> get() {
+        val all = explore.value?.categories.orEmpty()
+        val first = listOf("Chill", "Focus", "Workout", "Energize", "Feel good", "Party", "Romance", "Sleep", "Commute", "Throwback")
+            .mapNotNull { name -> all.firstOrNull { it.title.equals(name, true) } ?: all.firstOrNull { it.title.startsWith(name, true) } }
+        return first.ifEmpty { all.take(10) }.distinctBy { it.params }
+    }
+
+    val supermix: Card? get() = shelves.items.firstNotNullOfOrNull { shelf ->
+        shelf.cards.firstOrNull { it.kind == CardKind.Playlist && it.id.startsWith("RDTMAK") && it.title.trim().equals("My Supermix", true) }
+    }
+}
+
+@Stable
+class SearchModel(private val ui: TideUi) {
+    var text by mutableStateOf("")
+        private set
+    /** What the results on screen belong to; null while typing or exploring. */
+    var submitted by mutableStateOf<String?>(null); private set
+    var filter by mutableStateOf(SearchFilter.All); private set
+    var suggestions by mutableStateOf<List<String>>(emptyList()); private set
+    var results by mutableStateOf<Pager<Shelf>?>(null); private set
+    private var typing: Job? = null
+
+    val recent get() = ui.graph.settings.settings.value.searchHistory
+    val canGoBack get() = submitted != null || text.isNotEmpty()
+
+    fun type(next: String) {
+        if (next == text) return
+        text = next; submitted = null; results = null
+        typing?.cancel()
+        if (next.isBlank()) { suggestions = emptyList(); return }
+        typing = ui.scope.launch {
+            delay(180)
+            // Suggestions are a help, not a page: when they fail the listener can still search.
+            suggestions = try { ui.music.suggestions(next.trim()) } catch (e: CancellationException) { throw e } catch (_: Throwable) { emptyList() }
+        }
+    }
+
+    fun submit(query: String = text) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        typing?.cancel()
+        text = clean; submitted = clean
+        ui.graph.settings.update { s -> s.copy(searchHistory = (listOf(clean) + s.searchHistory.filter { !it.equals(clean, true) }).take(12)) }
+        run()
+    }
+
+    fun narrow(next: SearchFilter) { if (filter != next) { filter = next; run() } }
+    fun forget(query: String?) = ui.graph.settings.update { s -> s.copy(searchHistory = if (query == null) emptyList() else s.searchHistory - query) }
+    fun back() { text = ""; submitted = null; results = null; suggestions = emptyList(); filter = SearchFilter.All }
+
+    private fun run() {
+        val query = submitted ?: return
+        val filter = filter
+        results = Pager(ui.scope) { if (it == null) ui.music.search(query, filter) else ui.music.searchMore(it) }.also { it.reload() }
+    }
+}
+
+@Stable
+class LibraryModel(private val ui: TideUi) {
+    var section by mutableStateOf(LibrarySection.Playlists)
+    val playlists = Pager(ui.scope) { from -> ui.music.libraryPlaylists(from).let { p -> p.copy(items = p.items.filter { it.id != LIKED_ID }) } }
+    val albums = Pager(ui.scope) { ui.music.libraryAlbums(it) }
+    val artists = Pager(ui.scope) { ui.music.libraryArtists(it) }
+    val songs = Pager(ui.scope) { ui.music.librarySongs(it) }
+    val history = Loader(ui.scope) { ui.music.history() }
+
+    fun ensure() {
+        if (ui.graph.session.account.value == null) return
+        when (section) {
+            LibrarySection.Playlists -> playlists.ensure()
+            LibrarySection.Albums -> albums.ensure()
+            LibrarySection.Artists -> artists.ensure()
+            LibrarySection.Songs -> songs.ensure()
+            LibrarySection.History -> history.ensure()
+            LibrarySection.Downloads -> {}
+        }
+    }
+
+    fun refresh(): Job = when (section) {
+        LibrarySection.Playlists -> playlists.reload()
+        LibrarySection.Albums -> albums.reload()
+        LibrarySection.Artists -> artists.reload()
+        LibrarySection.Songs -> songs.reload()
+        LibrarySection.History -> history.reload()
+        LibrarySection.Downloads -> ui.scope.launch { }
+    }
+
+    fun reset() {
+        listOf(playlists, albums, artists).forEach { it.reset() }
+        songs.reset(); history.value = null
+        ensure()
+    }
+}
+
+enum class SortBy(val label: String) { Own("Playlist order"), Title("Title"), Artist("Artist"), Album("Album"), Length("Length") }
+
+@Stable
+class PlaylistModel(private val ui: TideUi, val card: Card) {
+    val page = Loader(ui.scope) { ui.music.playlist(card.id).also { tracks.start(it.tracks) } }
+    val tracks = Pager(ui.scope) { from -> if (from == null) Page(emptyList<Track>()) else ui.music.playlistMore(from) }
+    var find by mutableStateOf<String?>(null)
+    var sort by mutableStateOf(SortBy.Own); private set
+    var editing by mutableStateOf(false)
+    private var old = false
+
+    val title get() = page.value?.card?.title ?: card.title
+    fun ensure() { if (old) { old = false; page.reload() } else page.ensure() }
+    fun stale() { old = true }
+    fun rename(title: String) { page.value = page.value?.let { it.copy(card = it.card.copy(title = title)) } }
+
+    /** Searching and sorting need the whole list, not the part already scrolled. */
+    fun search(text: String?) { find = text; if (!text.isNullOrBlank()) ui.scope.launch { tracks.all() } }
+    fun order(by: SortBy) { sort = by; editing = false; if (by != SortBy.Own) ui.scope.launch { tracks.all() } }
+
+    fun shown(items: List<Track>, find: String?, sort: SortBy): List<Track> {
+        val kept = if (find.isNullOrBlank()) items else items.filter { find.trim().let { q -> it.title.contains(q, true) || it.artist.contains(q, true) || it.album.contains(q, true) } }
+        return when (sort) {
+            SortBy.Own -> kept
+            SortBy.Title -> kept.sortedBy { it.title.lowercase() }
+            SortBy.Artist -> kept.sortedBy { it.artist.lowercase() }
+            SortBy.Album -> kept.sortedBy { it.album.lowercase() }
+            SortBy.Length -> kept.sortedBy { it.durationSeconds ?: Int.MAX_VALUE }
+        }
+    }
+
+    /** Starts at once with what is loaded, then adds the rest of a long list behind it. */
+    suspend fun play(list: List<Track>? = null, index: Int = 0, shuffle: Boolean = false) {
+        if (page.value == null) page.reload().join()
+        page.error?.let { throw it }
+        val first = list ?: tracks.items
+        if (first.isEmpty()) { ui.say("This playlist is empty"); return }
+        ui.play(first, index, title, card.id, shuffle)
+        if (list != null && list.size != tracks.items.size) return
+        val loaded = first.size
+        val rest = tracks.all().drop(loaded)
+        if (rest.isNotEmpty() && ui.player.state.value.contextPlaylistId == card.id) ui.player.addToQueue(rest)
+    }
+
+    fun remove(track: Track) {
+        val before = tracks.items
+        tracks.items = before - track
+        ui.act("Couldn't remove the song", "Removed from $title", undo = { tracks.items = before }) { ui.music.removeFromPlaylist(card.id, listOf(track)) }
+    }
+
+    fun move(from: Int, to: Int) {
+        val before = tracks.items
+        if (from == to || from !in before.indices || to !in before.indices) return
+        val moved = before[from]
+        val id = moved.setVideoId ?: return
+        val after = before.toMutableList().apply { removeAt(from); add(to, moved) }
+        tracks.items = after
+        ui.act("Couldn't move the song", undo = { tracks.items = before }) { ui.music.moveInPlaylist(card.id, id, after.getOrNull(to + 1)?.setVideoId) }
+    }
+
+    fun setSaved(saved: Boolean) {
+        val before = page.value
+        page.value = before?.copy(saved = saved)
+        ui.act("Couldn't change your library", if (saved) "Saved to your library" else "Removed from your library", undo = { page.value = before }) { ui.music.setPlaylistSaved(card.id, saved) }
+    }
+}

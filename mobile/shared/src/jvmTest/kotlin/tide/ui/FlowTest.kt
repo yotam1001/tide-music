@@ -1,0 +1,152 @@
+@file:OptIn(ExperimentalTestApi::class)
+
+package tide.ui
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.Density
+import kotlinx.coroutines.Dispatchers
+import tide.Settings
+import tide.data.MusicError
+import tide.model.Rating
+import tide.ui.player.wordSpans
+import tide.ui.state.*
+import tide.ui.theme.mainColor
+import tide.ui.theme.sizedArt
+import kotlin.test.*
+
+/** What a listener does, and what the app then asks for. */
+class FlowTest {
+    private lateinit var ui: TideUi
+
+    private fun flow(fake: Fake = Fake(player = FakePlayer((0..8).map { Songs.track(it) }, playing = false)), start: TideUi.() -> Unit = {}, steps: ComposeUiTest.(Fake) -> Unit) {
+        FakeArt.install()
+        ui = TideUi(fake.graph, FixedClock, Dispatchers.Unconfined).apply(start)
+        runDesktopComposeUiTest(width = 900, height = 1800) {
+            setContent { CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides Density(2f)) { TideApp(ui) } }
+            waitForIdle()
+            steps(fake)
+        }
+    }
+
+    private fun ComposeUiTest.press(label: String) { onAllNodesWithContentDescription(label).onLast().performClick(); waitForIdle() }
+    private fun ComposeUiTest.tap(text: String) { onAllNodesWithText(text).onLast().performClick(); waitForIdle() }
+
+    @Test fun playerOpensAndBackClosesOneThingAtATime() = flow {
+        onNodeWithText("Slow Harbour").performClick(); waitForIdle()
+        assertTrue(ui.playerOpen)
+        press("Lyrics"); assertEquals(PlayerPanel.Lyrics, ui.panel)
+        press("Options for Slow Harbour"); assertNotNull(ui.sheet)
+        assertTrue(ui.back()); assertNull(ui.sheet)
+        ui.back(); assertEquals(PlayerPanel.Art, ui.panel)
+        ui.back(); waitForIdle(); assertFalse(ui.playerOpen)
+        assertFalse(ui.canGoBack, "Home with nothing over it leaves back to the system")
+    }
+
+    @Test fun miniPlayerDragsOpenAndPlayerDragsShut() = flow { fake ->
+        onAllNodesWithText("Mira Vale").onLast().performTouchInput { swipe(center, center.copy(y = center.y - 900f), 300) }; waitForIdle()
+        assertTrue(ui.playerOpen)
+        onNodeWithText("Playing from").performTouchInput { swipe(center, center.copy(y = center.y + 900f), 300) }; waitForIdle()
+        assertFalse(ui.playerOpen)
+        assertEquals(emptyList(), fake.player.calls)
+    }
+
+    @Test fun swipingTheCoverSkips() = flow(start = { playerOpen = true }) { fake ->
+        onNodeWithContentDescription("Cover of Low Season").performTouchInput { swipeLeft() }; waitForIdle()
+        assertEquals(listOf("jumpTo 1"), fake.player.calls)
+    }
+
+    @Test fun queueReordersByHandleAndRemovesBySwipe() = flow(start = { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        onNodeWithTag("Move Night Bus", useUnmergedTree = true).performTouchInput { down(center); repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, 22f)); advanceEventTime(16) }; up() }
+        waitForIdle()
+        assertEquals(listOf("move 1 3"), fake.player.calls)
+        assertEquals("Night Bus", fake.player.state.value.queue[3].title)
+        onNodeWithText("Signals").performTouchInput { swipe(center, center.copy(x = center.x - 700f), 200) }; waitForIdle()
+        assertTrue(fake.player.calls.last() == "removeAt 1", fake.player.calls.toString())
+    }
+
+    @Test fun songMenuAsksForTheRightThings() = flow(start = { sheet = Sheet.Song(Songs.track(2)) }) { fake ->
+        fun again() { ui.sheet = Sheet.Song(Songs.track(2)); waitForIdle() }
+        tap("Play next"); assertEquals("playNext [v2]", fake.player.calls.last()); assertNull(ui.sheet)
+        again(); tap("Add to queue"); assertEquals("addToQueue [v2]", fake.player.calls.last())
+        again(); tap("Start song radio"); assertEquals("radio v2", fake.player.calls.last())
+        again(); tap("Download"); assertEquals("add [v2]", fake.downloads.calls.last())
+        again(); tap("Share"); assertTrue("watch?v=v2" in fake.platform.calls.last())
+        again(); press("Like"); assertTrue("rate v2 Liked" in fake.music.calls); assertEquals(Rating.Liked, ui.ratings["v2"])
+        again(); tap("Add to playlist"); tap("Coast road"); assertTrue("addTo PL2 [v2]" in fake.music.calls)
+        again(); tap("Go to album"); assertEquals("album MPRE2", ui.route.key)
+        again(); tap("Go to artist"); assertEquals("artist UC2", ui.route.key)
+    }
+
+    @Test fun aFailedLikeIsTakenBack() = flow(Fake(FakeMusic(MusicError.Offline()))) {
+        ui.rate(Songs.track(3), Rating.Liked); waitForIdle()
+        assertEquals(Rating.None, ui.ratings["v3"])
+        assertEquals("Couldn't rate the song. You're offline.", ui.message?.text)
+    }
+
+    @Test fun playlistPlaysFromTheTappedSongAndSavesItsEdits() = flow(start = { open(Route.Playlist(Songs.playlists[0])) }) { fake ->
+        onAllNodesWithText("Night Bus").onFirst().performScrollTo().performClick(); waitForIdle()
+        assertEquals("play 14 1 Rainy desk PL0 false", fake.player.calls.last())
+        val model = ui.playlist(Songs.playlists[0])
+        model.move(0, 2)
+        assertEquals("moveIn PL0 s0 s3", fake.music.calls.last())
+        model.remove(model.tracks.items[0])
+        assertEquals("removeFrom PL0 [s1]", fake.music.calls.last())
+        model.order(SortBy.Title)
+        assertEquals("A Quiet Sun", model.shown(model.tracks.items, null, SortBy.Title).first().title)
+    }
+
+    @Test fun searchKeepsRecentsAndNarrows() = flow { fake ->
+        tap("Search")
+        onNodeWithContentDescription("Songs, artists, albums").performTextInput("mira"); waitForIdle()
+        onNodeWithContentDescription("Songs, artists, albums").performImeAction(); waitForIdle()
+        assertTrue("search mira All" in fake.music.calls)
+        assertEquals(listOf("mira"), fake.settings.settings.value.searchHistory)
+        onAllNodesWithText("Albums").onFirst().performClick(); waitForIdle()
+        assertTrue("search mira Albums" in fake.music.calls)
+        ui.back(); assertEquals("", ui.search.text); assertEquals(Tab.Search, ui.tab)
+    }
+
+    @Test fun signedOutHomeInvitesAndStillWorks() = flow(Fake(session = FakeSession(false), player = FakePlayer())) { fake ->
+        onNodeWithText("Listen again").assertExists()
+        tap("Sign in"); assertEquals(listOf("signIn"), fake.platform.calls)
+        assertFalse("libraryPlaylists" in fake.music.calls)
+    }
+
+    @Test fun onlyARejectedSessionAsksToSignInAgain() {
+        val words = "YouTube Music ended your session. Sign in again to see your library."
+        flow(Fake(FakeMusic(MusicError.Offline()))) { onNodeWithText(words).assertDoesNotExist(); onNodeWithText("You're offline").assertExists() }
+        flow(Fake(session = FakeSession(rejected = true))) { onNodeWithText(words).assertExists() }
+    }
+
+    @Test fun seekingTellsThePlayerAndPositionTicksDoNotMoveSlices() = flow(start = { playerOpen = true }) { fake ->
+        onNodeWithContentDescription("Song position").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(.5f) }; waitForIdle()
+        assertEquals("seek 84000", fake.player.calls.last())
+        val before = ui.now.value; val queue = ui.queue.value
+        fake.player.state.value = fake.player.state.value.let { it.copy(engine = it.engine.copy(positionMs = 90_000, positionAtEpochMs = NOW + 5)) }
+        assertSame(before, ui.now.value); assertSame(queue, ui.queue.value)
+    }
+
+    @Test fun switchingAccountReloadsTheLibrary() = flow(start = { select(Tab.Library) }) { fake ->
+        val asked = fake.music.calls.count { it == "libraryPlaylists" }
+        ui.sheet = Sheet.Accounts; waitForIdle(); tap("Harbour Tapes")
+        assertEquals("Harbour Tapes", fake.session.account.value?.name)
+        assertTrue(fake.music.calls.count { it == "libraryPlaylists" } > asked)
+    }
+
+    @Test fun placesSurviveTheSystemClosingTide() {
+        val first = TideUi(Fake().graph, FixedClock, Dispatchers.Unconfined).apply { select(Tab.Library); open(Route.Playlist(Songs.playlists[1])) }
+        val second = TideUi(Fake().graph, FixedClock, Dispatchers.Unconfined).apply { restore(first.savedPlace()) }
+        assertEquals(first.place, second.place); assertEquals(2, second.depth)
+    }
+
+    @Test fun smallRules() {
+        assertEquals(listOf(0 to 3, 4 to 8), wordSpans(tide.model.LyricLine("the tide", words = listOf(tide.model.LyricWord("the ", 0, 1), tide.model.LyricWord("tide", 1, 2)))).map { it.from to it.to })
+        assertEquals(listOf("a", "b", "a#1"), uniqueKeys(listOf("a", "b", "a")) { it })
+        assertEquals("https://lh3.googleusercontent.com/x=w544-h544-l90-rj", sizedArt("https://lh3.googleusercontent.com/x=w60-h60-l90-rj", 400))
+        assertEquals("1:02:05", time(3_725_000)); assertEquals("0:09", time(9_400))
+        val blue = mainColor(400) { androidx.compose.ui.graphics.Color(0xFF1B3C8C) }!!
+        assertTrue(blue.blue > blue.red && blue.blue > blue.green)
+        assertEquals("Good morning", greeting(5)); assertEquals("Good evening", greeting(2))
+    }
+}

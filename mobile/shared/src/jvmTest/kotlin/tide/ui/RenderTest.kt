@@ -1,0 +1,144 @@
+package tide.ui
+
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.use
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import tide.Settings
+import tide.ThemeMode
+import tide.data.MusicError
+import tide.model.Card
+import tide.model.CardKind
+import tide.model.MoodCategory
+import tide.model.SearchFilter
+import tide.player.AudioSettings
+import tide.player.Download
+import tide.player.DownloadStatus
+import tide.ui.parts.LocalBars
+import tide.ui.state.*
+import java.io.File
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+/** Draws every screen without a phone into build/renders. Look at them; they are the review. */
+class RenderTest {
+    private class Look(val name: String, val w: Int, val h: Int, val density: Float, val font: Float = 1f, val theme: ThemeMode = ThemeMode.Dark, val rtl: Boolean = false, val bars: PaddingValues = PaddingValues(top = 30.dp, bottom = 20.dp))
+
+    private val dark = Look("dark", 1080, 2340, 2.75f)
+    private val light = Look("light", 1080, 2340, 2.75f, theme = ThemeMode.Light)
+    private val large = Look("large-text", 1080, 2340, 2.75f, font = 1.5f)
+    private val small = Look("small", 720, 1280, 2f, bars = PaddingValues(top = 24.dp))
+    private val side = Look("landscape", 2340, 1080, 2.75f, bars = PaddingValues(start = 30.dp, bottom = 16.dp))
+    private val tablet = Look("tablet", 2560, 1600, 2f, bars = PaddingValues(top = 24.dp, bottom = 16.dp))
+    private val rtl = Look("rtl", 1080, 2340, 2.75f, rtl = true)
+    private val phones = listOf(dark, light, large, small)
+    private val all = phones + side + tablet
+
+    @BeforeTest fun art() = FakeArt.install()
+
+    private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, then: (TideUi.() -> Unit)? = null) {
+        val only = System.getenv("TIDE_RENDER")
+        if (only != null && !Regex(only).containsMatchIn("$screen-${look.name}")) return
+        fake.settings.update { it.copy(theme = look.theme) }
+        // One thread and a clock of our own, so a render is the same every time.
+        val time = StandardTestDispatcher()
+        val ui = TideUi(fake.graph, FixedClock, time)
+        time.scheduler.runCurrent()
+        ui.place()
+        time.scheduler.advanceTimeBy(300)
+        ImageComposeScene(look.w, look.h, Density(look.density, look.font), coroutineContext = time) {
+            CompositionLocalProvider(LocalBars provides look.bars, LocalLayoutDirection provides if (look.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) { TideApp(ui) }
+        }.use { scene ->
+            var t = 0L
+            repeat(14) { scene.render(t); t += 120_000_000; time.scheduler.advanceTimeBy(120) }
+            if (then != null) { ui.then(); repeat(9) { scene.render(t); t += 16_000_000; time.scheduler.advanceTimeBy(16) } }
+            val png = scene.render(t).encodeToData()!!.bytes
+            File("build/renders").apply { mkdirs() }.resolve("$screen-${look.name}.png").writeBytes(png)
+        }
+    }
+
+    private fun open(panel: PlayerPanel): TideUi.() -> Unit = { this.panel = panel; playerOpen = true }
+    private val mixed = FakeDownloads((0..6).map { Download(Songs.track(it), DownloadStatus.Done, 1f) } + Download(Songs.track(8), DownloadStatus.Downloading, .62f) + Download(Songs.track(9), DownloadStatus.Queued, 0f) + Download(Songs.track(10), DownloadStatus.Failed, 0f))
+
+    @Test fun home() {
+        all.forEach { render("home", it) }
+        render("home-tinted", dark, Fake(settings = Settings(animations = false, tintFromArtwork = true)))
+        for (look in listOf(dark, light)) render("home-signed-out", look, Fake(session = FakeSession(false), player = FakePlayer()))
+        render("home-loading", dark, Fake(FakeMusic(hang = true)))
+        render("home-offline", dark, Fake(FakeMusic(MusicError.Offline())))
+        render("home-rejected", dark, Fake(session = FakeSession(rejected = true)))
+        render("home-mood", dark) { home.choose(MoodCategory("Chill", "Moods and moments", "mChill")) }
+        render("home-hebrew", rtl, Fake(FakeMusic(hebrew = true), player = FakePlayer((0..5).map { Songs.hebrew(it) })))
+        render("home-hebrew", dark, Fake(FakeMusic(hebrew = true), player = FakePlayer((0..5).map { Songs.hebrew(it) })))
+    }
+
+    @Test fun search() {
+        val recent = Settings(animations = false, searchHistory = listOf("mira vale", "slow harbour", "מכתב מהים"))
+        phones.forEach { render("explore", it, Fake(settings = recent)) { select(Tab.Search) } }
+        render("explore", tablet, Fake(settings = recent)) { select(Tab.Search) }
+        render("suggestions", dark, Fake(settings = recent)) { select(Tab.Search); search.type("mir") }
+        for (look in listOf(dark, light, side)) render("results", look) { select(Tab.Search); search.submit("mira") }
+        render("results-songs", dark) { select(Tab.Search); search.submit("mira"); search.narrow(SearchFilter.Songs) }
+        render("results-none", dark, Fake(FakeMusic(empty = true))) { select(Tab.Search); search.submit("zzz") }
+    }
+
+    @Test fun library() {
+        phones.forEach { render("library", it) { select(Tab.Library) } }
+        render("library", tablet) { select(Tab.Library) }
+        for (section in LibrarySection.entries.drop(1)) render("library-${section.label.lowercase()}", dark, Fake(downloads = mixed)) { select(Tab.Library); library.section = section }
+        render("library-signed-out", dark, Fake(session = FakeSession(false), player = FakePlayer())) { select(Tab.Library) }
+    }
+
+    @Test fun collections() {
+        for (look in all) render("album", look) { open(Route.Album(Songs.card(CardKind.Album, 2))) }
+        for (look in all) render("playlist", look) { open(Route.Playlist(Songs.playlists[0])) }
+        render("playlist-default-cover", dark) { open(Route.Playlist(Songs.playlists[2])) }
+        render("playlist-liked", dark) { open(Route.Playlist(LikedSongs)) }
+        render("playlist-edit", dark) { open(Route.Playlist(Songs.playlists[0])); playlist(Songs.playlists[0]).run { ensure(); editing = true } }
+        render("playlist-empty", dark, Fake(FakeMusic(empty = true))) { open(Route.Playlist(Songs.playlists[0])) }
+        render("playlist-loading", dark, Fake(FakeMusic(hang = true))) { open(Route.Playlist(Songs.playlists[0])) }
+        render("playlist", rtl) { open(Route.Playlist(Songs.playlists[4])) }
+        for (look in listOf(dark, light, large, side, tablet)) render("artist", look) { open(Route.Artist(Songs.card(CardKind.Artist, 0))) }
+        render("mood", dark) { open(Route.Mood("Focus", "mFocus")) }
+    }
+
+    @Test fun player() {
+        all.forEach { render("player", it, place = open(PlayerPanel.Art)) }
+        all.forEach { render("lyrics", it, place = open(PlayerPanel.Lyrics)) }
+        all.forEach { render("queue", it, place = open(PlayerPanel.Queue)) }
+        val hebrew = { Fake(player = FakePlayer((0..5).map { Songs.hebrew(it) })) }
+        render("player", rtl, hebrew(), open(PlayerPanel.Art)); render("lyrics", rtl, hebrew(), open(PlayerPanel.Lyrics)); render("queue", rtl, hebrew(), open(PlayerPanel.Queue))
+        render("lyrics-none", dark, Fake(FakeMusic(empty = true)), open(PlayerPanel.Lyrics))
+    }
+
+    /** The cover on its way from the mini player, and a page mid-list with motion on. */
+    @Test fun moving() {
+        for (look in listOf(dark, rtl, tablet)) render("opening", look, Fake(settings = Settings()), {}) { playerOpen = true }
+    }
+
+    @Test fun sheets() {
+        for (look in phones + side) render("song-menu", look) { sheet = Sheet.Song(Songs.track(2)) }
+        render("add-to-playlist", dark) { sheet = Sheet.AddToPlaylist(listOf(Songs.track(2))) }
+        render("new-playlist", dark) { sheet = Sheet.NewPlaylist() }
+        render("delete", light) { sheet = Sheet.Delete(Songs.playlists[0]) }
+        render("sleep", dark) { playerOpen = true; sheet = Sheet.Sleep }
+        render("speed", dark) { playerOpen = true; sheet = Sheet.Speed }
+        render("accounts", dark) { sheet = Sheet.Accounts }
+        render("toast", dark) { say("Created Rainy desk", "Open") }
+    }
+
+    @Test fun settings() {
+        val full = Look("full", 1080, 5600, 2.75f)
+        val fullLight = Look("full-light", 1080, 5600, 2.75f, theme = ThemeMode.Light)
+        for (look in listOf(dark, large, small, full, fullLight, side)) render("settings", look) { open(Route.Settings) }
+        for (look in listOf(dark, light)) render("equalizer", look, Fake(settings = Settings(animations = false, audio = AudioSettings(equalizerEnabled = true, equalizerBands = tide.ui.screens.Presets[6].second)))) { open(Route.Equalizer) }
+        render("licences", dark) { open(Route.Licences) }
+    }
+}

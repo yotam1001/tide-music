@@ -1,0 +1,298 @@
+package tide.ui.state
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import tide.AppGraph
+import tide.data.MusicError
+import tide.model.*
+import tide.player.PlayerState
+import tide.ui.localHour
+import kotlin.time.Clock
+
+/** The wall clock, replaceable so renders and tests are repeatable. */
+class TideClock(val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }, val hour: () -> Int = ::localHour)
+
+/** Who and what is playing, without the position: it only changes when the screen should. */
+data class NowPlaying(
+    val track: Track? = null, val index: Int = -1, val playing: Boolean = false, val buffering: Boolean = false,
+    val durationMs: Long = 0, val error: String? = null,
+)
+
+class Message(val text: String, val action: String? = null, val run: () -> Unit = {})
+
+/**
+ * Everything the screens share: where the listener is, what is open over it, and the actions
+ * every song, album and playlist offers. Lives as long as the graph, so turning the phone loses nothing.
+ */
+@Stable
+class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate) {
+    val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    val music get() = graph.music
+    val player get() = graph.player
+
+    // Where the listener is.
+
+    var tab by mutableStateOf(Tab.Home); private set
+    private val stacks = mapOf(
+        Tab.Home to mutableStateListOf<Route>(Route.HomeRoot),
+        Tab.Search to mutableStateListOf<Route>(Route.SearchRoot),
+        Tab.Library to mutableStateListOf<Route>(Route.LibraryRoot),
+    )
+    val route: Route get() = stacks.getValue(tab).last()
+    val depth: Int get() = stacks.getValue(tab).size
+    /** Every open page, so what a closed one remembered can be let go. */
+    val places: Set<String> get() = stacks.flatMapTo(HashSet()) { (tab, stack) -> stack.map { "$tab ${it.key}" } }
+    val place: String get() = "$tab ${route.key}"
+    var sheet by mutableStateOf<Sheet?>(null)
+    var playerOpen by mutableStateOf(false)
+    var panel by mutableStateOf(PlayerPanel.Art)
+    /** Asks the screen in front to scroll to its top; the tab bar does this on a second tap. */
+    var topRequests by mutableStateOf(0); private set
+
+    fun select(next: Tab) {
+        if (tab == next) { if (depth > 1) stacks.getValue(tab).let { it.removeRange(1, it.size) } else topRequests++ }
+        tab = next
+    }
+
+    fun open(route: Route) {
+        sheet = null; playerOpen = false
+        if (this.route.key != route.key) stacks.getValue(tab).add(route)
+    }
+
+    val canGoBack get() = sheet != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
+
+    fun back(): Boolean {
+        when {
+            sheet != null -> sheet = null
+            playerOpen && panel != PlayerPanel.Art -> panel = PlayerPanel.Art
+            playerOpen -> playerOpen = false
+            depth > 1 -> stacks.getValue(tab).removeAt(depth - 1)
+            tab == Tab.Home && home.mood != null -> home.choose(null)
+            tab == Tab.Search && search.canGoBack -> search.back()
+            tab != Tab.Home -> tab = Tab.Home
+            else -> return false
+        }
+        return true
+    }
+
+    fun savedPlace(): Pair<Tab, List<Route>> = tab to stacks.getValue(tab).toList()
+    fun restore(place: Pair<Tab, List<Route>>) {
+        if (depth > 1 || tab != Tab.Home) return
+        tab = place.first
+        stacks.getValue(tab).apply { clear(); addAll(place.second.ifEmpty { listOf(Route.HomeRoot) }) }
+    }
+
+    // Playback, cut into pieces that change rarely.
+
+    val now: StateFlow<NowPlaying> = slice { NowPlaying(it.current, it.index, it.engine.playing, it.engine.buffering, it.durationMs(), it.error) }
+    val currentId: StateFlow<String?> = slice { it.current?.videoId }
+    /** The queue and its switches: every field but the moving position. */
+    val queue: StateFlow<PlayerState> = slice { it.copy(engine = tide.player.EngineState(), error = null) }
+
+    private fun <T> slice(pick: (PlayerState) -> T): StateFlow<T> =
+        player.state.map(pick).distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, pick(player.state.value))
+
+    /** Where playback is now, worked out from the engine's last report. */
+    fun position(): Long {
+        val state = player.state.value
+        val engine = state.engine
+        val moved = if (engine.playing && !engine.buffering) ((clock.now() - engine.positionAtEpochMs) * graph.settings.settings.value.audio.speed).toLong().coerceAtLeast(0) else 0
+        val end = state.durationMs()
+        return (engine.positionMs + moved).let { if (end > 0) it.coerceIn(0, end) else it.coerceAtLeast(0) }
+    }
+
+    // Screens.
+
+    val home = HomeModel(this)
+    val search = SearchModel(this)
+    val library = LibraryModel(this)
+    private val details = LinkedHashMap<String, Any>()
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : Any> detail(key: String, make: () -> T): T {
+        val kept = details.remove(key) as T? ?: make()
+        details[key] = kept
+        while (details.size > 24) details.remove(details.keys.first())
+        return kept
+    }
+    fun album(id: String) = detail("album $id") { Loader(scope) { music.album(id) } }
+    fun playlist(card: Card) = detail("playlist ${card.id}") { PlaylistModel(this, card) }
+    fun artist(id: String) = detail("artist $id") { Loader(scope) { music.artist(id) } }
+    fun mood(params: String) = detail("mood $params") { Loader(scope) { music.mood(params) } }
+    fun lyrics(track: Track) = detail("lyrics ${track.videoId}") { Loader(scope) { LyricsResult(music.lyrics(track)) } }
+
+    // Messages.
+
+    var message by mutableStateOf<Message?>(null)
+    fun say(text: String, action: String? = null, run: () -> Unit = {}) { message = Message(text, action, run) }
+
+    /** Runs an account or network action; a failure becomes one plain line. */
+    fun act(failure: String, done: String? = null, undo: () -> Unit = {}, block: suspend () -> Unit): Job = scope.launch {
+        try {
+            block()
+            if (done != null) say(done)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            undo()
+            if (e is MusicError.NeedsSignIn || e is MusicError.SignedOut) say(shortProblem(failure, e), "Sign in") { signIn() } else say(shortProblem(failure, e))
+        }
+    }
+
+    // Account.
+
+    var signingIn by mutableStateOf(false); private set
+    fun signIn() {
+        if (signingIn) return
+        signingIn = true
+        act("Couldn't sign in") {
+            try { if (graph.platform.signIn()) say("You're signed in") } finally { signingIn = false }
+        }
+    }
+
+    // Songs.
+
+    /** Ratings seen or set this session. */
+    val ratings = mutableStateMapOf<String, Rating>()
+    val artColors = mutableStateMapOf<String, Color>()
+
+    fun learnRating(videoId: String) {
+        if (videoId in ratings || graph.session.account.value == null) return
+        scope.launch {
+            try { ratings[videoId] = music.rating(videoId) } catch (e: CancellationException) { throw e } catch (_: Throwable) { }
+        }
+    }
+
+    fun rate(track: Track, rating: Rating) {
+        if (graph.session.account.value == null) { say("Sign in to like songs", "Sign in") { signIn() }; return }
+        val before = ratings[track.videoId] ?: Rating.None
+        val next = if (before == rating) Rating.None else rating
+        ratings[track.videoId] = next
+        val done = when (next) { Rating.Liked -> "Added to Liked Songs"; Rating.Disliked -> "You'll hear less like this"; Rating.None -> "Rating removed" }
+        act("Couldn't rate the song", done, undo = { ratings[track.videoId] = before }) { music.rate(track.videoId, next) }
+    }
+
+    fun play(tracks: List<Track>, index: Int = 0, title: String = "", playlistId: String? = null, shuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
+        player.play(tracks, index, title, playlistId, shuffle)
+    }
+
+    /** One song from a shelf or search starts with its radio behind it, so music keeps going. */
+    fun playSong(track: Track) = player.playRadio(track)
+
+    fun tap(card: Card) = when (card.kind) {
+        CardKind.Song -> playSong(card.toTrack())
+        CardKind.Album -> open(Route.Album(card))
+        CardKind.Playlist -> open(Route.Playlist(card))
+        CardKind.Artist -> open(Route.Artist(card))
+    }
+
+    /** Plays an album or a playlist without opening it. */
+    fun playAll(card: Card, shuffle: Boolean = false) {
+        act("Couldn't play ${card.title}") {
+            if (card.kind == CardKind.Album) {
+                val page = music.album(card.id)
+                play(page.tracks, title = page.card.title, playlistId = page.audioPlaylistId, shuffle = shuffle)
+            } else playlist(card).play(shuffle = shuffle)
+        }
+    }
+
+    fun playNext(tracks: List<Track>) { player.playNext(tracks); say(if (tracks.size == 1) "Plays next" else "${count(tracks.size, "song")} play next") }
+    fun addToQueue(tracks: List<Track>) { player.addToQueue(tracks); say(if (tracks.size == 1) "Added to queue" else "${count(tracks.size, "song")} added to queue") }
+    fun download(tracks: List<Track>) { graph.downloads.add(tracks); say(if (tracks.size == 1) "Downloading" else "Downloading ${count(tracks.size, "song")}") }
+
+    fun addToPlaylist(card: Card, tracks: List<Track>) {
+        sheet = null
+        act("Couldn't add to ${card.title}", "Added to ${card.title}") {
+            music.addToPlaylist(card.id, tracks.map { it.videoId })
+            (details["playlist ${card.id}"] as? PlaylistModel)?.stale()
+        }
+    }
+
+    fun createPlaylist(title: String, tracks: List<Track>) {
+        sheet = null
+        act("Couldn't create the playlist") {
+            val id = music.createPlaylist(title, tracks.map { it.videoId })
+            val card = Card(CardKind.Playlist, id, title, if (tracks.isEmpty()) "" else count(tracks.size, "song"))
+            library.playlists.items = listOf(card) + library.playlists.items
+            say("Created $title", "Open") { open(Route.Playlist(card)) }
+        }
+    }
+
+    fun renamePlaylist(card: Card, title: String) {
+        sheet = null
+        act("Couldn't rename the playlist", "Renamed") {
+            music.renamePlaylist(card.id, title)
+            library.playlists.items = library.playlists.items.map { if (it.id == card.id) it.copy(title = title) else it }
+            (details["playlist ${card.id}"] as? PlaylistModel)?.rename(title)
+        }
+    }
+
+    fun deletePlaylist(card: Card) {
+        sheet = null
+        act("Couldn't delete the playlist", "Deleted ${card.title}") {
+            music.deletePlaylist(card.id)
+            library.playlists.items = library.playlists.items.filter { it.id != card.id }
+            details.remove("playlist ${card.id}")
+            stacks.values.forEach { stack -> stack.removeAll { it is Route.Playlist && it.card.id == card.id } }
+        }
+    }
+
+    fun openArtist(track: Track) {
+        val known = track.artists.filter { it.id.isNotEmpty() }
+        when (known.size) {
+            0 -> { search.submit(track.artist); sheet = null; playerOpen = false; tab = Tab.Search }
+            1 -> open(Route.Artist(Card(CardKind.Artist, known[0].id, known[0].name)))
+            else -> sheet = Sheet.Artists(track)
+        }
+    }
+
+    fun openAlbum(track: Track) { track.albumId?.let { open(Route.Album(Card(CardKind.Album, it, track.album, track.artist, track.artworkUrl))) } }
+    fun share(track: Track) = graph.platform.share("${track.title}, ${track.artist}\n${track.songUrl()}")
+    fun share(card: Card) = graph.platform.share("${card.title}\n${card.url()}")
+
+    init {
+        // A different listener means different pages.
+        scope.launch {
+            graph.session.account.map { it?.let { a -> a.index to (a.pageId ?: a.handle) } }.distinctUntilChanged().drop(1).collect {
+                details.clear(); ratings.clear()
+                home.reset(); library.reset()
+                home.ensure()
+                currentId.value?.let(::learnRating)
+            }
+        }
+        scope.launch { currentId.collect { it?.let(::learnRating) } }
+        scope.launch {
+            now.map { it.error }.distinctUntilChanged().collect { if (it != null) { delay(50); say("This song won't play", "Skip") { player.next() } } }
+        }
+    }
+
+    companion object {
+        private var latest: TideUi? = null
+        /** The same state for the same graph, across rotations and window changes. */
+        fun of(graph: AppGraph): TideUi = latest?.takeIf { it.graph === graph } ?: TideUi(graph).also { latest?.scope?.coroutineContext?.get(Job)?.cancel(); latest = it }
+    }
+}
+
+class LyricsResult(val lyrics: Lyrics?)
+
+fun PlayerState.durationMs(): Long = engine.durationMs.takeIf { it > 0 } ?: (current?.durationSeconds ?: 0) * 1000L
