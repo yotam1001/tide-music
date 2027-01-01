@@ -67,6 +67,8 @@ sealed interface EngineEvent {
     /** Headset, lock screen, car or notification asked for these. */
     data object SkipNext : EngineEvent
     data object SkipPrevious : EngineEvent
+    /** The same, for play while the engine holds no song: after [AudioEngine.stop], or before the first load. */
+    data object Play : EngineEvent
 }
 
 @Serializable
