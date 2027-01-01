@@ -319,7 +319,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         sheet = null
         when (target) {
             is LinkTarget.Song -> act("Couldn't play the song") {
-                val track = music.song(target.videoId) ?: throw MusicError.Unavailable("This song isn't available")
+                val track = music.trackOf(target.videoId) ?: throw MusicError.Unavailable("This song isn't available")
                 playSong(track); playerOpen = true
             }
             is LinkTarget.Playlist -> open(Route.Playlist(Card(CardKind.Playlist, target.id, "Playlist")))

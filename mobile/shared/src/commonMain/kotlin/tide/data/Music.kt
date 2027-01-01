@@ -38,7 +38,7 @@ interface MusicService {
     suspend fun history(): List<Pair<String, List<Track>>>
 
     /** One song by its id, for a link; null when it isn't there. */
-    suspend fun song(videoId: String): Track? = null
+    suspend fun trackOf(videoId: String): Track? = null
     /** Song radio. */
     suspend fun radio(videoId: String): List<Track>
     /** What plays after the queue ends, skipping [exclude]. */
