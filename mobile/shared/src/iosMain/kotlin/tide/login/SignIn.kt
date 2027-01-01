@@ -18,6 +18,8 @@ import platform.Foundation.NSError
 import platform.Foundation.NSHTTPCookie
 import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLErrorCancelled
+import platform.Foundation.NSURLErrorDomain
 import platform.Foundation.HTTPMethod
 import platform.Foundation.NSURLRequest
 import platform.UIKit.NSLineBreakByTruncatingHead
@@ -240,7 +242,16 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         }
 
         @ObjCSignatureOverride
-        override fun webView(webView: WKWebView, didFailProvisionalNavigation: WKNavigation?, withError: NSError) = note("page failed, ${withError.domain} ${withError.code}")
+        override fun webView(webView: WKWebView, didFailProvisionalNavigation: WKNavigation?, withError: NSError) {
+            note("page failed, ${withError.domain} ${withError.code}")
+            if (webView !== web || replaced(withError)) return
+            scope.launch {
+                // With the cookies already there, [watch] finishes without this page.
+                if (webView === web && !hasSession(musicCookies(webView.configuration.websiteDataStore.httpCookieStore))) {
+                    explain("The sign-in page didn't open. Check your connection and try again.")
+                }
+            }
+        }
 
         override fun webViewWebContentProcessDidTerminate(webView: WKWebView) {
             closePage()
@@ -279,6 +290,10 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         presentViewController(alert, animated = true, completion = null)
     }
 }
+
+/** Not a failure: the page went on to another address, or Tide opens this one itself. */
+internal fun replaced(error: NSError) =
+    error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled || error.domain == "WebKitErrorDomain" && error.code == 102L
 
 /** The header a browser would send to music.youtube.com. */
 internal suspend fun musicCookies(store: WKHTTPCookieStore): String = suspendCancellableCoroutine { continuation ->

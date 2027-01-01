@@ -45,7 +45,9 @@ import platform.Foundation.setValue
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.posix.memcpy
 import tide.SettingsStore
+import tide.data.LyricsStore
 import tide.data.MusicError
+import tide.model.Lyrics
 import tide.model.Track
 import tide.platform.BackgroundTime
 import tide.platform.NetworkWatch
@@ -64,22 +66,21 @@ class IosDownloads(
     private val resolver: StreamResolver,
     private val settings: SettingsStore,
     private val network: NetworkWatch,
+    private val lyrics: LyricsStore? = null,
+    private val findLyrics: suspend (Track) -> Lyrics? = { null },
     private val directory: Path = defaultDirectory(),
     private val pieceBytes: Long = 1L shl 20,
 ) : Downloads {
+    /** How the first versions kept the list, in one file. Read once, then replaced. */
     @Serializable
-    private data class Entry(
-        val track: Track,
-        val status: DownloadStatus = DownloadStatus.Queued,
-        /** Size of the whole song once known. A different size on resuming means another format. */
-        val totalBytes: Long = 0,
-        val loudnessGainDb: Float? = null,
-    )
+    private data class OldEntry(val track: Track, val status: DownloadStatus = DownloadStatus.Queued, val totalBytes: Long = 0, val loudnessGainDb: Float? = null)
 
     private class HttpFailure(status: Long) : Exception("Download refused ($status)")
 
     private val files = FileSystem.SYSTEM
-    private val manifest = JsonFile(files, directory / "downloads.json", ListSerializer(Entry.serializer()))
+    private val index = DownloadIndex(files, directory)
+    /** Songs noted since the whole list was last written. */
+    private var noted = 0
     /** One at a time, so the list and its file never race. */
     private val single = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + single)
@@ -95,7 +96,7 @@ class IosDownloads(
     )
     private val activeObserver: Any
 
-    @Volatile private var entries: List<Entry> = emptyList()
+    @Volatile private var entries: List<SavedDownload> = emptyList()
     private var working: Pair<String, Job>? = null
     private val mutableItems = MutableStateFlow<List<Download>>(emptyList())
     override val items: StateFlow<List<Download>> = mutableItems.asStateFlow()
@@ -104,7 +105,8 @@ class IosDownloads(
         attempt { files.createDirectories(directory) }
         NSURL.fileURLWithPath(directory.toString(), isDirectory = true)
             .setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
-        entries = manifest.read().orEmpty().map { entry ->
+        val saved = index.read { files.metadataOrNull(song(it))?.size ?: 0 }
+        entries = (saved + old(saved)).map { entry ->
             val whole = files.exists(song(entry.track.videoId))
             when {
                 entry.status == DownloadStatus.Done && whole -> entry
@@ -113,6 +115,10 @@ class IosDownloads(
             }
         }
         show()
+        scope.launch {
+            // The old list may go once the new one is on the disk.
+            if (files.exists(oldList) && saveAll()) attempt { files.delete(oldList) }
+        }
         activeObserver = NSNotificationCenter.defaultCenter.addObserverForName(
             UIApplicationDidBecomeActiveNotification, `object` = null, queue = null,
         ) { wake.trySend(Unit) }
@@ -134,10 +140,10 @@ class IosDownloads(
             val ids = wanted.map { it.videoId }.toSet()
             // Asking again for a failed song continues it, keeping the pieces it has.
             val kept = entries.map {
-                if (it.status == DownloadStatus.Failed && it.track.videoId in ids) it.copy(status = DownloadStatus.Queued) else it
+                if (it.status == DownloadStatus.Failed && it.track.videoId in ids) it.copy(status = DownloadStatus.Queued, reason = null) else it
             }
             val known = kept.map { it.track.videoId }.toSet()
-            save(kept + wanted.filter { it.videoId !in known }.map { Entry(it.copy(setVideoId = null, recommended = false)) })
+            save(kept + wanted.filter { it.videoId !in known }.map { SavedDownload(it.copy(setVideoId = null, recommended = false), quality = settings.settings.value.audio.quality) })
             wake.trySend(Unit)
         }
     }
@@ -151,7 +157,10 @@ class IosDownloads(
                 if (entries.any { it.track.videoId == id }) return@forEach
                 attempt { files.delete(song(id), mustExist = false) }
                 attempt { files.delete(part(id), mustExist = false) }
+                lyrics?.delete(id)
             }
+            // A full disk refused the shorter list, but there is room for it now.
+            if (noted > 0) saveAll()
         }
     }
 
@@ -165,7 +174,7 @@ class IosDownloads(
     /** The finished download, for the audio engine. Safe from any thread. */
     fun localAudio(videoId: String): LocalAudio? = entries
         .firstOrNull { it.track.videoId == videoId && it.status == DownloadStatus.Done }
-        ?.let { LocalAudio(song(videoId).toString(), it.loudnessGainDb) }
+        ?.let { LocalAudio(song(videoId).toString(), it.gainDb) }
         ?.takeIf { files.exists(it.path.toPath()) }
 
     /** For tests: what a relaunch does to the old instance. */
@@ -183,6 +192,7 @@ class IosDownloads(
         while (true) {
             val entry = entries.firstOrNull { it.status == DownloadStatus.Queued }
             if (entry == null || !allowed()) {
+                if (noted > 0) saveAll()
                 awake.hold(false)
                 wake.receive()
                 continue
@@ -194,17 +204,20 @@ class IosDownloads(
                 try {
                     change(id) { it.copy(status = DownloadStatus.Downloading) }
                     download(id)
+                    fetchLyrics(id)
                 } catch (e: CancellationException) {
-                    change(id) { it.copy(status = DownloadStatus.Queued) }
+                    change(id) { if (it.status == DownloadStatus.Done) it else it.copy(status = DownloadStatus.Queued) }
                     throw e
                 } catch (e: MusicError.Offline) {
                     change(id) { it.copy(status = DownloadStatus.Queued) }
                     pauseMs = 60_000
                 } catch (e: MusicError.RateLimited) {
-                    change(id) { it.copy(status = DownloadStatus.Queued) }
+                    // Lyrics may be what was refused; the song itself is safe then.
+                    change(id) { if (it.status == DownloadStatus.Done) it else it.copy(status = DownloadStatus.Queued) }
                     pauseMs = (e.retryAfterSeconds ?: 60).coerceAtLeast(1) * 1000L
                 } catch (e: Throwable) {
-                    change(id) { it.copy(status = DownloadStatus.Failed) }
+                    change(id) { it.copy(status = DownloadStatus.Failed, reason = reason(e)) }
+                    note(id)
                 }
             }
             working = id to job
@@ -226,29 +239,55 @@ class IosDownloads(
         }
         files.atomicMove(part(id), song(id))
         change(id) { it.copy(status = DownloadStatus.Done) }
+        note(id)
+    }
+
+    /** Asked once for each song; without an answer it has none offline. Only being told to wait matters to the queue. */
+    private suspend fun fetchLyrics(id: String) {
+        val store = lyrics ?: return
+        val track = entries.firstOrNull { it.track.videoId == id }?.track ?: return
+        try {
+            val found = withTimeoutOrNull(LYRICS_MS) { findLyrics(track) } ?: return
+            if (entries.any { it.track.videoId == id }) store.write(id, found)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: MusicError.RateLimited) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun reason(error: Throwable): String? = when (error) {
+        is MusicError -> error.message
+        is okio.IOException -> "Your phone is out of storage"
+        else -> null
     }
 
     private suspend fun fetch(id: String, fresh: Boolean) {
         val info = resolver.resolve(id, settings.settings.value.audio.quality, setOf("audio/mp4"), fresh)
         val url = NSURL.URLWithString(info.url) ?: throw MusicError.Unexpected("Unusable stream address")
-        change(id) { it.copy(loudnessGainDb = info.loudnessGainDb) }
+        change(id) { it.copy(gainDb = info.loudnessGainDb) }
         var have = files.metadataOrNull(part(id))?.size ?: 0
-        val expected = entries.firstOrNull { it.track.videoId == id }?.totalBytes ?: 0
+        val expected = entries.firstOrNull { it.track.videoId == id }?.length ?: 0
         if (have > 0 && (expected == 0L || have > expected || info.contentLength.let { it != null && it != expected })) {
             files.delete(part(id))
             have = 0
         }
         while (true) {
             val piece = request(url, info.headers, have)
-            if (have > 0 && piece.total != entries.firstOrNull { it.track.videoId == id }?.totalBytes) {
+            if (have > 0 && piece.total != entries.firstOrNull { it.track.videoId == id }?.length) {
                 // The song changed format between pieces; joining them would be noise.
                 files.delete(part(id))
                 have = 0
-                change(id) { it.copy(totalBytes = 0) }
+                change(id) { it.copy(length = 0) }
                 continue
             }
             if (piece.start != have || piece.bytes.isEmpty()) throw HttpFailure(piece.status)
-            if (have == 0L) change(id) { it.copy(totalBytes = piece.total) }
+            if (have == 0L) {
+                // On disk before the bytes are, or nobody would know later what they belong to.
+                change(id) { it.copy(length = piece.total) }
+                note(id)
+            }
             files.appendingSink(part(id)).buffer().use { it.write(piece.bytes) }
             have += piece.bytes.size
             show()
@@ -286,16 +325,35 @@ class IosDownloads(
 
     // The list and its file
 
-    private fun change(id: String, edit: (Entry) -> Entry) {
+    /** In memory only; [note] and [saveAll] put it on the disk. */
+    private fun change(id: String, edit: (SavedDownload) -> SavedDownload) {
         val new = entries.map { if (it.track.videoId == id) edit(it) else it }
-        if (new != entries) save(new)
-    }
-
-    /** A full disk refuses the file. The list goes on in memory, and the next change tries again. */
-    private fun save(new: List<Entry>) {
+        if (new == entries) return
         entries = new
         show()
-        manifest.write(new)
+    }
+
+    private fun save(new: List<SavedDownload>) {
+        entries = new
+        show()
+        saveAll()
+    }
+
+    /** What happened to one song, without writing the whole list again. */
+    private fun note(id: String) {
+        val song = entries.firstOrNull { it.track.videoId == id } ?: return
+        if (++noted >= NOTES) saveAll() else index.note(song)
+    }
+
+    /** A full disk refuses the file. The list goes on in memory, and the next note tries again. */
+    private fun saveAll(): Boolean = index.write(entries).also { noted = if (it) 0 else NOTES }
+
+    private val oldList get() = directory / "downloads.json"
+
+    private fun old(saved: List<SavedDownload>): List<SavedDownload> {
+        val known = saved.map { it.track.videoId }.toSet()
+        return JsonFile(files, oldList, ListSerializer(OldEntry.serializer())).read().orEmpty().filter { it.track.videoId !in known }
+            .map { SavedDownload(it.track, it.status, settings.settings.value.audio.quality, length = it.totalBytes, gainDb = it.loudnessGainDb) }
     }
 
     /** For disk work outside a download: an exception there would end the app. */
@@ -305,10 +363,10 @@ class IosDownloads(
         mutableItems.value = entries.map { entry ->
             val progress = when {
                 entry.status == DownloadStatus.Done -> 1f
-                entry.totalBytes == 0L -> 0f
-                else -> (files.metadataOrNull(part(entry.track.videoId))?.size ?: 0).toFloat() / entry.totalBytes
+                entry.length == 0L -> 0f
+                else -> (files.metadataOrNull(part(entry.track.videoId))?.size ?: 0).toFloat() / entry.length
             }
-            Download(entry.track, entry.status, progress.coerceIn(0f, 1f))
+            Download(entry.track, entry.status, progress.coerceIn(0f, 1f), entry.reason)
         }
     }
 
@@ -316,8 +374,11 @@ class IosDownloads(
     private fun part(id: String) = directory / "${safe(id)}.part"
     private fun safe(id: String) = id.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it.toString() else "%${it.code.toString(16)}" }.joinToString("")
 
-    private companion object {
-        val contentRange = Regex("bytes (\\d+)-\\d+/(\\d+)")
+    internal companion object {
+        /** Two for each song, so the whole list is written about once in twenty songs. */
+        private const val NOTES = 40
+        private const val LYRICS_MS = 20_000L
+        private val contentRange = Regex("bytes (\\d+)-\\d+/(\\d+)")
 
         fun defaultDirectory(): Path {
             val support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).first() as String

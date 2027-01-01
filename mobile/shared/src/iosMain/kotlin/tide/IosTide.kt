@@ -10,6 +10,8 @@ import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.isOtherAudioPlaying
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSDate
@@ -20,6 +22,7 @@ import platform.Foundation.NSUserDomainMask
 import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import tide.data.AccountSession
+import tide.data.LyricsStore
 import tide.data.Ratings
 import tide.data.YouTubeMusicService
 import tide.jam.JamController
@@ -36,6 +39,7 @@ import tide.player.RemoteModes
 import tide.player.SettingsStoreImpl
 import tide.player.TidePlayerController
 import tide.secret.KeychainSecretStore
+import tide.secret.secretsOf
 import tide.stream.JavaScriptCoreEngine
 import tide.stream.PlayerScriptCache
 import tide.stream.TideStreamResolver
@@ -49,17 +53,22 @@ class IosTide {
 
     // No cookies kept or sent by the system: the session adds its own, and only to YouTube.
     private val http = plainClient()
-    private val session = AccountSession(KeychainSecretStore(), http)
+    private val session = AccountSession(secretsOf(KeychainSecretStore(), files, support, IosDownloads.defaultDirectory()), http)
     private val settings = SettingsStoreImpl(files, support / "settings.json", scope)
     private val resolver = TideStreamResolver(
         http, session, JavaScriptCoreEngine(), PlayerScriptCache(files, folder(NSCachesDirectory) / "player-script"), clock,
     )
-    private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }) { settings.settings.value.externalLyrics }
+    private val lyrics = LyricsStore(files, IosDownloads.defaultDirectory())
+    private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }, lyrics) { settings.settings.value.externalLyrics }
     internal val network = NetworkWatch()
-    private val downloads = IosDownloads(resolver, settings, network)
+    private val downloads = IosDownloads(resolver, settings, network, lyrics, music::lyrics)
     private val audio = IosAudioEngine(resolver, network, downloads::localAudio)
     private val engine = JamEngine(audio, scope)
-    private val queue = TidePlayerController(engine, music, settings, FileQueueStorage(files, support / "player", scope), scope, clock)
+    private val queue = TidePlayerController(
+        engine, music, settings, FileQueueStorage(files, support / "player", scope), scope, clock,
+        // What another app plays by then is not to be cut off.
+        online = network.state.map { it.online }.distinctUntilChanged(), mayResume = { !AVAudioSession.sharedInstance().isOtherAudioPlaying() },
+    ).also { audio.onOutputGone = it::stayStopped }
     // Jams talk to a relay, so they get a client that has never seen an account.
     private val jams = JamController(plainClient(), queue, engine, scope, session)
     private val actions = IosPlatformActions { topViewController()?.let { signIn(it, session) } ?: false }

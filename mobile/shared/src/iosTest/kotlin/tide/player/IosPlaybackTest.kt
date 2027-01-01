@@ -31,7 +31,10 @@ import platform.MediaPlayer.MPNowPlayingInfoCenter
 import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
 import tide.Settings
 import tide.SettingsStore
+import tide.data.LyricsStore
 import tide.data.MusicError
+import tide.model.LyricLine
+import tide.model.Lyrics
 import tide.model.Track
 import tide.platform.NetworkWatch
 import kotlin.math.abs
@@ -272,7 +275,7 @@ class IosPlaybackTest {
         // Cut the first song off after two pieces.
         server.refuseAfter = 2
         val piece = server.size / 4L + 1
-        val first = IosDownloads(resolver, settings, network, folder, piece)
+        val first = IosDownloads(resolver, settings, network, directory = folder, pieceBytes = piece)
         first.add(listOf(track("a"), track("b")))
         until("refusal") { first.items.value.let { it.size == 2 && it.all { song -> song.status == DownloadStatus.Failed } } }
         assertTrue(first.items.value[0].progress in 0.45f..0.55f, "progress ${first.items.value[0].progress}")
@@ -280,7 +283,7 @@ class IosPlaybackTest {
         assertEquals(listOf("a", "b"), first.items.value.map { it.track.videoId })
 
         server.refuseAfter = Int.MAX_VALUE
-        val second = IosDownloads(resolver, settings, network, folder, piece)
+        val second = IosDownloads(resolver, settings, network, directory = folder, pieceBytes = piece)
         assertEquals(2, second.items.value.size, "the list was lost")
         second.add(listOf(track("a"), track("b")))
         until("downloads") { second.items.value.size == 2 && second.items.value.all { it.status == DownloadStatus.Done && it.progress == 1f } }
@@ -291,7 +294,7 @@ class IosPlaybackTest {
         assertTrue(runBlocking { second.usage() }.first >= server.size * 2L)
         val values = NSURL.fileURLWithPath(folder.toString()).resourceValuesForKeys(listOf(NSURLIsExcludedFromBackupKey), null)
         assertEquals(true, values?.get(NSURLIsExcludedFromBackupKey), "would be backed up to iCloud")
-        assertFalse("127.0.0.1" in FileSystem.SYSTEM.read(folder / "downloads.json") { readUtf8() })
+        assertFalse("127.0.0.1" in FileSystem.SYSTEM.read(folder / "index.json") { readUtf8() })
 
         server.stop()
         resolver.error = MusicError.Offline()
@@ -306,15 +309,50 @@ class IosPlaybackTest {
         FileSystem.SYSTEM.deleteRecursively(folder)
     }
 
+    @Test fun the_old_list_is_taken_over_and_lyrics_come_and_go_with_a_song() {
+        val files = FileSystem.SYSTEM
+        val folder = "${NSTemporaryDirectory()}tide-downloads-${NSUUID().UUIDString}".toPath()
+        files.createDirectories(folder)
+        files.write(folder / "old00000001.m4a") { writeUtf8("whole") }
+        files.write(folder / "downloads.json") {
+            writeUtf8("""[{"track":{"videoId":"old00000001","title":"Old","artist":"Tide"},"status":"Done","totalBytes":5,"loudnessGainDb":-3.0}]""")
+        }
+        val store = LyricsStore(files, folder)
+        val downloads = IosDownloads(resolver, FakeSettings(), network, store, { Lyrics(listOf(LyricLine("la")), false, "test") }, folder)
+        assertEquals(-3f, assertNotNull(downloads.localAudio("old00000001")).loudnessGainDb)
+        downloads.add(listOf(track("new00000001")))
+        until("download and lyrics") { files.exists(folder / "new00000001.lyrics") && downloads.items.value.all { it.status == DownloadStatus.Done } }
+        until("the new list") { !files.exists(folder / "downloads.json") }
+        downloads.close()
+
+        val again = IosDownloads(resolver, FakeSettings(), network, store, { null }, folder)
+        assertEquals(listOf("old00000001", "new00000001"), again.items.value.filter { it.status == DownloadStatus.Done }.map { it.track.videoId })
+        again.remove(setOf("new00000001"))
+        until("removal") { !files.exists(folder / "new00000001.lyrics") && !files.exists(folder / "new00000001.m4a") }
+        again.close()
+        files.deleteRecursively(folder)
+    }
+
+    @Test fun lost_headphones_and_a_failure_while_paused_are_told_apart() {
+        var gone = 0
+        engine.onOutputGone = { gone++ }
+        post(AVAudioSessionRouteChangeNotification, mapOf(AVAudioSessionRouteChangeReasonKey to 2))
+        assertEquals(1, gone)
+        resolver.error = MusicError.Offline()
+        engine.load(track("a"), play = false)
+        until("failure") { events.any { it is EngineEvent.Failed } }
+        assertFalse(events.filterIsInstance<EngineEvent.Failed>().single().wanted)
+    }
+
     /** An exception outside a download's own handler ends the whole test program, as it would the app. */
     @Test fun a_full_disk_fails_the_download_and_not_the_app() {
         val files = FileSystem.SYSTEM
         val folder = "${NSTemporaryDirectory()}tide-downloads-${NSUUID().UUIDString}".toPath()
         // Folders where the files should go: every write is refused.
-        files.createDirectories(folder / "downloads.json.new")
+        files.createDirectories(folder / "index.json.new")
         files.createDirectories(folder / "a.part" / "in the way")
         repeat(2) {
-            val downloads = IosDownloads(resolver, FakeSettings(), network, folder)
+            val downloads = IosDownloads(resolver, FakeSettings(), network, directory = folder)
             downloads.add(listOf(track("a")))
             until("failure") { downloads.items.value.singleOrNull()?.status == DownloadStatus.Failed }
             downloads.remove(setOf("a"))

@@ -68,6 +68,7 @@ import tide.model.Track
 import tide.platform.BackgroundTime
 import tide.platform.NetworkWatch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -130,6 +131,12 @@ class IosAudioEngine(
     private var ticker: Job? = null
     private var waitingSince = 0L
     private val awake = BackgroundTime("Next song")
+    /** The ticker is in its long pause, which a change may cut short. */
+    private var resting = false
+    /** What the lock screen was last told. It counts on from there by itself. */
+    private var told = EngineState()
+    /** Headphones, a speaker or the car went away. */
+    var onOutputGone: () -> Unit = {}
     private val sessionObservers = mutableListOf<Any>()
 
     private val nowPlaying = NowPlaying(
@@ -145,7 +152,7 @@ class IosAudioEngine(
         observe(AVAudioSessionInterruptionNotification, null, sessionObservers) { onInterruption(it) }
         observe(AVAudioSessionRouteChangeNotification, null, sessionObservers) { note ->
             val reason = note.number(AVAudioSessionRouteChangeReasonKey)
-            if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable.toLong()) pause()
+            if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable.toLong()) { pause(); onOutputGone() }
         }
         // The audio service crashed: every player made before this is dead.
         observe(AVAudioSessionMediaServicesWereResetNotification, null, sessionObservers) {
@@ -383,6 +390,7 @@ class IosAudioEngine(
         if (song === next) return clearNext()
         if (song !== current) return
         song.seekTarget = song.positionMs
+        val wasWanted = wanted
         wanted = false
         endFade()
         detachNext()
@@ -392,7 +400,7 @@ class IosAudioEngine(
         song.source = null
         song.refreshed = false
         publish()
-        emit(EngineEvent.Failed(song.track.videoId, error.toMusicError("Playback failed")))
+        emit(EngineEvent.Failed(song.track.videoId, error.toMusicError("Playback failed"), wasWanted))
     }
 
     // Moving on
@@ -438,16 +446,32 @@ class IosAudioEngine(
 
     /** Status, position and fades are read on a timer, so there is no key-value observer to leak. */
     private fun keepTicking() {
-        if (ticker?.isActive == true) return
+        if (ticker?.isActive == true && !resting) return
+        val woken = resting
+        resting = false
+        ticker?.cancel()
         launchKept({ ticker = it }) {
+            // Whoever woke it is not done yet.
+            if (woken) delay(20)
             while (current != null) {
-                val more = tick()
-                if (!more) break
-                val song = current
-                val soon = settings.crossfadeSeconds * 1000L + 1000
-                delay(if (leaving != null || (song != null && song.remainingMs < soon)) 40 else 200)
+                if (!tick()) break
+                val pause = pauseMs()
+                resting = pause == REST_MS
+                delay(pause)
+                resting = false
             }
         }
+    }
+
+    /** Fades need many steps. Otherwise only a song that is opening, seeking or stuck has news more than once a second. */
+    private fun pauseMs(): Long {
+        val song = current ?: return 200
+        val crossfade = settings.crossfadeSeconds * 1000L
+        // One rest lasts up to two seconds of a song at double speed.
+        if (leaving != null || crossfade > 0 && song.remainingMs < crossfade + 2 * REST_MS + 500) return 40
+        val steady = song.ready && song.seekTarget == null && song.player?.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
+            next?.resolving?.isActive != true
+        return if (steady) REST_MS else 200
     }
 
     /** Returns false once nothing can change without another call. */
@@ -569,9 +593,15 @@ class IosAudioEngine(
             old.durationMs == new.durationMs
         if (onlyIfChanged && same && new.positionAtEpochMs - old.positionAtEpochMs < 1000) return
         mutableState.value = new
-        nowPlaying.update(new, settings.speed)
+        if (!onlyIfChanged || !same || abs(new.positionMs - expected(new.positionAtEpochMs)) > 1500) {
+            told = new
+            nowPlaying.update(new, settings.speed)
+        }
         awake.hold(wanted && buffering)
     }
+
+    private fun expected(at: Long): Long =
+        told.positionMs + if (told.playing && !told.buffering) ((at - told.positionAtEpochMs) * settings.speed).toLong() else 0
 
     private fun emit(event: EngineEvent) { mutableEvents.tryEmit(event) }
 
@@ -589,7 +619,9 @@ class IosAudioEngine(
             val playing = wanted
             halt()
             // A car or headset that went away must not start the music again by itself. iOS 17 and later say so.
-            resumeAfterInterruption = playing && note.number(AVAudioSessionInterruptionReasonKey) != ROUTE_DISCONNECTED
+            val gone = note.number(AVAudioSessionInterruptionReasonKey) == ROUTE_DISCONNECTED
+            resumeAfterInterruption = playing && !gone
+            if (gone) onOutputGone()
         } else {
             val options = note.number(AVAudioSessionInterruptionOptionKey) ?: 0
             val mayResume = options and AVAudioSessionInterruptionOptionShouldResume.toLong() != 0L
@@ -619,6 +651,8 @@ class IosAudioEngine(
         /** How long before the end the next song starts loading. */
         const val PREPARE_MS = 45_000L
         const val STALL_MS = 30_000L
+        /** Between two looks at a song that simply plays. */
+        const val REST_MS = 1_000L
         /** AVAudioSessionInterruptionReasonRouteDisconnected, newer than the oldest iOS Tide runs on. */
         const val ROUTE_DISCONNECTED = 4L
     }
