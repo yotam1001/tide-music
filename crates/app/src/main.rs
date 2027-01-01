@@ -2743,22 +2743,34 @@ fn remember_pick(settings: &mut Settings, track: &Track) {
     settings.recent_picks.truncate(MAX_RECENT_PICKS);
 }
 
-fn pick_caption(track: &Track) -> String {
-    if track.artist.is_empty() {
-        track.title.clone()
-    } else {
-        format!("{} · {}", track.title, track.artist)
-    }
-}
-
-fn picks_model(settings: &Settings) -> ModelRc<slint::SharedString> {
-    ModelRc::new(VecModel::from(
-        settings
-            .recent_picks
-            .iter()
-            .map(|track| pick_caption(track).into())
-            .collect::<Vec<slint::SharedString>>(),
-    ))
+/// Lists the songs played from search. Covers are fetched only while the list
+/// under the search field is open.
+fn show_picks(s: &State, u: &AppWindow) {
+    let open = u.get_search_panel_visible();
+    let mut artwork = s.artwork.borrow_mut();
+    let rows = s
+        .settings
+        .recent_picks
+        .iter()
+        .map(|track| TrackRow {
+            key: track.source.clone().into(),
+            title: track.title.clone().into(),
+            artist: track.artist.clone().into(),
+            artwork: track
+                .artwork_url
+                .as_deref()
+                .map(|url| {
+                    if open {
+                        artwork.get_or_request_row(url)
+                    } else {
+                        artwork.cached_row(url)
+                    }
+                })
+                .unwrap_or_default(),
+            ..Default::default()
+        })
+        .collect();
+    u.set_recent_picks(update_model(u.get_recent_picks(), rows));
 }
 
 /// Played-from-search songs whose title or artist contains every typed word.
@@ -3843,7 +3855,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_notify_song_change(state.borrow().settings.notify_song_change);
     ui.set_follow_windows_theme(state.borrow().settings.follow_windows_theme);
     ui.set_recent_searches(recent_model(&state.borrow().settings));
-    ui.set_recent_picks(picks_model(&state.borrow().settings));
+    show_picks(&state.borrow(), &ui);
     {
         let animations = state.borrow().settings.animations && !state.borrow().settings.transient;
         ui.global::<ControlMotion>().set_enabled(animations);
@@ -4489,7 +4501,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .cloned()
                 {
                     remember_pick(&mut s.settings, &track);
-                    u.set_recent_picks(picks_model(&s.settings));
+                    show_picks(&s, &u);
                     if !start_tracks(&mut s, &u, vec![track], 0, false) {
                         save(&s.settings);
                     }
@@ -5101,7 +5113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         s.settings.recent_searches.clear();
         s.settings.recent_picks.clear();
         u.set_recent_searches(recent_model(&s.settings));
-        u.set_recent_picks(picks_model(&s.settings));
+        show_picks(&s, &u);
         u.set_suggested_picks(ModelRc::default());
         save(&s.settings);
     });
@@ -5117,7 +5129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .cloned()
                 {
                     remember_pick(&mut s.settings, &track);
-                    u.set_recent_picks(picks_model(&s.settings));
+                    show_picks(&s, &u);
                     u.set_suggested_picks(ModelRc::default());
                     if !start_tracks(&mut s, &u, vec![track], 0, false) {
                         save(&s.settings);
@@ -6087,6 +6099,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_detail_view = None;
         let mut last_search_view = None;
         let mut last_picker_view = None;
+        let mut last_search_panel = false;
         let mut last_volume_save = Instant::now();
         let mut last_bookmark_check = Instant::now();
         let mut last_greeting_check = Instant::now();
@@ -6629,6 +6642,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if library_changed || library_needs_artwork {
                     refresh_library_models(&s, &u);
                 }
+                let search_panel = u.get_search_panel_visible();
+                if search_panel && (artwork_changed || !last_search_panel) {
+                    show_picks(&s, &u);
+                }
+                last_search_panel = search_panel;
                 if (picker_changed || artwork_changed) && u.get_playlist_picker_open() {
                     music_feedback::update_choices(&s, &u);
                 }
@@ -7980,10 +7998,6 @@ mod tests {
         assert_eq!(settings.recent_picks.len(), MAX_RECENT_PICKS);
         assert_eq!(settings.recent_picks[0].title, "Song 6");
         assert_eq!(settings.recent_picks[1].title, "Blinding Lights");
-        assert_eq!(
-            pick_caption(&settings.recent_picks[1]),
-            "Blinding Lights · The Weeknd"
-        );
         assert_eq!(matching_picks(&settings, "weeknd BLIND"), [1]);
         assert!(matching_picks(&settings, "   ").is_empty());
         assert!(matching_picks(&settings, "nothing here").is_empty());

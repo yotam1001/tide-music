@@ -1,0 +1,164 @@
+// The list under the search field: recent searches while the field is empty,
+// then songs played from search before and text suggestions while typing.
+import { TrackRow } from "model.slint";
+import { ControlMotion, Theme, LibraryButton } from "theme.slint";
+import { Cover } from "components.slint";
+
+component SearchPanelRow inherits Rectangle {
+    in property <string> label;
+    in property <int> index;
+    in property <bool> highlighted;
+    callback chosen();
+    callback pointed(bool);
+    border-radius: 8px;
+    background: touch.pressed ? Theme.pressed : root.highlighted ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.label;
+    accessible-item-index: root.index;
+    accessible-item-selected: root.highlighted;
+    accessible-action-default => { root.chosen(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        // Only real movement counts: a list that opens under a resting pointer
+        // must not look as if a row was picked.
+        pointer-event(event) => { if event.kind == PointerEventKind.move && self.has-hover { root.pointed(true); } }
+        changed has-hover => { if !self.has-hover { root.pointed(false); } }
+        clicked => { root.chosen(); }
+    }
+    @children
+}
+
+component PanelHeading inherits Text {
+    x: 12px; height: 32px;
+    color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center;
+}
+
+export component SearchPanel inherits Rectangle {
+    // Recent searches under an empty field; otherwise matches for what is typed.
+    in property <bool> recents;
+    in property <[TrackRow]> songs;
+    // Which songs match the typed text; recents list all of them.
+    in property <[int]> matches;
+    in property <[string]> texts;
+    in property <length> available-height;
+    // One index over both lists, songs first. The pointer wins while it moves.
+    in property <int> keyboard-index: -1;
+    in-out property <int> pointer-index: -1;
+    callback play(int);
+    callback choose(string);
+    callback clear();
+
+    private property <length> inset: 6px;
+    private property <length> song-height: 52px;
+    private property <length> text-height: 38px;
+    private property <length> heading-height: 32px;
+    private property <int> song-count: root.recents ? root.songs.length : root.matches.length;
+    private property <length> songs-top: root.inset + (root.recents ? root.heading-height : 0px);
+    private property <length> texts-top: root.songs-top + root.song-count * root.song-height
+        + (root.recents && root.song-count > 0 && root.texts.length > 0 ? root.heading-height : 0px);
+    private property <length> content-height: root.texts-top + root.texts.length * root.text-height + root.inset;
+    private property <int> highlighted: root.pointer-index >= 0 ? root.pointer-index : root.keyboard-index;
+
+    // Arrow keys keep their row in view when a short window cuts the list.
+    changed keyboard-index => {
+        if root.keyboard-index >= 0 {
+            rows.content-y = clamp(rows.content-y,
+                rows.height - root.inset - (root.keyboard-index < root.song-count
+                    ? root.songs-top + (root.keyboard-index + 1) * root.song-height
+                    : root.texts-top + (root.keyboard-index - root.song-count + 1) * root.text-height),
+                root.inset - (root.keyboard-index < root.song-count
+                    ? root.songs-top + root.keyboard-index * root.song-height
+                    : root.texts-top + (root.keyboard-index - root.song-count) * root.text-height));
+            rows.content-y = clamp(rows.content-y, min(0px, rows.height - root.content-height), 0px);
+        }
+    }
+    function point(row: int, over: bool) {
+        if over { root.pointer-index = row; }
+        else if root.pointer-index == row { root.pointer-index = -1; }
+    }
+
+    height: min(root.content-height, root.available-height);
+    border-radius: 12px; border-width: 1px; border-color: Theme.outline; background: Theme.surface;
+    drop-shadow-blur: 22px; drop-shadow-offset-y: 6px; drop-shadow-color: Theme.shadow;
+    opacity: ControlMotion.enabled ? 0 : 1;
+    init => { self.opacity = 1; }
+    animate opacity { duration: ControlMotion.feedback; easing: ease-out; }
+    accessible-role: AccessibleRole.list;
+    accessible-label: root.recents ? "Recent searches" : "Search suggestions";
+
+    // Presses between rows stay in the list instead of closing it.
+    TouchArea { }
+    rows := Flickable {
+        x: root.inset; width: parent.width - 2 * root.inset; height: parent.height;
+        interactive: false;
+        content-width: self.width; content-height: root.content-height;
+        if root.recents : PanelHeading {
+            y: root.inset;
+            text: root.song-count > 0 ? "Played from search" : "Recent searches";
+        }
+        if root.recents && root.song-count > 0 && root.texts.length > 0 : PanelHeading {
+            y: root.texts-top - root.heading-height;
+            text: "Recent searches";
+        }
+        if root.recents : LibraryButton {
+            x: parent.width - self.width; y: root.inset + 2px;
+            width: 60px; height: 28px; light-mode: Theme.light; text-color: Theme.muted;
+            caption: "Clear"; label: "Clear recent searches";
+            clicked => { root.clear(); }
+        }
+        for row in root.song-count : song-row := SearchPanelRow {
+            private property <int> song: root.recents ? row : root.matches[row];
+            private property <TrackRow> track: root.songs[self.song];
+            x: 0px; y: root.songs-top + row * root.song-height;
+            width: rows.width; height: root.song-height;
+            index: row; highlighted: root.highlighted == row;
+            label: "Play " + self.track.title + (self.track.artist == "" ? "" : " by " + self.track.artist);
+            pointed(over) => { root.point(row, over); }
+            chosen => { root.play(self.song); }
+            Cover {
+                x: 10px; y: (parent.height - self.height) / 2; width: 36px; height: 36px;
+                artwork: song-row.track.artwork; seed: song-row.track.title; light-mode: Theme.light;
+                ground: song-row.highlighted ? Theme.hover : Theme.surface;
+            }
+            Text {
+                x: 58px; y: song-row.track.artist == "" ? (parent.height - self.height) / 2 : 8px;
+                width: parent.width - self.x - 48px; height: 19px;
+                text: song-row.track.title; color: Theme.text; font-size: 13px; font-weight: 600;
+                vertical-alignment: center; overflow: elide;
+            }
+            if song-row.track.artist != "" : Text {
+                x: 58px; y: 27px; width: parent.width - self.x - 48px; height: 17px;
+                text: "Song · " + song-row.track.artist; color: Theme.muted; font-size: 12px;
+                vertical-alignment: center; overflow: elide;
+            }
+            // Pressing a song plays it at once, unlike the searches below.
+            Path {
+                x: parent.width - 32px; y: (parent.height - self.height) / 2; width: 14px; height: 14px;
+                viewbox-width: 24; viewbox-height: 24;
+                fill: song-row.highlighted ? Theme.text : Theme.muted;
+                commands: "M 6 3 L 21 12 L 6 21 Z";
+            }
+        }
+        for entry[row] in root.texts : text-row := SearchPanelRow {
+            x: 0px; y: root.texts-top + row * root.text-height;
+            width: rows.width; height: root.text-height;
+            index: root.song-count + row; highlighted: root.highlighted == self.index;
+            label: (root.recents ? "Search again for " : "Search for ") + entry;
+            pointed(over) => { root.point(self.index, over); }
+            chosen => { root.choose(entry); }
+            // Centred under the covers, so both kinds of row share one text edge.
+            Path {
+                x: 20px; y: (parent.height - self.height) / 2; width: 16px; height: 16px;
+                viewbox-width: 24; viewbox-height: 24; fill: transparent;
+                stroke: text-row.highlighted ? Theme.text : Theme.muted; stroke-width: 1.6px;
+                commands: root.recents ? "M 21 12 A 9 9 0 1 0 3 12 A 9 9 0 1 0 21 12 Z M 12 7 L 12 12 L 15 14"
+                    : "M 10.5 3 A 7.5 7.5 0 1 0 10.5 18 A 7.5 7.5 0 1 0 10.5 3 Z M 16 16 L 22 22";
+            }
+            Text {
+                x: 58px; width: parent.width - self.x - 16px; height: parent.height;
+                text: entry; color: Theme.text; font-size: 13px;
+                vertical-alignment: center; overflow: elide;
+            }
+        }
+    }
+}
