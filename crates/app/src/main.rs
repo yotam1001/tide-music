@@ -371,6 +371,8 @@ struct State {
     search_tracks: Vec<Track>,
     search_cards: Vec<tide_provider::Card>,
     search_query: String,
+    /// Fetches the page after the results on screen.
+    search_next: Option<String>,
     account_error: bool,
     account_verified: bool,
     library_action: LibraryAction,
@@ -746,6 +748,12 @@ fn request_library_view(
             _ => None,
         };
         u.set_detail_saved(false);
+        u.set_detail_linkable(
+            s.detail_save_target
+                .as_deref()
+                .and_then(music_feedback::collection_link)
+                .is_some(),
+        );
         library_start::update_savable(s, u);
         let cover_id = match &request {
             tide_provider::Request::Playlist { id, .. } | tide_provider::Request::Album { id } => {
@@ -1563,8 +1571,8 @@ fn sidebar_playlist_count(s: &State) -> usize {
         .count()
 }
 
-/// Sidebar covers load regardless of the Library page's scroll position.
-const SIDEBAR_ARTWORK: usize = 40;
+/// Matches `SidebarCollection` in the interface.
+const SIDEBAR_ROW_HEIGHT: f32 = 52.0;
 /// The first playlists, shown at the top of Home.
 const HOME_SHORTCUTS: usize = 12;
 
@@ -1577,7 +1585,6 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
     let pick_height = metrics.get_home_pick_height();
     let home_row_gap = metrics.get_home_row_gap();
     let home_heading_height = metrics.get_home_heading_height();
-    let compact_mode = u.get_compact_mode();
     artwork.set_sizes(
         u.global::<LayoutMetrics>().get_cover_side(),
         u.window().scale_factor(),
@@ -1814,7 +1821,16 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
     }
     let show_library_playlists =
         library_open && library_section == 0 && !detail_open && !search_open;
-    let sidebar_limit = SIDEBAR_ARTWORK.min(sidebar_count);
+    let sidebar_images = if u.get_sidebar_artwork_visible() {
+        artwork_view::uniform_visible_range(
+            u.get_sidebar_artwork_y(),
+            u.get_sidebar_artwork_height(),
+            sidebar_count,
+            SIDEBAR_ROW_HEIGHT,
+        )
+    } else {
+        0..0
+    };
     let playlists: Vec<PlaylistRow> = s
         .library_playlists
         .iter()
@@ -1828,7 +1844,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
                 .artwork_url
                 .as_deref()
                 .map(|url| {
-                    if (index < sidebar_limit && !compact_mode)
+                    if sidebar_images.contains(&index)
                         || (show_library_playlists
                             && !library_tiles
                             && playlist_images.contains(&index))
@@ -3782,6 +3798,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         search_tracks: Vec::new(),
         search_cards: Vec::new(),
         search_query: String::new(),
+        search_next: None,
         account_error: false,
         account_verified: false,
         library_action: LibraryAction::default(),
@@ -4692,6 +4709,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 s.search_generation = s.search_generation.wrapping_add(1);
                 s.search_worker = None;
                 u.set_search_busy(false);
+                // Forward can reopen these results, whose next page was canceled.
+                if u.get_search_more() == search_results::more::LOADING {
+                    u.set_search_more(search_results::more::READY);
+                }
                 u.set_search_open(false);
             }
         });
@@ -5582,15 +5603,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 1 => {
                     send(&mut s, &u, PlaybackCommand::SetPaused(true));
                 }
-                5 => {
-                    if send(&mut s, &u, PlaybackCommand::Stop) {
-                        s.active_playback = false;
-                        s.radio_resume_when_ready = false;
-                        u.set_paused(true);
-                        u.set_position(0.0);
-                        u.set_duration(0.0);
-                        u.set_status_text("Stopped".into());
-                    }
+                5 if send(&mut s, &u, PlaybackCommand::Stop) => {
+                    s.active_playback = false;
+                    s.radio_resume_when_ready = false;
+                    u.set_paused(true);
+                    u.set_position(0.0);
+                    u.set_duration(0.0);
+                    u.set_status_text("Stopped".into());
                 }
                 _ => {}
             }
@@ -6529,7 +6548,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.get_jam_queue_height(),
                 );
                 let library_view = (
-                    (cover_size, u.get_library_columns()),
+                    (
+                        (cover_size, u.get_library_columns()),
+                        u.get_sidebar_artwork_visible(),
+                        u.get_sidebar_artwork_y(),
+                        u.get_sidebar_artwork_height(),
+                    ),
                     u.get_home_columns(),
                     u.get_library_grid(),
                     u.get_library_open(),
@@ -6593,7 +6617,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let library_needs_artwork = artwork_changed
                     && ((!s.recommendations.is_empty() && u.get_home_artwork_visible())
                         || (!s.library_playlists.is_empty()
-                            && (!u.get_compact_mode()
+                            && (u.get_sidebar_artwork_visible()
+                                || u.get_home_artwork_visible()
                                 || (u.get_library_open()
                                     && !u.get_detail_open()
                                     && !u.get_search_open())))
@@ -6620,30 +6645,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = worker.join();
                     }
                     match result {
-                        Ok(results) => {
-                            search_results::cache_store(
-                                s.saved_connection.clone(),
-                                &s.search_query,
-                                u.get_search_kind(),
-                                &results,
-                            );
-                            match results {
-                                search_results::Results::Songs(tracks) => {
-                                    let count = tracks.len();
-                                    s.search_tracks = tracks;
-                                    u.set_search_busy(false);
-                                    refresh_content_models(&s, &u);
-                                    u.set_status_text(format!("{count} results").into());
-                                }
-                                search_results::Results::Collections(cards) => {
-                                    s.search_cards = cards;
-                                    u.set_search_busy(false);
-                                    refresh_content_models(&s, &u);
-                                }
-                            }
-                        }
+                        Ok(page) => search_results::finish(&mut s, &u, page),
                         Err(search_results::Failure::Session) => {
                             u.set_search_busy(false);
+                            if u.get_search_more() == search_results::more::LOADING {
+                                u.set_search_more(search_results::more::FAILED);
+                            }
                             let same_connection = s.pending_saved_connection.is_none()
                                 && s.saved_connection.is_some()
                                 && s.provider.as_ref().and_then(|p| p.saved_connection().ok()).flatten()
@@ -6652,6 +6659,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 require_reconnect(&mut s, &u);
                                 u.set_search_note("Reconnect in Account to continue searching YouTube Music.".into());
                             }
+                        }
+                        // The results on screen stay; their last row offers a retry.
+                        Err(search_results::Failure::Message(_))
+                            if u.get_search_more() == search_results::more::LOADING =>
+                        {
+                            u.set_search_more(search_results::more::FAILED);
                         }
                         Err(search_results::Failure::Message(message)) => {
                             u.set_search_busy(false);
@@ -8017,7 +8030,8 @@ mod tests {
         }));
         assert!(!super::is_navigation(&Request::Search {
             query: "x".into(),
-            kind: tide_provider::SearchKind::All
+            kind: tide_provider::SearchKind::All,
+            continuation: None,
         }));
     }
 

@@ -9,6 +9,21 @@
   with the song instead of trailing it by up to a quarter second.
 - Lyrics: long lines keep their full size, the current line stays centered, and
   a short pause between lines no longer makes the highlight blink.
+- Sidebar playlists past the 40th show their covers, and Tide no longer loads
+  sidebar covers you have not scrolled to.
+- Playlist and album pages have a button that copies their YouTube Music link.
+- Skipping to a song Tide is still getting ready stops the old song at once.
+  Before, it played on until the new one was ready, and Pause did nothing.
+- With crossfade on, Tide no longer looks up each next song twice, so the song
+  after it is ready sooner.
+- Searching for a song and its artist, such as "one dance drake", puts that song
+  first when it is in the results, ahead of covers and the artist's other songs.
+- Search finds videos such as live sets, covers and remixes. They appear in All,
+  including as the top result, and have their own Videos filter. Before, Tide
+  left them out even when they were the best match.
+- Show more at the end of a filtered search adds the next results, up to 200.
+- In All search results, songs come right after the top result, and songs listed
+  with an artist show the artist's name.
 
 ## 1.0.3 - 2026-12-29
 
