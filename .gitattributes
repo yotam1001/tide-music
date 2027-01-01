@@ -15,3 +15,5 @@
 *.kts text eol=lf
 gradlew text eol=lf
 *.swift text eol=lf
+# Pinned by SHA-256.
+mobile/shared/src/commonMain/composeResources/files/solver/*.js -text
