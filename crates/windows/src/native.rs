@@ -119,6 +119,34 @@ impl Timeline {
             duration: duration_ticks,
         })
     }
+
+    /// Whether Windows needs this timeline, `elapsed` after it got `sent`.
+    /// It counts on by itself while playing, so only seeks, drift over 1.5 s
+    /// and a resync every 5 s are sent. A stalled song drifts without moving:
+    /// sending its position again pulls the clock back each time.
+    fn replaces(
+        self,
+        sent: Self,
+        was_playing: bool,
+        playing: bool,
+        elapsed: std::time::Duration,
+    ) -> bool {
+        if sent.duration != self.duration {
+            return true;
+        }
+        if !playing {
+            // A paused position is still, so any change is a seek.
+            return self.position != sent.position;
+        }
+        let counted = if was_playing {
+            (elapsed.as_secs_f64() * 10_000_000.0) as i64
+        } else {
+            0
+        };
+        let shown = sent.position.saturating_add(counted).min(sent.duration);
+        (self.position - shown).abs() > 15_000_000
+            || (elapsed >= std::time::Duration::from_secs(5) && self != sent)
+    }
 }
 
 /// Owns the HWND's controls and subscriptions. Keep this !Send/!Sync owner on
@@ -132,8 +160,7 @@ pub struct MediaSession {
     callbacks: Arc<CallbackState>,
     metadata_cache: Option<Metadata>,
     status_cache: Option<MediaPlaybackStatus>,
-    timeline_cache: Option<Timeline>,
-    timeline_published: Option<(std::time::Instant, i64, bool)>,
+    timeline_published: Option<(std::time::Instant, Timeline, bool)>,
     taskbar: Option<crate::taskbar::Taskbar>,
     // Last: release COM objects before uninitializing the apartment.
     _apartment: Apartment,
@@ -181,7 +208,6 @@ pub(super) fn start(
         callbacks,
         metadata_cache: None,
         status_cache: None,
-        timeline_cache: None,
         timeline_published: None,
         taskbar: None,
         _apartment: apartment,
@@ -364,31 +390,14 @@ impl MediaSession {
                 .map_err(media_error)?;
             self.status_cache = Some(status);
         }
-        let timeline_due = match self.timeline_published {
-            Some((at, last_pos, was_playing))
-                if !metadata_changed
-                    && !status_changed
-                    && self
-                        .timeline_cache
-                        .is_some_and(|old| old.duration == timeline_values.duration) =>
-            {
-                let elapsed = at.elapsed();
-                let expected = if was_playing {
-                    last_pos.saturating_add((elapsed.as_secs_f64() * 10_000_000.0) as i64)
-                } else {
-                    last_pos
-                };
-                // Windows SMTC extrapolates elapsed time while playing; only push
-                // on seeks/drift (>1.5s) or periodic 5s resync instead of 2 Hz COM IPC.
-                // A paused position is still, so any change is a seek.
-                (timeline_values.position - expected).abs() > if playing { 15_000_000 } else { 0 }
-                    || (playing && elapsed >= std::time::Duration::from_secs(5))
-            }
-            _ => true,
-        };
-        if timeline_due
-            && (self.timeline_cache != Some(timeline_values) || metadata_changed || status_changed)
-        {
+        let timeline_due = metadata_changed
+            || status_changed
+            || self
+                .timeline_published
+                .is_none_or(|(at, sent, was_playing)| {
+                    timeline_values.replaces(sent, was_playing, playing, at.elapsed())
+                });
+        if timeline_due {
             if let Some(timeline) = &self.timeline {
                 timeline
                     .SetStartTime(TimeSpan { Duration: 0 })
@@ -415,9 +424,7 @@ impl MediaSession {
                     .UpdateTimelineProperties(timeline)
                     .map_err(media_error)?;
             }
-            self.timeline_cache = Some(timeline_values);
-            self.timeline_published =
-                Some((std::time::Instant::now(), timeline_values.position, playing));
+            self.timeline_published = Some((std::time::Instant::now(), timeline_values, playing));
         }
         Ok(())
     }
@@ -699,6 +706,46 @@ mod tests {
         );
         assert!(Timeline::from_seconds(f64::NAN, 8.0, true).is_err());
         assert!(Timeline::from_seconds(1.0, -1.0, true).is_err());
+    }
+
+    #[test]
+    fn a_stalled_song_pulls_the_windows_clock_back_until_it_plays_on() {
+        // What `update` does each tick, with a clock the test moves. Returns
+        // how far Windows' own clock ever got ahead, and the number of sends.
+        fn run(position: impl Fn(f64) -> f64, seconds: f64) -> (f64, u32) {
+            let at = |now| Timeline::from_seconds(position(now), 200.0, true).unwrap();
+            let (mut sent_at, mut sent) = (0.0, at(0.0));
+            let (mut ahead, mut sends) = (0.0_f64, 0);
+            for tick in 1..=(seconds * 10.0) as u32 {
+                let now = f64::from(tick) / 10.0;
+                let elapsed = std::time::Duration::from_secs_f64(now - sent_at);
+                if at(now).replaces(sent, true, true, elapsed) {
+                    (sent_at, sent) = (now, at(now));
+                    sends += 1;
+                }
+                let shown = sent.position as f64 / 10_000_000.0 + now - sent_at;
+                ahead = ahead.max(shown - position(now));
+            }
+            (ahead, sends)
+        }
+        // Plays for 10 s, stalls for 30 s, then plays on.
+        let stalled = |now: f64| now.min(10.0) + (now - 40.0).max(0.0);
+        let (ahead, sends) = run(stalled, 50.0);
+        assert!(ahead < 2.1, "the overlay ran {ahead:.1} s ahead");
+        assert!(sends < 30, "{sends} updates");
+        // Undisturbed playback keeps the quiet resync.
+        let (ahead, sends) = run(|now| now, 50.0);
+        assert!(ahead < 0.6 && sends <= 10, "{ahead:.1} s, {sends} updates");
+    }
+
+    #[test]
+    fn a_paused_timeline_is_sent_only_when_it_moves() {
+        let at = |position| Timeline::from_seconds(position, 200.0, false).unwrap();
+        let later = std::time::Duration::from_secs(60);
+        assert!(!at(30.0).replaces(at(30.0), false, false, later));
+        assert!(at(30.4).replaces(at(30.0), false, false, later));
+        let longer = Timeline::from_seconds(30.0, 201.0, false).unwrap();
+        assert!(longer.replaces(at(30.0), false, false, later));
     }
 
     #[test]
