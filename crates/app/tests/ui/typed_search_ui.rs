@@ -1,7 +1,7 @@
 //! Native layout and input checks without a desktop, account, or audio engine.
 use crate::harness::{app, click, draw, key, snapshot};
 use slint::platform::{Key, WindowEvent};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 use std::{cell::Cell, rc::Rc};
 use tide_music::*;
 
@@ -51,7 +51,7 @@ fn typed_search_tabs_and_collections_keep_actions_at_each_size() {
             };
             let left = nav + if height >= 650 { 28.0 } else { 18.0 };
             let tabs_y = if height >= 650 { 216.0 } else { 206.0 };
-            for (index, offset) in [(4, 28.0), (1, 186.0), (2, 270.0), (3, 364.0)] {
+            for (index, offset) in [(4, 28.0), (1, 186.0), (2, 270.0), (5, 450.0), (3, 364.0)] {
                 click(&ui, left + offset, tabs_y);
                 assert_eq!(
                     selected.get(),
@@ -216,5 +216,75 @@ fn typed_search_tabs_and_collections_keep_actions_at_each_size() {
             expected,
             "All-search card {expected} should be clickable at y={y} without overlapping"
         );
+    }
+}
+
+#[test]
+fn show_more_follows_the_results_and_adding_a_page_keeps_the_scroll_position() {
+    let (window, ui) = app();
+    ui.set_account_connected(true);
+    ui.set_account_verified(true);
+    ui.set_source_input("fixture".into());
+    ui.set_search_open(true);
+    let asked = Rc::new(Cell::new(0));
+    let n = asked.clone();
+    ui.on_show_more_results(move || n.set(n.get() + 1));
+    let songs = |count: usize| {
+        ModelRc::new(VecModel::from_iter((0..count).map(|n| TrackRow {
+            key: format!("song{n}").into(),
+            title: format!("Song {n}").into(),
+            artist: "Artist".into(),
+            ..Default::default()
+        })))
+    };
+    let albums = |count: usize| {
+        ModelRc::new(VecModel::from_iter((0..count).map(|n| RecommendationRow {
+            id: format!("MPREb_{n}").into(),
+            title: format!("Album {n}").into(),
+            subtitle: "Artist".into(),
+            kind: "album".into(),
+            ..Default::default()
+        })))
+    };
+    ui.show().unwrap();
+    let left = ui.global::<LayoutMetrics>().get_navigation_wide() + 28.0;
+    // Songs have a 132px Top result card above their rows; albums do not.
+    for (kind, y) in [(0, 610.0), (1, 466.0)] {
+        ui.set_search_kind(kind);
+        ui.set_search_artwork_y(0.0);
+        ui.set_search_rows(songs(3));
+        ui.set_search_cards(albums(3));
+        ui.set_search_more(1);
+        snapshot(&window, 1140, 800, &format!("search-more-{kind}"));
+        let x = (left + 1112.0) / 2.0;
+        asked.set(0);
+        click(&ui, x, y);
+        assert_eq!(asked.get(), 1, "Show more must follow the results");
+        ui.set_search_more(2);
+        draw(&window, 1140, 800);
+        click(&ui, x, y);
+        assert_eq!(asked.get(), 1, "One page loads at a time");
+
+        ui.set_search_rows(songs(40));
+        ui.set_search_cards(albums(40));
+        draw(&window, 1140, 800);
+        // By wheel, as a listener would, to stop partway through a row.
+        for _ in 0..15 {
+            ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: LogicalPosition::new(x, 500.0),
+                delta_x: 0.0,
+                delta_y: -101.0,
+            });
+            draw(&window, 1140, 800);
+        }
+        let scrolled = ui.get_search_artwork_y();
+        assert!(scrolled < -1000.0 && scrolled % 64.0 != 0.0, "{scrolled}");
+        ui.set_search_rows(songs(80));
+        ui.set_search_cards(albums(80));
+        for more in [1, 2, 0] {
+            ui.set_search_more(more);
+            draw(&window, 1140, 800);
+            assert_eq!(ui.get_search_artwork_y(), scrolled, "Kind {kind} jumped");
+        }
     }
 }

@@ -371,6 +371,8 @@ struct State {
     search_tracks: Vec<Track>,
     search_cards: Vec<tide_provider::Card>,
     search_query: String,
+    /// Fetches the page after the results on screen.
+    search_next: Option<String>,
     account_error: bool,
     account_verified: bool,
     library_action: LibraryAction,
@@ -3788,6 +3790,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         search_tracks: Vec::new(),
         search_cards: Vec::new(),
         search_query: String::new(),
+        search_next: None,
         account_error: false,
         account_verified: false,
         library_action: LibraryAction::default(),
@@ -4698,6 +4701,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 s.search_generation = s.search_generation.wrapping_add(1);
                 s.search_worker = None;
                 u.set_search_busy(false);
+                // Forward can reopen these results, whose next page was canceled.
+                if u.get_search_more() == search_results::more::LOADING {
+                    u.set_search_more(search_results::more::READY);
+                }
                 u.set_search_open(false);
             }
         });
@@ -5588,15 +5595,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 1 => {
                     send(&mut s, &u, PlaybackCommand::SetPaused(true));
                 }
-                5 => {
-                    if send(&mut s, &u, PlaybackCommand::Stop) {
-                        s.active_playback = false;
-                        s.radio_resume_when_ready = false;
-                        u.set_paused(true);
-                        u.set_position(0.0);
-                        u.set_duration(0.0);
-                        u.set_status_text("Stopped".into());
-                    }
+                5 if send(&mut s, &u, PlaybackCommand::Stop) => {
+                    s.active_playback = false;
+                    s.radio_resume_when_ready = false;
+                    u.set_paused(true);
+                    u.set_position(0.0);
+                    u.set_duration(0.0);
+                    u.set_status_text("Stopped".into());
                 }
                 _ => {}
             }
@@ -6626,30 +6631,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = worker.join();
                     }
                     match result {
-                        Ok(results) => {
-                            search_results::cache_store(
-                                s.saved_connection.clone(),
-                                &s.search_query,
-                                u.get_search_kind(),
-                                &results,
-                            );
-                            match results {
-                                search_results::Results::Songs(tracks) => {
-                                    let count = tracks.len();
-                                    s.search_tracks = tracks;
-                                    u.set_search_busy(false);
-                                    refresh_content_models(&s, &u);
-                                    u.set_status_text(format!("{count} results").into());
-                                }
-                                search_results::Results::Collections(cards) => {
-                                    s.search_cards = cards;
-                                    u.set_search_busy(false);
-                                    refresh_content_models(&s, &u);
-                                }
-                            }
-                        }
+                        Ok(page) => search_results::finish(&mut s, &u, page),
                         Err(search_results::Failure::Session) => {
                             u.set_search_busy(false);
+                            if u.get_search_more() == search_results::more::LOADING {
+                                u.set_search_more(search_results::more::FAILED);
+                            }
                             let same_connection = s.pending_saved_connection.is_none()
                                 && s.saved_connection.is_some()
                                 && s.provider.as_ref().and_then(|p| p.saved_connection().ok()).flatten()
@@ -6658,6 +6645,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 require_reconnect(&mut s, &u);
                                 u.set_search_note("Reconnect in Account to continue searching YouTube Music.".into());
                             }
+                        }
+                        // The results on screen stay; their last row offers a retry.
+                        Err(search_results::Failure::Message(_))
+                            if u.get_search_more() == search_results::more::LOADING =>
+                        {
+                            u.set_search_more(search_results::more::FAILED);
                         }
                         Err(search_results::Failure::Message(message)) => {
                             u.set_search_busy(false);
@@ -8022,7 +8015,8 @@ mod tests {
         }));
         assert!(!super::is_navigation(&Request::Search {
             query: "x".into(),
-            kind: tide_provider::SearchKind::All
+            kind: tide_provider::SearchKind::All,
+            continuation: None,
         }));
     }
 

@@ -175,14 +175,21 @@ fn wheel_over_the_volume_slider_changes_the_volume() {
             delta_y,
         });
     };
-    for (mini, width, height, x, y) in [
-        (false, 1140, 800, 1085.0, 756.0),
-        (true, 700, 166, 615.0, 113.0),
-    ] {
+    for (mini, width, height, x) in [(false, 1140, 800, 1085.0), (true, 700, 166, 615.0)] {
         ui.set_collapsed(mini);
         ui.set_volume(50.0);
         ui.set_bit_perfect(false);
         snapshot(&window, width, height, &format!("volume-wheel-{width}"));
+        // The slider is the only control in its column that takes the wheel.
+        let y = (height - 120..height)
+            .step_by(4)
+            .map(|y| y as f32)
+            .find(|&y| {
+                scroll(x, y, 60.0);
+                ui.get_volume() != 50.0
+            })
+            .unwrap_or_else(|| panic!("{width}: no wheel over the volume slider"));
+        ui.set_volume(50.0);
         scroll(x, y, 60.0);
         assert_eq!(ui.get_volume(), 55.0, "{width}: up");
         scroll(x, y, -60.0);
