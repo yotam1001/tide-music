@@ -107,18 +107,22 @@ class AccountSession(private val secrets: SecretStore, client: HttpClient) : Ses
         }
     }
 
-    override suspend fun renewed(setCookieHeaders: List<String>) {
+    /** Call with [lock] held, so that the session can't change between this answer and its use. */
+    private suspend fun currentIfSentWith(sentWith: Map<String, String>): Saved? =
+        current()?.takeIf { sessionIdentity(headers(it, MUSIC_ORIGIN)) == sessionIdentity(sentWith) }
+
+    override suspend fun renewed(setCookieHeaders: List<String>, sentWith: Map<String, String>) {
         if (setCookieHeaders.isEmpty()) return
         lock.withLock {
-            val session = current() ?: return
+            val session = currentIfSentWith(sentWith) ?: return
             val cookies = mergeCookies(session.cookies, setCookieHeaders) ?: return
             val next = session.copy(cookies = cookies)
             try { keep(next) } catch (_: MusicError) { saved = next }
         }
     }
 
-    override suspend fun reportRejected() {
-        lock.withLock { if (current() != null) rejectedState.value = true }
+    override suspend fun reportRejected(sentWith: Map<String, String>) {
+        lock.withLock { if (currentIfSentWith(sentWith) != null) rejectedState.value = true }
     }
 
     /** Checks the candidate with YouTube Music before replacing anything; a failure leaves the current session as it was. */
@@ -165,7 +169,7 @@ class AccountSession(private val secrets: SecretStore, client: HttpClient) : Ses
         // Asked as the Google account itself: a brand account can't list its siblings.
         val reply = tube.post("account/accounts_list", body, headers(session.copy(pageId = null), MUSIC_ORIGIN), session.visitorData)
         if (reply.busy) throw MusicError.RateLimited(reply.retryAfter)
-        renewed(reply.setCookies)
+        renewed(reply.setCookies, headers(session, MUSIC_ORIGIN))
         return parseAccounts(reply.json, session.authUser).ifEmpty { listOf(session.account) }
     }
 
@@ -195,6 +199,12 @@ class AccountSession(private val secrets: SecretStore, client: HttpClient) : Ses
     }
 
     private companion object { const val KEY = "youtube-session" }
+}
+
+/** Which account and channel a request's headers speak for. Holds a cookie, so it must never be shown or kept. */
+internal fun sessionIdentity(headers: Map<String, String>): String {
+    val cookies = parseCookieHeader(headers.header("Cookie").orEmpty()).orEmpty()
+    return listOf(cookies[SIGNING_COOKIE], headers.header("X-Goog-AuthUser"), headers.header("X-Goog-PageId")).joinToString("/")
 }
 
 private val PAGE_ID = Regex("[0-9]{1,128}")

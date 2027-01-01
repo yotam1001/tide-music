@@ -51,7 +51,7 @@ class YouTubeMusicService(
         if (auth == null && needsAccount) throw MusicError.NeedsSignIn()
         val visitor = session.visitorData()
         val reply = tube.post(endpoint, body, auth, visitor, continuation, mobile, write)
-        if (auth != null) keepRenewed(auth, reply)
+        if (auth != null && reply.setCookies.isNotEmpty()) session.renewed(reply.setCookies, auth)
         if (reply.busy) throw MusicError.RateLimited(reply.retryAfter)
         // A refusal can concern only this page. Ask who is signed in before blaming the account.
         if (auth != null && rejectsAccount(reply)) confirmAccount(auth, visitor, denied = reply.status != 200)
@@ -66,21 +66,8 @@ class YouTubeMusicService(
         }
     }
 
-    private fun identity(auth: Map<String, String>): String {
-        val cookies = parseCookieHeader(auth.header("Cookie").orEmpty()).orEmpty()
-        return listOf(cookies[SIGNING_COOKIE], auth.header("X-Goog-AuthUser"), auth.header("X-Goog-PageId")).joinToString("/")
-    }
-
-    /** Whether the session is still the one [auth] was made from; a late reply must not touch a newer one. */
-    private suspend fun stillCurrent(auth: Map<String, String>) =
-        session.authenticated(MUSIC_ORIGIN)?.let { identity(it) == identity(auth) } == true
-
-    private suspend fun keepRenewed(auth: Map<String, String>, reply: Reply) {
-        if (reply.setCookies.isNotEmpty() && stillCurrent(auth)) session.renewed(reply.setCookies)
-    }
-
     private suspend fun confirmAccount(auth: Map<String, String>, visitor: String?, denied: Boolean) {
-        val who = identity(auth)
+        val who = sessionIdentity(auth)
         if (!denied && confirmed?.let { it.first == who && it.second.elapsedNow() < 10.minutes } == true) return
         val check = try {
             tube.post("account/account_menu", JsonObject(emptyMap()), auth, visitor)
@@ -89,9 +76,9 @@ class YouTubeMusicService(
         }
         if (accountIdentity(check) != null) {
             confirmed = who to TimeSource.Monotonic.markNow()
-            keepRenewed(auth, check)
+            if (check.setCookies.isNotEmpty()) session.renewed(check.setCookies, auth)
         } else if (rejectsAccount(check)) {
-            if (stillCurrent(auth)) session.reportRejected()
+            session.reportRejected(auth)
             throw MusicError.SignedOut()
         }
     }

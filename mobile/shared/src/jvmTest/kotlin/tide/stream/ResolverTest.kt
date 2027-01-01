@@ -38,8 +38,9 @@ internal class FakeSession(var signedIn: Boolean = true, private val headers: Ma
         "user-agent" to "Session agent",
     )
     override suspend fun visitorData() = visitor
-    override suspend fun renewed(setCookieHeaders: List<String>) { renewals += setCookieHeaders }
-    override suspend fun reportRejected() { rejections++ }
+    val sentWith = mutableListOf<Map<String, String>>()
+    override suspend fun renewed(setCookieHeaders: List<String>, sentWith: Map<String, String>) { renewals += setCookieHeaders; this.sentWith += sentWith }
+    override suspend fun reportRejected(sentWith: Map<String, String>) { rejections++; this.sentWith += sentWith }
 }
 
 /** Solves every challenge by reversing it. */
@@ -61,6 +62,9 @@ private class FakeJs(var broken: Boolean = false) : JsEngine {
         return """{"type":"result","responses":[$responses]${if (first) ""","preprocessed_player":"ready"""" else ""}}"""
     }
 }
+
+private const val SORRY = "sorry"
+private const val SORRY_PAGE = "https://www.google.com/sorry/index?continue=x"
 
 class ResolverTest {
     private val directory = Files.createTempDirectory("tide-stream-test").toFile().apply { deleteOnExit() }.toOkioPath()
@@ -95,6 +99,7 @@ class ResolverTest {
                 path == "/iframe_api" -> respond("""var scriptUrl = 'https:\/\/www.youtube.com\/s\/player\/$playerId\/www-widgetapi.vflset\/www-widgetapi.js';""")
                 path.startsWith("/s/player/") -> respond("a.sts=1;b={signatureTimestamp:${if ("tcl" in path) 20802001 else 20802}}")
                 else -> when (val answer = answers(request.client!!)) {
+                    SORRY -> respond("", HttpStatusCode.Found, headersOf("Location", SORRY_PAGE))
                     is HttpStatusCode -> respond("no", answer, headersOf("Retry-After", "7"))
                     is Exception -> throw answer
                     else -> respond(answer as String, headers = headersOf("Set-Cookie", "SIDCC=new; Path=/"))
@@ -125,6 +130,7 @@ class ResolverTest {
         assertNotNull(request.headers["Cookie"])
         assertTrue("\"signatureTimestamp\":20802}" in (request.body as TextContent).text)
         assertEquals(listOf("SIDCC=new; Path=/"), session.renewals)
+        assertEquals(request.headers["Cookie"], session.sentWith.single()["Cookie"])
         // Scripts are fetched without the session.
         assertTrue(calls.dropLast(1).all { it.headers["Cookie"] == null })
     }
@@ -168,13 +174,35 @@ class ResolverTest {
         session.signedIn = false
         assertFailsWith<MusicError.NeedsSignIn> { resolver { bot }.song() }
         session.signedIn = true
-        assertFailsWith<MusicError.Unexpected> { resolver { bot }.song() }
+        calls.clear()
+        assertFailsWith<MusicError.RateLimited> { resolver { bot }.song() }
+        assertEquals(listOf("67"), clients(), "one refusal is enough")
         assertEquals(0, session.rejections)
     }
 
     @Test
+    fun aDoubtedCookielessClientDoesNotHideWhyTheSongIsUnavailable() = runBlocking<Unit> {
+        assertFailsWith<MusicError.Unavailable> {
+            resolver { if (it == "101") refusal("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot") else refusal("UNPLAYABLE", "Video unavailable") }.song()
+        }
+    }
+
+    @Test
+    fun theUnusualTrafficPageIsARateLimit() = runBlocking<Unit> {
+        assertFailsWith<MusicError.RateLimited> { resolver { SORRY }.song() }
+        assertEquals(1, clients().size)
+        // The same page, reached by following a redirect while fetching the player.
+        val engine = MockEngine { request ->
+            if (request.url.host == "www.google.com") respond("<html>") else respond("", HttpStatusCode.Found, headersOf("Location", SORRY_PAGE))
+        }
+        val empty = Files.createTempDirectory("tide-stream-test").toFile().apply { deleteOnExit() }.toOkioPath()
+        val resolver = TideStreamResolver(HttpClient(engine), session, js, PlayerScriptCache(FileSystem.SYSTEM, empty)) { now }
+        assertFailsWith<MusicError.RateLimited> { resolver.song() }
+    }
+
+    @Test
     fun onlyTheServiceEndsASession() = runBlocking<Unit> {
-        assertFailsWith<MusicError.Unexpected> { resolver { HttpStatusCode.InternalServerError }.song() }
+        assertFailsWith<MusicError.ServerTrouble> { resolver { HttpStatusCode.InternalServerError }.song() }
         assertFailsWith<MusicError.Offline> { resolver { IOException("https://secret.test") }.song() }
         assertEquals(0, session.rejections)
         assertFailsWith<MusicError.SignedOut> { resolver { HttpStatusCode.Unauthorized }.song() }

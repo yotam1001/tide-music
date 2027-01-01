@@ -10,8 +10,10 @@ sealed class MusicError(message: String) : Exception(message) {
     class SignedOut : MusicError("Sign in again")
     class NeedsSignIn : MusicError("Sign in to play this")
     class Unavailable(reason: String) : MusicError(reason)
-    class RateLimited(val retryAfterSeconds: Int?) : MusicError("YouTube Music is busy")
-    class Unexpected(what: String) : MusicError(what)
+    class RateLimited(val retryAfterSeconds: Int?) : MusicError("YouTube Music is busy. Try again in a few minutes")
+    open class Unexpected(what: String) : MusicError(what)
+    /** A failure on YouTube's side (5xx). Says nothing about the song, so asking again later may work. */
+    class ServerTrouble : Unexpected("YouTube is having trouble. Try again in a few minutes")
 }
 
 /** YouTube Music, read and written as the signed-in listener (or signed out where possible). */
@@ -70,9 +72,13 @@ interface SessionHeaders {
     /** Null when signed out. Includes Cookie, Authorization (SAPISIDHASH), X-Goog-AuthUser and the page id. */
     suspend fun authenticated(origin: String): Map<String, String>?
     suspend fun visitorData(): String?
-    /** Merge renewed cookies from a youtube.com response. */
-    suspend fun renewed(setCookieHeaders: List<String>)
-    suspend fun reportRejected()
+    /**
+     * Merge renewed cookies from a youtube.com response. [sentWith] is what [authenticated] gave for the
+     * request; a late reply to a session that has since been replaced is ignored.
+     */
+    suspend fun renewed(setCookieHeaders: List<String>, sentWith: Map<String, String>)
+    /** The service refused the session that [sentWith] came from. Ignored when another one replaced it. */
+    suspend fun reportRejected(sentWith: Map<String, String>)
 }
 
 /** Platform-protected storage: Android Keystore, iOS Keychain. */
