@@ -111,6 +111,10 @@ export component AppWindow inherits Window {
     // The first rows of library-playlists that are real playlists; the sidebar
     // lists only these, leaving Blends and mixes to the Library page.
     in property <int> sidebar-playlist-count;
+    // The part of the sidebar's playlists on screen, so only its covers load.
+    in-out property <length> sidebar-artwork-y;
+    out property <length> sidebar-artwork-height;
+    out property <bool> sidebar-artwork-visible: root.full-sidebar && root.account-connected && !root.collapsed;
     in property <[RecommendationRow]> recommendations;
     in property <[HomeBrowseRow]> home-browse-rows;
     // Height of Home's greeting and quick tiles above the shelves.
@@ -321,6 +325,9 @@ export component AppWindow inherits Window {
     in property <bool> detail-saved: false;
     // The open playlist/album is not already in the library.
     in property <bool> detail-savable: false;
+    // The open playlist or album has a public YouTube Music address.
+    in property <bool> detail-linkable: false;
+    callback copy-detail-link();
     callback save-detail();
     in property <bool> detail-manageable: false;
     in-out property <int> playlist-manage-mode;
@@ -937,6 +944,8 @@ export component AppWindow inherits Window {
                                 if root.library-playlists.length > 0 : ListView {
                                     vertical-stretch: 1;
                                     accessible-label: "Your playlists";
+                                    content-y <=> root.sidebar-artwork-y;
+                                    changed visible-height => { root.sidebar-artwork-height = self.visible-height; }
                                     horizontal-scrollbar-policy: always-off;
                                     for index in min(root.sidebar-playlist-count, root.library-playlists.length) : SidebarCollection {
                                         height: 52px;
@@ -1069,6 +1078,7 @@ export component AppWindow inherits Window {
                                                 enabled: !root.detail-saved && root.collection-enabled && !root.collection-busy && !root.detail-busy && root.browsing-enabled;
                                                 clicked => { root.save-detail(); }
                                             }
+                                            if root.detail-linkable : LibraryButton { width: 44px; height: 44px; round: true; quiet: true; show-tooltip: true; light-mode: root.light-mode; icon-path: "M 10 14 L 14 10 M 9 11 L 6 14 A 3 3 0 0 0 10 18 L 13 15 M 11 9 L 14 6 A 3 3 0 0 1 18 10 L 15 13"; label: "Copy link to " + root.detail-title; clicked => { root.copy-detail-link(); } }
                                         }
                                     }
                                 }

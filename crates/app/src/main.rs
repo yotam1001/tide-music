@@ -748,6 +748,12 @@ fn request_library_view(
             _ => None,
         };
         u.set_detail_saved(false);
+        u.set_detail_linkable(
+            s.detail_save_target
+                .as_deref()
+                .and_then(music_feedback::collection_link)
+                .is_some(),
+        );
         library_start::update_savable(s, u);
         let cover_id = match &request {
             tide_provider::Request::Playlist { id, .. } | tide_provider::Request::Album { id } => {
@@ -1565,8 +1571,8 @@ fn sidebar_playlist_count(s: &State) -> usize {
         .count()
 }
 
-/// Sidebar covers load regardless of the Library page's scroll position.
-const SIDEBAR_ARTWORK: usize = 40;
+/// Matches `SidebarCollection` in the interface.
+const SIDEBAR_ROW_HEIGHT: f32 = 52.0;
 /// The first playlists, shown at the top of Home.
 const HOME_SHORTCUTS: usize = 12;
 
@@ -1579,7 +1585,6 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
     let pick_height = metrics.get_home_pick_height();
     let home_row_gap = metrics.get_home_row_gap();
     let home_heading_height = metrics.get_home_heading_height();
-    let compact_mode = u.get_compact_mode();
     artwork.set_sizes(
         u.global::<LayoutMetrics>().get_cover_side(),
         u.window().scale_factor(),
@@ -1816,7 +1821,16 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
     }
     let show_library_playlists =
         library_open && library_section == 0 && !detail_open && !search_open;
-    let sidebar_limit = SIDEBAR_ARTWORK.min(sidebar_count);
+    let sidebar_images = if u.get_sidebar_artwork_visible() {
+        artwork_view::uniform_visible_range(
+            u.get_sidebar_artwork_y(),
+            u.get_sidebar_artwork_height(),
+            sidebar_count,
+            SIDEBAR_ROW_HEIGHT,
+        )
+    } else {
+        0..0
+    };
     let playlists: Vec<PlaylistRow> = s
         .library_playlists
         .iter()
@@ -1830,7 +1844,7 @@ fn refresh_library_models(s: &State, u: &AppWindow) {
                 .artwork_url
                 .as_deref()
                 .map(|url| {
-                    if (index < sidebar_limit && !compact_mode)
+                    if sidebar_images.contains(&index)
                         || (show_library_playlists
                             && !library_tiles
                             && playlist_images.contains(&index))
@@ -6547,7 +6561,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.get_jam_queue_height(),
                 );
                 let library_view = (
-                    (cover_size, u.get_library_columns()),
+                    (
+                        (cover_size, u.get_library_columns()),
+                        u.get_sidebar_artwork_visible(),
+                        u.get_sidebar_artwork_y(),
+                        u.get_sidebar_artwork_height(),
+                    ),
                     u.get_home_columns(),
                     u.get_library_grid(),
                     u.get_library_open(),
@@ -6611,7 +6630,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let library_needs_artwork = artwork_changed
                     && ((!s.recommendations.is_empty() && u.get_home_artwork_visible())
                         || (!s.library_playlists.is_empty()
-                            && (!u.get_compact_mode()
+                            && (u.get_sidebar_artwork_visible()
+                                || u.get_home_artwork_visible()
                                 || (u.get_library_open()
                                     && !u.get_detail_open()
                                     && !u.get_search_open())))
