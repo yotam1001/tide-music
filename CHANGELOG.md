@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The lyrics page has a new look in the style of Spicy Lyrics. Words wait a
+  little smaller, then swell, rise and glow as they are sung, held words ripple
+  letter by letter, and lines blur the further they are from the current one.
+- Lyrics: breaks of three seconds or more show three large dots that light up
+  one after another until the singing starts again.
+- Lyrics: the highlight keeps time with the song instead of trailing it by up to
+  a quarter second, and works in lines that wrap.
 - Sidebar playlists past the 40th show their covers, and Tide no longer loads
   sidebar covers you have not scrolled to.
 - Playlist and album pages have a button that copies their YouTube Music link.

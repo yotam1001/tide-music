@@ -39,6 +39,9 @@ export struct RecommendationRow {
 
 export struct LyricRow { text: string, word-timed: bool }
 
+// Where a lyric line is, in device pixels, before scrolling.
+export struct LyricPlace { top: float, height: float }
+
 export struct HomeBrowseRow { start: int, count: int, title: string, layout: string }
 
 export struct MenuAction {

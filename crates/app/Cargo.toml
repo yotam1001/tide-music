@@ -24,6 +24,9 @@ tide-playback = { path = "../playback" }
 tide-windows = { path = "../windows" }
 tide-provider = { path = "../provider" }
 slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "software-renderer-path", "compat-1-2", "raw-window-handle-06", "unstable-winit-030"] }
+# The lyrics page lays out and draws its own text, with the versions Slint uses.
+parley = "0.11.1"
+swash = "0.2.10"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
