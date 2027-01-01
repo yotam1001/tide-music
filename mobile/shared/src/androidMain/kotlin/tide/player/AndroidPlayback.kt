@@ -1,0 +1,72 @@
+package tide.player
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
+import tide.SettingsStore
+import tide.data.MusicService
+import tide.data.SessionStore
+import tide.jam.JamController
+import tide.jam.JamEngine
+import tide.widget.NowPlayingWidget
+
+/** The Application implements this, so a headset button, a car or the widget can start playback without the app open. */
+interface PlaybackHost {
+    val playback: AndroidPlayback
+}
+
+/** Everything that plays on Android. One per process, built on the main thread. */
+class AndroidPlayback(
+    context: Context,
+    val music: MusicService,
+    resolver: StreamResolver,
+    val settings: SettingsStore,
+    session: SessionStore,
+    jamHttp: HttpClient,
+    scope: CoroutineScope = MainScope(),
+) {
+    private val app = context.applicationContext
+    private val store = AudioStore(app, resolver) { settings.settings.value.cacheLimitMb * 1024L * 1024 }
+    val downloads = AndroidDownloads(app, store, settings, scope)
+    private val engine = JamEngine(AndroidAudioEngine(app, store, downloads::saved), scope)
+    private val queue = TidePlayerController(
+        engine, music, settings, FileQueueStorage(FileSystem.SYSTEM, app.filesDir.toOkioPath() / "player", scope), scope, System::currentTimeMillis,
+    )
+    val jams = JamController(jamHttp, queue, engine, scope, session)
+    /** What the interface, notification, widget and car all use. In a Jam it shows the shared queue. */
+    val player: PlayerController = jams.player
+
+    init {
+        scope.launch {
+            player.state.map { it.engine.playing }.distinctUntilChanged().collect { playing ->
+                if (playing) try {
+                    app.startService(Intent(app, PlaybackService::class.java))
+                } catch (_: IllegalStateException) {
+                    // In the background the service that received the button is already running.
+                }
+            }
+        }
+        scope.launch {
+            player.state.map { it.current to it.engine.playing }.distinctUntilChanged().collect { NowPlayingWidget.refresh(app) }
+        }
+        scope.launch { settings.settings.map { it.cacheLimitMb }.distinctUntilChanged().collect { downloads.trimCache() } }
+    }
+}
+
+/** [SettingsStore] in the app's private files. */
+fun androidSettings(context: Context, scope: CoroutineScope = MainScope()): SettingsStore =
+    SettingsStoreImpl(FileSystem.SYSTEM, context.filesDir.toOkioPath() / "settings.json", scope)
+
+internal fun createChannel(context: Context, id: String, name: Int) {
+    val channel = NotificationChannel(id, context.getString(name), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }
+    context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+}

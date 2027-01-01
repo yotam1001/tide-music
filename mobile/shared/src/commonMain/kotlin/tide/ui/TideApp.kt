@@ -4,4 +4,4 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 
 @Composable
-fun TideApp() { Text("Tide") }
+fun TideApp(graph: tide.AppGraph) { Text("Tide " + graph.platform.versionName) }

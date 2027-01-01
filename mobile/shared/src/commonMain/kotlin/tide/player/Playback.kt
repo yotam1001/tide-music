@@ -45,6 +45,8 @@ interface AudioEngine {
     fun seekTo(ms: Long)
     fun stop()
     fun apply(settings: AudioSettings)
+    /** 0..1 on top of everything else, for the sleep timer's fade. An engine may ignore it. */
+    fun setVolume(volume: Float) {}
 }
 
 data class EngineState(

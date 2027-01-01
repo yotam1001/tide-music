@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import tide.data.MusicService
 import tide.data.SessionStore
+import tide.jam.JamController
 import tide.player.AudioSettings
 import tide.player.Downloads
 import tide.player.PlayerController
@@ -50,4 +51,6 @@ class AppGraph(
     val downloads: Downloads,
     val settings: SettingsStore,
     val platform: PlatformActions,
+    /** Null hides Jams, for previews. Otherwise [player] must be [JamController.player]. */
+    val jams: JamController? = null,
 )

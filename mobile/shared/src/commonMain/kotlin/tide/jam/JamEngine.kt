@@ -106,6 +106,7 @@ class JamEngine(private val real: AudioEngine, scope: CoroutineScope) : AudioEng
     override fun setNext(track: Track?) { if (!follows.value) real.setNext(track) }
     override fun play() { if (!follows.value) real.play() }
     override fun pause() { if (!follows.value) real.pause() }
+    override fun setVolume(volume: Float) { if (!follows.value) real.setVolume(volume) }
     override fun seekTo(ms: Long) { if (!follows.value) real.seekTo(ms) }
     override fun stop() {
         if (follows.value) return

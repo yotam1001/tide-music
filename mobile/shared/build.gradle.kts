@@ -46,6 +46,7 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.coroutines.test)
             implementation(libs.ktor.mock)
+            implementation(libs.okio.fake)
         }
         androidMain.dependencies {
             implementation(libs.ktor.okhttp)
