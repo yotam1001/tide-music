@@ -125,8 +125,8 @@ fun CardRow(card: Card, modifier: Modifier = Modifier, art: Dp = 52.dp, detail: 
 @Composable
 fun CardTile(card: Card, side: Dp, modifier: Modifier = Modifier, onMenu: (() -> Unit)? = null, onClick: () -> Unit) {
     val artist = card.kind == CardKind.Artist
-    Column(modifier.width(side).clip(RoundedCornerShape(6.dp)).tap(onClick, onMenu, if (card.kind == CardKind.Song) "Play" else "Open").padding(bottom = 6.dp), horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start) {
-        CardArt(card, side)
+    Column(modifier.width(side).clip(RoundedCornerShape(12.dp)).tap(onClick, onMenu, if (card.kind == CardKind.Song) "Play" else "Open").padding(bottom = 6.dp), horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start) {
+        CardArt(card, side, corner = 12.dp)
         Spacer(Modifier.height(9.dp))
         val centre = androidx.compose.ui.text.style.TextAlign.Center
         if (artist) {

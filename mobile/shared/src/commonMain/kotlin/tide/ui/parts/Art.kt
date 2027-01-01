@@ -1,5 +1,13 @@
 package tide.ui.parts
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.em
 import tide.ui.theme.softArt
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.foundation.Canvas
@@ -63,7 +71,7 @@ fun Card.cover() = when {
 
 @Composable
 fun CardArt(card: Card, side: Dp, modifier: Modifier = Modifier, corner: Dp = 6.dp) =
-    Art(card.artworkUrl.takeIf { card.id != LIKED_ID }, card.id + card.title, card.cover(), side, modifier, if (card.kind == CardKind.Artist) CircleShape else RoundedCornerShape(corner))
+    Art(card.artworkUrl.takeIf { card.id != LIKED_ID }, card.id + NAMED + card.title, card.cover(), side, modifier, if (card.kind == CardKind.Artist) CircleShape else RoundedCornerShape(corner))
 
 @Composable
 fun TrackArt(track: Track, side: Dp, modifier: Modifier = Modifier, corner: Dp = 5.dp) =
@@ -97,10 +105,10 @@ fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifi
 
 @Composable
 private fun Placeholder(seed: String, cover: Cover, side: Dp) {
-    val number = remember(seed) { stableSeed(seed) }
+    val number = remember(seed) { stableSeed(seed.replace(NAMED, "")) }
     val glyph = (side * .36f).coerceIn(16.dp, 72.dp)
     when (cover) {
-        Cover.Playlist -> DefaultCover(number % 4)
+        Cover.Playlist -> NamedCover(number, seed.substringAfter(NAMED, ""), side)
         Cover.Liked -> Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFD65A80), Color(0xFF8E2548)))), Alignment.Center) { Icon(Icons.Heart, null, Modifier.size(glyph), Color(0xFFFFF8F6)) }
         Cover.Supermix -> Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF83203C), Color(0xFF3B1630)))), Alignment.Center) { LevelBars(false, glyph, Color(0xFFF7F0D6)) }
         else -> {
@@ -124,6 +132,46 @@ fun DefaultCover(variant: Int, modifier: Modifier = Modifier) {
     Canvas(modifier.fillMaxSize()) {
         drawRect(Brush.linearGradient(listOf(from, to), Offset.Zero, Offset(size.width, size.height)))
         tideLines(ink, lines = 11, turn = variant * .7f)
+    }
+}
+
+/** Divides a cover's seed from the name to write on it. */
+private const val NAMED = "\n"
+private val Little = setOf("the", "a", "an", "and", "of", "for", "my", "from", "in", "on", "to", "feat")
+
+/** One or two letters that tell one playlist from the next, in its own language. */
+internal fun initials(name: String): String {
+    val words = name.split(Regex("[^\\p{L}\\p{N}]+")).filter(String::isNotEmpty)
+    val chosen = words.filter { it.lowercase() !in Little }.ifEmpty { words }
+    return chosen.take(2).joinToString("") { it.take(1).uppercase() }
+}
+
+/** A cover for a playlist without one: its letters, large and cut by the edge, over a tide in a colour of its own. */
+@Composable
+private fun NamedCover(number: Int, name: String, side: Dp) {
+    val hue = (number % 24) * 15f
+    val letters = remember(name) { initials(name) }
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.hsl(hue, .46f, .44f), Color.hsl((hue + 38f) % 360f, .55f, .20f))))) {
+        Canvas(Modifier.fillMaxSize()) { tideLines(Color.White, lines = 9, turn = number % 5 * .5f, strength = .34f) }
+        if (letters.isNotEmpty()) {
+            val size = with(LocalDensity.current) { (side * .50f).toSp() }
+            Text(
+                letters, Modifier.align(Alignment.BottomStart).offset(x = side * .07f, y = side * .07f).clearAndSetSemantics { }, Color.White.copy(alpha = .94f),
+                style = Tide.type.hero.copy(fontSize = size, lineHeight = size, letterSpacing = (-.04f).em), maxLines = 1, softWrap = false,
+            )
+        }
+    }
+}
+
+/** The song's own colours out of focus behind the top of a page, sinking into [window]. */
+@Composable
+fun Modifier.softTop(url: String?, window: Color, height: Dp): Modifier {
+    val soft = rememberSoftArt(url)
+    val light = Tide.colors.light
+    return drawBehind {
+        val h = height.toPx().coerceAtMost(size.height)
+        if (soft != null) drawImage(soft, dstSize = IntSize(size.width.toInt() + 1, h.toInt() + 1), filterQuality = FilterQuality.High, alpha = if (light) .55f else .85f)
+        drawRect(Brush.verticalGradient(0f to window.copy(alpha = if (soft == null) 1f else .30f), .55f to window.copy(alpha = .72f), 1f to window, startY = 0f, endY = h), size = Size(size.width, h + 1))
     }
 }
 

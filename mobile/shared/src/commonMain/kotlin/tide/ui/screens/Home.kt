@@ -1,5 +1,9 @@
 package tide.ui.screens
 
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.FilterQuality
+import tide.ui.theme.playerPalette
+import tide.ui.theme.LocalPalette
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,7 +62,6 @@ fun HomeScreen() {
     val mood = home.mood
     val shelves = home.shelves
     if (mood == null) list.LoadMore(shelves.hasMore) { shelves.more() }
-    val glow = Tide.colors.glow(now.track?.artworkUrl?.let { rememberArtColor(it) })
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
@@ -66,7 +69,7 @@ fun HomeScreen() {
         Refreshable({ home.refresh() }) {
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
                 item(key = " top", contentType = "top") {
-                    Column(Modifier.glow(glow, Tide.colors.window, 440.dp).padding(top = edges.top)) {
+                    Column(Modifier.softTop(now.track?.artworkUrl ?: shelves.items.firstOrNull()?.cards?.firstOrNull()?.artworkUrl, Tide.colors.window, 420.dp).padding(top = edges.top)) {
                         HomeBar(account)
                         Moods(home.moods, mood) { home.choose(if (it == mood) null else it) }
                         if (mood == null) Feature(account != null, shelves.items, wide)
@@ -74,7 +77,7 @@ fun HomeScreen() {
                 }
                 if (mood != null) moodShelves(ui, mood, tile)
                 else {
-                    itemsIndexed(shelves.items, key = { i, s -> "$i ${s.title}" }, contentType = { _, s -> if (s.songs) "songs" else "cards" }) { _, shelf -> ShelfView(shelf, tile, songsAsRows = true) }
+                    itemsIndexed(shelves.items, key = { i, s -> "$i ${s.title}" }, contentType = { _, s -> if (s.songs) "songs" else "cards" }) { i, shelf -> ShelfView(shelf, if (i == 0) tile + 20.dp else tile, songsAsRows = true) }
                     val error = shelves.error
                     when {
                         shelves.initial -> item(key = " bones") { ShelfBones(3, tile) }
@@ -131,37 +134,44 @@ private fun Feature(signedIn: Boolean, shelves: List<Shelf>, wide: Boolean) {
     val supermix = ui.home.supermix
     val playlists = ui.library.playlists.items
     val tiles = remember(playlists, supermix) { (listOf(LikedSongs) + playlists.filter { it.id != supermix?.id }).take(6) }
-    val art = remember(shelves) { shelves.flatMap { it.cards }.filter { it.artworkUrl != null && it.kind != CardKind.Artist }.distinctBy { it.artworkUrl }.take(4) }
+    // The endless mix leads when the account has one; otherwise whatever YouTube Music puts first.
+    val lead = supermix ?: shelves.firstOrNull()?.cards?.firstOrNull { it.artworkUrl != null && it.kind != CardKind.Artist }
+    val label = if (supermix != null) "Made for you" else shelves.firstOrNull()?.title.orEmpty()
     if (wide) Row(Modifier.padding(horizontal = side, vertical = 6.dp), Arrangement.spacedBy(12.dp)) {
-        if (supermix != null) Supermix(supermix, art, Modifier.weight(1f), 178.dp)
-        QuickTiles(tiles, if (supermix != null) 2 else 3, Modifier.weight(1f))
+        if (lead != null) Lead(lead, label, Modifier.weight(1f))
+        QuickTiles(tiles, if (lead != null) 2 else 3, Modifier.weight(1f))
     } else Column(Modifier.padding(horizontal = side, vertical = 6.dp)) {
-        if (supermix != null) { Supermix(supermix, art, Modifier.fillMaxWidth()); Spacer(Modifier.height(10.dp)) }
+        if (lead != null) { Lead(lead, label, Modifier.fillMaxWidth()); Spacer(Modifier.height(10.dp)) }
         QuickTiles(tiles, 2)
     }
 }
 
+/** The one large thing on Home, in the colours of its own cover. */
 @Composable
-private fun Supermix(card: Card, art: List<Card>, modifier: Modifier, height: Dp = 156.dp) {
+private fun Lead(card: Card, label: String, modifier: Modifier) {
     val ui = LocalUi.current
-    val c = Tide.colors
-    BoxWithConstraints(modifier.heightIn(min = height).clip(RoundedCornerShape(14.dp)).background(c.text.copy(alpha = .085f)).clickable(onClickLabel = "Open") { ui.tap(card) }) {
-        val large = LocalDensity.current.fontScale > 1.25f
-        val cover = 112.dp
-        val roomy = maxWidth > 420.dp
-        // The covers lean out of the card, each a slice narrower than the last, as on desktop.
-        Box(Modifier.matchParentSize()) {
-            if (!large || roomy) Row(Modifier.align(Alignment.CenterEnd).wrapContentWidth(Alignment.Start, unbounded = true).offset(x = if (roomy) (-16).dp else 30.dp)) {
-                art.take(if (roomy) 4 else 3).forEachIndexed { i, item ->
-                    val width = if (i == 0) cover else 40.dp
-                    Box(Modifier.zIndex(-i.toFloat()).offset(x = (-8 * i).dp).width(width).height(cover).shadow(8.dp, RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))) { ArtFill(item.artworkUrl, item.title, item.cover(), cover) }
-                }
+    val art = rememberArtColor(card.artworkUrl)
+    val soft = rememberSoftArt(card.artworkUrl)
+    val palette = remember(art) { playerPalette(art) }
+    CompositionLocalProvider(LocalPalette provides palette) {
+        val c = Tide.colors
+        BoxWithConstraints(
+            modifier.heightIn(min = 176.dp).clip(RoundedCornerShape(22.dp)).drawBehind {
+                drawRect(c.window)
+                if (soft != null) drawImage(soft, dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1), filterQuality = FilterQuality.High)
+                drawRect(Brush.linearGradient(listOf(Color.Black.copy(alpha = .58f), Color.Black.copy(alpha = .16f))))
+            }.tap({ ui.tap(card) }, menuFor(card), "Open"),
+        ) {
+            val large = LocalDensity.current.fontScale > 1.25f
+            val cover = 132.dp
+            if (!large || maxWidth > 420.dp) Box(Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).shadow(20.dp, RoundedCornerShape(14.dp))) { CardArt(card, cover, corner = 14.dp) }
+            Column(Modifier.fillMaxWidth(if (large && maxWidth <= 420.dp) 1f else .56f).heightIn(min = 176.dp).padding(start = 20.dp, top = 18.dp, bottom = 18.dp, end = 10.dp)) {
+                if (label.isNotEmpty()) Words(label, Tide.type.tiny, color = c.accentInk)
+                Words(card.title, Tide.type.section, Modifier.padding(top = 3.dp), lines = 2)
+                if (card.subtitle.isNotEmpty() && card.subtitle != label) Words(card.subtitle, Tide.type.meta, Modifier.padding(top = 2.dp), c.muted)
+                Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
+                PlayCircle(false, side = 50.dp) { if (card.kind == CardKind.Song) ui.tap(card) else ui.playAll(card) }
             }
-        }
-        Column(Modifier.fillMaxWidth(if (large && !roomy) 1f else .54f).heightIn(min = height).padding(start = 16.dp, top = 14.dp, bottom = 14.dp), Arrangement.Center) {
-            Words("My Supermix", Tide.type.section, lines = 2)
-            Words("An endless mix for you", Tide.type.meta, Modifier.padding(top = 3.dp, bottom = 12.dp), c.text.copy(alpha = .78f), lines = 3)
-            MainButton("Listen", icon = Icons.Play) { ui.playAll(card) }
         }
     }
 }
@@ -174,7 +184,7 @@ private fun QuickTiles(cards: List<Card>, columns: Int, modifier: Modifier = Mod
         cards.chunked(columns).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { card ->
-                    Row(Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = .065f)).tap({ ui.tap(card) }, { ui.sheet = Sheet.PlaylistMenu(card) }, "Open"), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(12.dp)).background(c.text.copy(alpha = .065f)).tap({ ui.tap(card) }, { ui.sheet = Sheet.PlaylistMenu(card) }, "Open"), verticalAlignment = Alignment.CenterVertically) {
                         CardArt(card, 54.dp, corner = 0.dp)
                         Words(card.title, Tide.type.label, Modifier.weight(1f).padding(horizontal = 10.dp), lines = 2)
                     }

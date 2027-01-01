@@ -110,6 +110,18 @@ fun IconAction(
 fun MainButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) =
     Pill(text, modifier, icon, Tide.colors.accent, Tide.colors.onAccent, null, enabled, onClick)
 
+/** The one large button on a page about music. It squares off while its music plays, as the player's does. */
+@Composable
+fun PlayCircle(playing: Boolean, modifier: Modifier = Modifier, side: Dp = 60.dp, enabled: Boolean = true, onClick: () -> Unit) {
+    val c = Tide.colors
+    val corner by animateDpAsState(if (playing) side * .32f else side / 2, if (Tide.motion) tween(220) else snap())
+    Box(
+        modifier.size(side).alpha(if (enabled) 1f else .45f).clip(RoundedCornerShape(corner)).background(c.accent).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (playing) "Pause" else "Play" },
+        Alignment.Center,
+    ) { Icon(if (playing) Icons.Pause else Icons.Play, null, Modifier.size(side * .46f), c.onAccent) }
+}
+
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) =
     Pill(text, modifier, icon, Tide.colors.text.copy(alpha = .07f), Tide.colors.text, BorderStroke(1.dp, Tide.colors.text.copy(alpha = .10f)), enabled, onClick)

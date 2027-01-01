@@ -1,5 +1,14 @@
 package tide.ui.player
 
+import tide.ui.theme.playerPalette
+import tide.ui.theme.LocalPalette
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -110,6 +119,7 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
         val drag = rememberDraggableState { by -> scope.launch { anim.snapTo((anim.value - by / rest).coerceIn(0f, 1f)) } }
         val visible by remember { derivedStateOf { anim.value > 0f } }
         val ground = playerGround(track)
+        val soft = rememberSoftArt(track.artworkUrl)
         var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
         Box(
@@ -128,12 +138,13 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
                     val tall = if (wide) size.height else lerp(MiniHeight.toPx(), size.height, spread)
                     val box = Size(size.width - inset * 2, tall)
                     val round = CornerRadius(if (wide) 0f else MiniCorner.toPx() * (1f - spread))
-                    drawRoundRect(c.raised, Offset(inset, 0f), box, round)
-                    if (p < 1f) {
-                        if (wide) drawRect(Brush.horizontalGradient(listOf(ground.copy(alpha = .9f), ground.copy(alpha = .15f))), size = Size(size.width, MiniHeight.toPx()), alpha = 1f - p)
-                        else drawRoundRect(ground, Offset(inset, 0f), box, round, alpha = 1f - p)
+                    // The cover out of focus, which the full player grows from.
+                    val outline = Path().apply { addRoundRect(RoundRect(Rect(Offset(inset, 0f), box), round)) }
+                    clipPath(outline) {
+                        drawRect(ground)
+                        if (soft != null) drawImage(soft, IntOffset.Zero, IntSize(soft.width, soft.height), IntOffset(inset.toInt(), 0), IntSize(box.width.toInt() + 1, tall.toInt() + 1), filterQuality = FilterQuality.High)
+                        drawRect(Color.Black.copy(alpha = if (wide) .68f else .44f))
                     }
-                    if (p > 0f) drawRoundRect(Brush.verticalGradient(0f to ground, .55f to ground.mix(c.window, .35f), 1f to c.window), Offset(inset, 0f), box, round, alpha = (p * 2).coerceAtMost(1f))
                 },
         ) {
             if (visible) {
@@ -142,7 +153,11 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
                 FullPlayer(track, now, { anim.value }, { root }, margin)
             }
             val miniThere by remember { derivedStateOf { anim.value < .5f } }
-            if (miniThere) Box(Modifier.graphicsLayer { alpha = (1f - anim.value * 4).coerceIn(0f, 1f) }) { if (wide) WideBar(track, now, visible) else Mini(track, now, visible) }
+            if (miniThere) Box(Modifier.graphicsLayer { alpha = (1f - anim.value * 4).coerceIn(0f, 1f) }) {
+                val art = rememberArtColor(track.artworkUrl)
+                val palette = remember(art) { playerPalette(art) }
+                CompositionLocalProvider(LocalPalette provides palette, LocalContentColor provides palette.text) { if (wide) WideBar(track, now, visible) else Mini(track, now, visible) }
+            }
         }
     }
 }

@@ -30,7 +30,7 @@ class HomeModel(private val ui: TideUi) {
     }
 
     val supermix: Card? get() = shelves.items.firstNotNullOfOrNull { shelf ->
-        shelf.cards.firstOrNull { it.kind == CardKind.Playlist && it.id.startsWith("RDTMAK") && it.title.trim().equals("My Supermix", true) }
+        shelf.cards.firstOrNull { it.kind == CardKind.Playlist && it.id.startsWith("RDTMAK") && it.title.filterNot(Char::isWhitespace).lowercase() in setOf("mysupermix", "yoursupermix", "supermix") }
     }
 }
 

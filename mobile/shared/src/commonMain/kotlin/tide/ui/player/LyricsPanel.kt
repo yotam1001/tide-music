@@ -96,7 +96,7 @@ private fun Lines(lyrics: Lyrics, side: Dp) {
                     line.startMs?.let { ui.player.seekTo(it); reading = false; if (!ui.now.value.playing) ui.player.togglePlay() }
                 }
             }
-            item { Words("Lyrics from ${lyrics.source}", Tide.type.meta, Modifier.padding(horizontal = side, vertical = 24.dp), Tide.colors.muted) }
+            item { Words("Lyrics from ${lyrics.source.removePrefix("Source: ")}", Tide.type.meta, Modifier.padding(horizontal = side, vertical = 24.dp), Tide.colors.muted) }
         }
         AnimatedVisibility(reading && lyrics.synced, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), fadeIn(), fadeOut()) {
             MainButton("Follow the song") { reading = false }

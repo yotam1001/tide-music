@@ -1,5 +1,7 @@
 package tide.ui.screens
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,6 +43,8 @@ fun LibraryScreen() {
     val current by ui.currentId.collectAsState()
     val now by ui.now.collectAsState()
     val edges = LocalEdges.current
+    val settings by ui.graph.settings.settings.collectAsState()
+    val covers = settings.libraryCovers
     // Each section keeps its own place.
     val lists = LibrarySection.entries.associateWith { key(it) { rememberLazyListState() } }
     val list = lists.getValue(section)
@@ -50,10 +54,12 @@ fun LibraryScreen() {
     Column(Modifier.fillMaxSize().padding(top = edges.top)) {
         Row(Modifier.padding(start = edges.side, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Words("Library", Tide.type.hero, Modifier.weight(1f).semantics { heading() })
+            if (account != null && (section == LibrarySection.Playlists || section == LibrarySection.Artists)) IconAction(if (covers) Icons.Rows else Icons.Grid, if (covers) "Show as a list" else "Show as covers", tint = Tide.colors.muted) { ui.graph.settings.update { it.copy(libraryCovers = !covers) } }
             if (account != null) IconAction(Icons.Plus, "New playlist") { ui.sheet = Sheet.NewPlaylist() }
         }
         ChipRow(LibrarySection.entries.map { it.label }, section.ordinal) { library.section = LibrarySection.entries[it] }
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val maxAcross = maxWidth
             val columns = (maxWidth / 180.dp).toInt().coerceIn(2, 6)
             val tile = (maxWidth - edges.side * 2 - 14.dp * (columns - 1)) / columns
             val padding = PaddingValues(top = 8.dp, bottom = edges.bottom + 24.dp)
@@ -66,11 +72,19 @@ fun LibraryScreen() {
                     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding) {
                         when (section) {
                             LibrarySection.Playlists -> {
-                                item(key = "liked") { CardRow(LikedSongs, art = 56.dp, onMenu = { ui.sheet = Sheet.PlaylistMenu(LikedSongs) }) { ui.tap(LikedSongs) } }
-                                cards(library.playlists, ui, Icons.Queue, "No playlists yet", "Make one for a mood, a trip or a person.", { MainButton("New playlist", icon = Icons.Plus) { ui.sheet = Sheet.NewPlaylist() } })
+                                val start: @Composable ColumnScope.() -> Unit = { MainButton("New playlist", icon = Icons.Plus) { ui.sheet = Sheet.NewPlaylist() } }
+                                item(key = "pinned") {
+                                    val saved = downloads.count { it.status == DownloadStatus.Done }
+                                    Row(Modifier.padding(horizontal = edges.side, vertical = 6.dp), Arrangement.spacedBy(12.dp)) {
+                                        Pinned("Liked Songs", "Every song you liked", Icons.Heart, Color(0xFFD65A80), Color(0xFF7A1F42), Modifier.weight(1f)) { ui.tap(LikedSongs) }
+                                        Pinned("Downloads", if (saved == 0) "Nothing saved yet" else count(saved, "song"), Icons.Download, Color(0xFF3E8E9B), Color(0xFF123B52), Modifier.weight(1f)) { library.section = LibrarySection.Downloads }
+                                    }
+                                }
+                                if (covers) grid(library.playlists, ui, columns, tile, Icons.Queue, "No playlists yet", "Make one for a mood, a trip or a person.", start)
+                                else cards(library.playlists, ui, Icons.Queue, "No playlists yet", "Make one for a mood, a trip or a person.", start)
                             }
-                            LibrarySection.Artists -> cards(library.artists, ui, Icons.Person, "No artists yet", "Artists you subscribe to or play a lot show up here.")
-                            LibrarySection.Albums -> grid(library.albums, ui, columns, tile)
+                            LibrarySection.Artists -> if (covers) grid(library.artists, ui, columns + 1, (maxAcross - edges.side * 2 - 14.dp * columns) / (columns + 1), Icons.Person, "No artists yet", "Artists you subscribe to or play a lot show up here.") else cards(library.artists, ui, Icons.Person, "No artists yet", "Artists you subscribe to or play a lot show up here.")
+                            LibrarySection.Albums -> grid(library.albums, ui, columns, tile, Icons.Disc, "No albums yet", "Save an album and it shows up here.")
                             LibrarySection.Songs -> songs(library.songs, ui, current, now.playing, downloaded)
                             LibrarySection.History -> history(library.history, ui, current, now.playing)
                             LibrarySection.Downloads -> {}
@@ -106,11 +120,25 @@ private fun LazyListScope.cards(pager: Pager<Card>, ui: TideUi, icon: androidx.c
     tail(pager, { RowBones(7, 56.dp) }) { Notice(icon, title, body, actions = action) }
 }
 
-private fun LazyListScope.grid(pager: Pager<Card>, ui: TideUi, columns: Int, tile: Dp) {
+/** One of the two shelves every library has. */
+@Composable
+private fun Pinned(title: String, detail: String, icon: androidx.compose.ui.graphics.vector.ImageVector, from: Color, to: Color, modifier: Modifier, onClick: () -> Unit) {
+    val ink = Color(0xFFFFF8F6)
+    Box(modifier.heightIn(min = 104.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(from, to))).tap(onClick, null, "Open")) {
+        Box(Modifier.matchParentSize().drawBehind { tideLines(ink, lines = 9, turn = .6f, strength = .22f) })
+        Icon(icon, null, Modifier.align(Alignment.TopEnd).padding(14.dp).size(24.dp), ink.copy(alpha = .92f))
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 14.dp, top = 44.dp, bottom = 12.dp)) {
+            Words(title, Tide.type.card, color = ink)
+            Words(detail, Tide.type.meta, color = ink.copy(alpha = .82f))
+        }
+    }
+}
+
+private fun LazyListScope.grid(pager: Pager<Card>, ui: TideUi, columns: Int, tile: Dp, icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: String, action: @Composable ColumnScope.() -> Unit = {}) {
     items(pager.items.chunked(columns), key = { it.first().id }) { row ->
         Row(Modifier.padding(horizontal = LocalEdges.current.side, vertical = 7.dp), Arrangement.spacedBy(14.dp)) { row.forEach { card -> CardTile(card, tile, onMenu = menuFor(card)) { ui.tap(card) } } }
     }
-    tail(pager, { ShelfBones(2, tile) }) { Notice(Icons.Disc, "No albums yet", "Save an album and it shows up here.") }
+    tail(pager, { ShelfBones(2, tile) }) { Notice(icon, title, body, actions = action) }
 }
 
 private fun LazyListScope.songs(pager: Pager<Track>, ui: TideUi, current: String?, playing: Boolean, downloaded: Set<String>) {

@@ -41,7 +41,7 @@ fun Color.mix(other: Color, keep: Float) = Color(
 
 /** Tide's tokens, the same values as `ui/theme.slint` on desktop. */
 @Immutable
-class Palette(
+data class Palette(
     val light: Boolean, val window: Color, val chrome: Color, val surface: Color, val raised: Color, val pressed: Color,
     val outline: Color, val divider: Color, val text: Color, val muted: Color, val accent: Color, val accentInk: Color,
     val selected: Color, val selectedInk: Color, val focus: Color, val cover: Color, val coverInk: Color, val rail: Color,
@@ -51,6 +51,13 @@ class Palette(
     val onPhoto = Color(0xFFFFF8F6)
     /** The top of a page coloured by its artwork, or by Tide's berry. */
     fun glow(art: Color?): Color = window.mix(art ?: if (light) Color(0xFFCF7F78) else Color(0xFF9A4A6C), if (light) .74f else .60f)
+}
+
+/** The same page with its accent taken from a cover, so an album's buttons belong to the album. */
+fun Palette.dressed(art: Color?): Palette {
+    if (art == null) return this
+    val accent = if (light) art.mix(Color.Black, .66f) else art.mix(Color.White, .50f)
+    return copy(accent = accent, accentInk = accent, focus = accent, onAccent = if (light) Color(0xFFFFFBF8) else Color(0xFF141113))
 }
 
 /** [wash] tints every surface with the playing song's colour when the listener asks for it. */

@@ -18,6 +18,8 @@ data class Settings(
     val tintFromArtwork: Boolean = false,
     /** The player's cover from edge to edge, or the whole of it as a card. */
     val fullScreenCover: Boolean = true,
+    /** Playlists and artists in the library as covers rather than rows. */
+    val libraryCovers: Boolean = true,
     val audio: AudioSettings = AudioSettings(),
     val autoplay: Boolean = true,
     /** LRCLIB gets the song's title, artist and length, never account data. */

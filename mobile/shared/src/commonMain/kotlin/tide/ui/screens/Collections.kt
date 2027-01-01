@@ -1,5 +1,9 @@
 package tide.ui.screens
 
+import tide.ui.DarkSystemBars
+import tide.ui.theme.dressed
+import tide.ui.theme.LocalPalette
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -48,48 +52,78 @@ private val WideAt = 680.dp
  * with more width it stays on the left while the songs scroll on the right.
  */
 @Composable
-private fun CollectionFrame(title: String, artUrl: String?, list: androidx.compose.foundation.lazy.LazyListState, actions: @Composable RowScope.() -> Unit, heading: @Composable (wide: Boolean) -> Unit, songs: LazyListScope.(wide: Boolean) -> Unit) {
+private fun CollectionFrame(title: String, artUrl: String?, list: androidx.compose.foundation.lazy.LazyListState, actions: @Composable RowScope.() -> Unit, picture: @Composable (Dp) -> Unit, heading: @Composable (wide: Boolean) -> Unit, songs: LazyListScope.(wide: Boolean) -> Unit) {
     val edges = LocalEdges.current
     val c = Tide.colors
-    val glow = c.glow(rememberArtColor(artUrl))
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val art = rememberArtColor(artUrl)
+    val glow = c.glow(art)
+    CompositionLocalProvider(LocalPalette provides remember(c, art) { c.dressed(art) }) { BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= WideAt
+        val across = maxWidth
         val left = min(maxWidth * .38f, 340.dp)
         if (wide) Row(Modifier.fillMaxSize().glow(glow, c.window, maxHeight)) {
             Column(Modifier.width(left).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = edges.top + 54.dp, bottom = edges.bottom + 16.dp)) { heading(true) }
             LazyColumn(Modifier.weight(1f).fillMaxHeight(), list, contentPadding = PaddingValues(top = edges.top + 54.dp, bottom = edges.bottom + 24.dp)) { songs(true) }
         } else LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
-            item(key = " heading") { Column(Modifier.glow(glow, c.window, 460.dp).padding(top = edges.top + 50.dp)) { heading(false) } }
+            item(key = " heading") {
+                // The cover runs from edge to edge and melts into the page; it lags behind the scroll a little.
+                Box(Modifier.fillMaxWidth().drawBehind { drawRect(Brush.verticalGradient(0f to glow, .62f to glow.copy(alpha = .62f), 1f to glow.copy(alpha = 0f))) }) {
+                    Box(Modifier.fillMaxWidth().height(across).graphicsLayer {
+                        val gone = if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset.toFloat() else size.height
+                        translationY = gone * .35f
+                        alpha = 1f - (gone / size.height).coerceIn(0f, 1f) * .8f
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }.drawWithContent {
+                        drawContent()
+                        drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .44f), .28f to Color.Transparent))
+                        drawRect(Brush.verticalGradient(.40f to Color.Black, .74f to Color.Black.copy(alpha = .34f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                    }) { picture(across) }
+                    Column(Modifier.padding(top = across * .70f)) { heading(false) }
+                }
+            }
             songs(false)
         }
-        PageBar(title, !wide && list.scrolledPast(520), actions = actions)
-    }
+        val scrolled = list.scrolledPast(700)
+        OverPhoto(!wide && !scrolled) { PageBar(title, !wide && scrolled, actions = actions) }
+    } }
 }
 
+/** While [on], what [content] draws and the phone's own clock are white, because a cover lies behind them. */
+@Composable
+private fun OverPhoto(on: Boolean, content: @Composable () -> Unit) {
+    val c = Tide.colors
+    DarkSystemBars(on)
+    CompositionLocalProvider(LocalPalette provides if (on) c.copy(text = c.onPhoto) else c, content = content)
+}
+
+/** [buttons] sit in one row under the words, the large play button last. */
 @Composable
 private fun Heading(card: Card, kindWord: String, by: @Composable () -> Unit, meta: String, wide: Boolean, buttons: @Composable RowScope.() -> Unit) {
     val side = LocalEdges.current.side
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = side)) {
-        val art = if (wide) min(maxWidth, 240.dp) else min(maxWidth * .56f, 260.dp)
+        val room = maxWidth
         Column {
-            Box(Modifier.shadow(18.dp, RoundedCornerShape(8.dp))) { CardArt(card, art, corner = 8.dp) }
-            Words(card.title.ifEmpty { kindWord }, if (card.title.length > 28) Tide.type.page else Tide.type.hero, Modifier.padding(top = 18.dp).semantics { heading() }, lines = 4)
+            if (wide) Box(Modifier.padding(bottom = 18.dp).shadow(18.dp, RoundedCornerShape(12.dp))) { CardArt(card, min(room, 240.dp), corner = 12.dp) }
+            val big = Tide.type.hero.copy(fontSize = Tide.type.hero.fontSize * 1.18f, lineHeight = Tide.type.hero.lineHeight * 1.18f)
+            Words(card.title.ifEmpty { kindWord }, if (card.title.length > 28) Tide.type.hero else big, Modifier.semantics { heading() }, lines = 4)
             by()
-            if (meta.isNotEmpty()) Words(meta, Tide.type.meta, Modifier.padding(top = 4.dp), Tide.colors.text.copy(alpha = .74f), lines = 2)
-            Row(Modifier.padding(top = 14.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically, content = buttons)
+            if (meta.isNotEmpty()) Words(meta, Tide.type.meta, Modifier.padding(top = 4.dp), Tide.colors.text.copy(alpha = .76f), lines = 2)
+            // Glyphs have air around them; this lines the first one up with the words.
+            Row(Modifier.fillMaxWidth().offset(x = (-12).dp).padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) { buttons() }
         }
     }
 }
 
-/** Play, or pause when this is already what plays. */
+/** Shuffle and play, or pause when this is already what plays. */
 @Composable
 private fun RowScope.PlayPair(contextId: String?, enabled: Boolean, onPlay: () -> Unit, onShuffle: () -> Unit) {
     val ui = LocalUi.current
     val queue by ui.queue.collectAsState()
     val now by ui.now.collectAsState()
     val mine = contextId != null && queue.contextPlaylistId == contextId && now.track != null
-    MainButton(if (mine && now.playing) "Pause" else "Play", icon = if (mine && now.playing) Icons.Pause else Icons.Play, enabled = enabled) { if (mine) ui.player.togglePlay() else onPlay() }
-    QuietButton("Shuffle", icon = Icons.Shuffle, enabled = enabled, onClick = onShuffle)
+    Spacer(Modifier.weight(1f))
+    IconAction(Icons.Shuffle, "Shuffle", glyph = 25.dp, enabled = enabled, onClick = onShuffle)
+    PlayCircle(mine && now.playing, Modifier.padding(start = 8.dp).offset(x = 12.dp), enabled = enabled) { if (mine) ui.player.togglePlay() else onPlay() }
 }
 
 @Composable
@@ -124,7 +158,7 @@ fun AlbumScreen(route: Route.Album) {
             ui.act("Couldn't change your library", if (saved) "Saved to your library" else "Removed from your library", undo = { loader.value = before }) { ui.music.setAlbumSaved(page.audioPlaylistId, saved) }
         }
         IconAction(Icons.More, "Options for ${card.title}") { ui.sheet = Sheet.PlaylistMenu(card) }
-    }, { wide ->
+    }, { side -> ArtFill(card.artworkUrl, card.id + "\n" + card.title, card.cover(), side) }, { wide ->
         Heading(
             card, "Album",
             {
@@ -133,8 +167,8 @@ fun AlbumScreen(route: Route.Album) {
             },
             if (page == null) card.subtitle else joined(page.year, count(tracks.size, "song"), tracks.sumOf { it.durationSeconds ?: 0 }.takeIf { it > 0 }?.let(::length)), wide,
         ) {
-            PlayPair(page?.audioPlaylistId ?: card.id, tracks.isNotEmpty(), { ui.play(tracks, title = card.title, playlistId = page?.audioPlaylistId) }, { ui.play(tracks, title = card.title, playlistId = page?.audioPlaylistId, shuffle = true) })
             DownloadAll(tracks, "album")
+            PlayPair(page?.audioPlaylistId ?: card.id, tracks.isNotEmpty(), { ui.play(tracks, title = card.title, playlistId = page?.audioPlaylistId) }, { ui.play(tracks, title = card.title, playlistId = page?.audioPlaylistId, shuffle = true) })
         }
     }) {
         val error = loader.error
@@ -186,20 +220,21 @@ fun PlaylistScreen(route: Route.Playlist) {
     CollectionFrame(card.title, card.artworkUrl, list, {
         if (page?.saved != null && !page.owned) SaveAction(page.saved) { model.setSaved(it) }
         IconAction(Icons.More, "Options for ${card.title}") { ui.sheet = Sheet.PlaylistMenu(card) }
-    }, { wide ->
+    }, { side -> ArtFill(card.artworkUrl.takeIf { card.id != LIKED_ID }, card.id + "\n" + card.title, card.cover(), side) }, { wide ->
         Column {
             Heading(
                 card, "Playlist",
                 { val about = page?.description.orEmpty(); if (about.isNotBlank()) Words(about, Tide.type.body, Modifier.padding(top = 4.dp), Tide.colors.text.copy(alpha = .8f), lines = 3) },
                 if (page == null) card.subtitle else if (model.tracks.hasMore) card.subtitle.ifEmpty { "Playlist" } else joined(count(all.size, "song"), all.sumOf { it.durationSeconds ?: 0 }.takeIf { it > 0 }?.let(::length)), wide,
             ) {
-                PlayPair(card.id, all.isNotEmpty(), { play() }, { play(shuffle = true) })
                 DownloadAll(all, "playlist")
+                if (all.isNotEmpty() && !wide) Tools(model, owned, editing, sorting) { sorting = it }
+                PlayPair(card.id, all.isNotEmpty(), { play() }, { play(shuffle = true) })
             }
-            if (all.isNotEmpty() && !wide) Tools(model, owned, editing, field, sorting, { sorting = it })
+            if (all.isNotEmpty() && !wide) ToolPanel(model, field, sorting) { sorting = it }
         }
     }) { wide ->
-        if (all.isNotEmpty() && wide) item(key = " tools") { Tools(model, owned, editing, field, sorting, { sorting = it }) }
+        if (all.isNotEmpty() && wide) item(key = " tools") { Row(Modifier.padding(horizontal = 6.dp)) { Tools(model, owned, editing, sorting) { sorting = it } }; ToolPanel(model, field, sorting) { sorting = it } }
         val error = model.page.error
         when {
             page != null || all.isNotEmpty() -> {
@@ -231,20 +266,27 @@ fun PlaylistScreen(route: Route.Playlist) {
 }
 
 @Composable
-private fun Tools(model: PlaylistModel, owned: Boolean, editing: Boolean, field: FocusRequester, sorting: Boolean, onSorting: (Boolean) -> Unit) {
-    val edges = LocalEdges.current
-    Column(Modifier.padding(horizontal = edges.side)) {
-        if (model.find != null) Field(
-            model.find.orEmpty(), { model.search(it) }, "Find in this playlist", Modifier.fillMaxWidth().padding(vertical = 4.dp).focusRequester(field), Icons.Search, ImeAction.Search,
-            trailing = { IconAction(Icons.Close, "Close search", tint = Tide.colors.muted, glyph = 20.dp) { model.search(null) } },
-        ).also { LaunchedEffect(Unit) { field.requestFocus() } }
-        else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (editing) Chip("Done", true, icon = Icons.Check) { model.editing = false }
-            else {
-                Chip("Find", false, icon = Icons.Search) { onSorting(false); model.search("") }
-                Chip(if (model.sort == SortBy.Own) "Sort" else model.sort.label, sorting, icon = Icons.Sort) { onSorting(!sorting) }
-                if (owned) Chip("Edit", false, icon = Icons.Edit) { onSorting(false); model.order(SortBy.Own); model.editing = true }
-            }
+private fun Tools(model: PlaylistModel, owned: Boolean, editing: Boolean, sorting: Boolean, onSorting: (Boolean) -> Unit) {
+    val on = Tide.colors.accentInk
+    val off = Tide.colors.text
+    if (editing) Chip("Done", true, icon = Icons.Check) { model.editing = false }
+    else {
+        IconAction(Icons.Search, "Find", tint = if (model.find != null) on else off) { onSorting(false); model.search(if (model.find == null) "" else null) }
+        IconAction(Icons.Sort, if (model.sort == SortBy.Own) "Sort" else "Sorted by ${model.sort.label}", tint = if (sorting || model.sort != SortBy.Own) on else off) { onSorting(!sorting) }
+        if (owned) IconAction(Icons.Edit, "Edit", tint = off, glyph = 21.dp) { onSorting(false); model.order(SortBy.Own); model.editing = true }
+    }
+}
+
+/** What a tool opens: the search field, or the ways to sort. */
+@Composable
+private fun ToolPanel(model: PlaylistModel, field: FocusRequester, sorting: Boolean, onSorting: (Boolean) -> Unit) {
+    Column(Modifier.padding(horizontal = LocalEdges.current.side)) {
+        if (model.find != null) {
+            Field(
+                model.find.orEmpty(), { model.search(it) }, "Find in this playlist", Modifier.fillMaxWidth().padding(vertical = 4.dp).focusRequester(field), Icons.Search, ImeAction.Search,
+                trailing = { IconAction(Icons.Close, "Close search", tint = Tide.colors.muted, glyph = 20.dp) { model.search(null) } },
+            )
+            LaunchedEffect(Unit) { field.requestFocus() }
         }
         if (sorting) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SortBy.entries.forEach { by -> Chip(by.label, by == model.sort) { model.order(by); onSorting(false) } } }
     }
@@ -262,8 +304,9 @@ fun ArtistScreen(route: Route.Artist) {
     val edges = LocalEdges.current
     val c = Tide.colors
     val list = rememberLazyListState()
-    val glow = c.glow(rememberArtColor(card.artworkUrl))
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val art = rememberArtColor(card.artworkUrl)
+    val glow = c.glow(art)
+    CompositionLocalProvider(LocalPalette provides remember(c, art) { c.dressed(art) }) { BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= WideAt
         val photo = if (wide) min(maxHeight * .62f, 340.dp) else min(maxWidth * .92f, 400.dp)
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
@@ -276,22 +319,25 @@ fun ArtistScreen(route: Route.Artist) {
                             val rtl = layoutDirection == LayoutDirection.Rtl
                             drawRect(Brush.horizontalGradient(0f to if (rtl) Color.Black else Color.Transparent, .5f to Color.Black, 1f to if (rtl) Color.Transparent else Color.Black), blendMode = BlendMode.DstIn)
                             drawRect(Brush.verticalGradient(.55f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
-                        } else drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .28f), .22f to Color.Transparent, .42f to Color.Transparent, .8f to c.window.copy(alpha = .78f), 1f to c.window))
+                        } else drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .44f), .26f to Color.Transparent, .42f to Color.Transparent, .8f to c.window.copy(alpha = .78f), 1f to c.window))
                     }) { ArtFill(card.artworkUrl, card.title, Cover.Artist, photo) }
                     Column(Modifier.fillMaxWidth().heightIn(min = photo).padding(horizontal = edges.side), Arrangement.Bottom) {
                         Spacer(Modifier.height(edges.top + 110.dp))
                         Words(card.title, Tide.type.hero.copy(fontSize = Tide.type.hero.fontSize * 1.2f, lineHeight = Tide.type.hero.lineHeight * 1.2f), Modifier.semantics { heading() }, lines = 3)
                         if (card.subtitle.isNotEmpty()) Words(card.subtitle, Tide.type.meta, Modifier.padding(top = 2.dp), c.text.copy(alpha = .8f), lines = 2)
-                        FlowRow(Modifier.padding(top = 14.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                             val songs = page?.topSongs.orEmpty()
-                            MainButton("Play", icon = Icons.Play, enabled = songs.isNotEmpty()) { ui.play(songs, title = card.title) }
-                            if (songs.isNotEmpty()) QuietButton("Radio", icon = Icons.Radio) { ui.player.playRadio(songs.first()); ui.say("Starting radio") }
                             val subscribed = page?.subscribed
                             if (subscribed != null) QuietButton(if (subscribed) "Subscribed" else "Subscribe", icon = if (subscribed) Icons.Check else Icons.Plus) {
                                 val before = loader.value
                                 loader.value = before?.copy(subscribed = !subscribed)
                                 ui.act(if (subscribed) "Couldn't unsubscribe" else "Couldn't subscribe", if (subscribed) "Unsubscribed from ${card.title}" else "Subscribed to ${card.title}", undo = { loader.value = before }) { ui.music.setSubscribed(card.id, !subscribed) }
                             }
+                            if (songs.isNotEmpty()) IconAction(Icons.Radio, "Start radio") { ui.player.playRadio(songs.first()); ui.say("Starting radio") }
+                            Spacer(Modifier.weight(1f))
+                            val queue by ui.queue.collectAsState()
+                            val mine = queue.contextTitle == card.title && now.track != null
+                            PlayCircle(mine && now.playing, enabled = songs.isNotEmpty()) { if (mine) ui.player.togglePlay() else ui.play(songs, title = card.title) }
                         }
                     }
                 }
@@ -321,6 +367,7 @@ fun ArtistScreen(route: Route.Artist) {
                 else -> { item { RowBones(5) }; item { ShelfBones(1, 146.dp) } }
             }
         }
-        PageBar(card.title, list.scrolledPast(500))
-    }
+        val scrolled = list.scrolledPast(500)
+        OverPhoto(!wide && !scrolled) { PageBar(card.title, scrolled) }
+    } }
 }
