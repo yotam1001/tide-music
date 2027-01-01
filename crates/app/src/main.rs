@@ -5435,7 +5435,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // A rejected successor (for example a moved local file)
                     // leaves the old generation running, so stop it rather
                     // than let the removed song play under the new title.
+                    let paused = u.get_paused();
                     let started = s.settings.queue.tracks.get(index).is_some() && play(&mut s, &u);
+                    if started && paused && send(&mut s, &u, PlaybackCommand::SetPaused(true)) {
+                        // Removing a paused song must not start the next one.
+                        u.set_paused(true);
+                    }
                     if !started {
                         let error = s.command_error.clone();
                         crossfade::Crossfade::cancel(&mut s);
