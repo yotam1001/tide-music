@@ -1,0 +1,238 @@
+package tide.login
+
+import kotlin.coroutines.resume
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCAction
+import kotlinx.cinterop.ObjCSignatureOverride
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import platform.Foundation.NSHTTPCookie
+import platform.Foundation.NSSelectorFromString
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLRequest
+import platform.UIKit.NSLineBreakByTruncatingHead
+import platform.UIKit.UIAlertAction
+import platform.UIKit.UIAlertActionStyleCancel
+import platform.UIKit.UIAlertActionStyleDefault
+import platform.UIKit.UIAlertController
+import platform.UIKit.UIAlertControllerStyleAlert
+import platform.UIKit.UIBarButtonItem
+import platform.UIKit.UIBarButtonItemStyle
+import platform.UIKit.UIBarButtonSystemItem
+import platform.UIKit.UIColor
+import platform.UIKit.UILabel
+import platform.UIKit.UINavigationController
+import platform.UIKit.UITextField
+import platform.UIKit.UIViewAutoresizingFlexibleHeight
+import platform.UIKit.UIViewAutoresizingFlexibleWidth
+import platform.UIKit.UIViewController
+import platform.UIKit.modalInPresentation
+import platform.UIKit.navigationItem
+import platform.WebKit.WKNavigation
+import platform.WebKit.WKNavigationAction
+import platform.WebKit.WKNavigationActionPolicy
+import platform.WebKit.WKNavigationDelegateProtocol
+import platform.WebKit.WKWebView
+import platform.WebKit.WKWebViewConfiguration
+import platform.WebKit.WKWebsiteDataStore
+import platform.darwin.NSObject
+import tide.data.MusicError
+import tide.data.SessionStore
+import tide.stream.DESKTOP_USER_AGENT
+import tide.stream.SIGN_IN_PASTE_TEXT
+import tide.stream.SIGN_IN_REFUSED_TEXT
+import tide.stream.SIGN_IN_URL
+import tide.stream.hasSession
+import tide.stream.isRefusedByGoogle
+import tide.stream.signedInCookies
+
+/** Opens Google's own sign-in page over [presenter]. True once [session] adopted the account; false when cancelled. */
+suspend fun signIn(presenter: UIViewController, session: SessionStore): Boolean = withContext(Dispatchers.Main) {
+    val login = LoginController(session)
+    val window = UINavigationController(rootViewController = login)
+    // Swiping down would close it without telling anyone.
+    window.modalInPresentation = true
+    presenter.presentViewController(window, animated = true, completion = null)
+    try {
+        login.done.await()
+    } finally {
+        login.close()
+        presenter.dismissViewControllerAnimated(true, completion = null)
+    }
+}
+
+/**
+ * Google's page in a web view, unchanged: nothing is injected and no field is read. Its data store lives in
+ * memory, so nothing of the session stays behind once [SessionStore] has the cookies.
+ */
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+private class LoginController(private val session: SessionStore) : UIViewController(nibName = null, bundle = null) {
+    val done = CompletableDeferred<Boolean>()
+    private val scope = MainScope()
+    private val host = UILabel()
+    private var web: WKWebView? = null
+    private var userAgent: String? = null
+    private var adopting = false
+    /** The view keeps only a weak reference to its delegate. */
+    private var delegate: Navigation? = null
+
+    override fun viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor.blackColor
+        host.lineBreakMode = NSLineBreakByTruncatingHead
+        navigationItem.titleView = host
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            UIBarButtonSystemItem.UIBarButtonSystemItemCancel, this, NSSelectorFromString("cancel"),
+        )
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            "Other way", UIBarButtonItemStyle.UIBarButtonItemStylePlain, this, NSSelectorFromString("paste"),
+        )
+        open()
+    }
+
+    @ObjCAction
+    fun cancel() {
+        done.complete(false)
+    }
+
+    @ObjCAction
+    fun paste() {
+        val alert = UIAlertController.alertControllerWithTitle("Paste a cookie header", SIGN_IN_PASTE_TEXT, UIAlertControllerStyleAlert)
+        alert.addTextFieldWithConfigurationHandler { it?.secureTextEntry = true }
+        alert.addAction(UIAlertAction.actionWithTitle("Cancel", UIAlertActionStyleCancel) { if (web == null) open() })
+        alert.addAction(
+            UIAlertAction.actionWithTitle("Sign in", UIAlertActionStyleDefault) {
+                val text = (alert.textFields?.firstOrNull() as? UITextField)?.text.orEmpty()
+                val cookies = signedInCookies(text)
+                if (cookies == null) explain("This isn't a signed-in YouTube cookie header.")
+                else adopt(cookies, DESKTOP_USER_AGENT)
+            },
+        )
+        presentViewController(alert, animated = true, completion = null)
+    }
+
+    fun close() {
+        closePage()
+        scope.cancel()
+    }
+
+    private fun open() {
+        closePage()
+        val configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore()
+        val page = WKWebView(frame = view.bounds, configuration = configuration)
+        page.autoresizingMask = UIViewAutoresizingFlexibleWidth or UIViewAutoresizingFlexibleHeight
+        delegate = Navigation()
+        page.navigationDelegate = delegate
+        view.addSubview(page)
+        web = page
+        showHost("accounts.google.com")
+        // Asked of the still empty view, before any page is open.
+        page.evaluateJavaScript("navigator.userAgent") { agent, _ ->
+            userAgent = agent as? String
+            if (web === page) page.loadRequest(NSURLRequest(NSURL(string = SIGN_IN_URL)))
+        }
+    }
+
+    private fun closePage() {
+        web?.run {
+            navigationDelegate = null
+            stopLoading()
+            removeFromSuperview()
+        }
+        web = null
+        delegate = null
+    }
+
+    private fun showHost(name: String) {
+        host.text = name
+        host.sizeToFit()
+    }
+
+    private inner class Navigation : NSObject(), WKNavigationDelegateProtocol {
+        /** A school or company may sign in on its own site, so any secure page is allowed and its host shown. */
+        override fun webView(
+            webView: WKWebView,
+            decidePolicyForNavigationAction: WKNavigationAction,
+            decisionHandler: (WKNavigationActionPolicy) -> Unit,
+        ) {
+            val scheme = decidePolicyForNavigationAction.request.URL?.scheme
+            val inFrame = decidePolicyForNavigationAction.targetFrame?.mainFrame == false
+            decisionHandler(
+                if (scheme == "https" || inFrame) WKNavigationActionPolicy.WKNavigationActionPolicyAllow
+                else WKNavigationActionPolicy.WKNavigationActionPolicyCancel,
+            )
+        }
+
+        @ObjCSignatureOverride
+        override fun webView(webView: WKWebView, didCommitNavigation: WKNavigation?) {
+            showHost(webView.URL?.host.orEmpty())
+        }
+
+        @ObjCSignatureOverride
+        override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
+            val address = webView.URL ?: return
+            if (isRefusedByGoogle(address.absoluteString.orEmpty())) {
+                closePage()
+                explain(SIGN_IN_REFUSED_TEXT)
+            } else if (address.scheme == "https" && address.host == "music.youtube.com") {
+                scope.launch {
+                    val cookies = cookies(webView)
+                    if (webView === web && hasSession(cookies)) adopt(cookies, userAgent ?: DESKTOP_USER_AGENT)
+                }
+            }
+        }
+
+        override fun webViewWebContentProcessDidTerminate(webView: WKWebView) {
+            closePage()
+            explain("The sign-in page stopped.")
+        }
+    }
+
+    /** The header a browser would send to music.youtube.com. */
+    private suspend fun cookies(webView: WKWebView): String = suspendCancellableCoroutine { continuation ->
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { all ->
+            continuation.resume(
+                all.orEmpty().filterIsInstance<NSHTTPCookie>()
+                    .filter { it.path == "/" && it.domain.removePrefix(".").let { domain -> domain == "youtube.com" || domain == "music.youtube.com" } }
+                    .filter { it.domain.startsWith(".") || it.domain == "music.youtube.com" }
+                    .joinToString("; ") { "${it.name}=${it.value}" },
+            )
+        }
+    }
+
+    private fun adopt(cookies: String, agent: String) {
+        if (adopting) return
+        adopting = true
+        // The page would keep renewing the session it no longer owns.
+        closePage()
+        showHost("Signing in")
+        scope.launch {
+            try {
+                session.adopt(cookies, agent)
+                done.complete(true)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                explain((error as? MusicError)?.message?.let { "Sign-in didn't finish: $it." } ?: "Sign-in didn't finish.")
+            } finally {
+                adopting = false
+            }
+        }
+    }
+
+    private fun explain(text: String) {
+        val alert = UIAlertController.alertControllerWithTitle("Sign in", text, UIAlertControllerStyleAlert)
+        alert.addAction(UIAlertAction.actionWithTitle("Try again", UIAlertActionStyleDefault) { open() })
+        alert.addAction(UIAlertAction.actionWithTitle("Paste a cookie header", UIAlertActionStyleDefault) { paste() })
+        alert.addAction(UIAlertAction.actionWithTitle("Cancel", UIAlertActionStyleCancel) { done.complete(false) })
+        presentViewController(alert, animated = true, completion = null)
+    }
+}
