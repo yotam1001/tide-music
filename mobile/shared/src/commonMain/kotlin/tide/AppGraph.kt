@@ -16,6 +16,8 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.Dark,
     /** Wash the interface with the playing song's colour, as on desktop. */
     val tintFromArtwork: Boolean = false,
+    /** The player's cover from edge to edge, or the whole of it as a card. */
+    val fullScreenCover: Boolean = true,
     val audio: AudioSettings = AudioSettings(),
     val autoplay: Boolean = true,
     /** LRCLIB gets the song's title, artist and length, never account data. */

@@ -70,7 +70,10 @@ private fun SongMenu(track: Track, from: SongOrigin) {
     }
     MenuRow(Icons.Person, "Go to artist") { ui.openArtist(track) }
     if (track.albumId != null) MenuRow(Icons.Disc, "Go to album") { run { ui.openAlbum(track) } }
-    if (from == SongOrigin.Player) MenuRow(Icons.Sleep, "Sleep timer") { ui.sheet = Sheet.Sleep }
+    if (from == SongOrigin.Player) {
+        MenuRow(Icons.Sleep, "Sleep timer") { ui.sheet = Sheet.Sleep }
+        MenuRow(Icons.Speed, "Playback speed") { ui.sheet = Sheet.Speed }
+    }
     MenuRow(Icons.Share, "Share") { run { ui.share(track) } }
     if (from is SongOrigin.Queue) MenuRow(Icons.Trash, "Remove from queue") { run { if (ui.player.state.value.queue.getOrNull(from.index)?.videoId == track.videoId) ui.player.removeAt(from.index) } }
     if (from is SongOrigin.Playlist) MenuRow(Icons.Trash, "Remove from this playlist") { run { ui.playlist(Card(CardKind.Playlist, from.id, "")).remove(track) } }

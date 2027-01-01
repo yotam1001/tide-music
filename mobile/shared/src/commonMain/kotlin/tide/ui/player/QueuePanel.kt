@@ -45,6 +45,7 @@ fun QueuePanel(modifier: Modifier = Modifier, side: Dp = 20.dp, heading: Boolean
                         if (heading) Words(if (current) "Queue" else "Up next", Tide.type.section, Modifier.semantics { heading() })
                         if (source && state.contextTitle.isNotEmpty()) Words("Playing from ${state.contextTitle}", Tide.type.meta, Modifier.padding(top = 1.dp), c.muted)
                     }
+                    if (!current) { ShuffleButton(); RepeatButton() }
                     if (coming.isNotEmpty()) TextAction("Clear") { ui.player.clearUpcoming(); ui.say("Queue cleared") }
                 }
             }

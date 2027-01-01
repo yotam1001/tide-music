@@ -1,5 +1,7 @@
 package tide.ui.parts
 
+import tide.ui.theme.softArt
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -151,4 +153,13 @@ fun rememberArtColor(url: String?): Color? {
         if (url != null && url !in ui.artColors) artColor(SingletonImageLoader.get(context), context, url)?.let { ui.artColors[url] = it }
     }
     return url?.let { ui.artColors[it] }
+}
+
+/** The same cover out of focus, for behind the player. The last one stays until the next is ready. */
+@Composable
+fun rememberSoftArt(url: String?): ImageBitmap? {
+    val context = LocalPlatformContext.current
+    var soft by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url) { soft = url?.let { softArt(SingletonImageLoader.get(context), context, it) } }
+    return soft
 }

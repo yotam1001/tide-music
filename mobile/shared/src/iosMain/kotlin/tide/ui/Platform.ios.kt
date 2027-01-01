@@ -13,3 +13,5 @@ internal actual fun ImageRequest.Builder.readable() = this
 @Composable internal actual fun systemReducesMotion(): Boolean = remember { UIAccessibilityIsReduceMotionEnabled() }
 
 internal actual fun localHour(): Int = NSCalendar.currentCalendar.component(NSCalendarUnitHour, NSDate()).toInt()
+
+@Composable internal actual fun DarkSystemBars(on: Boolean) = Unit

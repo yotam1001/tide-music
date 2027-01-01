@@ -1,0 +1,432 @@
+package tide.ui.player
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
+import kotlinx.coroutines.delay
+import tide.model.Track
+import tide.ui.DarkSystemBars
+import tide.ui.parts.*
+import tide.ui.state.*
+import tide.ui.theme.Icons
+import tide.ui.theme.LocalPalette
+import tide.ui.theme.Tide
+import tide.ui.theme.playerPalette
+import kotlin.math.abs
+
+private fun lerp(from: Float, to: Float, t: Float) = from + (to - from) * t
+
+/**
+ * The full player. It is always dark and takes its one accent from the cover, so every song has its own.
+ * On a phone held upright the cover fills the top from edge to edge and sinks into its own colours.
+ */
+@Composable
+internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp) {
+    val ui = LocalUi.current
+    val art = rememberArtColor(track.artworkUrl)
+    val palette = remember(art) { playerPalette(art) }
+    val settings by ui.graph.settings.settings.collectAsState()
+    DarkSystemBars(ui.playerOpen)
+    CompositionLocalProvider(LocalPalette provides palette, LocalContentColor provides palette.text) {
+        val fade = Modifier.graphicsLayer { alpha = ((progress() - .35f) / .65f).coerceIn(0f, 1f) }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val landscape = maxWidth >= 600.dp && maxWidth > maxHeight
+            val short = maxHeight < 560.dp
+            val safe = Modifier.padding(screenInsets())
+            Backdrop(track, ui.panel != PlayerPanel.Art || landscape, Modifier.graphicsLayer { alpha = ((progress() - .25f) / .45f).coerceIn(0f, 1f) })
+            when {
+                // A phone on its side: the cover, the words or the queue on one half, the controls on the other.
+                landscape && short -> Row(safe.fillMaxSize().padding(horizontal = 20.dp)) {
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(vertical = 14.dp)) { Region(track, ui.panel, progress, root, margin, fade) }
+                    Spacer(Modifier.width(24.dp))
+                    Column(Modifier.weight(1.15f).fillMaxHeight(), Arrangement.Center) {
+                        TopBar(track, fade)
+                        Spacer(Modifier.weight(1f))
+                        Title(track, now, false, fade, small = true); WaveSeek(fade); Transport(now, fade, 58.dp); Spacer(Modifier.height(8.dp)); Dock(track, fade)
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+                // A tablet: the song on the left, what goes with it always open on the right.
+                landscape -> Row(safe.fillMaxSize()) {
+                    Column(Modifier.weight(1.1f).fillMaxHeight().padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        TopBar(track, fade)
+                        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 16.dp)) { Region(track, PlayerPanel.Art, progress, root, margin, fade) }
+                        Column(Modifier.widthIn(max = 560.dp).padding(bottom = 28.dp)) { Title(track, now, false, fade); WaveSeek(fade); Transport(now, fade.padding(top = 6.dp), 72.dp) }
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight().then(fade).padding(top = 8.dp, end = 24.dp, bottom = 20.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = .26f))) {
+                        val panel = if (ui.panel == PlayerPanel.Lyrics) PlayerPanel.Lyrics else PlayerPanel.Queue
+                        Row(Modifier.padding(start = 16.dp, top = 8.dp), Arrangement.spacedBy(8.dp)) {
+                            Chip("Queue", panel == PlayerPanel.Queue) { ui.panel = PlayerPanel.Queue }
+                            Chip("Lyrics", panel == PlayerPanel.Lyrics) { ui.panel = PlayerPanel.Lyrics }
+                        }
+                        if (panel == PlayerPanel.Lyrics) LyricsPanel(track, side = 24.dp) else QueuePanel(side = 20.dp, heading = false, current = false)
+                    }
+                }
+                else -> Upright(track, now, settings.fullScreenCover, maxWidth, maxHeight, progress, root, margin, fade, safe)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Upright(
+    track: Track, now: NowPlaying, bleed: Boolean, width: Dp, height: Dp,
+    progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp, fade: Modifier, safe: Modifier,
+) {
+    val ui = LocalUi.current
+    val motion = Tide.motion
+    // A tap on the cover puts everything else away.
+    var bare by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.playerOpen, ui.panel) { if (!ui.playerOpen || ui.panel != PlayerPanel.Art) bare = false }
+    if (bleed) BleedCover(ui.panel == PlayerPanel.Art, bare, width, height, progress, margin) { bare = !bare }
+    // Buttons stay readable over a pale cover.
+    Spacer(fade.fillMaxWidth().height(132.dp).drawBehind { drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .42f), Color.Transparent))) })
+    Column(safe.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        val inner = Modifier.widthIn(max = 600.dp)
+        val come = if (motion) fadeIn(tween(200)) else EnterTransition.None
+        val go = if (motion) fadeOut(tween(160)) else ExitTransition.None
+        AnimatedVisibility(!bare, enter = come, exit = go) { TopBar(track, fade.then(inner).padding(horizontal = 8.dp)) }
+        Box(Modifier.weight(1f).fillMaxWidth()) { if (!bleed || ui.panel != PlayerPanel.Art) Region(track, ui.panel, progress, root, margin, fade) }
+        Column(inner.padding(horizontal = 24.dp)) {
+            Title(track, now, ui.panel != PlayerPanel.Art, fade, small = height < 700.dp)
+            WaveSeek(fade)
+            AnimatedVisibility(!bare, enter = if (motion) come + expandVertically(tween(260)) else come, exit = if (motion) go + shrinkVertically(tween(260)) else go) {
+                val air = ((height - 640.dp) / 14).coerceIn(4.dp, 16.dp)
+                Column {
+                    Transport(now, fade.padding(top = air / 2, bottom = air + 4.dp), if (height < 700.dp) 62.dp else 72.dp)
+                    Dock(track, fade)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+/** The cover's colours, far out of focus, and dark enough at the bottom for white text. */
+@Composable
+private fun Backdrop(track: Track, reading: Boolean, modifier: Modifier) {
+    // Words and lists need a darker page than a photograph does.
+    val deep by animateFloatAsState(if (reading) 1f else 0f, if (Tide.motion) tween(300) else snap())
+    val soft = rememberSoftArt(track.artworkUrl)
+    val ground = Tide.colors.window
+    Box(modifier.fillMaxSize().background(ground)) {
+        AnimatedContent(soft, Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(600)) togetherWith fadeOut(tween(600)) }) { image ->
+            Spacer(Modifier.fillMaxSize().drawBehind {
+                if (image != null) drawImage(image, dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1), filterQuality = FilterQuality.High)
+            })
+        }
+        Spacer(Modifier.fillMaxSize().drawBehind {
+            drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .22f + .28f * deep), .5f to Color.Black.copy(alpha = .40f + .14f * deep), .72f to Color.Black.copy(alpha = .58f), 1f to Color.Black.copy(alpha = .72f)))
+        })
+    }
+}
+
+/** Keeps the covers and the queue on the same song, whichever moved. */
+@Composable
+private fun rememberCovers(count: Int, index: Int): PagerState {
+    val ui = LocalUi.current
+    val latest by rememberUpdatedState(index)
+    val pager = rememberPagerState(index) { count }
+    val dragging by pager.interactionSource.collectIsDraggedAsState()
+    var swiped by remember { mutableStateOf(false) }
+    val motion = Tide.motion
+    if (dragging) swiped = true
+    LaunchedEffect(index, count) {
+        if (pager.currentPage != index && !pager.isScrollInProgress) {
+            if (motion && abs(pager.currentPage - index) == 1) pager.animateScrollToPage(index) else pager.scrollToPage(index)
+        }
+    }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage to pager.isScrollInProgress }.collect { (page, moving) ->
+            if (!moving && swiped) { swiped = false; if (page != latest) ui.player.jumpTo(page) }
+        }
+    }
+    return pager
+}
+
+/** Cuts the top of a layer to [tall] pixels with rounded corners: a full cover on its way to a small square one. */
+private class Cut(val tall: Float, val radius: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rounded(RoundRect(0f, 0f, size.width, tall, CornerRadius(radius)))
+}
+
+/** The cover from edge to edge. Swipe for another song, tap to see nothing else; it shrinks into the mini player as the sheet closes. */
+@Composable
+private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, progress: () -> Float, margin: Dp, onTap: () -> Unit) {
+    val ui = LocalUi.current
+    val state by ui.queue.collectAsState()
+    val pager = rememberCovers(state.queue.size, state.index.coerceAtLeast(0))
+    val motion = Tide.motion
+    val spread by animateFloatAsState(if (bare) 1f else 0f, if (motion) spring(stiffness = 260f) else snap())
+    val seen by animateFloatAsState(if (shown) 1f else 0f, if (motion) tween(260) else snap())
+    val rest = min(width * 1.2f, height * .60f)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    HorizontalPager(
+        pager,
+        Modifier.fillMaxWidth().height(rest + (height - rest) * spread).graphicsLayer {
+            val t = progress()
+            val small = MiniArt.toPx() / size.width
+            val scale = lerp(small, 1f, t)
+            val edge = (MiniGap + margin).toPx()
+            transformOrigin = TransformOrigin(0f, 0f)
+            scaleX = scale; scaleY = scale
+            translationX = lerp(if (rtl) size.width - edge - MiniArt.toPx() else edge, 0f, t)
+            translationY = lerp(MiniGap.toPx(), 0f, t)
+            // With the words or the queue open it only shows on its way down to the mini player.
+            alpha = maxOf(seen, 1f - t * 3)
+            clip = true
+            shape = Cut(lerp(size.width.coerceAtMost(size.height), size.height, t), lerp(6.dp.toPx() / small, 0f, t))
+            compositingStrategy = CompositingStrategy.Offscreen
+        }.drawWithContent {
+            drawContent()
+            val t = progress()
+            val from = lerp(.52f, .62f, spread)
+            drawRect(Brush.verticalGradient(from to Color.Black, lerp(from, 1f, .55f) to Color.Black.copy(alpha = 1f - .55f * t), 1f to Color.Black.copy(alpha = 1f - t)), blendMode = BlendMode.DstIn)
+        },
+        beyondViewportPageCount = 1, key = { it }, userScrollEnabled = shown,
+    ) { page ->
+        val track = state.queue.getOrNull(page) ?: return@HorizontalPager
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (page == pager.currentPage || progress() > .98f) 1f else 0f
+            }.then(if (shown) Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = if (bare) "Show the controls" else "Show only the cover", onClick = onTap) else Modifier)
+                .semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" },
+        ) { ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, width * 1.4f) }
+    }
+}
+
+@Composable
+private fun Region(track: Track, panel: PlayerPanel, progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp, fade: Modifier) {
+    when (panel) {
+        PlayerPanel.Art -> CardCover(progress, root, margin)
+        PlayerPanel.Lyrics -> Box(fade.fillMaxSize(), Alignment.TopCenter) { LyricsPanel(track, Modifier.widthIn(max = 640.dp)) }
+        PlayerPanel.Queue -> Box(fade.fillMaxSize(), Alignment.TopCenter) { QueuePanel(Modifier.widthIn(max = 640.dp).softEdges(0.dp, 28.dp), 24.dp, source = false, current = false) }
+    }
+}
+
+/** The whole cover as a card, where the screen is wide or the listener prefers it. */
+@Composable
+private fun CardCover(progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp) {
+    val ui = LocalUi.current
+    val state by ui.queue.collectAsState()
+    val pager = rememberCovers(state.queue.size, state.index.coerceAtLeast(0))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val side = min(min(maxWidth - 48.dp, maxHeight - 12.dp), 560.dp).coerceAtLeast(80.dp)
+        val density = LocalDensity.current
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        var shift by remember { mutableStateOf(Offset.Zero) }
+        val small = with(density) { MiniArt.toPx() / side.toPx() }
+        HorizontalPager(
+            pager,
+            Modifier.fillMaxSize().onPlaced { me ->
+                // From the cover's place here to its place in the mini player.
+                val top = root() ?: return@onPlaced
+                val s = with(density) { side.toPx() }; val gap = with(density) { MiniGap.toPx() }
+                val at = top.localPositionOf(me, Offset((me.size.width - s) / 2, (me.size.height - s) / 2))
+                val edge = gap + with(density) { margin.toPx() }
+                shift = Offset((if (rtl) top.size.width - edge - s * small else edge) - at.x, gap - at.y)
+            }.graphicsLayer {
+                val t = progress()
+                val scale = lerp(small, 1f, t)
+                scaleX = scale; scaleY = scale
+                val s = side.toPx()
+                transformOrigin = TransformOrigin(((size.width - s) / 2) / size.width, ((size.height - s) / 2) / size.height)
+                translationX = lerp(shift.x, 0f, t); translationY = lerp(shift.y, 0f, t)
+            },
+            beyondViewportPageCount = 1, key = { it },
+        ) { page ->
+            val track = state.queue.getOrNull(page) ?: return@HorizontalPager
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (page == pager.currentPage || progress() > .98f) 1f else 0f }, Alignment.Center) {
+                Box(Modifier.shadow(28.dp, RoundedCornerShape(18.dp)).size(side).clip(RoundedCornerShape(18.dp)).semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" }) {
+                    ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, side)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopBar(track: Track, modifier: Modifier) {
+    val ui = LocalUi.current
+    val state by ui.queue.collectAsState()
+    val settings by ui.graph.settings.settings.collectAsState()
+    val speed = settings.audio.speed
+    val sleep = sleepWords(state.sleepAtEpochMs, state.sleepAfterTrack)
+    Row(modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconAction(Icons.Down, "Close the player") { ui.playerOpen = false }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (state.contextTitle.isNotEmpty()) {
+                Words("Playing from", Tide.type.tiny, color = Tide.colors.text.copy(alpha = .78f), align = TextAlign.Center)
+                Words(state.contextTitle, Tide.type.label, align = TextAlign.Center)
+            }
+            // Only what is not as usual, so a running timer is never a surprise.
+            val unusual = listOfNotNull(sleep?.let { if (it == "This song") "Stops after this song" else "Stops in $it" }, if (speed != 1f) "Speed ${speedWords(speed)}" else null)
+            if (unusual.isNotEmpty()) Words(
+                unusual.joinToString("  ·  "), Tide.type.tiny,
+                Modifier.padding(top = 3.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { ui.sheet = if (sleep != null) Sheet.Sleep else Sheet.Speed }.padding(horizontal = 8.dp, vertical = 3.dp),
+                Tide.colors.accentInk, align = TextAlign.Center,
+            )
+        }
+        IconAction(Icons.More, "Options for ${track.title}") { ui.sheet = Sheet.Song(track, SongOrigin.Player) }
+    }
+}
+
+@Composable
+private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Modifier, small: Boolean = false) {
+    val ui = LocalUi.current
+    val c = Tide.colors
+    Row(modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (compact) TrackArt(track, 46.dp, Modifier.clickable(onClickLabel = "Show the cover") { ui.panel = PlayerPanel.Art }, corner = 8.dp).also { Spacer(Modifier.width(12.dp)) }
+        Column(Modifier.weight(1f)) {
+            val album = track.albumId != null
+            Words(
+                track.title, if (compact) Tide.type.card else if (small) Tide.type.page else Tide.type.hero,
+                (if (Tide.motion) Modifier.basicMarquee(iterations = 2, initialDelayMillis = 2500) else Modifier).then(if (album) Modifier.clickable(onClickLabel = "Go to album") { ui.openAlbum(track) } else Modifier),
+            )
+            Row(Modifier.clickable(onClickLabel = "Go to artist") { ui.openArtist(track) }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (track.explicit) { Explicit(); Spacer(Modifier.width(7.dp)) }
+                Words(if (now.error != null) "This song won't play. Skip it or try again." else track.artist, Tide.type.row, color = if (now.error != null) c.accentInk else c.text.copy(alpha = .78f))
+            }
+        }
+        LikeButton(track)
+    }
+}
+
+/** Three controls, and a play button that changes shape with the music. They keep their order in every language. */
+@Composable
+private fun Transport(now: NowPlaying, modifier: Modifier, side: Dp) {
+    val ui = LocalUi.current
+    val c = Tide.colors
+    val motion = Tide.motion
+    val corner by animateDpAsState(if (now.playing) side * .34f else side / 2, if (motion) spring(dampingRatio = .6f, stiffness = 380f) else snap())
+    val wide by animateDpAsState(if (now.playing) side * 1.5f else side * 1.2f, if (motion) spring(dampingRatio = .6f, stiffness = 380f) else snap())
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+            IconAction(Icons.Previous, "Previous song", Modifier.size(64.dp), glyph = 34.dp) { ui.player.previous() }
+            Box(
+                Modifier.size(wide, side).clip(RoundedCornerShape(corner)).background(c.accent).clickable(role = Role.Button) { ui.player.togglePlay() }
+                    .semantics { contentDescription = if (now.playing) "Pause" else "Play"; if (now.buffering) stateDescription = "Loading the song" },
+                Alignment.Center,
+            ) {
+                if (now.buffering) CircularProgressIndicator(Modifier.size(side * .42f), c.onAccent, 2.5.dp)
+                else Icon(if (now.playing) Icons.Pause else Icons.Play, null, Modifier.size(side * .48f), c.onAccent)
+            }
+            IconAction(Icons.Next, "Next song", Modifier.size(64.dp), glyph = 34.dp) { ui.player.next() }
+        }
+    }
+}
+
+/** One quiet strip instead of a row of buttons: the line being sung, and what comes next. */
+@Composable
+private fun Dock(track: Track, modifier: Modifier) {
+    val ui = LocalUi.current
+    val c = Tide.colors
+    val state by ui.queue.collectAsState()
+    val next = state.queue.getOrNull(state.index + 1)
+    fun flip(panel: PlayerPanel) { ui.panel = if (ui.panel == panel) PlayerPanel.Art else panel }
+    val words = ui.panel == PlayerPanel.Lyrics
+    val queue = ui.panel == PlayerPanel.Queue
+    val shape = RoundedCornerShape(27.dp)
+    Row(modifier.fillMaxWidth().height(54.dp).clip(shape).background(c.text.copy(alpha = .10f)).border(1.dp, c.text.copy(alpha = .07f), shape), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).fillMaxHeight().background(if (words) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Lyrics) }
+                .semantics { contentDescription = "Lyrics"; if (words) stateDescription = "On" }.padding(start = 18.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Lyrics, null, Modifier.size(20.dp), if (words) c.accentInk else c.text)
+            SungLine(track, Modifier.weight(1f).padding(start = 12.dp), quiet = words)
+        }
+        Box(Modifier.width(1.dp).height(24.dp).background(c.text.copy(alpha = .14f)))
+        Row(
+            Modifier.fillMaxHeight().background(if (queue) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Queue) }
+                .semantics { contentDescription = "Queue"; if (queue) stateDescription = "On" else if (next != null) stateDescription = "Next is ${next.title}" }.padding(start = 14.dp, end = 16.dp),
+            Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+        ) {
+            if (next != null) TrackArt(next, 32.dp, corner = 7.dp)
+            Icon(Icons.Queue, null, Modifier.size(22.dp), if (queue) c.accentInk else c.text)
+        }
+    }
+}
+
+@Composable
+private fun SungLine(track: Track, modifier: Modifier, quiet: Boolean) {
+    val ui = LocalUi.current
+    val loader = remember(track.videoId) { ui.lyrics(track) }
+    // Skipping through songs should not ask for the words of each.
+    LaunchedEffect(loader, ui.playerOpen) { if (ui.playerOpen) { delay(700); loader.ensure() } }
+    val lyrics = loader.value?.lyrics?.takeIf { it.synced }
+    val line = if (lyrics == null || quiet) null else {
+        val position = rememberPosition(250)
+        val at by remember(lyrics) { derivedStateOf { lyrics.lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 200 } } }
+        lyrics.lines.getOrNull(at)?.text?.trim()?.takeIf { it.isNotEmpty() }
+    }
+    val motion = Tide.motion
+    // The Lyrics page reads the words out; here they would interrupt at every line.
+    AnimatedContent(line, modifier.clearAndSetSemantics { }, transitionSpec = {
+        if (motion) (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 2 }) togetherWith (fadeOut(tween(160)) + slideOutVertically(tween(220)) { -it / 2 })
+        else EnterTransition.None togetherWith ExitTransition.None
+    }, contentAlignment = Alignment.CenterStart) { words -> Words(words ?: "Lyrics", if (words == null) Tide.type.label else Tide.type.strong) }
+}

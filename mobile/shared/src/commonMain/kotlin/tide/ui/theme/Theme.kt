@@ -45,9 +45,8 @@ class Palette(
     val light: Boolean, val window: Color, val chrome: Color, val surface: Color, val raised: Color, val pressed: Color,
     val outline: Color, val divider: Color, val text: Color, val muted: Color, val accent: Color, val accentInk: Color,
     val selected: Color, val selectedInk: Color, val focus: Color, val cover: Color, val coverInk: Color, val rail: Color,
-    val scrim: Color,
+    val scrim: Color, val onAccent: Color = Color(0xFFFFF8F6),
 ) {
-    val onAccent = Color(0xFFFFF8F6)
     /** Text and glyphs over photographs. */
     val onPhoto = Color(0xFFFFF8F6)
     /** The top of a page coloured by its artwork, or by Tide's berry. */
@@ -82,6 +81,19 @@ fun palette(light: Boolean, wash: Color? = null): Palette {
         coverInk = Color(pick(0xFF956A61, 0xFFC4879A)),
         rail = Color(pick(0xFFB7A599, 0xFF3D414A)).let { if (wash == null) it else it.mix(wash, .9f) },
         scrim = Color(pick(0x52000000, 0x8C000000)),
+    )
+}
+
+/** The full player's colours: white on dark over the cover, with one light accent taken from [art]. */
+fun playerPalette(art: Color?): Palette {
+    val base = palette(false)
+    val tint = (art ?: Color(0xFFD9698C)).mix(Color.White, .46f)
+    val text = Color(0xFFFAF7F5)
+    return Palette(
+        light = false, window = (art ?: Color(0xFF7D3A55)).mix(Color(0xFF0B0B0D), .24f), chrome = base.chrome, surface = base.surface,
+        raised = (art ?: Color(0xFF7D3A55)).mix(Color(0xFF17171A), .22f), pressed = base.pressed, outline = base.outline, divider = base.divider,
+        text = text, muted = text.copy(alpha = .70f), accent = tint, accentInk = tint, selected = text.copy(alpha = .12f), selectedInk = text,
+        focus = tint, cover = base.cover, coverInk = base.coverInk, rail = text.copy(alpha = .24f), scrim = base.scrim, onAccent = Color(0xFF151214),
     )
 }
 

@@ -43,7 +43,11 @@ class RenderTest {
 
     @BeforeTest fun art() = FakeArt.install()
 
-    private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, then: (TideUi.() -> Unit)? = null) {
+    /** On the AWT thread: Compose posts some layout bookkeeping there, which races a scene drawn anywhere else (CMP-10678). */
+    private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, then: (TideUi.() -> Unit)? = null) =
+        try { javax.swing.SwingUtilities.invokeAndWait { draw(screen, look, fake, place, then) } } catch (error: java.lang.reflect.InvocationTargetException) { throw error.targetException }
+
+    private fun draw(screen: String, look: Look, fake: Fake, place: TideUi.() -> Unit, then: (TideUi.() -> Unit)?) {
         val only = System.getenv("TIDE_RENDER")
         if (only != null && !Regex(only).containsMatchIn("$screen-${look.name}")) return
         fake.settings.update { it.copy(theme = look.theme) }
@@ -115,7 +119,8 @@ class RenderTest {
     }
 
     @Test fun player() {
-        all.forEach { render("player", it, place = open(PlayerPanel.Art)) }
+        all.forEach { render("player", it, Fake(settings = Settings()), open(PlayerPanel.Art)) }
+        render("player-card", dark, Fake(settings = Settings(fullScreenCover = false)), open(PlayerPanel.Art))
         all.forEach { render("lyrics", it, place = open(PlayerPanel.Lyrics)) }
         all.forEach { render("queue", it, place = open(PlayerPanel.Queue)) }
         val hebrew = { Fake(player = FakePlayer((0..5).map { Songs.hebrew(it) })) }

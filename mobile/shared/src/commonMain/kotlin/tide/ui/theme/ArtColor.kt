@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
@@ -27,15 +28,51 @@ private const val SIDE = 40
 
 /** Loads a small copy of a cover and returns the colour Tide wears for it, or null. */
 suspend fun artColor(loader: ImageLoader, context: PlatformContext, url: String): Color? {
+    val map = smallCopy(loader, context, url, SIDE)?.toPixelMap() ?: return null
+    return mainColor(SIDE * SIDE) { map[it % SIDE, it / SIDE] }
+}
+
+private suspend fun smallCopy(loader: ImageLoader, context: PlatformContext, url: String, side: Int): ImageBitmap? {
     val request = ImageRequest.Builder(context).data(sizedArt(url, 120)).size(SIDE * 2).readable().build()
     val image = (loader.execute(request) as? SuccessResult)?.image ?: return null
-    val bitmap = ImageBitmap(SIDE, SIDE)
+    val bitmap = ImageBitmap(side, side)
     val painter = image.asPainter(context)
-    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(SIDE.toFloat(), SIDE.toFloat())) {
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(side.toFloat(), side.toFloat())) {
         with(painter) { draw(size) }
     }
-    val map = bitmap.toPixelMap()
-    return mainColor(SIDE * SIDE) { map[it % SIDE, it / SIDE] }
+    return bitmap
+}
+
+private const val SOFT = 24
+
+/**
+ * A cover far out of focus, as a tiny picture to be stretched over the screen. Blurring 576 pixels once
+ * costs nothing while the player is open, and works on phones without blur effects.
+ */
+suspend fun softArt(loader: ImageLoader, context: PlatformContext, url: String): ImageBitmap? {
+    val map = smallCopy(loader, context, url, SOFT)?.toPixelMap() ?: return null
+    var at = Array(SOFT * SOFT) { map[it % SOFT, it / SOFT].let { c -> floatArrayOf(c.red, c.green, c.blue) } }
+    repeat(3) {
+        for (down in listOf(false, true)) at = Array(SOFT * SOFT) { i ->
+            val x = i % SOFT; val y = i / SOFT
+            val sum = FloatArray(3)
+            for (step in -3..3) {
+                val from = at[if (down) (y + step).coerceIn(0, SOFT - 1) * SOFT + x else y * SOFT + (x + step).coerceIn(0, SOFT - 1)]
+                for (k in 0..2) sum[k] += from[k] / 7
+            }
+            sum
+        }
+    }
+    return ImageBitmap(SOFT, SOFT).also { bitmap ->
+        val canvas = Canvas(bitmap); val paint = Paint()
+        at.forEachIndexed { i, c ->
+            val x = (i % SOFT).toFloat(); val y = (i / SOFT).toFloat()
+            // Averaging greys colours out; this puts some of it back.
+            val grey = (c[0] + c[1] + c[2]) / 3
+            fun rich(v: Float) = (grey + (v - grey) * 1.35f).coerceIn(0f, 1f)
+            paint.color = Color(rich(c[0]), rich(c[1]), rich(c[2])); canvas.drawRect(x, y, x + 1, y + 1, paint)
+        }
+    }
 }
 
 /**

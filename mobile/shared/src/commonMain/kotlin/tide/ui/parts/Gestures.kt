@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -49,7 +50,7 @@ import kotlin.math.abs
 @Composable
 fun Rail(
     value: () -> Float, label: String, spoken: (Float) -> String, modifier: Modifier = Modifier, steps: Int = 0, thumb: Dp = 13.dp,
-    onChange: (Float) -> Unit = {}, onDone: (Float) -> Unit,
+    paint: (DrawScope.(at: Float, held: Boolean) -> Unit)? = null, onChange: (Float) -> Unit = {}, onDone: (Float) -> Unit,
 ) {
     val c = Tide.colors
     var held by remember { mutableStateOf<Float?>(null) }
@@ -76,6 +77,7 @@ fun Rail(
             }
             .drawBehind {
                 val v = (held ?: value()).let { if (it.isNaN()) 0f else it.coerceIn(0f, 1f) }
+                if (paint != null) { paint(v, held != null); return@drawBehind }
                 val h = 4.dp.toPx(); val y = (size.height - h) / 2; val r = CornerRadius(h / 2)
                 drawRoundRect(c.rail, Offset(0f, y), Size(size.width, h), r)
                 drawRoundRect(c.accent, Offset(0f, y), Size(size.width * v, h), r)
