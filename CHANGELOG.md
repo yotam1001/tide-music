@@ -4,6 +4,8 @@
 
 - Sidebar playlists past the 40th show their covers, and Tide no longer loads
   sidebar covers you have not scrolled to.
+- Windows: the song clock in the volume flyout and on the lock screen no longer
+  runs ahead while a song is stalled by a bad connection.
 - Playlist and album pages have a button that copies their YouTube Music link.
 - Skipping to a song Tide is still getting ready stops the old song at once.
   Before, it played on until the new one was ready, and Pause did nothing.
