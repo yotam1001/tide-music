@@ -24,9 +24,30 @@ VPN & Device Management →** your Apple ID **→ Trust**.
 
 The script tells you what is missing if a step was skipped. `--build-only` signs without installing.
 
+### Keep it from expiring
+
+```sh
+mobile/scripts/install-iphone.sh --keep-fresh
+```
+
+installs Tide and leaves a small background job on the Mac. Every four hours it looks whether fewer than four
+days are left. If so, it gets a new seven-day profile from Apple, signs the same Tide with it and installs it
+over the old one. Songs, settings and sign-in stay.
+
+- The Mac has to be on and signed in now and then, with the iPhone on the cable or on the same Wi-Fi. Wi-Fi needs
+  the iPhone to have been connected by cable and trusted once.
+- It waits while the Mac is on battery or nearly full, and while Tide is open on the iPhone. With under two days
+  left it no longer waits for the charger and, if it still can't renew, shows one notification. On the last day it renews
+  even if Tide is open.
+- If you delete Tide from the iPhone, it stays deleted.
+- If Apple wants you to sign in again, do that in **Xcode → Settings → Accounts**.
+
+`mobile/scripts/renew-iphone.sh --status` shows the expiry date and the last log lines, `--now` renews at once.
+`mobile/scripts/install-iphone.sh --stop-keeping` ends it and removes everything it kept on the Mac.
+
 ### Limits of a free Apple ID
 
-- The app stops opening after 7 days. Run the script again.
+- The app stops opening after 7 days. Run the script again, or let the Mac do it with `--keep-fresh`.
 - At most three apps installed this way on one iPhone.
 - Your copy gets its own app id, `com.tidemusic.mobile.<your team>`. Set `TIDE_BUNDLE_ID` to choose another,
   and keep using the same one: a new id is a new, empty app.
