@@ -57,7 +57,7 @@ trap 'rm -rf "$work"' EXIT
 value() { plutil -extract "$1" raw -o - "$2" 2>/dev/null || true; }
 
 xcrun devicectl list devices --quiet --json-output "$work/devices.json" >/dev/null 2>&1 || true
-device= name= developer=
+device= name=
 i=0
 while [ -n "$(value "result.devices.$i.identifier" "$work/devices.json")" ]; do
   at="result.devices.$i"
@@ -69,13 +69,15 @@ while [ -n "$(value "result.devices.$i.identifier" "$work/devices.json")" ]; do
   [ "$(value "$at.connectionProperties.tunnelState" "$work/devices.json")" != unavailable ] || continue
   device=$udid
   name=$(value "$at.deviceProperties.name" "$work/devices.json")
-  developer=$(value "$at.deviceProperties.developerModeStatus" "$work/devices.json")
   break
 done
 if [ -z "$device" ]; then
   echo "No iPhone found. Connect it with a cable, unlock it and tap Trust, then run this again."
   exit 1
 fi
+# The list leaves Developer Mode out until something has talked to the phone.
+xcrun devicectl device info details --device "$device" --quiet --json-output "$work/details.json" >/dev/null 2>&1 || true
+developer=$(value result.deviceProperties.developerModeStatus "$work/details.json")
 if [ "$developer" = disabled ]; then
   echo "Turn on Developer Mode on $name: Settings > Privacy & Security > Developer Mode."
   echo "The iPhone restarts; unlock it, confirm, then run this again."
