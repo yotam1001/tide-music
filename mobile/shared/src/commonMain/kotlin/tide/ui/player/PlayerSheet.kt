@@ -134,6 +134,8 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
                 })
                 .drawBehind {
                     val p = anim.value
+                    // Fully open, the player's own ground covers all of this.
+                    if (p >= 1f) return@drawBehind
                     // A card at rest, which spreads to the whole screen in the first part of the pull.
                     val spread = (p * 4).coerceAtMost(1f)
                     val inset = margin.toPx() * (1f - spread)
@@ -170,7 +172,7 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
 @Composable
 private fun ProgressLine(modifier: Modifier = Modifier) {
     val ui = LocalUi.current
-    val position = rememberPosition(500)
+    val position = rememberPosition(1000)
     val now by ui.now.collectAsState()
     val c = Tide.colors
     Box(modifier.fillMaxWidth().height(2.dp).drawBehind {

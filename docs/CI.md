@@ -30,6 +30,7 @@ flowchart LR
 - Interface tests share one program, `cargo test -p tide-music --test ui`. Animations follow a clock the test moves (`tests/ui/support.rs`), never real sleeps. `lyrics_effects` stays separate because it measures the memory of its whole process.
 - The Homebrew developer build and the audit of published Mac downloads run only when **macOS checks** is started manually.
 - **Mobile iOS** runs when `feat/mobile` changes under `mobile/`, or by hand, never on pull requests. Side by side, it plays test tones and opens the app in a simulator, and builds an unsigned IPA.
+- **Mobile Android** tests the phone app and builds its unsigned release APK on pushes to `feat/mobile` and `mobile/fixes-*`, never on pull requests. Sign the artifact locally with `mobile/scripts/sign-android.sh`.
 - The standalone relay/container/native-clock jobs remain in the Jam workflow.
 - PR commits run once through `pull_request`; branch pushes and tags do not trigger duplicate checks. Main pushes and explicit manual dispatch remain supported.
 - New commits cancel obsolete runs of the same workflow/PR. **Windows checks** runs on `main` are never cancelled, because a release needs the run of its exact commit.

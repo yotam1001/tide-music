@@ -131,8 +131,8 @@ private fun RowScope.PlayPair(contextId: String?, enabled: Boolean, onPlay: () -
 @Composable
 private fun DownloadAll(tracks: List<Track>, what: String) {
     val ui = LocalUi.current
-    val items by ui.graph.downloads.items.collectAsState()
-    val done = remember(items, tracks) { val ids = items.filter { it.status == DownloadStatus.Done }.mapTo(HashSet()) { it.track.videoId }; tracks.isNotEmpty() && tracks.all { it.videoId in ids } }
+    val saved = rememberDownloaded()
+    val done = remember(saved, tracks) { tracks.isNotEmpty() && tracks.all { it.videoId in saved } }
     IconAction(if (done) Icons.Downloaded else Icons.Download, if (done) "Remove $what from downloads" else "Download $what", tint = if (done) Tide.colors.accentInk else Tide.colors.text, enabled = tracks.isNotEmpty()) {
         if (done) { ui.graph.downloads.remove(tracks.mapTo(HashSet()) { it.videoId }); ui.say("Removed from downloads") } else ui.download(tracks)
     }
