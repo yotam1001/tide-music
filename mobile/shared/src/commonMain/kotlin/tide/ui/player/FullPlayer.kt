@@ -1,9 +1,9 @@
 package tide.ui.player
 
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.ImageBitmap
 import tide.ui.theme.Grain
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
@@ -11,10 +11,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -28,6 +26,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -148,28 +147,18 @@ private fun Upright(
     progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp, fade: Modifier, safe: Modifier,
 ) {
     val ui = LocalUi.current
-    val motion = Tide.motion
-    // A tap on the cover puts everything else away.
-    var bare by remember { mutableStateOf(false) }
-    LaunchedEffect(ui.playerOpen, ui.panel) { if (!ui.playerOpen || ui.panel != PlayerPanel.Art) bare = false }
-    if (bleed) BleedCover(ui.panel == PlayerPanel.Art, bare, width, height, side, progress, margin) { bare = !bare }
+    if (bleed) BleedCover(ui.panel == PlayerPanel.Art, width, side, progress, margin)
     Column(safe.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val inner = Modifier.widthIn(max = 600.dp)
-        val come = if (motion) fadeIn(tween(200)) else EnterTransition.None
-        val go = if (motion) fadeOut(tween(160)) else ExitTransition.None
         val onCover = bleed && ui.panel == PlayerPanel.Art
-        AnimatedVisibility(!bare, enter = come, exit = go) { if (onCover) Handle(fade) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp)) }
+        if (onCover) CloseOverCover(fade.align(Alignment.Start)) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) { if (!bleed || ui.panel != PlayerPanel.Art) Region(track, ui.panel, progress, root, margin, fade) }
         Column(inner.padding(horizontal = 24.dp)) {
             Title(track, now, ui.panel != PlayerPanel.Art, fade, small = height < 700.dp, menu = onCover)
             WaveSeek(fade) { if (onCover) Unusual() }
-            AnimatedVisibility(!bare, enter = if (motion) come + expandVertically(tween(260)) else come, exit = if (motion) go + shrinkVertically(tween(260)) else go) {
-                val air = ((height - 640.dp) / 14).coerceIn(4.dp, 16.dp)
-                Column {
-                    Transport(now, fade.padding(top = air / 2, bottom = air + 4.dp), if (height < 700.dp) 62.dp else 72.dp)
-                    Dock(track, fade)
-                }
-            }
+            val air = ((height - 640.dp) / 14).coerceIn(4.dp, 16.dp)
+            Transport(now, fade.padding(top = air / 2, bottom = air + 4.dp), if (height < 700.dp) 62.dp else 72.dp)
+            Dock(track, fade)
             Spacer(Modifier.height(10.dp))
         }
     }
@@ -223,19 +212,18 @@ private class Cut(val tall: Float, val radius: Float) : Shape {
         Outline.Rounded(RoundRect(0f, 0f, size.width, tall, CornerRadius(radius)))
 }
 
-/** The cover from edge to edge. Swipe for another song, tap to see nothing else; it shrinks into the mini player as the sheet closes. */
+/** The cover from edge to edge. Swipe for another song; it shrinks into the mini player as the sheet closes. */
 @Composable
-private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, side: Dp, progress: () -> Float, margin: Dp, onTap: () -> Unit) {
+private fun BleedCover(shown: Boolean, width: Dp, side: Dp, progress: () -> Float, margin: Dp) {
     val ui = LocalUi.current
     val state by ui.queue.collectAsState()
     val pager = rememberCovers(state.queue.size, state.index.coerceAtLeast(0))
     val motion = Tide.motion
-    val spread by animateFloatAsState(if (bare) 1f else 0f, if (motion) spring(stiffness = 260f) else snap())
     val seen by animateFloatAsState(if (shown) 1f else 0f, if (motion) tween(260) else snap())
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     HorizontalPager(
         pager,
-        Modifier.fillMaxWidth().height(side + (height - side) * spread).graphicsLayer {
+        Modifier.fillMaxWidth().height(side).graphicsLayer {
             val t = progress()
             val small = MiniArt.toPx() / size.width
             val scale = lerp(small, 1f, t)
@@ -253,7 +241,7 @@ private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, sid
             drawContent()
             val t = progress()
             // The foot dissolves into the page, which carries on in the same colours.
-            val from = lerp(.62f, .60f, spread)
+            val from = .62f
             // Only the clock lies on the cover, and it stays readable on a white one.
             drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .38f * t), Color.Transparent), endY = 96.dp.toPx()))
             drawRect(Brush.verticalGradient(from to Color.Black, lerp(from, 1f, .55f) to Color.Black.copy(alpha = 1f - .52f * t), 1f to Color.Black.copy(alpha = 1f - t)), blendMode = BlendMode.DstIn)
@@ -264,8 +252,7 @@ private fun BleedCover(shown: Boolean, bare: Boolean, width: Dp, height: Dp, sid
         Box(
             Modifier.fillMaxSize().graphicsLayer {
                 alpha = if (page == pager.currentPage || progress() > .98f) 1f else 0f
-            }.then(if (shown) Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = if (bare) "Show the controls" else "Show only the cover", onClick = onTap) else Modifier)
-                .semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" },
+            }.semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" },
         ) { ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, width * 1.4f) }
     }
 }
@@ -320,14 +307,16 @@ private fun CardCover(progress: () -> Float, root: () -> LayoutCoordinates?, mar
     }
 }
 
-/** All that lies on a full cover: something to pull, or to tap. */
+/** The way back, on ground of its own so that it shows on any cover. */
 @Composable
-private fun Handle(modifier: Modifier) {
+private fun CloseOverCover(modifier: Modifier) {
     val ui = LocalUi.current
     Box(
-        modifier.size(96.dp, 48.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { ui.playerOpen = false }.semantics { contentDescription = "Close the player" },
-        Alignment.TopCenter,
-    ) { Box(Modifier.padding(top = 8.dp).size(38.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(Tide.colors.text.copy(alpha = .78f))) }
+        modifier.padding(start = 10.dp, top = 2.dp).size(52.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { ui.playerOpen = false }.semantics { contentDescription = "Close the player" },
+        Alignment.Center,
+    ) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = .46f)).border(1.dp, Color.White.copy(alpha = .16f), CircleShape), Alignment.Center) { Icon(Icons.Down, null, Modifier.size(24.dp), Color.White) }
+    }
 }
 
 /** Only what is not as usual, so a running timer or a changed speed is never a surprise. */
@@ -448,15 +437,21 @@ private fun SungLine(track: Track, modifier: Modifier, quiet: Boolean) {
     // Skipping through songs should not ask for the words of each.
     LaunchedEffect(loader, ui.playerOpen) { if (ui.playerOpen) { delay(700); loader.ensure() } }
     val lyrics = loader.value?.lyrics?.takeIf { it.synced }
-    val line = if (lyrics == null || quiet) null else {
-        val position = rememberPosition(250)
-        val at by remember(lyrics) { derivedStateOf { lyrics.lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 200 } } }
-        lyrics.lines.getOrNull(at)?.text?.trim()?.takeIf { it.isNotEmpty() }
-    }
     val motion = Tide.motion
+    val measure = rememberTextMeasurer(cacheSize = 0)
+    val style = Tide.type.strong
     // The Lyrics page reads the words out; here they would interrupt at every line.
-    AnimatedContent(line, modifier.clearAndSetSemantics { }, transitionSpec = {
-        if (motion) (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 2 }) togetherWith (fadeOut(tween(160)) + slideOutVertically(tween(220)) { -it / 2 })
-        else EnterTransition.None togetherWith ExitTransition.None
-    }, contentAlignment = Alignment.CenterStart) { words -> Words(words ?: "Lyrics", if (words == null) Tide.type.label else Tide.type.strong) }
+    BoxWithConstraints(modifier.clearAndSetSemantics { }, Alignment.CenterStart) {
+        val room = constraints.maxWidth
+        val line = if (lyrics == null || quiet) null else {
+            val parts = remember(lyrics, room, style) { lyrics.lines.inParts { measure.measure(it, style, maxLines = 1, softWrap = false).size.width <= room } }
+            val position = rememberPosition(150)
+            val at by remember(parts) { derivedStateOf { parts.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 200 } } }
+            parts.getOrNull(at)?.text?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        AnimatedContent(line, transitionSpec = {
+            if (motion) (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 2 }) togetherWith (fadeOut(tween(160)) + slideOutVertically(tween(220)) { -it / 2 })
+            else EnterTransition.None togetherWith ExitTransition.None
+        }, contentAlignment = Alignment.CenterStart) { words -> Words(words ?: "Lyrics", if (words == null) Tide.type.label else style) }
+    }
 }

@@ -70,7 +70,8 @@ private fun Lines(lyrics: Lyrics, side: Dp) {
     val ui = LocalUi.current
     val list = rememberLazyListState()
     val position = rememberPosition(if (lyrics.synced) 0 else 1000)
-    val lines = lyrics.lines
+    // A line that would fill half the page is easier to follow in parts.
+    val lines = remember(lyrics) { if (lyrics.synced) lyrics.lines.inParts { it.length <= 46 } else lyrics.lines }
     val current by remember(lyrics) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 120 } else -1 } }
     // The reader has the page until they ask to follow again, or leave it alone for a while.
     var reading by remember { mutableStateOf(false) }
