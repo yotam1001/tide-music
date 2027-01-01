@@ -17,6 +17,7 @@ import threading
 import time
 import unicodedata
 import warnings
+from collections import Counter
 from functools import lru_cache
 from itertools import islice
 from urllib.parse import urlsplit
@@ -973,6 +974,88 @@ def browse_cards(items, kind, shelf):
     return cards
 
 
+# Words people add or leave out freely when naming a song or an artist.
+SEARCH_FILLER = {"the", "and", "by", "feat", "ft", "featuring"}
+REMASTER = r"(?:\d{4} )?(?:digital )?remaster(?:ed)?(?: version)?(?: \d{4})?"
+SAME_RECORDING = re.compile(r"\s*[(\[](?:(?:feat|ft|featuring|with)\b[^)\]]*|" + REMASTER + r")[)\]]"
+                            r"|\s-\s" + REMASTER + r"$", re.I)
+
+
+def search_words(value):
+    """The words of a query, title or name, ignoring case, accents and filler."""
+    plain = "".join(char for char in unicodedata.normalize("NFKD", value.casefold())
+                    if not unicodedata.combining(char) and char not in "'\u2019")
+    return Counter(word for word in re.findall(r"\w+", plain) if word not in SEARCH_FILLER)
+
+
+def named_songs(query, cards):
+    """The songs whose title and artist the query both names, best first.
+
+    YouTube Music can rank covers, or an artist's other songs, above the song
+    that was typed. Returns (card, exact) pairs; exact is False for a version
+    such as "Song (Live)". Empty when the query does not clearly name one.
+    """
+    wanted = search_words(query)
+    songs = [card for card in cards if card["kind"] == "song"]
+    if not songs or search_words(songs[0]["title"]) == wanted:
+        return []  # The query is the best match's whole title, not title + artist.
+    found = []
+    for card in songs:
+        # A credit or a remaster is still the same recording; "(Live)" is not.
+        title = SAME_RECORDING.sub("", card["title"])
+        base = re.sub(r"\s*(?:[(\[][^)\]]*[)\]]|\s-\s.*$)", "", title)
+        names = [search_words(name) for name in re.split(r", | & ", card["subtitle"])]
+        for exact, words in ((True, search_words(card["title"])), (True, search_words(title)),
+                             (False, search_words(base))):
+            artist = wanted - words
+            if words and words <= wanted and artist and set(artist) <= set().union(*names):
+                found.append((card, exact, any(name and name <= artist for name in names)))
+                break
+    # "drake" is Drake, not "Cletus Eazy Drake"; a part of a name such as
+    # "kendrick" counts only when nobody in the results has exactly that name.
+    if any(full for _, _, full in found):
+        found = [match for match in found if match[2]]
+    elif found:
+        credited = [search_words(name) for card in cards
+                    for name in re.split(r", | & ", card["title"] if card["kind"] == "artist" else card["subtitle"])]
+        found = [(card, exact, full) for card, exact, full in found
+                 if not any(name and name <= wanted - search_words(card["title"]) for name in credited)]
+    return sorted(((card, exact) for card, exact, _ in found), key=lambda match: not match[1])
+
+
+def put_named_songs_first(query, cards):
+    first = [card for card, _ in named_songs(query, cards)]
+    return first + [card for card in cards if not any(card is other for other in first)]
+
+
+def lead_with_named_song(query, cards):
+    """Order the All view so the song the query names is its top result."""
+    songs = [card for card in cards if card["shelf"] in ("Top result", "Songs")]
+    named = named_songs(query, songs + [card for card in cards if card["kind"] == "artist"])
+    if not named:
+        return cards
+    top = cards[0] if cards[0]["shelf"] in ("Top result", TOP_VIDEO) else None
+    best, exact = named[0]
+    if top is not None and top is not best:
+        # The artist's own video of the song is as good a top result.
+        wanted, names = search_words(query), search_words(top["subtitle"])
+        own = (top["shelf"] == TOP_VIDEO and names and names <= wanted
+               and wanted <= search_words(top["title"]) | names)
+        if exact and not own:
+            top["shelf"] = {"song": "Songs", "album": "Albums", "artist": "Artists", "playlist": "Playlists"}[
+                top["kind"]] if top["shelf"] != TOP_VIDEO else "Videos"
+            top = None
+    if top is None and exact:
+        best["shelf"] = "Top result"
+        top = best
+    first = [card for card, _ in named if card is not top]
+    rest = [card for card in cards if card is not top and not any(card is other for other in first)]
+    # Sections keep their order; songs directly follow the top result.
+    shelves = dict.fromkeys(["Songs"] + [card["shelf"] for card in cards if card is not top])
+    order = {shelf: index for index, shelf in enumerate(shelves)}
+    return ([top] if top is not None else []) + sorted(first + rest, key=lambda card: order[card["shelf"]])
+
+
 def search_token(value):
     """A search continuation token, which goes into a request URL as it is."""
     return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_%=-]{1,4096}", value) else None
@@ -1723,6 +1806,7 @@ def run(client, request, partial=None):
             # Keep each section together, in the order YouTube Music ranks them,
             # except that songs always directly follow the top result.
             cards.sort(key=lambda card: order_map[card["shelf"]])
+            cards = lead_with_named_song(query, cards)
             return {"type": "search", "kind": kind, "cards": cards[:MAX_SEARCH_CARDS]}
         items, following = search_page(client, query.strip(), kind, kinds[kind], token)
         normalized = []
@@ -1739,8 +1823,10 @@ def run(client, request, partial=None):
                     item["artists"] = [{"name": author}]
             normalized.append(item)
         card_kind = "song" if kind == "videos" else kinds[kind]
-        return {"type": "search", "kind": kind, "continuation": following,
-                "cards": browse_cards(normalized, card_kind, "Search results")[:MAX_SEARCH_CARDS]}
+        cards = browse_cards(normalized, card_kind, "Search results")[:MAX_SEARCH_CARDS]
+        if kind == "songs" and token is None:
+            cards = put_named_songs_first(query, cards)
+        return {"type": "search", "kind": kind, "continuation": following, "cards": cards}
     if action in ("libraryalbums", "libraryartists", "history"):
         if action == "libraryalbums":
             items = client.get_library_albums(limit=MAX_LIBRARY_CARDS + 1)

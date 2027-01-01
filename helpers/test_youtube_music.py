@@ -296,6 +296,59 @@ class ProviderTests(unittest.TestCase):
             ("song", "Videos", "Cover"), ("artist", "Artists", "Other")])
         self.assertEqual(cards[1]["subtitle"], "")
 
+    def search_titles(self, kind, query, rows):
+        client = MagicMock()
+        client._send_request = MagicMock(return_value={})
+        items = [{"category": category, "resultType": result, "videoId": f"{index:011}", "title": title,
+                  "artists": [{"name": name} for name in names]}
+                 for index, (category, result, title, names) in enumerate(rows)]
+        client.search.return_value = items
+        cards = run(client, {"action": "search", "kind": kind, "query": query})["cards"]
+        self.assertEqual(len(cards), len(rows))
+        return [(card["title"], card["subtitle"], card["shelf"]) for card in cards]
+
+    def test_song_search_puts_the_named_song_and_artist_first(self):
+        def order(query, *songs):
+            return [title + "/" + artist for title, artist, _ in self.search_titles(
+                "songs", query, [("Songs", "song", title, artists) for title, artists in songs])]
+        rows = [("Headlines", ["Drake"]), ("One Dance", ["delyah"]), ("One Dance", ["Cletus Eazy Drake"]),
+                ("One Dance (Live)", ["Drake"]), ("One Dance (feat. Wizkid & Kyla)", ["Drake", "Wizkid"])]
+        expected = ["One Dance (feat. Wizkid & Kyla)/Drake, Wizkid", "One Dance (Live)/Drake",
+                    "Headlines/Drake", "One Dance/delyah", "One Dance/Cletus Eazy Drake"]
+        for query in ("one dance drake", "Drake - One Dance", "one dance by drake", "one dance drake wizkid"):
+            self.assertEqual(order(query, *rows)[0], expected[0], query)
+        self.assertEqual(order("one dance drake", *rows), expected)
+        self.assertEqual(order("one dance drake", ("One Dance (Live / Remastered)", ["Drake"]),
+                               ("One Dance (2016 Remaster)", ["Drake"]))[0], "One Dance (2016 Remaster)/Drake")
+        # A title, an artist or extra words alone keep YouTube Music's order.
+        for query in ("one dance", "drake", "one dance drake slowed", "!!!"):
+            self.assertEqual(order(query, *rows), [t + "/" + ", ".join(a) for t, a in rows], query)
+        for query, title, artist in [("humble kendrick", "HUMBLE.", "Kendrick Lamar"),
+                                     ("deja vu beyonce", "D\u00e9j\u00e0 Vu", "Beyonc\u00e9"),
+                                     ("dont stop me now queen", "Don\u2019t Stop Me Now - Remastered 2011", "Queen"),
+                                     ("blinding lights weeknd", "Blinding Lights", "The Weeknd")]:
+            self.assertEqual(order(query, ("Other", ["Someone"]), (title, [artist]))[0], title + "/" + artist)
+        self.assertEqual(order("iron maiden", ("The Trooper", ["Iron Maiden"]), ("Iron Maiden", ["Iron Maiden"]))[0],
+                         "The Trooper/Iron Maiden")
+        self.assertEqual(order("love story", ("Love Story", ["Taylor Swift"]), ("Love", ["Story"]))[0],
+                         "Love Story/Taylor Swift")
+
+    def test_all_search_makes_the_named_song_the_top_result(self):
+        lyrics = ("Top result", "video", "Drake - One Dance (Lyrics)", ["Some channel"])
+        other, video = ("Songs", "song", "Passionfruit", ["Drake"]), ("Videos", "video", "Cover", ["Fan"])
+        song, live = ("Songs", "song", "One Dance", ["Drake"]), ("Songs", "song", "One Dance (Live)", ["Drake"])
+        self.assertEqual(self.search_titles("all", "one dance drake", [lyrics, other, video, live, song]), [
+            ("One Dance", "Drake", "Top result"), ("One Dance (Live)", "Drake", "Songs"),
+            ("Passionfruit", "Drake", "Songs"), ("Drake - One Dance (Lyrics)", "Some channel", "Videos"),
+            ("Cover", "Fan", "Videos")])
+        # Another version leads the songs but does not replace the top result.
+        self.assertEqual([row[0] for row in self.search_titles("all", "one dance drake", [lyrics, other, live])],
+                         ["Drake - One Dance (Lyrics)", "One Dance (Live)", "Passionfruit"])
+        # Neither does any song replace the artist's own video of it.
+        own = ("Top result", "video", "Drake - One Dance (Official Video)", ["Drake"])
+        self.assertEqual([row[0] for row in self.search_titles("all", "one dance drake", [own, other, song])],
+                         ["Drake - One Dance (Official Video)", "One Dance", "Passionfruit"])
+
     def test_all_search_names_the_artist_of_songs_under_an_artist_top_result(self):
         artist = {"name": "Band", "id": "UC1234567890123456789012"}
         client = SimpleNamespace(search=MagicMock(return_value=[

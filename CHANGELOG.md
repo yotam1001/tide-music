@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Searching for a song and its artist, such as "one dance drake", puts that song
+  first when it is in the results, ahead of covers and the artist's other songs.
 - Search finds videos such as live sets, covers and remixes. They appear in All,
   including as the top result, and have their own Videos filter. Before, Tide
   left them out even when they were the best match.
