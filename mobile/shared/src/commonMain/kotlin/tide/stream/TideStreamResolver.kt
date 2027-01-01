@@ -120,13 +120,17 @@ class TideStreamResolver(
                 return entry
             } catch (error: MusicError) {
                 when (error) {
-                    is MusicError.Offline, is MusicError.SignedOut, is MusicError.RateLimited -> throw error
+                    is MusicError.Offline, is MusicError.SignedOut -> throw error
+                    // The cookie-less client is the first to be doubted. What YouTube said to the account about
+                    // this song counts for more.
+                    is MusicError.RateLimited -> if (streamClient.usesSession) throw error else failures += error
                     else -> failures += error
                 }
             }
         }
         unproven?.let { return it }
         throw failures.firstOrNull { it is MusicError.NeedsSignIn || it is MusicError.Unavailable }
+            ?: failures.firstOrNull { it is MusicError.RateLimited || it is MusicError.ServerTrouble }
             ?: failures.firstOrNull() ?: MusicError.Unavailable("This song can't be played")
     }
 
@@ -148,8 +152,8 @@ class TideStreamResolver(
             } catch (_: SolverException) {
                 throw MusicError.Unexpected("YouTube's player changed. Tide may need an update")
             }
-            val (response, userAgent) = player(streamClient, key, script?.signatureTimestamp)
-            check(streamClient, key, response)
+            val (response, userAgent, auth) = player(streamClient, key, script?.signatureTimestamp)
+            check(streamClient, key, response, auth)
             val format = chooseFormat(response.streamingData?.adaptiveFormats.orEmpty(), key.quality, key.containers)
                 ?: throw MusicError.Unavailable("This song has no audio this phone can play")
             val url = try {
@@ -191,17 +195,18 @@ class TideStreamResolver(
         return url
     }
 
-    private suspend fun check(streamClient: StreamClient, key: Key, response: PlayerResponse) {
+    private suspend fun check(streamClient: StreamClient, key: Key, response: PlayerResponse, auth: Map<String, String>) {
         val status = response.playabilityStatus?.status
         val reason = response.playabilityStatus?.reason.orEmpty().lowercase()
         if (status == "LOGIN_REQUIRED") {
             if (key.account == null) throw MusicError.NeedsSignIn()
             if (streamClient == StreamClient.Music && response.responseContext?.mainAppWebResponseContext?.loggedOut == true) {
-                session.reportRejected()
+                session.reportRejected(auth)
                 throw MusicError.SignedOut()
             }
             throw when {
-                "bot" in reason -> MusicError.Unexpected("YouTube is refusing this connection for now. Try again later")
+                // About this connection, not about the song: the next one would be refused too.
+                "bot" in reason -> MusicError.RateLimited(null)
                 "age" in reason -> MusicError.Unavailable("YouTube needs to confirm your age for this song")
                 "private" in reason -> MusicError.Unavailable("This song is private")
                 else -> MusicError.Unavailable("This song isn't available to your account")
@@ -222,12 +227,12 @@ class TideStreamResolver(
         }
     }
 
-    /** The response and the user agent it was asked with. */
+    /** The response, and the user agent and session headers it was asked with. */
     private suspend fun player(
         streamClient: StreamClient,
         key: Key,
         signatureTimestamp: Int?,
-    ): Pair<PlayerResponse, String> {
+    ): Triple<PlayerResponse, String, Map<String, String>> {
         val visitor = session.visitorData()
         val auth = if (streamClient.usesSession) session.authenticated(streamClient.origin) ?: throw MusicError.SignedOut() else emptyMap()
         val userAgent = streamClient.userAgent
@@ -245,14 +250,14 @@ class TideStreamResolver(
             }
             setBody(TextContent(streamClient.body(key.videoId, visitor, signatureTimestamp).toString(), ContentType.Application.Json))
         }
-        if (streamClient.usesSession) headers.getAll(HttpHeaders.SetCookie)?.let { session.renewed(it) }
+        if (streamClient.usesSession) headers.getAll(HttpHeaders.SetCookie)?.let { session.renewed(it, auth) }
         if (status == 401 && streamClient.usesSession) {
-            session.reportRejected()
+            session.reportRejected(auth)
             throw MusicError.SignedOut()
         }
         checkStatus(status, headers)
         return try {
-            JSON.decodeFromString<PlayerResponse>(text) to userAgent
+            Triple(JSON.decodeFromString<PlayerResponse>(text), userAgent, auth)
         } catch (_: SerializationException) {
             throw MusicError.Unexpected("YouTube's answer couldn't be read")
         }
@@ -265,7 +270,8 @@ class TideStreamResolver(
     }
 
     private fun checkStatus(status: Int, headers: Headers) {
-        if (status == 429) throw MusicError.RateLimited(headers[HttpHeaders.RetryAfter]?.toIntOrNull())
+        if (status == 429) throw MusicError.RateLimited(headers[HttpHeaders.RetryAfter]?.trim()?.toIntOrNull()?.coerceIn(1, 86_400))
+        if (status >= 500) throw MusicError.ServerTrouble()
         if (status !in 200..299) throw MusicError.Unexpected("YouTube answered with error $status")
     }
 
@@ -280,7 +286,10 @@ class TideStreamResolver(
                     expectSuccess = false
                     configure()
                 }
-                Triple(response.status.value, response.headers, response.bodyAsText())
+                // Google's "unusual traffic" page is a refusal, whether it was followed or not.
+                val sorry = "/sorry/" in response.call.request.url.encodedPath ||
+                    response.status.value in 300..399 && response.headers[HttpHeaders.Location]?.contains("/sorry/") == true
+                Triple(if (sorry) 429 else response.status.value, response.headers, response.bodyAsText())
             }
         } catch (error: CancellationException) {
             throw error

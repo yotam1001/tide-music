@@ -16,6 +16,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import tide.SettingsStore
 import tide.model.Track
@@ -37,17 +39,24 @@ internal class ControllerPlayer(
     private var shownFrom = -1
     private var items = emptyList<MediaItemData>()
     private var occurrences = IntArray(0)
+    /** What the clients know, as of when they were told. */
+    private var told: PlayerState? = null
     private val watching: Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        launch(start = CoroutineStart.UNDISPATCHED) { settings.settings.map { it.audio.speed }.distinctUntilChanged().collect { invalidateState() } }
         controller.state.collect {
-            if (it.engine.playing) stopped = false
-            invalidateState()
+            val revived = stopped && it.engine.playing
+            if (revived) stopped = false
+            // Every invalidation goes to each connected client, and they all count the seconds themselves.
+            val same = told?.let { told -> sameButForTime(told, it, settings.settings.value.audio.speed) } == true
+            if (revived || !same) invalidateState()
         }
     }
 
     override fun getState(): State {
         val now = controller.state.value
         val builder = State.Builder().setAvailableCommands(COMMANDS).setPlaybackParameters(PlaybackParameters(settings.settings.value.audio.speed))
-        val current = now.current ?: return builder.setPlaybackState(Player.STATE_IDLE).build()
+        told = now
+        if (now.current == null) return builder.setPlaybackState(Player.STATE_IDLE).build()
         // Long queues would be sent whole to every client at each change.
         val from = (now.index - BEHIND).coerceAtLeast(0)
         if (shown !== now.queue || shownFrom != from) {
@@ -63,6 +72,7 @@ internal class ControllerPlayer(
         }
         val advancing = engine.playing && !engine.buffering
         val position = engine.positionMs + if (advancing) ((System.currentTimeMillis() - engine.positionAtEpochMs).coerceIn(0, 5_000) * settings.settings.value.audio.speed).toLong() else 0
+        told = now.copy(engine = engine.copy(positionMs = position, positionAtEpochMs = System.currentTimeMillis()))
         return builder
             .setPlaylist(live)
             .setCurrentMediaItemIndex(now.index - from)

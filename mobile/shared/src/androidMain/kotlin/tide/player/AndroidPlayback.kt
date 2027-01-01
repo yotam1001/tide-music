@@ -7,6 +7,7 @@ import android.content.Intent
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -14,9 +15,11 @@ import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import tide.SettingsStore
 import tide.data.MusicService
+import tide.data.Ratings
 import tide.data.SessionStore
 import tide.jam.JamController
 import tide.jam.JamEngine
+import tide.model.Account
 import tide.widget.NowPlayingWidget
 
 /** The Application implements this, so a headset button, a car or the widget can start playback without the app open. */
@@ -30,9 +33,10 @@ class AndroidPlayback(
     val music: MusicService,
     resolver: StreamResolver,
     val settings: SettingsStore,
-    session: SessionStore,
+    private val session: SessionStore,
     jamHttp: HttpClient,
     scope: CoroutineScope = MainScope(),
+    val ratings: Ratings = Ratings(),
 ) {
     private val app = context.applicationContext
     private val store = AudioStore(app, resolver) { settings.settings.value.cacheLimitMb * 1024L * 1024 }
@@ -45,7 +49,10 @@ class AndroidPlayback(
     /** What the interface, notification, widget and car all use. In a Jam it shows the shared queue. */
     val player: PlayerController = jams.player
 
+    internal val listener: StateFlow<Account?> get() = session.account
+
     init {
+        scope.launch { listener.map { it.who }.distinctUntilChanged().collect { ratings.clear() } }
         scope.launch {
             player.state.map { it.engine.playing }.distinctUntilChanged().collect { playing ->
                 if (playing) try {
@@ -61,6 +68,9 @@ class AndroidPlayback(
         scope.launch { settings.settings.map { it.cacheLimitMb }.distinctUntilChanged().collect { downloads.trimCache() } }
     }
 }
+
+/** Who is listening, not their picture or name. */
+internal val Account?.who get() = this?.run { Triple(index, pageId, handle) }
 
 /** [SettingsStore] in the app's private files. */
 fun androidSettings(context: Context, scope: CoroutineScope = MainScope()): SettingsStore =

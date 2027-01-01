@@ -33,7 +33,9 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import tide.model.Rating
@@ -44,7 +46,7 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var playback: AndroidPlayback
     private lateinit var library: CarLibrary
     private var session: MediaLibrarySession? = null
-    private val ratings = HashMap<String, Rating>()
+    private val ratings get() = playback.ratings
 
     override fun onCreate() {
         super.onCreate()
@@ -69,18 +71,31 @@ class PlaybackService : MediaLibraryService() {
         session = MediaLibrarySession.Builder(this, player, Callbacks())
             .apply { if (open != null) setSessionActivity(open) }
             .setMediaButtonPreferences(buttons())
+            // Clients count the seconds themselves between changes.
+            .setPeriodicPositionUpdateEnabled(false)
             .build()
             .also(::addSession)
         scope.launch {
-            playback.player.state.map { it.current?.videoId }.distinctUntilChanged().collectLatest { id ->
-                if (id == null || id in ratings) return@collectLatest
+            combine(playback.player.state.map { it.current?.videoId }, playback.listener.map { it.who }, ::Pair).distinctUntilChanged().collectLatest { (id, who) ->
+                if (id == null) return@collectLatest
                 // Songs skipped past are not worth a request.
                 delay(3_000)
-                ratings[id] = quietly { playback.music.rating(id) } ?: return@collectLatest
-                refreshButtons()
+                if (id in ratings.values.value) return@collectLatest
+                val rating = quietly { playback.music.rating(id) } ?: return@collectLatest
+                if (playback.listener.value.who == who) ratings.putIfAbsent(id, rating)
             }
         }
-        scope.launch { playback.player.state.map { Triple(it.shuffle, it.repeat, it.current?.videoId) }.distinctUntilChanged().collect { refreshButtons() } }
+        scope.launch {
+            combine(playback.player.state, ratings.values) { now, known -> listOf(now.shuffle, now.repeat, now.current?.let { known[it.videoId] }) }
+                .distinctUntilChanged().collect { refreshButtons() }
+        }
+        scope.launch {
+            playback.listener.map { it.who }.distinctUntilChanged().drop(1).collect {
+                library.clear()
+                // A car keeps what it was shown until told otherwise.
+                for (node in CarLibrary.OWN) session?.notifyChildrenChanged(node, Int.MAX_VALUE, null)
+            }
+        }
         scope.launch {
             playback.player.state.map { it.error }.distinctUntilChanged().collect { if (it != null) session?.sendError(SessionError(SessionError.ERROR_UNKNOWN, it)) }
         }
@@ -126,7 +141,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun buttons(): List<CommandButton> {
         val now = playback.player.state.value
-        val liked = now.current?.let { ratings[it.videoId] } == Rating.Liked
+        val liked = now.current?.let { ratings.values.value[it.videoId] } == Rating.Liked
         fun button(icon: Int, name: Int, command: SessionCommand) =
             CommandButton.Builder(icon).setDisplayName(getString(name)).setSessionCommand(command).setSlots(CommandButton.SLOT_OVERFLOW).build()
         return listOf(
@@ -147,13 +162,15 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun like() {
         val id = playback.player.state.value.current?.videoId ?: return
-        val before = ratings[id] ?: playback.music.rating(id)
+        val who = playback.listener.value.who
+        fun sameListener() = playback.listener.value.who == who
+        val before = ratings.values.value[id] ?: playback.music.rating(id)
+        // The tap was for the account that was listening then.
+        if (!sameListener()) return
         val after = if (before == Rating.Liked) Rating.None else Rating.Liked
-        ratings[id] = after
-        refreshButtons()
+        ratings.put(id, after)
         try { playback.music.rate(id, after) } catch (error: Exception) {
-            ratings[id] = before
-            refreshButtons()
+            if (sameListener()) ratings.put(id, before)
             throw error
         }
     }

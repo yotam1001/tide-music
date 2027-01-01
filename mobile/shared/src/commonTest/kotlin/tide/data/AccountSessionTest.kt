@@ -65,13 +65,36 @@ class AccountSessionTest {
         val secrets = MemorySecrets()
         val session = AccountSession(secrets, menu.client)
         session.adopt(COOKIES, "Phone/1")
+        val sent = session.authenticated(MUSIC_ORIGIN)!!
         session.renewed(listOf(
             "SIDCC=fresh; Expires=Wed, 21 Oct 2099 07:28:00 GMT; Domain=.youtube.com; Path=/, PREF=; Expires=Thu, 01-Jan-1970 00:00:10 GMT; Domain=.youtube.com; Path=/",
             "NID=elsewhere; Domain=.google.com",
-        ))
+        ), sent)
         val expected = "SID=one; $SIGNING_COOKIE=signing; SIDCC=fresh"
         assertEquals(expected, session.authenticated(MUSIC_ORIGIN)!!["Cookie"])
         assertEquals(expected, AccountSession(secrets, menu.client).authenticated(MUSIC_ORIGIN)!!["Cookie"])
+    }
+
+    @Test fun aLateReplyNeverTouchesTheNextAccount() = runTest {
+        val session = AccountSession(MemorySecrets(), menu.client)
+        session.adopt(COOKIES, "Phone/1")
+        val old = session.authenticated("https://www.youtube.com")!!
+        session.adopt("SID=two; $SIGNING_COOKIE=second", "Phone/1")
+        session.renewed(listOf("SIDCC=old; Domain=.youtube.com; Path=/"), old)
+        session.reportRejected(old)
+        assertEquals("SID=two; $SIGNING_COOKIE=second", session.authenticated(MUSIC_ORIGIN)!!["Cookie"])
+        assertFalse(session.rejected.value)
+        // Another channel of the same Google account is another listener too.
+        val first = session.authenticated(MUSIC_ORIGIN)!!
+        session.switchTo(Account("Band", index = 0, pageId = "123"))
+        session.reportRejected(first)
+        assertFalse(session.rejected.value)
+        // The origin and the time of signing don't matter.
+        session.reportRejected(session.authenticated("https://www.youtube.com")!!)
+        assertTrue(session.rejected.value)
+        session.signOut()
+        session.reportRejected(first)
+        assertFalse(session.rejected.value)
     }
 
     @Test fun cookieRules() {

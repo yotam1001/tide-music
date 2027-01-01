@@ -326,7 +326,7 @@ class TidePlayerControllerTest {
     }
 
     @Test fun signInAndOfflineStopInsteadOfSkipping() = world {
-        for (error in listOf(MusicError.NeedsSignIn(), MusicError.Offline(), MusicError.SignedOut(), MusicError.RateLimited(5))) {
+        for (error in listOf(MusicError.NeedsSignIn(), MusicError.Offline(), MusicError.SignedOut(), MusicError.RateLimited(5), MusicError.ServerTrouble())) {
             player.play(tracks("a", "b"))
             engine.playedTo(42_000)
             val loads = engine.loads.size

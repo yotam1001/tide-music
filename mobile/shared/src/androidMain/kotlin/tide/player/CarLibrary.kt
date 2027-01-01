@@ -28,6 +28,16 @@ internal class CarLibrary(private val music: MusicService, private val liked: St
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Songs>?) = size > 8
     }
 
+    private var generation = 0
+
+    /** Another listener: nothing seen or on its way may be shown to them. */
+    fun clear() {
+        generation++
+        songs.clear()
+    }
+
+    private fun keep(node: String, list: Songs, asked: Int) { if (asked == generation) songs[node] = list }
+
     fun root(): MediaItem = folder("root", "Tide", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
 
     suspend fun children(node: String): List<MediaItem> = when (node) {
@@ -37,8 +47,9 @@ internal class CarLibrary(private val music: MusicService, private val liked: St
             folder("playlist/$liked", titles.likedSongs, MediaMetadata.MEDIA_TYPE_PLAYLIST),
         )
         "home" -> {
+            val asked = generation
             val shelves = music.home().items
-            songs["home"] = Songs("", null, shelves.flatMap { it.cards }.filter { it.kind == CardKind.Song }.map { it.track() })
+            keep("home", Songs("", null, shelves.flatMap { it.cards }.filter { it.kind == CardKind.Song }.map { it.track() }), asked)
             shelves.flatMap { shelf -> shelf.cards.take(12).map { it.item("home", shelf.title) } }
         }
         "playlists" -> music.libraryPlaylists().items.map { it.item(node, null) }
@@ -76,7 +87,10 @@ internal class CarLibrary(private val music: MusicService, private val liked: St
         return songsIn(best.node).takeIf { it.tracks.isNotEmpty() }?.let { PlayRequest(it.tracks, 0, it.title, it.playlistId) }
     }
 
-    private suspend fun songsIn(node: String): Songs = songs[node] ?: load(node).also { songs[node] = it }
+    private suspend fun songsIn(node: String): Songs {
+        val asked = generation
+        return songs[node] ?: load(node).also { keep(node, it, asked) }
+    }
 
     private suspend fun load(node: String): Songs {
         val id = node.substringAfter('/')
@@ -122,4 +136,9 @@ internal class CarLibrary(private val music: MusicService, private val liked: St
     private fun folder(id: String, title: String, type: Int): MediaItem = MediaItem.Builder().setMediaId(id).setMediaMetadata(
         MediaMetadata.Builder().setTitle(title).setIsPlayable(false).setIsBrowsable(true).setMediaType(type).build(),
     ).build()
+
+    companion object {
+        /** Folders whose contents belong to the account. */
+        val OWN = listOf("home", "playlists", "playlist/LM")
+    }
 }

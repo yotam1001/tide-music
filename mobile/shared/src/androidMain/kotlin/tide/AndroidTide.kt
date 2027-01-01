@@ -7,6 +7,7 @@ import android.net.Uri
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -14,10 +15,12 @@ import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import tide.data.AccountSession
+import tide.data.Ratings
 import tide.data.YouTubeMusicService
 import tide.login.signIn
 import tide.player.AndroidPlayback
 import tide.player.androidSettings
+import tide.player.who
 import tide.secret.KeystoreSecretStore
 import tide.stream.PlayerScriptCache
 import tide.stream.TideStreamResolver
@@ -39,15 +42,16 @@ class AndroidTide(context: Context) {
     private val music = YouTubeMusicService(http, session) { settings.settings.value.externalLyrics }
 
     // Jams talk to a relay, so they get a client that has never seen an account.
-    val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), scope)
+    val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), scope, Ratings())
 
-    val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams)
+    val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings)
 
     init {
         scope.launch {
             session.load()
-            // Who is listening, not their picture or name.
-            session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->
+            // The opening page needs the connection and the processor first.
+            delay(3_000)
+            session.account.map { it.who }.distinctUntilChanged().collect { account ->
                 // The first song would otherwise wait for YouTube's player script.
                 if (account != null) resolver.warmUp()
             }

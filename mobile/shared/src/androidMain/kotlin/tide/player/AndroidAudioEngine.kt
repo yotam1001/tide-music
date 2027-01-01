@@ -17,6 +17,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.Log
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
@@ -134,8 +135,8 @@ class AndroidAudioEngine internal constructor(
         override fun run() {
             if (!sounding()) return
             followFade()
-            if (SystemClock.elapsedRealtime() - publishedAt >= 1_000) publish()
-            handler.postDelayed(this, if (fading) 25 else 200)
+            if (SystemClock.elapsedRealtime() - publishedAt >= 900) publish()
+            handler.postDelayed(this, if (fading) 25 else if (settings.crossfadeSeconds > 0) 200 else 1_000)
         }
     }
 
@@ -347,19 +348,34 @@ class AndroidAudioEngine internal constructor(
             arrive(following)
             drive()
         } else {
-            main.player.setMediaItem(item(following))
+            moveTo(following)
             main.player.prepare()
-            arrive(following)
             drive()
         }
+    }
+
+    /** Makes [track] the current song without having joined it. It still has to be prepared. */
+    private fun moveTo(track: Track) {
+        main.player.setMediaItem(item(track))
+        arrive(track)
     }
 
     // Trouble
 
     private fun onMainError(error: PlaybackException) {
+        val known = error.musicError()
+        val following = next
+        if (following != null && atBoundary(error)) {
+            // It is the next song that failed, perhaps long ago, and this one is over.
+            moveTo(following)
+            if (known == null || known is MusicError.Offline || known is MusicError.ServerTrouble) {
+                main.player.prepare()
+                drive()
+                return
+            }
+        }
         val track = current ?: return
-        val reason = explain(error)
-        if (reason is MusicError.Unexpected && !repaired) {
+        if (known == null && !repaired) {
             // A damaged or mixed cached copy, or a decoder that gave up: start once more from the network.
             repaired = true
             val at = main.player.currentPosition
@@ -380,25 +396,23 @@ class AndroidAudioEngine internal constructor(
         endFade()
         drive()
         focus.release()
-        _events.tryEmit(EngineEvent.Failed(track.videoId, reason))
+        // The original error can name addresses, so it goes no further.
+        _events.tryEmit(EngineEvent.Failed(track.videoId, known ?: MusicError.Unexpected("It couldn't be decoded")))
     }
 
-    /** Words for the listener. The original error can name addresses, so it goes no further. */
-    private fun explain(error: PlaybackException): MusicError {
-        val causes = generateSequence<Throwable>(error) { it.cause }.take(10).toList()
-        causes.filterIsInstance<MusicError>().firstOrNull()?.let { return it }
-        return when {
-            causes.any { it is HttpDataSource.InvalidResponseCodeException } -> MusicError.Unavailable("YouTube refused to send it")
-            causes.any { it is HttpDataSource.HttpDataSourceException } -> MusicError.Offline()
-            causes.any { it is java.net.UnknownHostException || it is java.net.SocketException || it is java.net.SocketTimeoutException } -> MusicError.Offline()
-            else -> MusicError.Unexpected("It couldn't be decoded")
-        }
+    /** Media3 reports a joined song's loading error when the one before it has been read, just before its end. */
+    private fun atBoundary(error: PlaybackException): Boolean {
+        val player = main.player
+        val left = player.duration - player.currentPosition
+        return (error as? ExoPlaybackException)?.type == ExoPlaybackException.TYPE_SOURCE && player.hasNextMediaItem() &&
+            player.duration != C.TIME_UNSET && left < BOUNDARY_MS * settings.speed
     }
 
     private class Patience : DefaultLoadErrorHandlingPolicy(6) {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long {
-            val hopeless = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }.take(10)
-                .any { it is MusicError || it is StreamChanged || it is HttpDataSource.InvalidResponseCodeException && it.responseCode in 400..499 }
+            val causes = loadErrorInfo.exception.causes()
+            causes.firstNotNullOfOrNull { it as? MusicError }?.let { return retryDelayMs(it, loadErrorInfo.errorCount) ?: C.TIME_UNSET }
+            val hopeless = causes.any { it is StreamChanged || it is HttpDataSource.InvalidResponseCodeException && it.responseCode in 400..499 }
             return if (hopeless) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
         }
     }
@@ -441,6 +455,8 @@ class AndroidAudioEngine internal constructor(
     private companion object {
         /** Long enough to find the address and fill a buffer on a slow connection. */
         const val PRELOAD_MS = 15_000L
+        /** More than the sound that can still be waiting in the output when the last byte has been read. */
+        const val BOUNDARY_MS = 2_000L
 
         // Media3's own log lines can carry host names and addresses.
         init { Log.setLogLevel(Log.LOG_LEVEL_OFF) }

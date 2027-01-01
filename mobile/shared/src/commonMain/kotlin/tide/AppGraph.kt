@@ -3,6 +3,7 @@ package tide
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import tide.data.MusicService
+import tide.data.Ratings
 import tide.data.SessionStore
 import tide.jam.JamController
 import tide.player.AudioSettings
@@ -59,4 +60,6 @@ class AppGraph(
     val platform: PlatformActions,
     /** Null hides Jams, for previews. Otherwise [player] must be [JamController.player]. */
     val jams: JamController? = null,
+    /** What the account thinks of the songs seen so far, shared with the notification and the car. */
+    val ratings: Ratings = Ratings(),
 )

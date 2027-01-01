@@ -45,8 +45,9 @@ internal class FakeSession(private val signedIn: Boolean) : SessionHeaders {
         pageId?.let { put("X-Goog-PageId", it) }
     }
     override suspend fun visitorData(): String? = "visitor"
-    override suspend fun renewed(setCookieHeaders: List<String>) { renewals += setCookieHeaders }
-    override suspend fun reportRejected() { rejections++ }
+    override suspend fun renewed(setCookieHeaders: List<String>, sentWith: Map<String, String>) { if (isCurrent(sentWith)) renewals += setCookieHeaders }
+    override suspend fun reportRejected(sentWith: Map<String, String>) { if (isCurrent(sentWith)) rejections++ }
+    private suspend fun isCurrent(sentWith: Map<String, String>) = authenticated(MUSIC_ORIGIN)?.let(::sessionIdentity) == sessionIdentity(sentWith)
 }
 
 internal class MemorySecrets : SecretStore {

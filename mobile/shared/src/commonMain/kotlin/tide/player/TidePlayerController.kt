@@ -394,7 +394,8 @@ class TidePlayerController(
         val title = current?.track?.title.orEmpty()
         when {
             // Skipping cannot help with these, and would only repeat the request.
-            reason is MusicError.NeedsSignIn || reason is MusicError.SignedOut || reason is MusicError.Offline || reason is MusicError.RateLimited -> {
+            reason is MusicError.NeedsSignIn || reason is MusicError.SignedOut || reason is MusicError.Offline ||
+                reason is MusicError.RateLimited || reason is MusicError.ServerTrouble -> {
                 error = reason.message
                 failures = 0
                 park(position())
