@@ -434,6 +434,21 @@ class TidePlayerControllerTest {
         assertEquals(0, now.index)
     }
 
+    @Test fun headsetPlayContinuesOnlyAParkedSong() = world {
+        engine.events.tryEmit(EngineEvent.Play)
+        assertEquals(0, engine.loads.size)
+        player.play(tracks("a", "b"))
+        engine.playedTo(42_000)
+        engine.events.tryEmit(EngineEvent.Play)
+        assertEquals(1, engine.loads.size)
+        assertTrue(now.engine.playing)
+        player.stop()
+        engine.events.tryEmit(EngineEvent.Play)
+        assertEquals("a", engine.loads.last().first)
+        assertTrue(engine.loads.last().second >= 42_000)
+        assertTrue(now.engine.playing)
+    }
+
     @Test fun randomEditsNeverLoseTheNextSong() = world {
         val dice = Random(11)
         player.play(('a'..'p').map { track(it.toString()) })

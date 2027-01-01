@@ -1,5 +1,19 @@
 package tide.ui
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import tide.ui.theme.Grain
+import tide.ui.theme.artWork
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.shadow
@@ -100,6 +114,8 @@ private fun Shell(ui: TideUi, playing: Boolean) {
     LaunchedEffect(ui.place) { ui.savedPlace().let { (tab, stack) -> saved = Json.encodeToString(Place(tab, stack)) } }
     BackHandler(ui.canGoBack) { ui.back() }
 
+    // Made once here rather than inside the first frame that needs it, but only when Compose can draw.
+    LaunchedEffect(Unit) { withContext(artWork) { Grain } }
     val expansion = remember { Animatable(if (ui.playerOpen) 1f else 0f) }
     val insets = screenInsets()
     val direction = LocalLayoutDirection.current
@@ -133,6 +149,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         if (playing) PlayerSheet(below, rail, expansion, Modifier.hushed(covered))
         val away = Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f }
         if (!rail) if (floats) FloatingBar(ui, foot, away) else BottomBar(ui, under, away)
+        StarCard(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
         Toast(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
         SheetHost(ui.sheet, ::sheetTitle, { ui.sheet = null }) { SheetContent(it) }
     }
@@ -224,28 +241,77 @@ private fun BottomBar(ui: TideUi, under: Dp, modifier: Modifier) {
     }
 }
 
-/** Tabs on a card of their own. The open one spells out its name; the others are told by their glyphs. */
+/**
+ * Tabs on a card of their own. The open one spells out its name on a pill, which can be dragged along the bar
+ * as well as tapped into place. [Animatable] holds where the pill is, in tabs.
+ */
 @Composable
 private fun FloatingBar(ui: TideUi, foot: Dp, modifier: Modifier) {
     val c = Tide.colors
+    val motion = Tide.motion
     val shape = RoundedCornerShape(FloatHeight / 2)
-    Row(
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val tabs = ui.tabs
+    val open = tabs.indexOf(ui.tab).coerceAtLeast(0)
+    val pill = remember { Animatable(open.toFloat()) }
+    var held by remember { mutableStateOf(false) }
+    suspend fun settle(at: Int) { if (motion) pill.animateTo(at.toFloat(), spring(.72f, 420f)) else pill.snapTo(at.toFloat()) }
+    LaunchedEffect(open, held) { if (!held) settle(open) }
+    val rtl = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    BoxWithConstraints(
         modifier.padding(bottom = foot).padding(horizontal = 8.dp).widthIn(max = 460.dp).fillMaxWidth().height(FloatHeight)
             .shadow(18.dp, shape).clip(shape).background(c.raised).border(1.dp, c.text.copy(alpha = .07f), shape).padding(6.dp),
-        Arrangement.SpaceBetween, Alignment.CenterVertically,
     ) {
-        ui.tabs.forEach { tab ->
-            val on = ui.tab == tab
-            val ground by animateColorAsState(if (on) c.accentInk.copy(alpha = .17f) else Color.Transparent, if (Tide.motion) tween(180) else snap())
-            Row(
-                Modifier.fillMaxHeight().then(if (on) Modifier else Modifier.weight(1f)).clip(RoundedCornerShape(24.dp)).background(ground)
-                    .selectable(on, role = Role.Tab) { ui.select(tab) }.semantics { contentDescription = tab.label }.padding(horizontal = if (on) 20.dp else 4.dp),
-                Arrangement.Center, Alignment.CenterVertically,
-            ) {
-                Icon(tab.icon(on), null, Modifier.size(24.dp), if (on) c.accentInk else c.muted)
-                AnimatedVisibility(on, enter = if (Tide.motion) expandHorizontally(tween(220)) + fadeIn(tween(220)) else EnterTransition.None, exit = if (Tide.motion) shrinkHorizontally(tween(160)) + fadeOut(tween(90)) else ExitTransition.None) {
-                    Words(tab.label, Tide.type.strong, Modifier.padding(start = 9.dp).clearAndSetSemantics { }, c.accentInk)
+        // Every tab has the same room; the pill adds its own to whichever it is over.
+        val whole = constraints.maxWidth.toFloat()
+        val extra = (whole * .20f).coerceAtMost(with(LocalDensity.current) { 76.dp.toPx() })
+        val each = (whole - extra) / tabs.size
+        fun over(i: Int) = (1f - kotlin.math.abs(i - pill.value)).coerceIn(0f, 1f)
+        val drag = rememberDraggableState { by ->
+            val before = pill.value.roundToInt()
+            val to = (pill.value + (if (rtl) -by else by) / each).coerceIn(0f, tabs.lastIndex.toFloat())
+            scope.launch { pill.snapTo(to) }
+            if (to.roundToInt() != before) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        }
+        Layout(
+            modifier = Modifier.fillMaxSize().draggable(
+                drag, Orientation.Horizontal, onDragStarted = { held = true },
+                onDragStopped = { speed ->
+                    val thrown = pill.value + (if (rtl) -speed else speed) / each * .12f
+                    val to = thrown.roundToInt().coerceIn(tabs.indices)
+                    if (tabs[to] != ui.tab) ui.select(tabs[to])
+                    held = false
+                },
+            ),
+            content = {
+                Box(Modifier.clip(RoundedCornerShape(24.dp)).background(c.accentInk.copy(alpha = .17f)))
+                tabs.forEachIndexed { i, tab ->
+                    val on = ui.tab == tab
+                    val near by remember(i) { derivedStateOf { pill.value.roundToInt() == i } }
+                    Row(
+                        Modifier.clip(RoundedCornerShape(24.dp)).selectable(on, role = Role.Tab) { ui.select(tab) }.semantics { contentDescription = tab.label },
+                        Arrangement.Center, Alignment.CenterVertically,
+                    ) {
+                        Icon(tab.icon(near), null, Modifier.size(24.dp), if (near) c.accentInk else c.muted)
+                        // The name opens out of its glyph as the pill arrives.
+                        Box(Modifier.clipToBounds().layout { measurable, limits ->
+                            val name = measurable.measure(limits.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
+                            layout((name.width * over(i)).roundToInt(), name.height) { name.placeRelative(0, 0) }
+                        }.graphicsLayer { alpha = (over(i) * 2f - 1f).coerceIn(0f, 1f) }) {
+                            Words(tab.label, Tide.type.strong, Modifier.padding(start = 8.dp).clearAndSetSemantics { }, c.accentInk)
+                        }
+                    }
                 }
+            },
+        ) { parts, limits ->
+            val high = limits.maxHeight
+            val highlight = parts[0].measure(androidx.compose.ui.unit.Constraints.fixed((each + extra).roundToInt(), high))
+            val placed = tabs.indices.map { i -> parts[i + 1].measure(androidx.compose.ui.unit.Constraints.fixed((each + extra * over(i)).roundToInt(), high)) }
+            layout(limits.maxWidth, high) {
+                highlight.placeRelative((pill.value * each).roundToInt(), 0)
+                var x = 0
+                placed.forEach { it.placeRelative(x, 0); x += it.width }
             }
         }
     }
@@ -308,6 +374,29 @@ private fun Rejected(ui: TideUi, top: Dp) {
         Icon(Icons.Lock, null, Modifier.size(20.dp), c.selectedInk)
         Words("YouTube Music ended your session. Sign in again to see your library.", Tide.type.meta, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), c.text, lines = 4)
         TextAction("Sign in", color = c.selectedInk) { ui.signIn() }
+    }
+}
+
+/** Asks once for a star on GitHub. Whatever the answer, it is never asked again, and the card says so. */
+@Composable
+private fun StarCard(ui: TideUi, modifier: Modifier) {
+    val motion = Tide.motion
+    val c = Tide.colors
+    val shown = ui.askingStar && !ui.playerOpen && ui.sheet == null && ui.message == null
+    AnimatedVisibility(shown, modifier, if (motion) fadeIn(tween(220)) + slideInVertically(tween(300)) { it / 3 } else EnterTransition.None, if (motion) fadeOut(tween(160)) else ExitTransition.None) {
+        val shape = RoundedCornerShape(18.dp)
+        Column(Modifier.padding(horizontal = 12.dp).widthIn(max = 460.dp).shadow(18.dp, shape).clip(shape).background(c.raised).border(1.dp, c.text.copy(alpha = .09f), shape).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Star, null, Modifier.size(22.dp), c.accentInk)
+                Words("Enjoying Tide?", Tide.type.card, Modifier.weight(1f).padding(start = 10.dp))
+                IconAction(Icons.Close, "Close and never show this again", tint = c.muted) { ui.answerStar(open = false) }
+            }
+            Words("Tide is free and open source. A star on GitHub helps other people find it.", Tide.type.body, Modifier.padding(end = 10.dp), lines = 4)
+            Row(Modifier.padding(top = 12.dp, end = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                MainButton("Star on GitHub") { ui.answerStar(open = true) }
+                Words("If you close this, it never comes back.", Tide.type.meta, Modifier.weight(1f), c.muted, lines = 3)
+            }
+        }
     }
 }
 

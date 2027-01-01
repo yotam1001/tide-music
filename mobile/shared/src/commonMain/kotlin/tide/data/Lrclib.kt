@@ -43,6 +43,7 @@ internal class Lrclib(client: HttpClient) {
         return try {
             val lines = lookup("get", track, duration)?.let { matched(it, track, duration) }
                 ?: lookup("search", track, null).items.take(20).firstNotNullOfOrNull { matched(it, track, duration) }
+                ?: unversioned(track)?.let { plainer -> lookup("search", plainer, null).items.take(20).firstNotNullOfOrNull { matched(it, plainer, duration, within = 1) } }
             lines?.let { Lyrics(it, synced = true, source = "Source: LRCLIB") }
         } catch (_: Busy) {
             null
@@ -75,17 +76,35 @@ internal class Lrclib(client: HttpClient) {
         return withContext(Dispatchers.Default) { LenientJson.parseToJsonElement(text) }
     }
 
-    /** Same title, same artist, and within two seconds of the same length. */
-    private fun matched(record: JsonElement, track: Track, duration: Int): List<LyricLine>? {
+    /** Same title, same artist, and within two seconds of the same length, or [within]. */
+    private fun matched(record: JsonElement, track: Track, duration: Int, within: Int = 2): List<LyricLine>? {
         if (plain(record["trackName"].string) != plain(track.title) || plain(record["artistName"].string) != plain(track.artist)) return null
         val length = record["duration"].double ?: return null
-        if (abs(length - duration) > 2) return null
+        if (abs(length - duration) > within) return null
         val words = if (record["hasWordSync"].flag == true) wordTimedLines(record["lyricsfile"].string, duration) else null
         val lines = words ?: lrcLines(record["syncedLyrics"].string, duration)
         return lines?.takeIf { list -> list.any { it.text.isNotEmpty() } }
     }
 
     private fun plain(value: String?) = value.orEmpty().lowercase().filter(Char::isLetterOrDigit)
+}
+
+private val VERSION = Regex("\\b(feat|ft|featuring|with|remix|mix|remaster(ed)?|version|edit|live|mono|stereo|explicit|clean|bonus|deluxe|official|video|audio|from)\\b", RegexOption.IGNORE_CASE)
+private val TAIL = Regex("\\s*(\\([^()]*\\)|\\[[^\\[\\]]*]|\\s[-–]\\s[^-–]*)\\s*$")
+
+/**
+ * "Song (Extended Remix)" by "A & B" as "Song" by "A", or null when nothing comes off. Listeners often file lyrics under
+ * the plain title; the same length to the second then says that it is the same recording.
+ */
+internal fun unversioned(track: Track): Track? {
+    var title = track.title
+    while (true) {
+        val tail = TAIL.find(title) ?: break
+        if (tail.range.first == 0 || !VERSION.containsMatchIn(tail.value)) break
+        title = title.substring(0, tail.range.first)
+    }
+    val artist = track.artists.firstOrNull()?.name?.takeIf { it.isNotBlank() } ?: track.artist
+    return if (title == track.title && artist == track.artist) null else track.copy(title = title, artist = artist)
 }
 
 /** Timed lyrics from the mobile reply, or plain text from either reply. */

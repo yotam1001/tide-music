@@ -51,6 +51,22 @@ class FlowTest {
         assertEquals(emptyList(), fake.player.calls)
     }
 
+    @Test fun closingTheStarCardIsForGood() = flow { fake ->
+        ui.askStar(); waitForIdle()
+        press("Close and never show this again")
+        assertFalse(ui.askingStar); assertTrue(fake.settings.settings.value.starAnswered)
+        assertTrue("won't ask again" in ui.message!!.text)
+        assertTrue(fake.platform.calls.isEmpty())
+    }
+
+    @Test fun theTabHighlightCanBeDragged() = flow {
+        // Slowly, so that it is where it stops that counts and not how hard it was thrown.
+        onNodeWithContentDescription("Home").performTouchInput { down(center); repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(width * .15f, 0f)); advanceEventTime(30) }; advanceEventTime(300); up() }; waitForIdle()
+        assertTrue(ui.tab == tide.ui.state.Tab.Library || ui.tab == tide.ui.state.Tab.Jams, "ended on ${ui.tab}")
+        onNodeWithContentDescription("Search").performClick(); waitForIdle()
+        assertEquals(tide.ui.state.Tab.Search, ui.tab)
+    }
+
     @Test fun swipingTheCoverSkips() = flow(start = { playerOpen = true }) { fake ->
         onNodeWithContentDescription("Cover of Low Season").performTouchInput { swipeLeft() }; waitForIdle()
         assertEquals(listOf("jumpTo 1"), fake.player.calls)

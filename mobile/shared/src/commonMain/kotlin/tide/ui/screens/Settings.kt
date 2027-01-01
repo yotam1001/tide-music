@@ -203,7 +203,7 @@ fun LookSettingsScreen() {
         }
         Spacer(Modifier.height(20.dp))
         Group(null) {
-            SwitchRow("Tint from artwork", "Every page takes a little colour from the song that's playing", s.tintFromArtwork) { on -> store.update { it.copy(tintFromArtwork = on) } }
+            SwitchRow("Match the song's colours", "Home, Search, Library and the buttons take on the colours of the cover that's playing. Off, they keep Tide's own.", s.tintFromArtwork) { on -> store.update { it.copy(tintFromArtwork = on) } }
             SwitchRow("Animations", null, s.animations) { on -> store.update { it.copy(animations = on) } }
         }
     }

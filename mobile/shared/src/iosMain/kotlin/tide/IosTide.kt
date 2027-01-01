@@ -54,7 +54,8 @@ class IosTide {
     private val music = YouTubeMusicService(http, session) { settings.settings.value.externalLyrics }
     private val network = NetworkWatch()
     private val downloads = IosDownloads(resolver, settings, network)
-    private val engine = JamEngine(IosAudioEngine(resolver, network, downloads::localAudio), scope)
+    private val audio = IosAudioEngine(resolver, network, downloads::localAudio)
+    private val engine = JamEngine(audio, scope)
     private val queue = TidePlayerController(engine, music, settings, FileQueueStorage(files, support / "player", scope), scope, clock)
     // Jams talk to a relay, so they get a client that has never seen an account.
     private val jams = JamController(plainClient(), queue, engine, scope, session)
@@ -73,6 +74,10 @@ class IosTide {
         // Another person's queue must not keep playing after sign-out.
         scope.launch {
             session.account.map { it != null }.distinctUntilChanged().drop(1).collect { signedIn -> if (!signedIn) jams.player.stop() }
+        }
+        // A parked or restored song stays on the lock screen, where play brings it back.
+        scope.launch {
+            jams.player.state.map { it.current to it.engine.positionMs }.distinctUntilChanged().collect { (track, at) -> audio.rest(track, at) }
         }
         NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) { jams.onForeground() }
     }

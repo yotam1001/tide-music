@@ -125,6 +125,8 @@ class RenderTest {
         all.forEach { render("queue", it, place = open(PlayerPanel.Queue)) }
         val hebrew = { Fake(player = FakePlayer((0..5).map { Songs.hebrew(it) })) }
         render("player", rtl, hebrew(), open(PlayerPanel.Art)); render("lyrics", rtl, hebrew(), open(PlayerPanel.Lyrics)); render("queue", rtl, hebrew(), open(PlayerPanel.Queue))
+        for (timed in listOf("word", "line", "none")) render("lyrics-moving-$timed", dark, Fake(FakeMusic(timed = timed), settings = Settings()), open(PlayerPanel.Lyrics))
+        render("lyrics-moving", rtl, Fake(settings = Settings(), player = FakePlayer((0..5).map { Songs.hebrew(it) })), open(PlayerPanel.Lyrics))
         render("lyrics-none", dark, Fake(FakeMusic(empty = true)), open(PlayerPanel.Lyrics))
     }
 
@@ -141,6 +143,7 @@ class RenderTest {
         render("sleep", dark) { playerOpen = true; sheet = Sheet.Sleep }
         render("speed", dark) { playerOpen = true; sheet = Sheet.Speed }
         render("accounts", dark) { sheet = Sheet.Accounts }
+        for (look in listOf(dark, light, large)) render("star", look) { askStar() }
         render("toast", dark) { say("Created Rainy desk", "Open") }
     }
 

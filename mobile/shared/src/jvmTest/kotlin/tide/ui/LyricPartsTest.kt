@@ -29,6 +29,20 @@ class LyricPartsTest {
         assertEquals(listOf(4, 3), parts.map { it.words.size })
     }
 
+    @Test fun longSilencesGetALineOfTheirOwn() {
+        val lines = listOf(LyricLine("one", 9000, 11_000), LyricLine("two", 12_000, 14_000), LyricLine("three", 20_000, 22_000)).withPauses()
+        assertEquals(listOf("", "one", "two", "", "three"), lines.map { it.text })
+        assertEquals(listOf(0L to 9000L, 14_000L to 20_000L), lines.filter { it.text.isEmpty() }.map { it.startMs to it.endMs })
+        assertEquals(1, listOf(LyricLine("one", 900, null)).withPauses().size)
+    }
+
+    @Test fun lightRunsThroughAWholeLineEarlyAndInOrder() {
+        val words = sweep(LyricLine("hold me while the evening falls", 10_000, 14_000), 15_000)
+        assertEquals(6, words.size)
+        assertEquals(10_000L, words.first().startMs)
+        assertTrue(words.zipWithNext().all { (a, b) -> a.startMs < b.startMs } && words.last().endMs < 12_000)
+    }
+
     @Test fun everyWordSurvivesInAnyLanguage() {
         for (text in listOf("שמעתי אותך מזמזמת מעבר לקיר כל הלילה", "averyveryverylongsinglewordindeed and more", "a b c d e f g h i j k l m n o p q r s t"))
             assertEquals(text, splitLine(LyricLine(text, 0), null, short).joinToString(" ") { it.text })

@@ -19,7 +19,3 @@ internal fun NSError?.toMusicError(what: String): MusicError {
 }
 
 internal fun Throwable.toMusicError(what: String): MusicError = this as? MusicError ?: MusicError.Unexpected(what)
-
-/** Asking again at once cannot help with these, and would only add requests. */
-internal val Throwable.isFinal: Boolean
-    get() = this is MusicError && this !is MusicError.Unexpected

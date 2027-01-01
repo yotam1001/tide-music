@@ -132,9 +132,9 @@ class IosAudioEngine(
     private val sessionObservers = mutableListOf<Any>()
 
     private val nowPlaying = NowPlaying(
-        onPlay = ::play,
+        onPlay = ::playFromOutside,
         onPause = ::pause,
-        onToggle = { if (wanted) pause() else play() },
+        onToggle = { if (wanted) pause() else playFromOutside() },
         onNext = { emit(EngineEvent.SkipNext) },
         onPrevious = { emit(EngineEvent.SkipPrevious) },
         onSeek = ::seekTo,
@@ -212,8 +212,9 @@ class IosAudioEngine(
         publish()
     }
 
+    /** Stays on the lock screen, paused, until [rest] says otherwise. */
     override fun stop() = onMain {
-        wanted = false
+        halt()
         resumeAfterInterruption = false
         endFade()
         clearNext()
@@ -221,7 +222,6 @@ class IosAudioEngine(
         current = null
         ticker?.cancel()
         mutableState.value = EngineState()
-        nowPlaying.clear()
         awake.hold(false)
         AVAudioSession.sharedInstance()
             .setActive(false, AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation, null)
@@ -242,6 +242,20 @@ class IosAudioEngine(
         master = volume.coerceIn(0f, 1f)
         applyVolume()
     }
+
+    /**
+     * What the lock screen shows while nothing is loaded: the song play would continue, or nothing
+     * once the queue is empty. Ignored while a song is loaded.
+     */
+    fun rest(track: Track?, positionMs: Long) = onMain {
+        if (current != null) return@onMain
+        if (track == null) return@onMain nowPlaying.clear()
+        nowPlaying.show(track)
+        nowPlaying.update(EngineState(track.videoId, positionMs = positionMs, durationMs = (track.durationSeconds ?: 0) * 1000L), settings.speed)
+    }
+
+    /** Play from the lock screen, headset or car. With nothing loaded, only the queue knows what to play. */
+    internal fun playFromOutside() = onMain { if (current == null) emit(EngineEvent.Play) else play() }
 
     /** Lets go of everything. Only tests need it: the app keeps one engine for its lifetime. */
     internal fun close() {
@@ -267,7 +281,9 @@ class IosAudioEngine(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                if (e.isFinal) giveUp(song, e) else retry(song, e)
+                // No address at all: asking again at once would only add requests. A new one is for
+                // addresses that were given but would not play.
+                giveUp(song, e)
             }
         }
         keepTicking()

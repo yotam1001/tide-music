@@ -83,6 +83,24 @@ class LyricsTest {
         assertEquals("200", outside[0].request.url.parameters["duration"])
     }
 
+    @Test fun aRemixFindsTheWordsFiledUnderThePlainTitle() = runTest {
+        fun plain(title: String, artist: String = "A") = unversioned(track.copy(title = title, artist = artist, artists = emptyList()))?.title
+        assertEquals("(I Just) Died In Your Arms", plain("(I Just) Died In Your Arms (Extended Remix)"))
+        assertEquals("Song", plain("Song (feat. B) [2011 Remaster]"))
+        assertEquals("Song", plain("Song - Remastered 2011"))
+        assertNull(plain("(I Just) Died In Your Arms"))
+        assertNull(plain("Hallelujah (Amen)"))
+        val server = FakeServer {
+            when {
+                it.host != "lrclib.net" -> json("""{}""")
+                it.url.contains("/get") -> json("{}", 404)
+                else -> json("[${record(title = "Tune", duration = "204")},${record(title = "Tune", duration = "200.6")}]")
+            }
+        }
+        val service = YouTubeMusicService(server.client, FakeSession(false)) { true }
+        assertNotNull(service.lyrics(track.copy(title = "Tune (Extended Remix)")))
+    }
+
     @Test fun lrclibIsOptionalAndRespectsItsLimit() = runTest {
         val server = FakeServer { if (it.host == "lrclib.net") json("", 429, "Retry-After" to "100") else json("{}") }
         val service = YouTubeMusicService(server.client, FakeSession(false)) { true }

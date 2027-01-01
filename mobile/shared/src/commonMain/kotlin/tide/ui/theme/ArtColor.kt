@@ -10,6 +10,9 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -157,6 +160,25 @@ private fun fromOklab(lightness: Double, a: Double, b: Double): Color {
         gamma(-1.2684380046 * l + 2.6097574011 * m - .3413193965 * s),
         gamma(-.0041960863 * l - .7034186147 * m + 1.7076147010 * s),
     )
+}
+
+/** What the lyrics page is lit by: a cover out of focus, whole and as a disc that fades to nothing, and how bright it is. */
+class Pool(val sheet: ImageBitmap, val disc: ImageBitmap, val bright: Float)
+
+suspend fun pool(loader: ImageLoader, context: PlatformContext, url: String): Pool? {
+    val soft = softArt(loader, context, url) ?: return null
+    return withContext(artWork) {
+        val side = 96
+        fun copy(round: Boolean) = ImageBitmap(side, side).also { bitmap ->
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(side.toFloat(), side.toFloat())) {
+                drawImage(soft, dstSize = IntSize(side, side), filterQuality = FilterQuality.High)
+                if (round) drawRect(Brush.radialGradient(0f to Color.Black, .35f to Color.Black.copy(alpha = .86f), .72f to Color.Black.copy(alpha = .30f), 1f to Color.Transparent, radius = side / 2f), blendMode = BlendMode.DstIn)
+            }
+        }
+        val map = soft.toPixelMap()
+        val bright = (0 until SOFT * SOFT).map { map[it % SOFT, it / SOFT] }.map { .2126f * it.red + .7152f * it.green + .0722f * it.blue }.average().toFloat()
+        Pool(copy(false), copy(true), bright)
+    }
 }
 
 private const val TALL = 56

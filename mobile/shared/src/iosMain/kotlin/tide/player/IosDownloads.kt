@@ -22,7 +22,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.builtins.ListSerializer
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -79,8 +79,7 @@ class IosDownloads(
     private class HttpFailure(status: Long) : Exception("Download refused ($status)")
 
     private val files = FileSystem.SYSTEM
-    private val manifest = directory / "downloads.json"
-    private val json = Json { ignoreUnknownKeys = true }
+    private val manifest = JsonFile(files, directory / "downloads.json", ListSerializer(Entry.serializer()))
     /** One at a time, so the list and its file never race. */
     private val single = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + single)
@@ -102,10 +101,10 @@ class IosDownloads(
     override val items: StateFlow<List<Download>> = mutableItems.asStateFlow()
 
     init {
-        files.createDirectories(directory)
+        attempt { files.createDirectories(directory) }
         NSURL.fileURLWithPath(directory.toString(), isDirectory = true)
             .setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
-        entries = read().map { entry ->
+        entries = manifest.read().orEmpty().map { entry ->
             val whole = files.exists(song(entry.track.videoId))
             when {
                 entry.status == DownloadStatus.Done && whole -> entry
@@ -150,15 +149,15 @@ class IosDownloads(
             videoIds.forEach { id ->
                 // Re-added while its job was stopping: those files are wanted again.
                 if (entries.any { it.track.videoId == id }) return@forEach
-                files.delete(song(id), mustExist = false)
-                files.delete(part(id), mustExist = false)
+                attempt { files.delete(song(id), mustExist = false) }
+                attempt { files.delete(part(id), mustExist = false) }
             }
         }
     }
 
     /** AVPlayer keeps its stream buffer to itself and drops it after each song: no cache to count. */
     override suspend fun usage(): Pair<Long, Long> = withContext(single) {
-        files.list(directory).sumOf { files.metadataOrNull(it)?.size ?: 0 } to 0L
+        files.listOrNull(directory).orEmpty().sumOf { files.metadataOrNull(it)?.size ?: 0 } to 0L
     }
 
     override suspend fun clearCache() = Unit
@@ -273,6 +272,7 @@ class IosDownloads(
                 when {
                     !waiting.isActive -> Unit
                     error != null -> waiting.resumeWithException(error.toMusicError("Download failed"))
+                    status == 429L -> waiting.resumeWithException(MusicError.RateLimited(null))
                     status == 206L && range != null -> waiting.resume(Piece(status, range[1].toLong(), range[2].toLong(), body))
                     // No ranges here: this is the whole song, which only helps from the start.
                     status == 200L && from == 0L -> waiting.resume(Piece(status, 0, body.size.toLong(), body))
@@ -291,19 +291,15 @@ class IosDownloads(
         if (new != entries) save(new)
     }
 
+    /** A full disk refuses the file. The list goes on in memory, and the next change tries again. */
     private fun save(new: List<Entry>) {
         entries = new
         show()
-        val temporary = directory / "downloads.json.new"
-        files.write(temporary) { writeUtf8(json.encodeToString(new)) }
-        files.atomicMove(temporary, manifest)
+        manifest.write(new)
     }
 
-    private fun read(): List<Entry> = try {
-        if (files.exists(manifest)) json.decodeFromString(files.read(manifest) { readUtf8() }) else emptyList()
-    } catch (e: Exception) {
-        emptyList()
-    }
+    /** For disk work outside a download: an exception there would end the app. */
+    private inline fun attempt(work: () -> Unit) { try { work() } catch (_: Exception) { } }
 
     private fun show() {
         mutableItems.value = entries.map { entry ->
