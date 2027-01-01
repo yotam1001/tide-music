@@ -37,7 +37,8 @@ class MainActivity : ComponentActivity() {
                 val bars = if (light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT) else SystemBarStyle.dark(Color.TRANSPARENT)
                 enableEdgeToEdge(bars, bars)
             }
-            TideApp(graph)
+            val incoming by tide.incoming.collectAsState()
+            TideApp(graph, incoming, tide::opened)
         }
         // Playback controls show without it; only download progress needs it, so ask at the first download.
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 &&

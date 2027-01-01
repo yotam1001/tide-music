@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import tide.data.MusicService
 import tide.data.Ratings
 import tide.data.SessionStore
+import tide.data.Updates
 import tide.jam.JamController
 import tide.model.ArtistRef
 import tide.model.Card
@@ -37,6 +38,11 @@ data class Settings(
     val pins: Map<String, List<Card>> = emptyMap(),
     /** Artists that radio and Autoplay leave out. What the listener chooses still plays. */
     val blockedArtists: List<ArtistRef> = emptyList(),
+    /** Asks GitHub once a day whether there is a newer Tide. */
+    val checkForUpdates: Boolean = true,
+    val updateCheckedMs: Long = 0,
+    /** The newer version found last. */
+    val updateFound: String = "",
     /** How often Tide has been started, counted until it has asked for a star. */
     val launches: Int = 0,
     /** When Tide was first opened, for the same question. */
@@ -78,4 +84,6 @@ class AppGraph(
     val jams: JamController? = null,
     /** What the account thinks of the songs seen so far, shared with the notification and the car. */
     val ratings: Ratings = Ratings(),
+    /** Null where the app is kept up to date some other way. */
+    val updates: Updates? = null,
 )

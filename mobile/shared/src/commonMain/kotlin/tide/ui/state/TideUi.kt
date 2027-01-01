@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import tide.AppGraph
 import tide.data.MusicError
 import tide.data.without
+import tide.data.LinkTarget
 import tide.ui.theme.stableSeed
 import tide.model.*
 import tide.player.PlayerState
@@ -311,6 +312,35 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     private fun ArtistRef.same(other: ArtistRef) = if (id.isNotEmpty() && other.id.isNotEmpty()) id == other.id else name.equals(other.name, true)
 
+    // Links.
+
+    /** Shows what a link from another app leads to. A song plays at once: that is what sharing one is for. */
+    fun follow(target: LinkTarget) {
+        sheet = null
+        when (target) {
+            is LinkTarget.Song -> act("Couldn't play the song") {
+                val track = music.song(target.videoId) ?: throw MusicError.Unavailable("This song isn't available")
+                playSong(track); playerOpen = true
+            }
+            is LinkTarget.Playlist -> open(Route.Playlist(Card(CardKind.Playlist, target.id, "Playlist")))
+            is LinkTarget.Album -> open(Route.Album(Card(CardKind.Album, target.id, "Album")))
+            is LinkTarget.Artist -> open(Route.Artist(Card(CardKind.Artist, target.id, "Artist")))
+        }
+    }
+
+    // A newer Tide.
+
+    private suspend fun lookForUpdate() {
+        val updates = graph.updates ?: return
+        val settings = graph.settings.settings.value
+        if (!settings.checkForUpdates || clock.now() - settings.updateCheckedMs < UPDATE_EVERY_MS) return
+        // The first page matters more.
+        delay(20_000)
+        val found = updates.newerThan(graph.platform.versionName)
+        graph.settings.update { it.copy(updateCheckedMs = clock.now(), updateFound = found?.version.orEmpty()) }
+        if (found != null) say("Tide ${found.version} is out", "See it") { graph.platform.openUrl(found.page) }
+    }
+
     // The one thing Tide asks for.
 
     var askingStar by mutableStateOf(false); private set
@@ -328,6 +358,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
             if (starDue(graph.settings.settings.value, clock.now())) scope.launch { delay(STAR_DELAY_MS); askStar() }
         }
         scope.launch { graph.ratings.values.collect { ratings = it } }
+        scope.launch { lookForUpdate() }
         // A different listener means different pages.
         scope.launch {
             graph.session.account.map { it?.let { a -> a.index to (a.pageId ?: a.handle) } }.distinctUntilChanged().drop(1).collect {
@@ -366,6 +397,7 @@ internal fun starDue(settings: tide.Settings, now: Long) =
     !settings.starAnswered && settings.launches >= STAR_AFTER_LAUNCHES && settings.firstOpenedMs > 0 && now - settings.firstOpenedMs >= STAR_AFTER_MS
 
 private const val MAX_PINS = 8
+private const val UPDATE_EVERY_MS = 24 * 60 * 60_000L
 
 class LyricsResult(val lyrics: Lyrics?)
 

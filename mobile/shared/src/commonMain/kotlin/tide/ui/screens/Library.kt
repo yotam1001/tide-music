@@ -180,7 +180,7 @@ private fun LazyListScope.downloads(ui: TideUi, items: List<Download>, current: 
         val done = item.status == DownloadStatus.Done
         SongRow(
             track, track.videoId == current, playing, Modifier.animateItem(), downloaded = done,
-            detail = when (item.status) { DownloadStatus.Done -> track.artist; DownloadStatus.Queued -> "Waiting to download"; DownloadStatus.Downloading -> "Downloading, ${(item.progress * 100).toInt()}%"; DownloadStatus.Failed -> "Didn't download" },
+            detail = when (item.status) { DownloadStatus.Done -> track.artist; DownloadStatus.Queued -> "Waiting to download"; DownloadStatus.Downloading -> "Downloading, ${(item.progress * 100).toInt()}%"; DownloadStatus.Failed -> item.reason ?: "Didn't download" },
             trailing = when (item.status) {
                 DownloadStatus.Done -> null
                 DownloadStatus.Failed -> ({ IconAction(Icons.Refresh, "Try ${track.title} again") { ui.graph.downloads.add(listOf(track)) }; IconAction(Icons.Close, "Remove ${track.title}") { ui.graph.downloads.remove(setOf(track.videoId)) } })

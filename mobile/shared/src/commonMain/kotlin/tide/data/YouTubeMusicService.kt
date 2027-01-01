@@ -378,6 +378,11 @@ class YouTubeMusicService(
         return Watch(items, lyrics)
     }
 
+    override suspend fun song(videoId: String): Track? {
+        val id = videoId(videoId) ?: return null
+        return watch(id).items.firstOrNull { it.track.videoId == id }?.track
+    }
+
     override suspend fun radio(videoId: String): List<Track> {
         val seed = videoId(videoId) ?: return emptyList()
         return pickTracks(watch(seed, radio = true, atLeast = MAX_RADIO).items, seed).without(blocked())

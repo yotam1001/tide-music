@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
+import tide.data.Updates
 import tide.data.AccountSession
 import tide.data.LinkTarget
 import tide.data.LyricsStore
@@ -52,7 +53,7 @@ class AndroidTide(context: Context) {
     // Jams talk to a relay, so they get a client that has never seen an account.
     val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), lyrics, scope, Ratings())
 
-    val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings)
+    val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings, Updates(HttpClient(OkHttp)))
 
     private val _incoming = MutableStateFlow<LinkTarget?>(null)
     /** What a link from another app leads to, until [opened] says that it is on the screen. */

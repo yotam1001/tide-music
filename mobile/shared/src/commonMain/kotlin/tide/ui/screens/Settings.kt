@@ -267,6 +267,11 @@ fun AboutScreen() {
         }
         Group(null) {
             LinkRow("Source code", "github.com/yotam1001/tide-music") { platform.openUrl("https://github.com/yotam1001/tide-music") }
+            if (ui.graph.updates != null) {
+                val s by ui.graph.settings.settings.collectAsState()
+                if (s.updateFound.isNotEmpty() && s.updateFound != platform.versionName) LinkRow("Get Tide ${s.updateFound}", "A newer version is ready on GitHub") { platform.openUrl("$SOURCE_URL/releases/tag/phone-v${s.updateFound}") }
+                SwitchRow("Check for updates", "Asks GitHub once a day, and says nothing about you", s.checkForUpdates) { on -> ui.graph.settings.update { it.copy(checkForUpdates = on) } }
+            }
             // Only what a report always needs. The listener sees it, and sends it or not.
             LinkRow("Report a problem", "Opens GitHub with your Tide and system version filled in") {
                 platform.openUrl("$SOURCE_URL/issues/new?body=" + "Tide ${platform.versionName} for phones, ${platform.system}\n\nWhat happened, and what did you do just before?\n\n".encodeURLParameter())
