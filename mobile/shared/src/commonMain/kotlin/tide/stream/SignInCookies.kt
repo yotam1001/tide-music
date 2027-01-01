@@ -18,6 +18,9 @@ fun signedInCookies(pasted: String): String? {
 fun hasSession(cookieHeader: String?): Boolean =
     cookieHeader.orEmpty().split(';').any { it.trim().startsWith("__Secure-3PAPISID=") }
 
+/** Hosts whose links YouTube's own phone apps claim. */
+fun opensYouTubeApp(host: String?): Boolean = host?.lowercase() in setOf("music.youtube.com", "www.youtube.com", "m.youtube.com", "youtube.com", "youtu.be")
+
 /** Google shows such a page when it won't accept a password in an app's window. */
 fun isRefusedByGoogle(url: String): Boolean =
     url.startsWith("https://accounts.google.") && ("/rejected" in url.substringBefore('?') || "disallowed_useragent" in url)

@@ -10,12 +10,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSHTTPCookie
 import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSURL
+import platform.Foundation.HTTPMethod
 import platform.Foundation.NSURLRequest
 import platform.UIKit.NSLineBreakByTruncatingHead
 import platform.UIKit.UIAlertAction
@@ -51,7 +53,10 @@ import tide.stream.SIGN_IN_REFUSED_TEXT
 import tide.stream.SIGN_IN_URL
 import tide.stream.hasSession
 import tide.stream.isRefusedByGoogle
+import tide.stream.opensYouTubeApp
 import tide.stream.signedInCookies
+
+private const val MUSIC_HOST = "music.youtube.com"
 
 /** Opens Google's own sign-in page over [presenter]. True once [session] adopted the account; false when cancelled. */
 suspend fun signIn(presenter: UIViewController, session: SessionStore): Boolean = withContext(Dispatchers.Main) {
@@ -157,6 +162,9 @@ private class LoginController(private val session: SessionStore) : UIViewControl
     }
 
     private inner class Navigation : NSObject(), WKNavigationDelegateProtocol {
+        /** The address Tide itself is opening, which is let through. */
+        private var opened: String? = null
+
         /** A school or company may sign in on its own site, so any secure page is allowed and its host shown. */
         override fun webView(
             webView: WKWebView,
@@ -165,6 +173,19 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         ) {
             val scheme = decidePolicyForNavigationAction.request.URL?.scheme
             val inFrame = decidePolicyForNavigationAction.targetFrame?.mainFrame == false
+            val request = decidePolicyForNavigationAction.request
+            val address = request.URL?.absoluteString
+            // A phone with YouTube's own apps hands these links to them, and Google's page then waits here for ever.
+            // Only links followed by the page are handed over, so the same address is opened by Tide instead.
+            if (!inFrame && scheme == "https" && address != null && request.HTTPMethod.orEmpty() in setOf("", "GET") && opensYouTubeApp(request.URL?.host)) {
+                if (address == opened) opened = null
+                else {
+                    opened = address
+                    decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
+                    request.URL?.let { webView.loadRequest(NSURLRequest(it)) }
+                    return
+                }
+            }
             decisionHandler(
                 if (scheme == "https" || inFrame) WKNavigationActionPolicy.WKNavigationActionPolicyAllow
                 else WKNavigationActionPolicy.WKNavigationActionPolicyCancel,
@@ -174,6 +195,10 @@ private class LoginController(private val session: SessionStore) : UIViewControl
         @ObjCSignatureOverride
         override fun webView(webView: WKWebView, didCommitNavigation: WKNavigation?) {
             showHost(webView.URL?.host.orEmpty())
+            // YouTube Music is a heavy page and may take long to finish, but its cookies are there from the start.
+            if (webView.URL?.host == MUSIC_HOST) scope.launch {
+                repeat(20) { delay(700); if (webView !== web || webView.URL?.host != MUSIC_HOST) return@launch; take(webView) }
+            }
         }
 
         @ObjCSignatureOverride
@@ -182,12 +207,12 @@ private class LoginController(private val session: SessionStore) : UIViewControl
             if (isRefusedByGoogle(address.absoluteString.orEmpty())) {
                 closePage()
                 explain(SIGN_IN_REFUSED_TEXT)
-            } else if (address.scheme == "https" && address.host == "music.youtube.com") {
-                scope.launch {
-                    val cookies = cookies(webView)
-                    if (webView === web && hasSession(cookies)) adopt(cookies, userAgent ?: DESKTOP_USER_AGENT)
-                }
-            }
+            } else if (address.scheme == "https" && address.host == MUSIC_HOST) scope.launch { take(webView) }
+        }
+
+        private suspend fun take(webView: WKWebView) {
+            val cookies = cookies(webView)
+            if (webView === web && hasSession(cookies)) adopt(cookies, userAgent ?: DESKTOP_USER_AGENT)
         }
 
         override fun webViewWebContentProcessDidTerminate(webView: WKWebView) {
