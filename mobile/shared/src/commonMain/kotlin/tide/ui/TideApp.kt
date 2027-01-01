@@ -1,6 +1,9 @@
 package tide.ui
 
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import tide.ui.theme.Grain
+import tide.ui.theme.artWork
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.layout
@@ -111,6 +114,8 @@ private fun Shell(ui: TideUi, playing: Boolean) {
     LaunchedEffect(ui.place) { ui.savedPlace().let { (tab, stack) -> saved = Json.encodeToString(Place(tab, stack)) } }
     BackHandler(ui.canGoBack) { ui.back() }
 
+    // Made once here rather than inside the first frame that needs it, but only when Compose can draw.
+    LaunchedEffect(Unit) { withContext(artWork) { Grain } }
     val expansion = remember { Animatable(if (ui.playerOpen) 1f else 0f) }
     val insets = screenInsets()
     val direction = LocalLayoutDirection.current

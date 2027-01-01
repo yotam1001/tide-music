@@ -12,14 +12,19 @@ permissions:
   contents: read
 jobs:
   test:
-    # The screens take as long as all the rest, so the two run side by side.
+    # Drawing the screens takes longer than all the rest, so they are shared out.
     name: Shared ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { part: tests, only: "-Prenders=no" }
-          - { part: screens, only: "-Prenders=only" }
+          - { part: screens-lyrics, only: "-Prenders=only", screens: "^lyrics" }
+          - { part: screens-player, only: "-Prenders=only", screens: "^(player|queue|opening)" }
+          - { part: screens-pages, only: "-Prenders=only", screens: "^(home|explore|suggestions|results|jams|library|mood|star)" }
+          - { part: screens-other, only: "-Prenders=only", screens: "^(?!lyrics|player|queue|opening|home|explore|suggestions|results|jams|library|mood|star)" }
+    env:
+      TIDE_RENDER: ${{ matrix.screens || '.' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

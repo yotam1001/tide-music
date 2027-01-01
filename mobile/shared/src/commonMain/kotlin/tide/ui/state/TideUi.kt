@@ -1,7 +1,5 @@
 package tide.ui.state
 
-import tide.ui.theme.artWork
-import tide.ui.theme.Grain
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -309,8 +307,6 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
             }
         }
         scope.launch { currentId.collect { it?.let(::learnRating) } }
-        // Made once here rather than inside the first frame that needs it.
-        scope.launch(artWork) { Grain }
         scope.launch {
             now.map { it.error }.distinctUntilChanged().collect { reason ->
                 if (reason == null) return@collect
