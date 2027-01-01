@@ -303,7 +303,9 @@ class ProviderTests(unittest.TestCase):
                   "artists": [{"name": name} for name in names]}
                  for index, (category, result, title, names) in enumerate(rows)]
         client.search.return_value = items
-        cards = run(client, {"action": "search", "kind": kind, "query": query})["cards"]
+        # Reading the next page's token needs ytmusicapi, which some CI jobs lack.
+        with patch("youtube_music.next_search_token", return_value=None):
+            cards = run(client, {"action": "search", "kind": kind, "query": query})["cards"]
         self.assertEqual(len(cards), len(rows))
         return [(card["title"], card["subtitle"], card["shelf"]) for card in cards]
 
