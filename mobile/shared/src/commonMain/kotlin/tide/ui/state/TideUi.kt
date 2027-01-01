@@ -74,20 +74,36 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     var topRequests by mutableStateOf(0); private set
 
     fun select(next: Tab) {
+        chosen = null
         if (tab == next) { if (depth > 1) stacks.getValue(tab).let { it.removeRange(1, it.size) } else topRequests++ }
         tab = next
     }
 
     fun open(route: Route) {
-        sheet = null; playerOpen = false
+        sheet = null; playerOpen = false; chosen = null
         if (this.route.key != route.key) stacks.getValue(tab).add(route)
     }
 
-    val canGoBack get() = sheet != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
+    // Several songs at once.
+
+    /** The chosen songs in the order they were chosen; null while rows play what is tapped. */
+    var chosen by mutableStateOf<List<Track>?>(null); private set
+    fun choose(track: Track) {
+        val now = chosen.orEmpty()
+        val without = now.filter { it.videoId != track.videoId }
+        // Letting go of the last one ends it, as in every list a phone has.
+        chosen = (if (without.size < now.size) without else now + track).ifEmpty { null }
+    }
+    fun stopChoosing() { chosen = null }
+    /** Takes the chosen songs and ends the choosing. */
+    fun withChosen(then: (List<Track>) -> Unit) { val songs = chosen ?: return; chosen = null; then(songs) }
+
+    val canGoBack get() = chosen != null || sheet != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
 
     fun back(): Boolean {
         when {
             sheet != null -> sheet = null
+            chosen != null && !playerOpen -> chosen = null
             playerOpen && panel != PlayerPanel.Art -> panel = PlayerPanel.Art
             playerOpen -> playerOpen = false
             depth > 1 -> stacks.getValue(tab).removeAt(depth - 1)

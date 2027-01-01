@@ -99,6 +99,25 @@ class FlowTest {
         ui.block(artist, false); assertFalse(ui.isBlocked(artist))
     }
 
+    @Test fun severalSongsAreChosenAndQueuedTogether() = flow(start = { select(Tab.Library); library.section = tide.ui.state.LibrarySection.Songs }) { fake ->
+        val first = ui.library.songs.items[0]; val second = ui.library.songs.items[1]
+        ui.choose(first); waitForIdle()
+        tap(second.title)
+        assertEquals(listOf(first.videoId, second.videoId), ui.chosen?.map { it.videoId })
+        assertTrue(fake.player.calls.isEmpty(), "Choosing must not play: ${fake.player.calls}")
+        press("Add to queue")
+        assertNull(ui.chosen); assertTrue(fake.player.calls.single().startsWith("addToQueue"), fake.player.calls.toString())
+        ui.choose(first); assertTrue(ui.back()); assertNull(ui.chosen)
+    }
+
+    @Test fun downloadsAreArranged() {
+        val items = (0..5).map { tide.player.Download(Songs.track(it), tide.player.DownloadStatus.Done, 1f) }
+        assertEquals(items.asReversed(), tide.ui.state.arranged(items, tide.ui.state.DownloadOrder.Recent).single().second)
+        for (by in tide.ui.state.DownloadOrder.entries) assertEquals(items.toSet(), tide.ui.state.arranged(items, by).flatMap { it.second }.toSet())
+        val artists = tide.ui.state.arranged(items, tide.ui.state.DownloadOrder.Artist).map { it.first }
+        assertEquals(artists.sortedBy { it.lowercase() }, artists); assertEquals(artists.distinct(), artists)
+    }
+
     @Test fun aPastedLinkOpensWhatItLeadsTo() = flow { _ ->
         ui.search.submit("https://music.youtube.com/browse/MPREb_abcdefghijk"); waitForIdle()
         assertTrue(ui.route is tide.ui.state.Route.Album, "${ui.route}")

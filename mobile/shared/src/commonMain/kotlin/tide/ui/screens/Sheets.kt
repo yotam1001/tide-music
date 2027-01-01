@@ -63,6 +63,7 @@ private fun SongMenu(track: Track, from: SongOrigin) {
     }
     MenuRow(Icons.Radio, "Start song radio") { run { ui.player.playRadio(track); ui.say("Starting radio") } }
     MenuRow(Icons.AddToPlaylist, "Add to playlist") { ui.sheet = Sheet.AddToPlaylist(listOf(track)) }
+    if (from != SongOrigin.Player && from !is SongOrigin.Queue) MenuRow(Icons.Check, "Select songs") { run { ui.choose(track) } }
     when (saved?.status) {
         DownloadStatus.Done -> MenuRow(Icons.Downloaded, "Remove download", tint = c.accentInk) { run { ui.graph.downloads.remove(setOf(track.videoId)); ui.say("Removed from downloads") } }
         DownloadStatus.Queued, DownloadStatus.Downloading -> MenuRow(Icons.Close, "Cancel download") { run { ui.graph.downloads.remove(setOf(track.videoId)) } }

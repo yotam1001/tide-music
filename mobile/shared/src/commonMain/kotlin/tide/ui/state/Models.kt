@@ -1,5 +1,6 @@
 package tide.ui.state
 
+import tide.player.Download
 import tide.data.parseLink
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -92,6 +93,7 @@ class LibraryModel(private val ui: TideUi) {
     val artists = Pager(ui.scope, card) { ui.music.libraryArtists(it) }
     val songs = Pager(ui.scope) { ui.music.librarySongs(it) }
     val history = Loader(ui.scope) { ui.music.history() }
+    var downloadOrder by mutableStateOf(DownloadOrder.Recent)
 
     fun ensure() {
         if (ui.graph.session.account.value == null) return
@@ -119,6 +121,16 @@ class LibraryModel(private val ui: TideUi) {
         songs.reset(); history.reset()
         ensure()
     }
+}
+
+/** How downloads are laid out. */
+enum class DownloadOrder(val label: String) { Recent("Newest first"), Artist("By artist"), Album("By album") }
+
+/** Downloads under headings; one without a heading when they are only sorted. Newest is what was asked for last. */
+internal fun arranged(items: List<Download>, by: DownloadOrder): List<Pair<String, List<Download>>> = when (by) {
+    DownloadOrder.Recent -> listOf("" to items.asReversed())
+    DownloadOrder.Artist -> items.groupBy { it.track.artists.firstOrNull()?.name ?: it.track.artist }.toList().sortedBy { it.first.lowercase() }.map { (artist, songs) -> artist to songs.sortedWith(compareBy({ it.track.album.lowercase() }, { it.track.title.lowercase() })) }
+    DownloadOrder.Album -> items.groupBy { it.track.album }.toList().sortedBy { (album, _) -> album.lowercase().ifEmpty { "\uFFFF" } }.map { (album, songs) -> album.ifEmpty { "Singles and videos" } to songs }
 }
 
 enum class SortBy(val label: String) { Own("Playlist order"), Title("Title"), Artist("Artist"), Album("Album"), Length("Length") }
