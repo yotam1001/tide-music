@@ -80,8 +80,8 @@ class LocalAudio(val path: String, val loudnessGainDb: Float?)
  * Gapless songs share one AVQueuePlayer, which preloads and joins them itself. A crossfade
  * needs two songs audible at once, so the next one then gets a player of its own.
  *
- * In [state], `playing` means the listener wants sound. While `buffering` is also true the
- * position is standing still.
+ * In [state], `playing` means the listener wants sound. While `buffering` is true the song is not
+ * ready and the position is standing still.
  */
 @OptIn(ExperimentalForeignApi::class)
 class IosAudioEngine(
@@ -370,6 +370,7 @@ class IosAudioEngine(
         endFade()
         detachNext()
         detach(song)
+        song.resolving = null
         // A later play() starts over with a new address.
         song.source = null
         song.refreshed = false
@@ -541,8 +542,10 @@ class IosAudioEngine(
 
     private fun publish(onlyIfChanged: Boolean = false) {
         val song = current ?: return
-        val buffering = wanted && !song.ended &&
-            (song.item == null || song.seekTarget != null || song.player?.timeControlStatus != AVPlayerTimeControlStatusPlaying)
+        // Also true for a paused song that is still opening: a Jam waits for it before starting together.
+        val opening = if (song.item == null) song.resolving?.isActive == true else !song.ready || song.seekTarget != null
+        val buffering = !song.ended &&
+            (opening || wanted && song.player?.timeControlStatus != AVPlayerTimeControlStatusPlaying)
         val new = EngineState(song.track.videoId, wanted, buffering, song.positionMs, nowMs(), song.durationMs)
         val old = mutableState.value
         val same = old.videoId == new.videoId && old.playing == new.playing && old.buffering == new.buffering &&
@@ -550,7 +553,7 @@ class IosAudioEngine(
         if (onlyIfChanged && same && new.positionAtEpochMs - old.positionAtEpochMs < 1000) return
         mutableState.value = new
         nowPlaying.update(new, settings.speed)
-        awake.hold(buffering)
+        awake.hold(wanted && buffering)
     }
 
     private fun emit(event: EngineEvent) { mutableEvents.tryEmit(event) }

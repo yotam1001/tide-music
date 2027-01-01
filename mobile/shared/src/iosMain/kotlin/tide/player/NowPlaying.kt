@@ -39,7 +39,9 @@ internal class NowPlaying(
     onSeek: (Long) -> Unit,
 ) {
     private val info = MPNowPlayingInfoCenter.defaultCenter()
-    private val session = NSURLSession.sessionWithConfiguration(NSURLSessionConfiguration.ephemeralSessionConfiguration)
+    private val session = NSURLSession.sessionWithConfiguration(
+        NSURLSessionConfiguration.ephemeralSessionConfiguration.apply { HTTPShouldSetCookies = false; HTTPCookieStorage = null },
+    )
     private val targets = mutableListOf<Pair<MPRemoteCommand, Any>>()
     private var track: Track? = null
     private var artwork: MPMediaItemArtwork? = null

@@ -1,12 +1,19 @@
 package tide.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.uikit.ComposeUIViewControllerDelegate
+import androidx.compose.ui.uikit.LocalUIViewController
 import coil3.request.ImageRequest
 import platform.Foundation.NSCalendar
 import platform.Foundation.NSCalendarUnitHour
 import platform.Foundation.NSDate
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
+import platform.UIKit.UIStatusBarStyleLightContent
+import platform.UIKit.UIUserInterfaceStyle
+import tide.ThemeMode
 
 internal actual fun ImageRequest.Builder.readable() = this
 
@@ -14,4 +21,32 @@ internal actual fun ImageRequest.Builder.readable() = this
 
 internal actual fun localHour(): Int = NSCalendar.currentCalendar.component(NSCalendarUnitHour, NSDate()).toInt()
 
-@Composable internal actual fun DarkSystemBars(on: Boolean) = Unit
+@Composable internal actual fun DarkSystemBars(on: Boolean) {
+    val controller = LocalUIViewController.current
+    DisposableEffect(controller, on) {
+        StatusBar.overDark = on
+        controller.setNeedsStatusBarAppearanceUpdate()
+        onDispose { StatusBar.overDark = false; controller.setNeedsStatusBarAppearanceUpdate() }
+    }
+}
+
+/** White status bar text over the player, which is dark in every theme. Otherwise iOS follows [FollowTheme]. */
+@Suppress("DEPRECATION") // The suggested parent controller would need the same callback, in Swift.
+internal object StatusBar : ComposeUIViewControllerDelegate {
+    var overDark = false
+    override val preferredStatusBarStyle get() = if (overDark) UIStatusBarStyleLightContent else null
+}
+
+/** Gives the status bar, keyboard and system sheets Tide's theme when it differs from the phone's. */
+@Composable
+internal fun FollowTheme(mode: ThemeMode) {
+    val controller = LocalUIViewController.current
+    LaunchedEffect(controller, mode) {
+        controller.overrideUserInterfaceStyle = when (mode) {
+            ThemeMode.Dark -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+            ThemeMode.Light -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+            ThemeMode.System -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
+        }
+        controller.setNeedsStatusBarAppearanceUpdate()
+    }
+}
