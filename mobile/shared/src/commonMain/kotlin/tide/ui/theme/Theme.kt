@@ -1,0 +1,160 @@
+package tide.ui.theme
+
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import org.jetbrains.compose.resources.Font
+import tide.ThemeMode
+import tide.resources.Res
+import tide.resources.funnel_display_bold
+import tide.resources.funnel_sans_regular
+import tide.resources.funnel_sans_semibold
+
+/** Slint's `a.mix(b, keep)`: [keep] is how much of the receiver remains. */
+fun Color.mix(other: Color, keep: Float) = Color(
+    red * keep + other.red * (1 - keep),
+    green * keep + other.green * (1 - keep),
+    blue * keep + other.blue * (1 - keep),
+    alpha * keep + other.alpha * (1 - keep),
+)
+
+/** Tide's tokens, the same values as `ui/theme.slint` on desktop. */
+@Immutable
+class Palette(
+    val light: Boolean, val window: Color, val chrome: Color, val surface: Color, val raised: Color, val pressed: Color,
+    val outline: Color, val divider: Color, val text: Color, val muted: Color, val accent: Color, val accentInk: Color,
+    val selected: Color, val selectedInk: Color, val focus: Color, val cover: Color, val coverInk: Color, val rail: Color,
+    val scrim: Color,
+) {
+    val onAccent = Color(0xFFFFF8F6)
+    /** Text and glyphs over photographs. */
+    val onPhoto = Color(0xFFFFF8F6)
+    /** The top of a page coloured by its artwork, or by Tide's berry. */
+    fun glow(art: Color?): Color = window.mix(art ?: if (light) Color(0xFFCF7F78) else Color(0xFF9A4A6C), if (light) .74f else .60f)
+}
+
+/** [wash] tints every surface with the playing song's colour when the listener asks for it. */
+fun palette(light: Boolean, wash: Color? = null): Palette {
+    fun of(own: Long, dark: Long, bright: Long, keepDark: Float, keepLight: Float) =
+        if (wash == null) Color(own) else if (light) Color(bright).mix(wash, keepLight) else Color(dark).mix(wash, keepDark)
+    fun pick(l: Long, d: Long) = if (light) l else d
+    val text = Color(pick(0xFF392E33, 0xFFF2F0F1))
+    val muted = Color(pick(0xFF645B66, 0xFFA3A7B0))
+    return Palette(
+        light = light,
+        window = of(pick(0xFFF4EEE6, 0xFF0E1014), 0xFF0F0F10, 0xFFF1EFEC, .955f, .93f),
+        chrome = of(pick(0xFFEEE5DB, 0xFF13161B), 0xFF151516, 0xFFEBE8E4, .94f, .92f),
+        surface = of(pick(0xFFF9F4EE, 0xFF191C22), 0xFF1B1B1D, 0xFFF8F6F4, .925f, .955f),
+        raised = of(pick(0xFFF4EDE5, 0xFF1D2128), 0xFF202022, 0xFFF2EFEC, .885f, .93f),
+        pressed = of(pick(0xFFDBC9C2, 0xFF2C2730), 0xFF2D2D2F, 0xFFDAD4CF, .82f, .88f),
+        outline = of(pick(0xFFDED0C4, 0xFF2A2F38), 0xFF2E2E31, 0xFFDCD7D2, .88f, .90f),
+        divider = of(pick(0xFFE1D7CE, 0xFF22262E), 0xFF272729, 0xFFDFDBD7, .90f, .91f),
+        text = text,
+        muted = if (wash == null) muted else muted.mix(text, if (light) .42f else .55f),
+        accent = Color(pick(0xFFB45448, 0xFFC43F68)),
+        // A shade deeper than desktop's #985955 so small text keeps 4.5:1 on coloured page tops.
+        accentInk = Color(pick(0xFF8C4B46, 0xFFEC9AB4)),
+        selected = if (wash == null) Color(pick(0xFFE8D5CB, 0xFF2E2029)) else of(0, 0xFF1B1B1D, 0xFFF8F6F4, .76f, .82f),
+        selectedInk = if (wash == null) Color(pick(0xFF88463E, 0xFFF2B7C8)) else text,
+        focus = Color(pick(0xFF68465D, 0xFFE88AA6)),
+        cover = of(pick(0xFFE0D1C9, 0xFF262329), 0xFF2D2D2F, 0xFFDAD4CF, .86f, .90f),
+        coverInk = Color(pick(0xFF956A61, 0xFFC4879A)),
+        rail = Color(pick(0xFFB7A599, 0xFF3D414A)).let { if (wash == null) it else it.mix(wash, .9f) },
+        scrim = Color(pick(0x52000000, 0x8C000000)),
+    )
+}
+
+/** Placeholder art: a stable pair per title instead of a grey square. */
+val ArtGradients = listOf(
+    Color(0xFFC43F68) to Color(0xFF6A3FB5), Color(0xFF2F6FD6) to Color(0xFF45B8E0), Color(0xFFF0904A) to Color(0xFFD9475A),
+    Color(0xFF0F7F73) to Color(0xFF4CB98A), Color(0xFF8A55E0) to Color(0xFF4570DC), Color(0xFFB8667F) to Color(0xFF3A5D7C),
+)
+
+/** FNV-1a, as on desktop, so the same playlist wears the same default cover everywhere. */
+fun stableSeed(text: String): Int = text.encodeToByteArray().fold(-2128831035) { h, b -> (h xor (b.toInt() and 0xFF)) * 16777619 } and 0x7FFFFFFF
+
+@Immutable
+class Type(display: FontFamily, sans: FontFamily) {
+    private fun style(family: FontFamily, size: Int, line: Int, weight: FontWeight, tracking: TextUnit = 0.em) = TextStyle(
+        fontFamily = family, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = tracking,
+        // Hebrew and Arabic titles order themselves correctly inside an English page and the other way round.
+        textDirection = TextDirection.Content,
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+    )
+    val hero = style(display, 34, 38, FontWeight.Bold, (-.02).em)
+    val page = style(display, 29, 34, FontWeight.Bold, (-.02).em)
+    val lyric = style(display, 27, 35, FontWeight.Bold, (-.015).em)
+    val section = style(display, 21, 26, FontWeight.Bold, (-.01).em)
+    val card = style(display, 18, 23, FontWeight.Bold, (-.005).em)
+    val row = style(sans, 16, 21, FontWeight.Normal)
+    val strong = style(sans, 15, 20, FontWeight.SemiBold)
+    val body = style(sans, 15, 22, FontWeight.Normal)
+    val meta = style(sans, 14, 18, FontWeight.Normal)
+    val label = style(sans, 13, 17, FontWeight.SemiBold)
+    val tiny = style(sans, 12, 15, FontWeight.SemiBold)
+    val time = style(sans, 13, 16, FontWeight.Normal).copy(fontFeatureSettings = "tnum")
+}
+
+val LocalPalette = staticCompositionLocalOf<Palette> { error("TideTheme is missing") }
+val LocalType = staticCompositionLocalOf<Type> { error("TideTheme is missing") }
+/** False when the listener or the phone asked for less motion. */
+val LocalMotion = staticCompositionLocalOf { true }
+
+object Tide {
+    val colors: Palette @Composable @ReadOnlyComposable get() = LocalPalette.current
+    val type: Type @Composable @ReadOnlyComposable get() = LocalType.current
+    val motion: Boolean @Composable @ReadOnlyComposable get() = LocalMotion.current
+}
+
+@Composable
+fun isLight(mode: ThemeMode) = when (mode) { ThemeMode.Light -> true; ThemeMode.Dark -> false; ThemeMode.System -> !isSystemInDarkTheme() }
+
+@Composable
+fun TideTheme(light: Boolean, wash: Color? = null, motion: Boolean = true, content: @Composable () -> Unit) {
+    val colors = remember(light, wash) { palette(light, wash) }
+    val display = FontFamily(Font(Res.font.funnel_display_bold, FontWeight.Bold))
+    val sans = FontFamily(Font(Res.font.funnel_sans_regular, FontWeight.Normal), Font(Res.font.funnel_sans_semibold, FontWeight.SemiBold))
+    val type = remember(display, sans) { Type(display, sans) }
+    val scheme = remember(colors) {
+        (if (light) lightColorScheme() else darkColorScheme()).copy(
+            primary = colors.accent, onPrimary = colors.onAccent, background = colors.window, onBackground = colors.text,
+            surface = colors.surface, onSurface = colors.text, onSurfaceVariant = colors.muted, outline = colors.outline,
+            secondaryContainer = colors.selected, onSecondaryContainer = colors.selectedInk, surfaceContainerHigh = colors.raised,
+        )
+    }
+    // For the few stock parts, and screens written before this theme.
+    val stock = remember(type) {
+        Typography(
+            displaySmall = type.hero, headlineMedium = type.hero, headlineSmall = type.page, titleLarge = type.section, titleMedium = type.card, titleSmall = type.strong,
+            bodyLarge = type.body, bodyMedium = type.body, bodySmall = type.meta, labelLarge = type.strong, labelMedium = type.label, labelSmall = type.tiny,
+        )
+    }
+    MaterialTheme(colorScheme = scheme, typography = stock) {
+        CompositionLocalProvider(
+            LocalPalette provides colors, LocalType provides type, LocalMotion provides motion,
+            LocalContentColor provides colors.text, LocalTextStyle provides type.body, LocalIndication provides ripple(),
+            content = content,
+        )
+    }
+}

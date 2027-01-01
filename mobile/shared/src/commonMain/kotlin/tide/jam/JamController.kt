@@ -493,6 +493,8 @@ class JamController internal constructor(
 
         override fun playNext(tracks: List<Track>) = if (engine.following.value) suggest(tracks) else inner.playNext(tracks)
         override fun addToQueue(tracks: List<Track>) = if (engine.following.value) suggest(tracks) else inner.addToQueue(tracks)
+        /** A guest's own playlist has nothing to add to the host's queue. */
+        override fun extend(tracks: List<Track>) { if (!engine.following.value) inner.extend(tracks) }
         override fun playRadio(seed: Track) = own("Radio is off while you follow a Jam") { playRadio(seed) }
         override fun jumpTo(index: Int) = own { jumpTo(index) }
         override fun move(from: Int, to: Int) = own { move(from, to) }

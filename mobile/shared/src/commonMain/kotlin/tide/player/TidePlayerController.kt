@@ -124,6 +124,19 @@ class TidePlayerController(
         maxOf(list.indexOfLast { !it.track.recommended }, at) + 1
     }
 
+    override fun extend(tracks: List<Track>) {
+        val order = unshuffled ?: return addToQueue(tracks)
+        if (tracks.isEmpty()) return
+        val added = tracks.map { entry(it.copy(recommended = false)) }
+        unshuffled = order.inserted(order.indexOfLast { !it.track.recommended } + 1, added)
+        val end = maxOf(queue.indexOfLast { !it.track.recommended }, index) + 1
+        // Songs already coming up keep their order, so what the engine has prepared stays next.
+        val kept = minOf(index + 2, end)
+        queue = queue.subList(0, kept) + (queue.subList(kept, end) + added).shuffled(random) + queue.subList(end, queue.size)
+        if (waiting) advance(index + 1)
+        commit()
+    }
+
     private fun insert(tracks: List<Track>, at: (List<Entry>) -> Int) {
         if (tracks.isEmpty()) return
         if (queue.isEmpty()) return play(tracks)

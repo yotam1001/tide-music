@@ -1,0 +1,140 @@
+package tide.ui.parts
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import tide.model.Card
+import tide.model.CardKind
+import tide.model.Track
+import tide.ui.state.time
+import tide.ui.theme.Icons
+import tide.ui.theme.Tide
+import kotlin.math.PI
+import kotlin.math.sin
+
+/** Four bars that move while the song does. */
+@Composable
+fun LevelBars(moving: Boolean, side: Dp, ink: Color, modifier: Modifier = Modifier) {
+    val phase: State<Float> = if (moving && Tide.motion) rememberInfiniteTransition().animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart)) else remember { mutableFloatStateOf(0f) }
+    Canvas(modifier.size(side)) {
+        val still = floatArrayOf(.45f, .9f, .6f, .35f)
+        val w = size.width / 6.2f
+        for (i in 0..3) {
+            val level = if (moving) .3f + .65f * (sin((phase.value * (1 + i % 2) + i * .27f) * 2 * PI.toFloat()) * .5f + .5f) else still[i]
+            val h = size.height * level
+            drawRoundRect(ink, Offset(w * .35f + i * w * 1.6f, (size.height + size.height * .9f) / 2 - h), Size(w, h), CornerRadius(w / 2))
+        }
+    }
+}
+
+/**
+ * One song. [active] is the song being played; its row wears the accent and its cover the level bars.
+ * [number] replaces the cover inside an album.
+ */
+@Composable
+fun SongRow(
+    track: Track, active: Boolean, playing: Boolean, modifier: Modifier = Modifier, number: Int? = null, showTime: Boolean = false, downloaded: Boolean = false,
+    side: Dp = LocalEdges.current.side, detail: String = track.artist, trailing: (@Composable RowScope.() -> Unit)? = null, onMenu: (() -> Unit)?, onClick: () -> Unit,
+) {
+    val c = Tide.colors
+    Row(
+        modifier.fillMaxWidth().tap(onClick, onMenu, "Play").semantics { if (active) stateDescription = if (playing) "Playing" else "Paused" }.heightIn(min = 64.dp).padding(start = side, end = if (onMenu != null || trailing != null) (side - 12.dp).coerceAtLeast(0.dp) else side),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (number != null) {
+            Box(Modifier.width(30.dp), Alignment.CenterStart) { if (active) LevelBars(playing, 18.dp, c.accentInk) else Words("$number", Tide.type.time, color = c.muted) }
+        } else {
+            Box {
+                TrackArt(track, 48.dp)
+                if (active) Box(Modifier.size(48.dp).clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = .55f)), Alignment.Center) { LevelBars(playing, 20.dp, Color.White) }
+            }
+            Spacer(Modifier.width(13.dp))
+        }
+        Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
+            val badges = track.explicit || downloaded
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Words(track.title, Tide.type.row, Modifier.weight(1f, fill = false), if (active) c.accentInk else c.text)
+                if (detail.isEmpty() && badges) { Spacer(Modifier.width(8.dp)); Badges(track, downloaded) }
+            }
+            if (detail.isNotEmpty()) Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (badges) { Badges(track, downloaded); Spacer(Modifier.width(6.dp)) }
+                Words(detail, Tide.type.meta, color = c.muted)
+            }
+        }
+        if (showTime && track.durationSeconds != null) Words(time(track.durationSeconds * 1000L), Tide.type.time, Modifier.padding(start = 10.dp), c.muted)
+        if (trailing != null) trailing() else if (onMenu != null) IconAction(Icons.More, "Options for ${track.title}", tint = c.muted, onClick = onMenu)
+    }
+}
+
+@Composable
+private fun Badges(track: Track, downloaded: Boolean) = Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (downloaded) Icon(Icons.Downloaded, "Downloaded", Modifier.size(14.dp), Tide.colors.accentInk)
+    if (track.explicit) Explicit()
+}
+
+/** An album, playlist, artist or song as a row. */
+@Composable
+fun CardRow(card: Card, modifier: Modifier = Modifier, art: Dp = 52.dp, detail: String = card.subtitle, active: Boolean = false, playing: Boolean = false, onMenu: (() -> Unit)? = null, onClick: () -> Unit) {
+    val side = LocalEdges.current.side
+    Row(
+        modifier.fillMaxWidth().tap(onClick, onMenu, if (card.kind == CardKind.Song) "Play" else "Open").heightIn(min = art + 16.dp).padding(start = side, end = if (onMenu != null) side - 12.dp else side),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            CardArt(card, art)
+            if (active) Box(Modifier.size(art).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = .55f)), Alignment.Center) { LevelBars(playing, 20.dp, Color.White) }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Words(card.title, Tide.type.row, color = if (active) Tide.colors.accentInk else Tide.colors.text)
+            if (detail.isNotEmpty() || card.explicit) Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (card.explicit) { Explicit(); Spacer(Modifier.width(6.dp)) }
+                Words(detail, Tide.type.meta, color = Tide.colors.muted)
+            }
+        }
+        if (onMenu != null) IconAction(Icons.More, "Options for ${card.title}", tint = Tide.colors.muted, onClick = onMenu)
+    }
+}
+
+/** A cover with two lines under it, for shelves and grids. */
+@Composable
+fun CardTile(card: Card, side: Dp, modifier: Modifier = Modifier, onMenu: (() -> Unit)? = null, onClick: () -> Unit) {
+    val artist = card.kind == CardKind.Artist
+    Column(modifier.width(side).clip(RoundedCornerShape(6.dp)).tap(onClick, onMenu, if (card.kind == CardKind.Song) "Play" else "Open").padding(bottom = 6.dp), horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start) {
+        CardArt(card, side)
+        Spacer(Modifier.height(9.dp))
+        val centre = androidx.compose.ui.text.style.TextAlign.Center
+        if (artist) {
+            Words(card.title, Tide.type.strong, align = centre)
+            if (card.subtitle.isNotEmpty()) Words(card.subtitle, Tide.type.meta, color = Tide.colors.muted, align = centre)
+        } else {
+            Words(card.title, Tide.type.strong, lines = 2)
+            if (card.subtitle.isNotEmpty()) Words(card.subtitle, Tide.type.meta, Modifier.padding(top = 1.dp), Tide.colors.muted)
+        }
+    }
+}

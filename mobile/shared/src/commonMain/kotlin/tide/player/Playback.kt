@@ -108,6 +108,8 @@ interface PlayerController {
     fun playRadio(seed: Track)
     fun playNext(tracks: List<Track>)
     fun addToQueue(tracks: List<Track>)
+    /** The rest of the playlist or album that is playing, once it has loaded. Joins the shuffle when that is on. */
+    fun extend(tracks: List<Track>)
     fun jumpTo(index: Int)
     fun move(from: Int, to: Int)
     fun removeAt(index: Int)

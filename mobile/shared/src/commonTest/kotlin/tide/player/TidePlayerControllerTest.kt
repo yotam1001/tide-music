@@ -153,6 +153,22 @@ class TidePlayerControllerTest {
         assertEquals(1, engine.loads.size)
     }
 
+    @Test fun lateSongsJoinTheShuffle() = world {
+        val first = ('a'..'j').map { it.toString() }
+        val rest = (1..40).map { "r$it" }
+        player.play(first.map(::track), 3, shuffle = true)
+        val coming = next
+        player.extend(rest.map(::track))
+        assertEquals("d", now.current?.videoId)
+        assertEquals(coming, next)
+        assertEquals((first + rest).toSet(), ids.toSet())
+        assertEquals(50, ids.size)
+        assertTrue(ids.take(12).any { it in rest })
+        checkNext()
+        player.setShuffle(false)
+        assertEquals(first + rest, ids)
+    }
+
     @Test fun shufflePlayStartsAnywhere() = world {
         player.play(('a'..'z').map { track(it.toString()) }, shuffle = true)
         assertTrue(now.shuffle)

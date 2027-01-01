@@ -129,6 +129,7 @@ internal class SmallPlayer(private val engine: AudioEngine, scope: CoroutineScop
     override fun playRadio(seed: Track) = play(listOf(seed))
     override fun playNext(tracks: List<Track>) { state.value = state.value.run { copy(queue = queue.take(index + 1) + tracks + queue.drop(index + 1)) } }
     override fun addToQueue(tracks: List<Track>) { state.value = state.value.run { copy(queue = queue + tracks) } }
+    override fun extend(tracks: List<Track>) = addToQueue(tracks)
     override fun jumpTo(index: Int) = load(index)
     override fun move(from: Int, to: Int) = Unit
     override fun removeAt(index: Int) = Unit
