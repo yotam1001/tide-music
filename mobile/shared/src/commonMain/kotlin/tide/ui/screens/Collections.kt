@@ -95,7 +95,7 @@ private fun CollectionFrame(title: String, artUrl: String?, list: androidx.compo
 private fun OverPhoto(on: Boolean, content: @Composable () -> Unit) {
     val c = Tide.colors
     DarkSystemBars(on)
-    CompositionLocalProvider(LocalPalette provides if (on) c.copy(text = c.onPhoto) else c, content = content)
+    CompositionLocalProvider(LocalPalette provides if (on) c.copy(text = c.onPhoto) else c, LocalOverPhoto provides on, content = content)
 }
 
 /** [buttons] sit in one row under the words, the large play button last. */

@@ -1,5 +1,9 @@
 package tide.ui.screens
 
+import tide.model.Account
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -111,73 +115,189 @@ private fun <T> Choice(title: String, detail: String?, options: List<Pair<T, Str
 
 private val Qualities = listOf(AudioQuality.Low to "Low", AudioQuality.Normal to "Normal", AudioQuality.High to "High")
 
+/** One subject in Settings, with what is chosen there now, so that most visits end on this page. */
+@Composable
+private fun Subject(icon: ImageVector, tint: Color, title: String, now: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 72.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(tint), Alignment.Center) { Icon(icon, null, Modifier.size(22.dp), Color(0xFFFFF8F6)) }
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Words(title, Tide.type.row.copy(fontWeight = Tide.type.strong.fontWeight))
+            Words(now, Tide.type.meta, Modifier.padding(top = 1.dp), Tide.colors.muted)
+        }
+        Icon(Icons.Chevron, null, Modifier.size(18.dp), Tide.colors.muted)
+    }
+}
+
+@Composable
+private fun Line() = Box(Modifier.fillMaxWidth().padding(start = 70.dp).height(1.dp).background(Tide.colors.text.copy(alpha = .06f)))
+
+@Composable
+private fun Profile(me: Account?) {
+    val ui = LocalUi.current
+    val c = Tide.colors
+    val shape = RoundedCornerShape(22.dp)
+    if (me != null) Row(
+        Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().clip(shape).background(Brush.linearGradient(listOf(c.selected, c.surface))).clickable(onClickLabel = "Switch account") { ui.sheet = Sheet.Accounts }.padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(me, 60.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            Words(me.name, Tide.type.section)
+            if (me.handle.isNotEmpty()) Words(me.handle, Tide.type.meta, color = c.muted)
+            Words("Switch account", Tide.type.label, Modifier.padding(top = 6.dp), c.accentInk)
+        }
+    } else Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().clip(shape).background(c.surface).padding(18.dp)) {
+        Words("Listening without an account", Tide.type.section, lines = 2)
+        Words("Sign in for your library, likes and mixes.", Tide.type.meta, Modifier.padding(top = 3.dp, bottom = 14.dp), c.muted, lines = 3)
+        MainButton(if (ui.signingIn) "Signing in" else "Sign in", enabled = !ui.signingIn) { ui.signIn() }
+    }
+}
+
 @Composable
 fun SettingsScreen() {
     val ui = LocalUi.current
+    val s by ui.graph.settings.settings.collectAsState()
+    val account by ui.graph.session.account.collectAsState()
+    val items by ui.graph.downloads.items.collectAsState()
+    SettingsPage("Settings") {
+        Profile(account)
+        Spacer(Modifier.height(14.dp))
+        Group(null) {
+            val theme = when (s.theme) { ThemeMode.Dark -> "Dark"; ThemeMode.Light -> "Light"; ThemeMode.System -> "Automatic" }
+            Subject(Icons.Palette, Color(0xFFB8456A), "Look", "$theme, ${if (s.fullScreenCover) "full-screen covers" else "covers as cards"}") { ui.open(Route.LookSettings) }
+            Line()
+            Subject(Icons.Equalizer, Color(0xFF6A58B8), "Sound and lyrics", listOfNotNull("${Qualities.first { it.first == s.audio.quality }.second} quality", if (s.audio.crossfadeSeconds > 0) "${s.audio.crossfadeSeconds} s crossfade" else null, if (s.audio.equalizerEnabled) presetName(s.audio.equalizerBands) else null).joinToString(", ")) { ui.open(Route.SoundSettings) }
+            Line()
+            Subject(Icons.Download, Color(0xFF2F7F8D), "Downloads and storage", if (items.isEmpty()) "Nothing downloaded" else "${count(items.size, "song")} on this phone") { ui.open(Route.StorageSettings) }
+            Line()
+            Subject(Icons.Info, Color(0xFF8A6A3C), "About Tide", "Version ${ui.graph.platform.versionName}") { ui.open(Route.About) }
+        }
+        if (account != null) TextAction("Sign out", Modifier.padding(start = 12.dp, top = 14.dp), Tide.colors.muted) { ui.sheet = Sheet.SignOut }
+    }
+}
+
+@Composable
+fun LookSettingsScreen() {
+    val ui = LocalUi.current
     val store = ui.graph.settings
     val s by store.settings.collectAsState()
-    val account by ui.graph.session.account.collectAsState()
-    val platform = ui.graph.platform
-    fun audio(change: (AudioSettings) -> AudioSettings) = store.update { it.copy(audio = change(it.audio)) }
-
-    SettingsPage("Settings") {
-        val me = account
-        Group("Account") {
-            if (me != null) {
-                Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Switch account") { ui.sheet = Sheet.Accounts }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(me, 48.dp)
-                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) { Words(me.name, Tide.type.card); if (me.handle.isNotEmpty()) Words(me.handle, Tide.type.meta, color = Tide.colors.muted) }
-                    Icon(Icons.Chevron, null, Modifier.size(18.dp), Tide.colors.muted)
-                }
-                LinkRow("Sign out", "Removes your session from this phone") { ui.sheet = Sheet.SignOut }
-            } else Column(Modifier.padding(16.dp)) {
-                Words("You're listening without an account", Tide.type.row, lines = 2)
-                Words("Sign in to get your library, likes and mixes.", Tide.type.meta, Modifier.padding(top = 2.dp, bottom = 12.dp), Tide.colors.muted, lines = 3)
-                MainButton(if (ui.signingIn) "Signing in" else "Sign in", enabled = !ui.signingIn) { ui.signIn() }
-            }
-        }
-        Group("Look") {
+    SettingsPage("Look") {
+        Group("Theme") {
             Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp)) {
                 ThemeCard("Dark", s.theme == ThemeMode.Dark, listOf(false), Modifier.weight(1f)) { store.update { it.copy(theme = ThemeMode.Dark) } }
                 ThemeCard("Light", s.theme == ThemeMode.Light, listOf(true), Modifier.weight(1f)) { store.update { it.copy(theme = ThemeMode.Light) } }
                 ThemeCard("Automatic", s.theme == ThemeMode.System, listOf(false, true), Modifier.weight(1f)) { store.update { it.copy(theme = ThemeMode.System) } }
             }
-            SwitchRow("Floating tab bar", "The tabs hover over the page. Turn off for a bar along the bottom with every label.", s.floatingTabs) { on -> store.update { it.copy(floatingTabs = on) } }
-            SwitchRow("Full-screen cover", "The player's cover runs from edge to edge. Turn off to see all of it, as a card.", s.fullScreenCover) { on -> store.update { it.copy(fullScreenCover = on) } }
-            SwitchRow("Tint from artwork", "Every surface takes a little colour from the song that's playing", s.tintFromArtwork) { on -> store.update { it.copy(tintFromArtwork = on) } }
-            SwitchRow("Animations", "Turn off for still screens. Your phone's own reduce motion setting is always followed.", s.animations) { on -> store.update { it.copy(animations = on) } }
         }
-        Group("Sound") {
-            Choice("Quality on Wi-Fi", null, Qualities, s.audio.quality) { q -> audio { it.copy(quality = q) } }
-            Choice("Quality on mobile data", "Lower quality uses less data", Qualities, s.audio.cellularQuality) { q -> audio { it.copy(cellularQuality = q) } }
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Group("Player") {
+            Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp)) {
+                Picture("Full screen", s.fullScreenCover, Modifier.weight(1f), { store.update { it.copy(fullScreenCover = true) } }) { player(it, full = true) }
+                Picture("Whole cover", !s.fullScreenCover, Modifier.weight(1f), { store.update { it.copy(fullScreenCover = false) } }) { player(it, full = false) }
+            }
+        }
+        Group("Tabs") {
+            Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp)) {
+                Picture("Floating", s.floatingTabs, Modifier.weight(1f), { store.update { it.copy(floatingTabs = true) } }) { tabs(it, floating = true) }
+                Picture("Bar", !s.floatingTabs, Modifier.weight(1f), { store.update { it.copy(floatingTabs = false) } }) { tabs(it, floating = false) }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Group(null) {
+            SwitchRow("Tint from artwork", "Every page takes a little colour from the song that's playing", s.tintFromArtwork) { on -> store.update { it.copy(tintFromArtwork = on) } }
+            SwitchRow("Animations", null, s.animations) { on -> store.update { it.copy(animations = on) } }
+        }
+    }
+}
+
+@Composable
+fun SoundSettingsScreen() {
+    val ui = LocalUi.current
+    val store = ui.graph.settings
+    val s by store.settings.collectAsState()
+    val platform = ui.graph.platform
+    fun audio(change: (AudioSettings) -> AudioSettings) = store.update { it.copy(audio = change(it.audio)) }
+    SettingsPage("Sound and lyrics") {
+        Group("Quality") {
+            Choice("On Wi-Fi", null, Qualities, s.audio.quality) { q -> audio { it.copy(quality = q) } }
+            Choice("On mobile data", null, Qualities, s.audio.cellularQuality) { q -> audio { it.copy(cellularQuality = q) } }
+        }
+        Group("Between songs") {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 var fade by remember(s.audio.crossfadeSeconds) { mutableStateOf(s.audio.crossfadeSeconds) }
                 Row { Words("Crossfade", Tide.type.row, Modifier.weight(1f)); Words(if (fade == 0) "Off" else "$fade s", Tide.type.label, color = Tide.colors.accentInk) }
                 Rail({ fade / 12f }, "Crossfade", { (it * 12).roundToInt().let { n -> if (n == 0) "Off" else count(n, "second") } }, steps = 12, onChange = { fade = (it * 12).roundToInt() }) { v -> audio { it.copy(crossfadeSeconds = (v * 12).roundToInt()) } }
             }
-            SwitchRow("Even volume", "Quiet and loud songs play at the same level", s.audio.normalizeVolume) { on -> audio { it.copy(normalizeVolume = on) } }
-            if (platform.supportsEqualizer) LinkRow("Equalizer", value = if (!s.audio.equalizerEnabled) "Off" else presetName(s.audio.equalizerBands)) { ui.open(Route.Equalizer) }
-            if (platform.supportsSkipSilence) SwitchRow("Skip silence", "Jumps over silent gaps inside songs", s.audio.skipSilence) { on -> audio { it.copy(skipSilence = on) } }
             SwitchRow("Autoplay", "Similar songs keep playing when the queue ends", s.autoplay) { on -> store.update { it.copy(autoplay = on) }; ui.player.setAutoplay(on) }
         }
-        Group("Lyrics") {
-            SwitchRow("Find timed lyrics on LRCLIB", "When YouTube Music has no timed lyrics, Tide asks lrclib.net. It sends the song's title, artist and length, and never anything about your account.", s.externalLyrics) { on -> store.update { it.copy(externalLyrics = on) } }
+        Group("Listening") {
+            if (platform.supportsEqualizer) LinkRow("Equalizer", value = if (!s.audio.equalizerEnabled) "Off" else presetName(s.audio.equalizerBands)) { ui.open(Route.Equalizer) }
+            SwitchRow("Even volume", "Quiet and loud songs play at the same level", s.audio.normalizeVolume) { on -> audio { it.copy(normalizeVolume = on) } }
+            if (platform.supportsSkipSilence) SwitchRow("Skip silence", "Jumps over silent gaps inside songs", s.audio.skipSilence) { on -> audio { it.copy(skipSilence = on) } }
         }
-        Storage(s)
-        Group("About") {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.foundation.Image(rememberVectorPainter(Icons.Logo), null, Modifier.size(44.dp))
-                Column(Modifier.padding(start = 14.dp)) {
-                    Words("Tide", Tide.type.card)
-                    Words("Version ${platform.versionName}. Free and open source.", Tide.type.meta, color = Tide.colors.muted, lines = 2)
-                }
-            }
+        Group("Lyrics") {
+            SwitchRow("Find more timed lyrics", "Asks lrclib.net when YouTube Music has none. It gets the song's title, artist and length, and nothing about you.", s.externalLyrics) { on -> store.update { it.copy(externalLyrics = on) } }
+        }
+    }
+}
+
+@Composable
+fun StorageSettingsScreen() {
+    val s by LocalUi.current.graph.settings.settings.collectAsState()
+    SettingsPage("Downloads and storage") { Storage(s) }
+}
+
+@Composable
+fun AboutScreen() {
+    val ui = LocalUi.current
+    val platform = ui.graph.platform
+    SettingsPage("About Tide") {
+        Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            androidx.compose.foundation.Image(rememberVectorPainter(Icons.Logo), null, Modifier.size(84.dp))
+            Words("Tide", Tide.type.page, Modifier.padding(top = 12.dp))
+            Words("Version ${platform.versionName}. Free and open source.", Tide.type.meta, color = Tide.colors.muted)
+        }
+        Group(null) {
             LinkRow("Source code", "github.com/yotam1001/tide-music") { platform.openUrl("https://github.com/yotam1001/tide-music") }
             LinkRow("Report a problem") { platform.openUrl("https://github.com/yotam1001/tide-music/issues") }
             LinkRow("Licences") { ui.open(Route.Licences) }
-            Words("Tide is an independent player. It isn't made by or connected with YouTube or Google.", Tide.type.meta, Modifier.padding(16.dp), Tide.colors.muted, lines = 4)
         }
+        Words("Tide is an independent player. It isn't made by or connected with YouTube or Google.", Tide.type.meta, Modifier.padding(horizontal = 16.dp, vertical = 14.dp), Tide.colors.muted, lines = 4)
     }
+}
+
+/** A choice shown as what it looks like. */
+@Composable
+private fun Picture(name: String, on: Boolean, modifier: Modifier, onClick: () -> Unit, sketch: DrawScope.(Palette) -> Unit) {
+    val c = Tide.colors
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier.clip(shape).selectable(on, role = Role.RadioButton, onClick = onClick).semantics { contentDescription = name }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.fillMaxWidth().height(118.dp).clip(shape).background(c.window).border(if (on) 2.dp else 1.dp, if (on) c.accent else c.outline, shape)) { sketch(c) }
+        Words(name, Tide.type.label, Modifier.padding(top = 8.dp, bottom = 4.dp), if (on) c.accentInk else c.text, align = TextAlign.Center)
+    }
+}
+
+private fun DrawScope.player(c: Palette, full: Boolean) {
+    val u = size.height / 118
+    val cover = Brush.linearGradient(listOf(Color(0xFFD9647F), Color(0xFF6C4BB0)))
+    drawRect(Color(0xFF241A2C))
+    if (full) {
+        drawRect(cover, size = Size(size.width, 76 * u))
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF241A2C)), startY = 40 * u, endY = 76 * u), size = Size(size.width, 77 * u))
+    } else drawRoundRect(cover, Offset(size.width / 2 - 28 * u, 14 * u), Size(56 * u, 56 * u), CornerRadius(6 * u))
+    val left = 14 * u
+    drawRoundRect(Color.White, Offset(left, 80 * u), Size(44 * u, 5 * u), CornerRadius(2.5f * u))
+    drawRoundRect(Color.White.copy(alpha = .3f), Offset(left, 92 * u), Size(size.width - 2 * left, 2.5f * u), CornerRadius(2 * u))
+    drawRoundRect(Color(0xFFEFB4C4), Offset(size.width / 2 - 13 * u, 100 * u), Size(26 * u, 12 * u), CornerRadius(5 * u))
+}
+
+private fun DrawScope.tabs(c: Palette, floating: Boolean) {
+    val u = size.height / 118
+    val w = (size.width - 36 * u) / 2
+    for (i in 0..3) drawRoundRect(if (i % 3 == 0) c.cover else c.pressed, Offset(12 * u + i % 2 * (w + 12 * u), 12 * u + i / 2 * 44 * u), Size(w, 36 * u), CornerRadius(5 * u))
+    val top = (if (floating) 90 else 94) * u
+    if (floating) drawRoundRect(c.raised, Offset(10 * u, top), Size(size.width - 20 * u, 20 * u), CornerRadius(10 * u)) else drawRect(c.chrome, Offset(0f, top), Size(size.width, 24 * u))
+    if (floating) drawRoundRect(c.text.copy(alpha = .12f), Offset(10 * u, top), Size(size.width - 20 * u, 20 * u), CornerRadius(10 * u), Stroke(u))
+    for (i in 0..3) { val x = size.width * (i + .5f) / 4.3f + 6 * u; if (i == 0 && floating) drawRoundRect(c.accentInk.copy(alpha = .28f), Offset(x - 13 * u, top + 4 * u), Size(26 * u, 12 * u), CornerRadius(6 * u)); drawCircle(if (i == 0) c.accentInk else c.muted, 3 * u, Offset(x, top + (if (floating) 10 else 12) * u)) }
 }
 
 /** A small drawing of Tide in the theme it stands for, from that theme's own tokens. */
@@ -216,7 +336,7 @@ private fun Storage(s: Settings) {
     val items by ui.graph.downloads.items.collectAsState()
     var round by remember { mutableStateOf(0) }
     val usage by produceState<Pair<Long, Long>?>(null, items.size, round) { value = try { ui.graph.downloads.usage() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) { null } }
-    Group("Storage") {
+    Group(null) {
         Column(Modifier.padding(16.dp)) {
             val (kept, cached) = usage ?: (0L to 0L)
             val total = maxOf(kept + cached, 1L).toFloat()
@@ -228,9 +348,13 @@ private fun Storage(s: Settings) {
                 Legend(c.accent, "Downloads ${bytes(kept)}"); Legend(c.accentInk.copy(alpha = .55f), "Cache ${bytes(cached)}")
             }
         }
-        LinkRow("Downloads", value = if (items.isEmpty()) "None" else count(items.size, "song")) { ui.library.section = LibrarySection.Downloads; ui.select(Tab.Library) }
+        LinkRow("Downloaded songs", value = if (items.isEmpty()) "None" else count(items.size, "song")) { ui.library.section = LibrarySection.Downloads; ui.select(Tab.Library) }
+    }
+    Group("Downloads") {
         SwitchRow("Download on Wi-Fi only", null, s.downloadOnWifiOnly) { on -> ui.graph.settings.update { it.copy(downloadOnWifiOnly = on) } }
-        Choice("Cache limit", "Songs you just heard start faster and use less data", listOf(256 to "256 MB", 512 to "512 MB", 1024 to "1 GB", 2048 to "2 GB"), s.cacheLimitMb) { mb -> ui.graph.settings.update { it.copy(cacheLimitMb = mb) } }
+    }
+    Group("Cache") {
+        Choice("Limit", "Songs you just heard start faster and use less data", listOf(256 to "256 MB", 512 to "512 MB", 1024 to "1 GB", 2048 to "2 GB"), s.cacheLimitMb) { mb -> ui.graph.settings.update { it.copy(cacheLimitMb = mb) } }
         LinkRow("Clear cache", "Your downloads stay") { ui.act("Couldn't clear the cache", "Cache cleared") { ui.graph.downloads.clearCache(); round++ } }
     }
 }

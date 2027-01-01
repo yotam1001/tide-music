@@ -19,6 +19,10 @@ sealed interface Route {
     @Serializable data class Artist(val card: Card) : Route
     @Serializable data class Mood(val title: String, val params: String) : Route
     @Serializable data object Settings : Route
+    @Serializable data object LookSettings : Route
+    @Serializable data object SoundSettings : Route
+    @Serializable data object StorageSettings : Route
+    @Serializable data object About : Route
     @Serializable data object Equalizer : Route
     @Serializable data object Licences : Route
 

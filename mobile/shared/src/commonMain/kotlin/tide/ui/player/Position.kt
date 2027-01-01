@@ -87,7 +87,11 @@ fun WaveSeek(modifier: Modifier = Modifier, between: @Composable () -> Unit = {}
     val phase = remember { mutableFloatStateOf(.15f) }
     LaunchedEffect(moving) {
         var last = 0L
-        if (moving) while (true) withFrameMillis { at -> if (last > 0) phase.floatValue += (at - last).coerceAtMost(64) / 1000f; last = at }
+        if (moving) while (true) {
+            withFrameMillis { at -> if (last > 0) phase.floatValue += (at - last).coerceAtMost(90) / 1000f; last = at }
+            // Slow water looks the same at half the frames, for half the work.
+            delay(24)
+        }
     }
     val front = remember { Path() }
     val back = remember { Path() }
@@ -100,6 +104,7 @@ fun WaveSeek(modifier: Modifier = Modifier, between: @Composable () -> Unit = {}
                 val middle = size.height / 2
                 val x = (size.width * at).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
                 val line = 4.dp.toPx()
+                val step = 2.dp.toPx()
                 drawLine(c.rail, Offset(x, middle), Offset(size.width - line / 2, middle), line, StrokeCap.Round)
                 fun wave(path: Path, length: Float, height: Float, turn: Float) {
                     path.rewind()
@@ -109,7 +114,7 @@ fun WaveSeek(modifier: Modifier = Modifier, between: @Composable () -> Unit = {}
                         // Calm at both ends, so it meets the handle cleanly.
                         val calm = minOf(1f, px / 14.dp.toPx(), (x - px) / 22.dp.toPx())
                         path.lineTo(px, middle + sin((px / length - turn) * 2 * PI.toFloat()) * height * calm * swell)
-                        px += 2.5f
+                        px += step
                     }
                     path.lineTo(x, middle)
                 }

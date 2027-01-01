@@ -77,7 +77,9 @@ private fun Lines(lyrics: Lyrics, side: Dp, given: LyricInks?) {
     val inks = given ?: c.text.copy(alpha = if (c.light) .52f else .42f).let { LyricInks(it, c.text, it) }
     val ui = LocalUi.current
     val list = rememberLazyListState()
-    val position = rememberPosition(if (lyrics.synced) 0 else 1000)
+    // Every frame only for songs whose words are timed: only those fill letter by letter.
+    val byWord = remember(lyrics) { lyrics.synced && lyrics.lines.any { it.words.isNotEmpty() } }
+    val position = rememberPosition(if (byWord) 0 else if (lyrics.synced) 120 else 1000)
     // A line that would fill half the page is easier to follow in parts.
     val lines = remember(lyrics) { if (lyrics.synced) lyrics.lines.inParts { it.length <= 46 } else lyrics.lines }
     val current by remember(lyrics) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 120 } else -1 } }

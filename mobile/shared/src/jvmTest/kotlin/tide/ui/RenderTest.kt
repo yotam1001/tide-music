@@ -41,7 +41,7 @@ class RenderTest {
     private val phones = listOf(dark, light, large, small)
     private val all = phones + side + tablet
 
-    @BeforeTest fun art() = FakeArt.install()
+    @BeforeTest fun art() { FakeArt.install(); tide.ui.theme.artWork = kotlinx.coroutines.Dispatchers.Unconfined }
 
     /** On the AWT thread: Compose posts some layout bookkeeping there, which races a scene drawn anywhere else (CMP-10678). */
     private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, then: (TideUi.() -> Unit)? = null) =
@@ -146,8 +146,10 @@ class RenderTest {
 
     @Test fun settings() {
         val full = Look("full", 1080, 5600, 2.75f)
-        val fullLight = Look("full-light", 1080, 5600, 2.75f, theme = ThemeMode.Light)
-        for (look in listOf(dark, large, small, full, fullLight, side)) render("settings", look) { open(Route.Settings) }
+        for (look in listOf(dark, light, large, small, side)) render("settings", look) { open(Route.Settings) }
+        render("settings-signed-out", dark, Fake(session = FakeSession(false))) { open(Route.Settings) }
+        for (look in listOf(dark, light, full)) { render("settings-look", look) { open(Route.LookSettings) }; render("settings-sound", look) { open(Route.SoundSettings) } }
+        render("settings-storage", dark, Fake(downloads = mixed)) { open(Route.StorageSettings) }; render("settings-about", dark) { open(Route.About) }
         for (look in listOf(dark, light)) render("equalizer", look, Fake(settings = Settings(animations = false, audio = AudioSettings(equalizerEnabled = true, equalizerBands = tide.ui.screens.Presets[6].second)))) { open(Route.Equalizer) }
         render("licences", dark) { open(Route.Licences) }
     }

@@ -49,6 +49,8 @@ object Icons {
     val People = icon("People") { line(circle(9f, 8f, 3.4f)); line("M3 19.5c0-3.3 2.5-5.5 6-5.5s6 2.2 6 5.5M16 4.9a3.3 3.3 0 0 1 0 6.3M17.5 14.3c2.1.7 3.5 2.6 3.5 5.2") }
     val Grid = icon("Grid") { line("M4.5 4.5h6v6h-6ZM13.5 4.5h6v6h-6ZM4.5 13.5h6v6h-6ZM13.5 13.5h6v6h-6Z") }
     val Rows = icon("Rows") { line("M4 5.5h3v3H4ZM4 15.5h3v3H4ZM11 7h9M11 17h9") }
+    val Palette = icon("Palette") { line("M12 3.8a8.2 8.2 0 1 0 0 16.4c1.3 0 1.9-.9 1.7-1.9-.3-1.5.6-2.6 2-2.6h1.9a2.9 2.9 0 0 0 2.8-3A8.3 8.3 0 0 0 12 3.8Z"); fill(circle(8f, 10.4f, .7f)); fill(circle(12f, 7.8f, .7f)); fill(circle(16f, 10.2f, .7f)) }
+    val Info = icon("Info") { line(circle(12f, 12f, 8.2f)); line("M12 11v5"); fill(circle(12f, 8f, .5f)) }
     val PeopleOn = icon("PeopleOn") { fill(circle(9f, 8f, 3.4f)); fill("M3 19.5c0-3.3 2.5-5.5 6-5.5s6 2.2 6 5.5Z"); line("M16 4.9a3.3 3.3 0 0 1 0 6.3M17.5 14.3c2.1.7 3.5 2.6 3.5 5.2", 2.6f) }
     val Play = icon("Play") { fill("M8 5.2 18.6 12 8 18.8Z") }
     val Pause = icon("Pause") { fill("M7.2 5.5h2.4v13H7.2ZM14.4 5.5h2.4v13h-2.4Z") }

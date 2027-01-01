@@ -1,5 +1,10 @@
 package tide.ui.theme
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.ImageShader
@@ -31,20 +36,34 @@ import kotlin.math.sin
 private const val SIDE = 40
 
 /** Loads a small copy of a cover and returns the colour Tide wears for it, or null. */
-suspend fun artColor(loader: ImageLoader, context: PlatformContext, url: String): Color? {
-    val map = smallCopy(loader, context, url, SIDE)?.toPixelMap() ?: return null
-    return mainColor(SIDE * SIDE) { map[it % SIDE, it / SIDE] }
+suspend fun artColor(loader: ImageLoader, context: PlatformContext, url: String): Color? = withContext(artWork) {
+    val map = smallCopy(loader, context, url, SIDE)?.toPixelMap() ?: return@withContext null
+    mainColor(SIDE * SIDE) { map[it % SIDE, it / SIDE] }
 }
 
+/**
+ * Small copies of covers, shared by everything that takes colours from them: one load and one decode per
+ * cover instead of one for each use. 48 of them weigh about 300 KB.
+ */
+private val copies = LinkedHashMap<String, ImageBitmap>()
+private val copying = Mutex()
+
+/** Where covers are worked on. Renders in tests stay on one thread. */
+internal var artWork: CoroutineDispatcher = Dispatchers.Default
+
 private suspend fun smallCopy(loader: ImageLoader, context: PlatformContext, url: String, side: Int): ImageBitmap? {
+    val key = "$side $url"
+    copying.withLock { copies.remove(key)?.let { copies[key] = it; return it } }
     val request = ImageRequest.Builder(context).data(sizedArt(url, 120)).size(SIDE * 2).readable().build()
     val image = (loader.execute(request) as? SuccessResult)?.image ?: return null
-    val bitmap = ImageBitmap(side, side)
-    val painter = image.asPainter(context)
-    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(side.toFloat(), side.toFloat())) {
-        with(painter) { draw(size) }
+    fun copy(to: Int) = ImageBitmap(to, to).also { bitmap ->
+        val painter = image.asPainter(context)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(to.toFloat(), to.toFloat())) { with(painter) { draw(size) } }
     }
-    return bitmap
+    // Both sizes at once: whoever wants a cover's colour usually wants its soft picture next.
+    val made = listOf(SIDE, SOFT).associate { "$it $url" to copy(it) }
+    copying.withLock { copies += made; while (copies.size > 96) copies.remove(copies.keys.first()) }
+    return made[key]
 }
 
 private const val SOFT = 24
@@ -53,8 +72,8 @@ private const val SOFT = 24
  * A cover far out of focus, as a tiny picture to be stretched over the screen. Blurring 576 pixels once
  * costs nothing while the player is open, and works on phones without blur effects.
  */
-suspend fun softArt(loader: ImageLoader, context: PlatformContext, url: String): ImageBitmap? {
-    val map = smallCopy(loader, context, url, SOFT)?.toPixelMap() ?: return null
+suspend fun softArt(loader: ImageLoader, context: PlatformContext, url: String): ImageBitmap? = withContext(artWork) {
+    val map = smallCopy(loader, context, url, SOFT)?.toPixelMap() ?: return@withContext null
     var at = Array(SOFT * SOFT) { map[it % SOFT, it / SOFT].let { c -> floatArrayOf(c.red, c.green, c.blue) } }
     repeat(3) {
         for (down in listOf(false, true)) at = Array(SOFT * SOFT) { i ->
@@ -67,7 +86,7 @@ suspend fun softArt(loader: ImageLoader, context: PlatformContext, url: String):
             sum
         }
     }
-    return ImageBitmap(SOFT, SOFT).also { bitmap ->
+    ImageBitmap(SOFT, SOFT).also { bitmap ->
         val canvas = Canvas(bitmap); val paint = Paint()
         at.forEachIndexed { i, c ->
             val x = (i % SOFT).toFloat(); val y = (i / SOFT).toFloat()
@@ -147,8 +166,8 @@ private const val TALL = 56
  * its own edge colours carried upwards, and downwards into its main colour, all out of focus.
  * So the artwork seems to fill the screen, and a black cover still gets a page with some colour in it.
  */
-suspend fun extendedArt(loader: ImageLoader, context: PlatformContext, url: String, top: Float, tall: Float): ImageBitmap? {
-    val map = smallCopy(loader, context, url, SOFT)?.toPixelMap() ?: return null
+suspend fun extendedArt(loader: ImageLoader, context: PlatformContext, url: String, top: Float, tall: Float): ImageBitmap? = withContext(artWork) {
+    val map = smallCopy(loader, context, url, SOFT)?.toPixelMap() ?: return@withContext null
     val last = SOFT - 1
     fun at(x: Int, y: Int) = map[x.coerceIn(0, last), y.coerceIn(0, last)].let { floatArrayOf(it.red, it.green, it.blue) }
     fun blend(a: FloatArray, b: FloatArray, t: Float) = FloatArray(3) { a[it] * (1 - t) + b[it] * t }
@@ -175,7 +194,7 @@ suspend fun extendedArt(loader: ImageLoader, context: PlatformContext, url: Stri
             sum
         }
     }
-    return ImageBitmap(SOFT, TALL).also { bitmap ->
+    ImageBitmap(SOFT, TALL).also { bitmap ->
         val canvas = Canvas(bitmap); val paint = Paint()
         rows.forEachIndexed { i, c ->
             val x = (i % SOFT).toFloat(); val y = (i / SOFT).toFloat()

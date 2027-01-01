@@ -1,5 +1,6 @@
 package tide.ui.parts
 
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -94,12 +95,17 @@ fun TextAction(text: String, modifier: Modifier = Modifier, color: Color = Tide.
     }
 }
 
+/** True where buttons lie on a picture; they then bring ground of their own and show on any of them. */
+val LocalOverPhoto = compositionLocalOf { false }
+
 @Composable
 fun IconAction(
     icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Tide.colors.text, glyph: Dp = 23.dp, enabled: Boolean = true, onClick: () -> Unit,
 ) {
+    val over = LocalOverPhoto.current
     Box(
-        modifier.size(48.dp).clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 24.dp), enabled, role = Role.Button, onClick = onClick)
+        modifier.size(48.dp).then(if (over) Modifier.drawBehind { drawCircle(Color.Black.copy(alpha = .46f), 20.dp.toPx()); drawCircle(Color.White.copy(alpha = .14f), 20.dp.toPx(), style = Stroke(1.dp.toPx())) } else Modifier)
+            .clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 24.dp), enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label }.alpha(if (enabled) 1f else .35f),
         Alignment.Center,
     ) { Icon(icon, null, Modifier.size(glyph), tint) }
