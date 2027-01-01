@@ -17,6 +17,8 @@
 - Show more at the end of a filtered search adds the next results, up to 200.
 - In All search results, songs come right after the top result, and songs listed
   with an artist show the artist's name.
+- Removing the current song from the queue while paused no longer starts the
+  next one.
 
 ## 1.0.3 - 2026-12-29
 
