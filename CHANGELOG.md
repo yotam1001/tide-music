@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Playlist and album pages have a button that copies their YouTube Music link.
+
 ## 1.0.3 - 2026-12-29
 
 - Windows: if the Microsoft Edge WebView2 Runtime is missing, Tide now says so

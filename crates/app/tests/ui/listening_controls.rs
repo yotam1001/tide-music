@@ -159,3 +159,82 @@ fn filtered_playlist_and_queue_keep_absolute_indices() {
         }
     }
 }
+
+#[test]
+fn wheel_over_the_volume_slider_changes_the_volume() {
+    let (window, ui) = app();
+    ui.set_volume(50.0);
+    ui.set_volume_step_index(2);
+    let weak = ui.as_weak();
+    ui.on_change_volume(move |value| weak.unwrap().set_volume(value));
+    ui.show().unwrap();
+    let scroll = |x: f32, y: f32, delta_y: f32| {
+        ui.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(x, y),
+            delta_x: 0.0,
+            delta_y,
+        });
+    };
+    for (mini, width, height, x, y) in [
+        (false, 1140, 800, 1085.0, 756.0),
+        (true, 700, 166, 615.0, 113.0),
+    ] {
+        ui.set_collapsed(mini);
+        ui.set_volume(50.0);
+        ui.set_bit_perfect(false);
+        snapshot(&window, width, height, &format!("volume-wheel-{width}"));
+        scroll(x, y, 60.0);
+        assert_eq!(ui.get_volume(), 55.0, "{width}: up");
+        scroll(x, y, -60.0);
+        scroll(x, y, -60.0);
+        assert_eq!(ui.get_volume(), 45.0, "{width}: down");
+        ui.set_volume(98.0);
+        scroll(x, y, 60.0);
+        assert_eq!(ui.get_volume(), 100.0, "{width}: the top is 100%");
+        // Bit-perfect output leaves the volume to the device.
+        ui.set_bit_perfect(true);
+        scroll(x, y, -60.0);
+        assert_eq!(ui.get_volume(), 100.0, "{width}: locked");
+    }
+}
+
+#[test]
+fn a_playlist_page_copies_its_link_only_when_it_has_one() {
+    let (window, ui) = app();
+    ui.set_detail_open(true);
+    ui.set_detail_title("Late night focus".into());
+    ui.set_detail_has_cover(true);
+    ui.set_detail_rows(ModelRc::new(VecModel::from(vec![TrackRow {
+        title: "Song".into(),
+        ..Default::default()
+    }])));
+    let pressed = Rc::new(Cell::new(""));
+    let seen = pressed.clone();
+    ui.on_play_detail(move || seen.set("play"));
+    let seen = pressed.clone();
+    ui.on_shuffle_detail(move || seen.set("shuffle"));
+    let seen = pressed.clone();
+    ui.on_copy_detail_link(move || seen.set("copy"));
+    ui.show().unwrap();
+    // Every action in the header's button row, from left to right.
+    let actions = |name: &str| {
+        draw(&window, 1140, name);
+        let mut found = Vec::new();
+        for y in (180..380).step_by(12) {
+            for x in (420..900).step_by(12) {
+                pressed.set("");
+                click(&ui, x as f32, y as f32);
+                if !pressed.get().is_empty() && !found.contains(&pressed.get()) {
+                    found.push(pressed.get());
+                }
+            }
+            if !found.is_empty() {
+                break;
+            }
+        }
+        found
+    };
+    assert_eq!(actions("playlist-without-link"), ["play", "shuffle"]);
+    ui.set_detail_linkable(true);
+    assert_eq!(actions("playlist-with-link"), ["play", "shuffle", "copy"]);
+}

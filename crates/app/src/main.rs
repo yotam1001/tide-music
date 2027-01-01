@@ -746,6 +746,12 @@ fn request_library_view(
             _ => None,
         };
         u.set_detail_saved(false);
+        u.set_detail_linkable(
+            s.detail_save_target
+                .as_deref()
+                .and_then(music_feedback::collection_link)
+                .is_some(),
+        );
         library_start::update_savable(s, u);
         let cover_id = match &request {
             tide_provider::Request::Playlist { id, .. } | tide_provider::Request::Album { id } => {

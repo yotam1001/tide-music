@@ -21,7 +21,8 @@ mod feedback;
 #[cfg(feature = "native-login")]
 pub mod native_login;
 pub use feedback::{
-    custom_playlist_id, FeedbackOperation, FeedbackRequest, FeedbackResult, PlaylistDetails, Rating,
+    custom_playlist_id, valid_identifier, FeedbackOperation, FeedbackRequest, FeedbackResult,
+    PlaylistDetails, Rating,
 };
 
 const MAX_SESSION: usize = 65536;
