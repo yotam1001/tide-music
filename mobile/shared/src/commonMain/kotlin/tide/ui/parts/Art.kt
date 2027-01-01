@@ -229,7 +229,8 @@ fun Modifier.carriedDown(url: String?, tall: Dp, window: Color): Modifier {
     val picture = rememberExtendedArt(url, 0f, tall / whole)
     val light = Tide.colors.light
     return drawBehind {
-        if (picture != null) drawImage(picture, dstSize = IntSize(size.width.toInt() + 1, whole.roundToPx()), filterQuality = FilterQuality.High)
+        // The picture is made for a taller space than some headings fill.
+        if (picture != null) clipRect { drawImage(picture, dstSize = IntSize(size.width.toInt() + 1, whole.roundToPx()), filterQuality = FilterQuality.High) }
         val from = (tall.toPx() * .62f / size.height).coerceIn(0f, .9f)
         // In the light theme dark words stand on this, so it turns to paper sooner.
         drawRect(Brush.verticalGradient(0f to window.copy(alpha = if (picture == null) 1f else 0f), from to window.copy(alpha = if (light) .55f else .30f), (from + 1f) / 2 to window.copy(alpha = if (light) .90f else .66f), 1f to window))
