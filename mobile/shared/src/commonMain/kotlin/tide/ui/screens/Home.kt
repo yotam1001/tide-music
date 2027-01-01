@@ -77,7 +77,7 @@ fun HomeScreen() {
         Refreshable({ home.refresh() }) {
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
                 item(key = " top", contentType = "top") {
-                    Column(Modifier.softTop((if (signedIn) lead?.artworkUrl else null) ?: now.track?.artworkUrl, Tide.colors.window, 500.dp).padding(top = edges.top)) {
+                    Column(Modifier.softTop(now.track?.artworkUrl.takeIf { Tide.colors.wash != null } ?: (if (signedIn) lead?.artworkUrl else null) ?: now.track?.artworkUrl, Tide.colors.window, 500.dp).padding(top = edges.top)) {
                         HomeBar(account)
                         Moods(home.moods, mood) { home.choose(if (it == mood) null else it) }
                         if (mood == null) Feature(signedIn, lead, label, wide)
