@@ -1,0 +1,57 @@
+package tide.platform
+
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
+import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSBundle
+import platform.Foundation.NSURL
+import platform.UIKit.UIActivityViewController
+import platform.UIKit.UIApplication
+import platform.UIKit.UIViewController
+import platform.UIKit.UIWindow
+import platform.UIKit.UIWindowScene
+import platform.UIKit.popoverPresentationController
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
+import tide.PlatformActions
+
+/** [openSignIn] shows Google's sign-in window and returns true once the session was adopted. */
+class IosPlatformActions(private val openSignIn: suspend () -> Boolean) : PlatformActions {
+    override suspend fun signIn(): Boolean = openSignIn()
+
+    @OptIn(ExperimentalForeignApi::class)
+    override fun share(text: String) = dispatch_async(dispatch_get_main_queue()) {
+        val top = topViewController() ?: return@dispatch_async
+        // A link shared as a link gets a preview and the right apps.
+        val item: Any = if (text.startsWith("https://") && ' ' !in text) NSURL.URLWithString(text) ?: text else text
+        val sheet = UIActivityViewController(activityItems = listOf(item), applicationActivities = null)
+        // iPad shows a popover, and crashes without an anchor for it.
+        sheet.popoverPresentationController?.let { popover ->
+            popover.sourceView = top.view
+            popover.sourceRect = top.view.bounds.useContents { CGRectMake(size.width / 2, size.height - 1, 1.0, 1.0) }
+        }
+        top.presentViewController(sheet, animated = true, completion = null)
+    }
+
+    override fun openUrl(url: String) {
+        val target = NSURL.URLWithString(url)?.takeIf { it.scheme == "https" || it.scheme == "http" } ?: return
+        dispatch_async(dispatch_get_main_queue()) {
+            UIApplication.sharedApplication.openURL(target, options = emptyMap<Any?, Any>(), completionHandler = null)
+        }
+    }
+
+    override val versionName: String
+        get() = NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: ""
+
+    /** AVPlayer's only equaliser hook runs on the real-time audio thread, where Kotlin must not. */
+    override val supportsEqualizer = false
+    override val supportsSkipSilence = false
+}
+
+/** The controller on screen, to present from. Call on the main thread. */
+fun topViewController(): UIViewController? {
+    val windows = UIApplication.sharedApplication.connectedScenes
+        .filterIsInstance<UIWindowScene>().flatMap { it.windows }.filterIsInstance<UIWindow>()
+    var top = (windows.firstOrNull { it.isKeyWindow() } ?: windows.firstOrNull())?.rootViewController ?: return null
+    while (true) top = top.presentedViewController ?: return top
+}
