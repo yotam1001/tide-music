@@ -50,8 +50,9 @@ fun SearchScreen() {
     val now by ui.now.collectAsState()
     LaunchedEffect(Unit) { ui.home.explore.ensure() }
     LaunchedEffect(ui.topRequests) { if (ui.topRequests > 0) { list.scrollToItem(0); if (ui.tab == Tab.Search) field.requestFocus() } }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(search.submitted, search.filter) { list.scrollToItem(0) }
-    fun go(query: String) { focus.clearFocus(); search.submit(query) }
+    fun go(query: String) { keyboard?.hide(); focus.clearFocus(); search.submit(query) }
     val results = search.results
     if (results != null) list.LoadMore(results.hasMore) { results.more() }
 

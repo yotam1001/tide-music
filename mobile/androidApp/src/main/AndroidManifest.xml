@@ -4,6 +4,7 @@
     <application
         android:name=".TideApplication"
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="Tide"
         android:supportsRtl="true"
         android:theme="@style/Theme.Tide">

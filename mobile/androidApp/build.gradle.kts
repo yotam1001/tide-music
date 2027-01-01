@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -17,8 +19,18 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // The maintainer's key lives outside the repository. Without it, release builds are unsigned.
+    val signing = file("${System.getProperty("user.home")}/.tide/android-signing.properties")
+    if (signing.exists()) signingConfigs.create("maintainer") {
+        val keys = Properties().apply { signing.inputStream().use(::load) }
+        storeFile = file(keys.getProperty("storeFile"))
+        storePassword = keys.getProperty("password")
+        keyAlias = "tide"
+        keyPassword = keys.getProperty("password")
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("maintainer")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

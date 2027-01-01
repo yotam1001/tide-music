@@ -146,7 +146,7 @@ fun TideTheme(light: Boolean, wash: Color? = null, motion: Boolean = true, conte
     // For the few stock parts, and screens written before this theme.
     val stock = remember(type) {
         Typography(
-            displaySmall = type.hero, headlineMedium = type.hero, headlineSmall = type.page, titleLarge = type.section, titleMedium = type.card, titleSmall = type.strong,
+            displayLarge = type.hero, displayMedium = type.hero, displaySmall = type.hero, headlineLarge = type.hero, headlineMedium = type.hero, headlineSmall = type.page, titleLarge = type.section, titleMedium = type.card, titleSmall = type.strong,
             bodyLarge = type.body, bodyMedium = type.body, bodySmall = type.meta, labelLarge = type.strong, labelMedium = type.label, labelSmall = type.tiny,
         )
     }
