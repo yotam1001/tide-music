@@ -21,6 +21,11 @@ class LyricPartsTest {
         assertEquals(listOf(12_000L, 13_700L, 14_400L), parts.map { it.endMs })
     }
 
+    @Test fun noWordIsLeftAlone() {
+        val parts = splitLine(LyricLine("I could hear you humming through the wall", 0, 4000), null) { it.length <= 38 }
+        assertEquals(listOf("I could hear you", "humming through the wall"), parts.map { it.text })
+    }
+
     @Test fun timedWordsGiveEachPartItsOwnStart() {
         val words = "one two three four five six seven".split(" ").mapIndexed { i, w -> LyricWord(w, i * 500L, i * 500L + 400) }
         val parts = splitLine(LyricLine("one two three four five six seven", 0, 3400, words), 9000, short)

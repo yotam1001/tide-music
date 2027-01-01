@@ -26,6 +26,13 @@ internal fun splitLine(line: LyricLine, until: Long?, fits: (String) -> Boolean)
         if (cuts.last() >= words.size) { cuts.removeLast(); break }
     }
     if (cuts.size == 1) return listOf(line)
+    // A word or two left over at the end look lost, so the last two parts share their words more evenly.
+    val before = cuts[cuts.size - 2]; val lastCut = cuts.last()
+    fun long(from: Int, to: Int) = words[to - 1].last + 1 - words[from].first
+    if (long(lastCut, words.size) * 3 < long(before, lastCut)) {
+        (before + 1 until lastCut).filter { fits(text.substring(words[it].first)) }
+            .minByOrNull { kotlin.math.abs(long(before, it) - long(it, words.size)) }?.let { cuts[cuts.lastIndex] = it }
+    }
     val start = line.startMs
     val end = listOfNotNull(line.endMs, until).minOrNull()?.takeIf { start != null && it > start }
     val spans = wordSpans(line.copy(text = text))
