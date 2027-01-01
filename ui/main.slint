@@ -1224,7 +1224,7 @@ export component AppWindow inherits Window {
                                                         if root.artist-release-filter == "" || root.artist-release-filter == release.shelf : PlaylistTile {
                                                             width: LayoutMetrics.cover-side; height: LayoutMetrics.library-tile-height; collection-kind: "album"; playlist-cover: false;
                                                             title: release.title; subtitle: release.shelf == "Albums" ? "Album" : release.shelf == "Singles & EPs" ? "Single or EP" : release.shelf; artwork: release.artwork; light-mode: root.light-mode;
-                                                            enabled: root.browsing-enabled && !root.account-busy;
+                                                            enabled: root.browsing-enabled;
                                                             open => { root.open-artist-release(index); }
                                                         }
                                                     }
@@ -1277,7 +1277,7 @@ export component AppWindow inherits Window {
                                     for chip in [{ title: "All", kind: 4 }, { title: "Songs", kind: 0 }, { title: "Albums", kind: 1 }, { title: "Artists", kind: 2 }, { title: "Playlists", kind: 3 }, { title: "Videos", kind: 5 }] : LibraryTab {
                                         width: chip.kind == 4 ? 56px : chip.kind == 3 ? 88px : 76px;
                                         title: chip.title; label: chip.title + " search results"; selected: root.search-kind == chip.kind; light-mode: root.light-mode;
-                                        enabled: root.browsing-enabled && !root.search-busy && !root.account-busy;
+                                        enabled: root.browsing-enabled;
                                         select => { root.select-search-kind(chip.kind); }
                                     }
                                 }
@@ -1330,7 +1330,7 @@ export component AppWindow inherits Window {
                                     property <RecommendationRow> top: root.search-cards[0];
                                     property <string> kind-label: self.top.kind == "album" ? "Album" : self.top.kind == "artist" ? "Artist" : self.top.kind == "playlist" ? "Playlist" : self.top.kind == "song" ? (self.top.shelf == "Top video" ? "Video" : "Song") : "Result";
                                     all-hero-touch := TouchArea {
-                                        enabled: root.browsing-enabled && !root.account-busy; mouse-cursor: pointer;
+                                        enabled: root.browsing-enabled; mouse-cursor: pointer;
                                         clicked => { root.select-search-card(0); }
                                     }
                                     HorizontalLayout {
@@ -1348,7 +1348,7 @@ export component AppWindow inherits Window {
                                                 width: 52px; height: 52px; round: true; show-tooltip: true; light-mode: root.light-mode;
                                                 active: true; icon-path: "M 7 4 L 20 12 L 7 20 Z";
                                                 label: "Open " + root.search-cards[0].title;
-                                                enabled: root.browsing-enabled && !root.account-busy;
+                                                enabled: root.browsing-enabled;
                                                 clicked => { root.select-search-card(0); }
                                             }
                                         }
@@ -1429,7 +1429,7 @@ export component AppWindow inherits Window {
                                         }
                                         HomeCard {
                                             height: LayoutMetrics.browse-row-height; quick: true; item: search-card-row.card; source-index: search-card-row.card-index;
-                                            light-mode: root.light-mode; enabled: root.browsing-enabled && !root.account-busy;
+                                            light-mode: root.light-mode; enabled: root.browsing-enabled;
                                             shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
                                             select => { root.select-search-card(search-card-row.card-index); } queue(index, next) => { root.queue-search-card(index, next); }
                                             radio(index) => { root.start-track-radio(6, index); } artist(index) => { root.open-artist(6, index); } add-playlist(index) => { root.add-to-playlist(6, index); }
@@ -1529,7 +1529,7 @@ export component AppWindow inherits Window {
                                     height: 32px; spacing: 8px; alignment: start;
                                     for title[index] in ["Playlists", "Albums", "Artists", "History", "Explore"] : LibraryTab {
                                         title: title; selected: root.library-section == index; light-mode: root.light-mode;
-                                        enabled: root.browsing-enabled && root.account-connected && !root.account-busy;
+                                        enabled: root.browsing-enabled && root.account-connected;
                                         select => { root.select-library-section(index); }
                                     }
                                 }
@@ -1541,7 +1541,7 @@ export component AppWindow inherits Window {
                                 } }
                                 if root.library-section == 4 : HorizontalLayout {
                                     height: 36px; spacing: 12px;
-                                    ComboBox { horizontal-stretch: 1; model: root.explore-categories; current-index: root.explore-category; enabled: root.account-connected && !root.account-busy; accessible-label: "Choose charts, a mood or a genre"; selected(value) => { root.select-explore-category(self.current-index); } }
+                                    ComboBox { horizontal-stretch: 1; model: root.explore-categories; current-index: root.explore-category; enabled: root.account-connected; accessible-label: "Choose charts, a mood or a genre"; selected(value) => { root.select-explore-category(self.current-index); } }
                                 }
                                 if root.library-section == 0 && root.playlist-create-open : HorizontalLayout {
                                     height: 36px; spacing: 8px;
@@ -1667,7 +1667,7 @@ export component AppWindow inherits Window {
                                                 if self.item-index < root.library-cards.length : HomeCard {
                                                     width: parent.width; height: parent.height; quick: !root.library-tiles || root.library-section == 3;
                                                     item: root.library-cards[parent.item-index]; source-index: parent.item-index; light-mode: root.light-mode;
-                                                    enabled: root.browsing-enabled && root.account-connected && !root.account-busy;
+                                                    enabled: root.browsing-enabled && root.account-connected;
                                                     shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
                                                     select(index) => { root.select-library-card(index); } queue(index, next) => { root.queue-library-card(index, next); }
                                                     radio(index) => { root.start-track-radio(5, index); } artist(index) => { root.open-artist(5, index); } add-playlist(index) => { root.add-to-playlist(5, index); }
@@ -1824,7 +1824,7 @@ export component AppWindow inherits Window {
                                                         if column < group.count : HomeCard {
                                                             width: parent.width; height: parent.height; quick: true;
                                                             item: root.recommendations[parent.item-index]; source-index: parent.item-index;
-                                                            light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected && !root.account-busy; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
+                                                            light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
                                                             select(index) => { root.select-recommendation(index); } queue(index, next) => { root.queue-recommendation(index, next); } radio(index) => { root.start-track-radio(3, index); } artist(index) => { root.open-artist(3, index); } add-playlist(index) => { root.add-to-playlist(3, index); }
                                                         }
                                                     }
@@ -1868,7 +1868,7 @@ export component AppWindow inherits Window {
                                                         x: offset * (shelf.card-width + shelf.gap); y: 0px;
                                                         width: shelf.card-width; height: shelf.height; quick: false;
                                                         item: root.recommendations[group.start + offset]; source-index: group.start + offset;
-                                                        light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected && !root.account-busy; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
+                                                        light-mode: root.light-mode; enabled: root.browsing-enabled && root.account-connected; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
                                                         select(index) => { root.select-recommendation(index); } queue(index, next) => { root.queue-recommendation(index, next); } radio(index) => { root.start-track-radio(3, index); } artist(index) => { root.open-artist(3, index); } add-playlist(index) => { root.add-to-playlist(3, index); }
                                                     }
                                                 }
@@ -2444,7 +2444,7 @@ export component AppWindow inherits Window {
                 toggle-mini-pin => { root.toggle-mini-pin(); }
                 mini-small: root.mini-small;
                 shrink-mini => { root.shrink-mini(); }
-                artist-enabled: root.track-artist-enabled && !root.account-busy && !root.artist-picker-open && !root.settings-open && !root.account-open;
+                artist-enabled: root.track-artist-enabled && !root.artist-picker-open && !root.settings-open && !root.account-open;
                 audio-quality: root.audio-quality;
                 playback-hint: root.collapsed && root.feedback-notice != "" ? root.feedback-notice : root.playback-hint;
                 rating: root.current-rating;

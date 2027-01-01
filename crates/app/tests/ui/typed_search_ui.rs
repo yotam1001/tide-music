@@ -68,15 +68,20 @@ fn typed_search_tabs_and_collections_keep_actions_at_each_size() {
                     "Browsing collections must not enqueue a song"
                 );
             }
+            // A newer filter replaces the running search, and neither results
+            // nor filters wait for an unrelated request such as autoplay's.
             ui.set_search_busy(true);
+            ui.set_account_busy(true);
             draw(&window, width, height);
             click(&ui, left + 186.0, tabs_y);
-            assert_eq!(
-                ui.get_search_kind(),
-                3,
-                "Busy search allowed overlapping category requests"
-            );
+            assert_eq!(ui.get_search_kind(), 1, "A filter click was lost");
             ui.set_search_busy(false);
+            draw(&window, width, height);
+            opened.set(-1);
+            click(&ui, left + 30.0, if height >= 650 { 278.0 } else { 268.0 });
+            assert_eq!(opened.get(), 0, "A result click was lost");
+            ui.set_account_busy(false);
+            click(&ui, left + 364.0, tabs_y);
         }
     }
 

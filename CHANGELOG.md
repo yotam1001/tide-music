@@ -9,6 +9,9 @@
   Before, it played on until the new one was ready, and Pause did nothing.
 - With crossfade on, Tide no longer looks up each next song twice, so the song
   after it is ready sooner.
+- Songs, albums, artists and search filters react while something else loads,
+  such as Autoplay's next songs. Before, those clicks were often ignored. A
+  playlist or album that has to wait its turn says so.
 - Searching for a song and its artist, such as "one dance drake", puts that song
   first when it is in the results, ahead of covers and the artist's other songs.
 - Search finds videos such as live sets, covers and remixes. They appear in All,
