@@ -161,7 +161,8 @@ private fun Feature(signedIn: Boolean, lead: Card?, label: String, wide: Boolean
         QuickTiles(tiles, if (lead != null) 2 else 3, Modifier.weight(1f))
     } else Column(Modifier.padding(horizontal = side, vertical = 6.dp)) {
         if (lead != null) { Lead(lead, label, Modifier.fillMaxWidth()); Spacer(Modifier.height(10.dp)) }
-        QuickTiles(tiles, 2)
+        // Two to a row leaves the largest text no room for a name.
+        QuickTiles(tiles, if (LocalDensity.current.fontScale < 1.5f) 2 else 1)
     }
 }
 
