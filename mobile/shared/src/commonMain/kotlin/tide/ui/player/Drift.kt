@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import kotlinx.coroutines.delay
+import tide.ui.parts.patiently
 import tide.ui.theme.Grain
 import tide.ui.theme.Pool
 import tide.ui.theme.Tide
@@ -42,7 +43,7 @@ internal fun Drift(url: String?, moving: Boolean, ground: Color, modifier: Modif
     val water = remember { Water() }
     val latest by rememberUpdatedState(ground)
     LaunchedEffect(url) {
-        water.show(url?.let { pool(SingletonImageLoader.get(context), context, it) }, motion)
+        water.show(url?.let { patiently { pool(SingletonImageLoader.get(context), context, it) } }, motion)
         // One picture at once, and the whole change of colours even while the music rests.
         water.mix(latest)
         while (water.changing) { val from = withFrameMillis { it }; delay(25); withFrameMillis { water.pass(it - from, turns = false) }; water.mix(latest) }

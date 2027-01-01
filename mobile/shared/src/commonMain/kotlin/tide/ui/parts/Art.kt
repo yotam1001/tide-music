@@ -212,16 +212,19 @@ fun DrawScope.tideLines(ink: Color, lines: Int = 12, turn: Float = 0f, strength:
     }
 }
 
+/** What is made from a cover waits for it as the cover itself does: through a tunnel, but not for ever. */
+internal suspend fun <T : Any> patiently(make: suspend () -> T?): T? {
+    repeat(40) { tried -> make()?.let { return it }; delay(ART_RETRY_MS[tried.coerceAtMost(ART_RETRY_MS.lastIndex)]) }
+    return null
+}
+
 /** The colour a cover lends its page; null until known. Kept for the session, so pages open already coloured. */
 @Composable
 fun rememberArtColor(url: String?): Color? {
     val ui = LocalUi.current
     val context = LocalPlatformContext.current
     LaunchedEffect(url) {
-        var wait = 0
-        while (url != null && url !in ui.artColors) {
-            artColor(SingletonImageLoader.get(context), context, url)?.let { ui.artColors[url] = it } ?: delay(ART_RETRY_MS.getOrNull(wait++) ?: break)
-        }
+        if (url != null && url !in ui.artColors) patiently { artColor(SingletonImageLoader.get(context), context, url) }?.let { ui.artColors[url] = it }
     }
     return url?.let { ui.artColors[it] }
 }
@@ -231,7 +234,7 @@ fun rememberArtColor(url: String?): Color? {
 fun rememberSoftArt(url: String?): ImageBitmap? {
     val context = LocalPlatformContext.current
     var soft by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url) { soft = url?.let { softArt(SingletonImageLoader.get(context), context, it) } }
+    LaunchedEffect(url) { soft = url?.let { patiently { softArt(SingletonImageLoader.get(context), context, it) } } }
     return soft
 }
 
@@ -240,7 +243,7 @@ fun rememberSoftArt(url: String?): ImageBitmap? {
 fun rememberExtendedArt(url: String?, top: Float, tall: Float): ImageBitmap? {
     val context = LocalPlatformContext.current
     var picture by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url, top, tall) { picture = url?.let { extendedArt(SingletonImageLoader.get(context), context, it, top, tall) } }
+    LaunchedEffect(url, top, tall) { picture = url?.let { patiently { extendedArt(SingletonImageLoader.get(context), context, it, top, tall) } } }
     return picture
 }
 
