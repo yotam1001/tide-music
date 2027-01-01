@@ -23,6 +23,7 @@ mobile/scripts/gradle.sh :androidApp:assembleDebug    # Android app
 mobile/scripts/gradle.sh :shared:compileKotlinIosArm64  # type-checks the iOS code on any PC
 mobile/scripts/ios-simulator.sh                       # Mac: audio tests, then the app in a simulator
 mobile/scripts/install-iphone.sh                      # Mac: sign and install on your iPhone
+mobile/scripts/install-iphone.sh --keep-fresh         # the same, and renewed by itself every few days
 ```
 
 `gradle.sh` allows one build at a time across checkouts. Linking and running the iOS app needs a Mac with Xcode and XcodeGen; see [docs/INSTALL_IPHONE.md](docs/INSTALL_IPHONE.md).
