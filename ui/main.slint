@@ -568,6 +568,10 @@ export component AppWindow inherits Window {
     // Genres for Search's browse page.
     out property <[string]> browse-genres: ["Pop", "Hip-hop", "Rock", "Indie", "Electronic", "R&B", "Jazz", "Classical", "Latin", "K-pop", "Metal", "Country"];
     in property <bool> search-retryable;
+    // The row under the results: 0 none, 1 more to show, 2 loading, 3 failed.
+    in-out property <int> search-more: 0;
+    callback show-more-results();
+    private property <string> search-more-caption: root.search-more == 2 ? "Loading more…" : root.search-more == 3 ? "Couldn't load more. Retry" : "Show more";
     in property <bool> home-refreshing;
     private property <int> search-result-count: root.search-kind == 0 ? root.search-rows.length : root.search-cards.length;
     out property <bool> search-all-hero-visible: root.search-kind == 4 && root.search-cards.length > 0 && root.browse-width >= 600px && root.height >= 680px;
@@ -1253,14 +1257,14 @@ export component AppWindow inherits Window {
                                     VerticalLayout {
                                         horizontal-stretch: 1; spacing: 4px; alignment: center;
                                         Text { text: root.search-browsing ? "Search" : "Results"; color: root.foreground; font-size: 30px; font-weight: 800; }
-                                        if root.search-busy || root.search-result-count > 0 : Text { text: root.search-busy ? (root.search-result-count > 0 ? "Refreshing results…" : "Searching…") : root.search-result-count + (root.search-result-count == 1 ? " result" : " results") + (root.source-input != "" ? " for “" + root.source-input + "”" : ""); color: root.secondary; font-size: 12px; overflow: elide; }
+                                        if root.search-busy || root.search-result-count > 0 : Text { text: root.search-busy ? (root.search-result-count > 0 ? "Refreshing results…" : "Searching…") : root.search-result-count + (root.search-more > 0 ? "+" : "") + (root.search-result-count == 1 ? " result" : " results") + (root.source-input != "" ? " for “" + root.source-input + "”" : ""); color: root.secondary; font-size: 12px; overflow: elide; }
                                     }
                                 }
                                 // Filters only mean something once there is a query.
                                 if !root.search-browsing : HorizontalLayout {
                                     height: 32px; spacing: 8px; alignment: start;
                                     // "All" is kind 4, YouTube Music's unfiltered mix.
-                                    for chip in [{ title: "All", kind: 4 }, { title: "Songs", kind: 0 }, { title: "Albums", kind: 1 }, { title: "Artists", kind: 2 }, { title: "Playlists", kind: 3 }] : LibraryTab {
+                                    for chip in [{ title: "All", kind: 4 }, { title: "Songs", kind: 0 }, { title: "Albums", kind: 1 }, { title: "Artists", kind: 2 }, { title: "Playlists", kind: 3 }, { title: "Videos", kind: 5 }] : LibraryTab {
                                         width: chip.kind == 4 ? 56px : chip.kind == 3 ? 88px : 76px;
                                         title: chip.title; label: chip.title + " search results"; selected: root.search-kind == chip.kind; light-mode: root.light-mode;
                                         enabled: root.browsing-enabled && !root.search-busy && !root.account-busy;
@@ -1314,7 +1318,7 @@ export component AppWindow inherits Window {
                                     border-radius: 10px;
                                     background: all-hero-touch.has-hover ? Theme.hover : Theme.raised;
                                     property <RecommendationRow> top: root.search-cards[0];
-                                    property <string> kind-label: self.top.kind == "album" ? "Album" : self.top.kind == "artist" ? "Artist" : self.top.kind == "playlist" ? "Playlist" : self.top.kind == "song" ? "Song" : "Result";
+                                    property <string> kind-label: self.top.kind == "album" ? "Album" : self.top.kind == "artist" ? "Artist" : self.top.kind == "playlist" ? "Playlist" : self.top.kind == "song" ? (self.top.shelf == "Top video" ? "Video" : "Song") : "Result";
                                     all-hero-touch := TouchArea {
                                         enabled: root.browsing-enabled && !root.account-busy; mouse-cursor: pointer;
                                         clicked => { root.select-search-card(0); }
@@ -1347,9 +1351,30 @@ export component AppWindow inherits Window {
                                     changed lead-height => { root.search-artwork-lead = self.lead-height; }
                                     // Kept apart from the layout: a list whose length is recomputed
                                     // rebuilds every row, which closes menus and stutters.
-                                    property <int> total: self.lead + root.search-rows.length;
+                                    property <int> total: self.lead + root.search-rows.length + (root.search-more > 0 ? 1 : 0);
                                     property <int> lines;
-                                    changed total => { self.lines = self.total; }
+                                    // As in a playlist above: undo the jump to a whole row when a
+                                    // page is added, and let an open song menu finish first.
+                                    property <length> scroll: root.search-artwork-y;
+                                    property <length> kept-scroll;
+                                    property <bool> keep-scroll;
+                                    property <int> menu-row: -1;
+                                    function show-total() {
+                                        self.kept-scroll = root.search-artwork-y;
+                                        self.keep-scroll = root.search-artwork-y < 0px;
+                                        self.lines = self.total;
+                                    }
+                                    changed total => { if self.menu-row < 0 || self.total < self.lines { self.show-total(); } }
+                                    changed menu-row => { if self.menu-row < 0 && self.lines != self.total { self.show-total(); } }
+                                    changed scroll => {
+                                        self.menu-row = -1;
+                                        if self.keep-scroll {
+                                            self.keep-scroll = false;
+                                            if self.scroll == ceil(self.kept-scroll / LayoutMetrics.browse-row-height) * LayoutMetrics.browse-row-height {
+                                                root.search-artwork-y = self.kept-scroll;
+                                            }
+                                        }
+                                    }
                                     init => { self.lines = self.total; root.search-artwork-lead = self.lead-height; }
                                     ListView {
                                     y: -search-body.y - song-slot.lead-height; height: search-page.height + song-slot.lead-height - song-slot.y; width: parent.width;
@@ -1359,7 +1384,15 @@ export component AppWindow inherits Window {
                                     for line in song-slot.lines : Rectangle {
                                         property <int> index: line - song-slot.lead;
                                         height: LayoutMetrics.browse-row-height;
-                                        if self.index >= 0 : SongRow { width: parent.width; height: parent.height; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; enabled: root.browsing-enabled; track: root.search-rows[parent.index]; index: parent.index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-search-track(parent.index); } queue(next) => { root.queue-search-track(parent.index, next); } radio => { root.start-track-radio(2, parent.index); } artist => { root.open-artist(2, parent.index); } add-playlist => { root.add-to-playlist(2, parent.index); } } }
+                                        if self.index >= root.search-rows.length : Rectangle {
+                                            LibraryButton {
+                                                x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 220px; height: 36px;
+                                                caption: root.search-more-caption; label: root.search-more-caption; light-mode: root.light-mode;
+                                                enabled: root.browsing-enabled && root.search-more != 2;
+                                                clicked => { root.show-more-results(); }
+                                            }
+                                        }
+                                        if self.index >= 0 && self.index < root.search-rows.length : SongRow { changed menu-open => { if self.menu-open { song-slot.menu-row = self.index; } else if song-slot.menu-row == self.index { song-slot.menu-row = -1; } } width: parent.width; height: parent.height; shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy; enabled: root.browsing-enabled; track: root.search-rows[parent.index]; index: parent.index; light-mode: root.light-mode; now-playing: root.is-current-song(self.track); live: !root.paused; select => { root.select-search-track(parent.index); } queue(next) => { root.queue-search-track(parent.index, next); } radio => { root.start-track-radio(2, parent.index); } artist => { root.open-artist(2, parent.index); } add-playlist => { root.add-to-playlist(2, parent.index); } } }
                                 } }
                                 if root.search-kind > 0 && root.search-cards.length > 0 : card-slot := Rectangle {
                                     vertical-stretch: 1; min-height: 0px; z: -1;
@@ -1390,6 +1423,15 @@ export component AppWindow inherits Window {
                                             shared-queue: root.jam-guest; collection-enabled: root.collection-enabled && !root.collection-busy;
                                             select => { root.select-search-card(search-card-row.card-index); } queue(index, next) => { root.queue-search-card(index, next); }
                                             radio(index) => { root.start-track-radio(6, index); } artist(index) => { root.open-artist(6, index); } add-playlist(index) => { root.add-to-playlist(6, index); }
+                                        }
+                                    }
+                                    if root.search-more > 0 : Rectangle {
+                                        height: LayoutMetrics.browse-row-height;
+                                        LibraryButton {
+                                            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 220px; height: 36px;
+                                            caption: root.search-more-caption; label: root.search-more-caption; light-mode: root.light-mode;
+                                            enabled: root.browsing-enabled && root.search-more != 2;
+                                            clicked => { root.show-more-results(); }
                                         }
                                     } }
                                 } }
