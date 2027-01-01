@@ -1,0 +1,91 @@
+package tide
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.darwin.Darwin
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import okio.FileSystem
+import okio.Path
+import okio.Path.Companion.toPath
+import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSCachesDirectory
+import platform.Foundation.NSDate
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSUserDomainMask
+import platform.Foundation.timeIntervalSince1970
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import tide.data.AccountSession
+import tide.data.YouTubeMusicService
+import tide.jam.JamController
+import tide.jam.JamEngine
+import tide.login.signIn
+import tide.platform.IosPlatformActions
+import tide.platform.NetworkWatch
+import tide.platform.topViewController
+import tide.player.FileQueueStorage
+import tide.player.IosAudioEngine
+import tide.player.IosDownloads
+import tide.player.SettingsStoreImpl
+import tide.player.TidePlayerController
+import tide.secret.KeychainSecretStore
+import tide.stream.JavaScriptCoreEngine
+import tide.stream.PlayerScriptCache
+import tide.stream.TideStreamResolver
+
+/** Builds the app once per process, on the main thread. The counterpart of `AndroidTide`. */
+class IosTide {
+    private val scope = MainScope()
+    private val files = FileSystem.SYSTEM
+    private val clock = { (NSDate().timeIntervalSince1970 * 1000).toLong() }
+    private val support = folder(NSApplicationSupportDirectory) / "Tide"
+
+    // No cookies kept or sent by the system: the session adds its own, and only to YouTube.
+    private val http = plainClient()
+    private val session = AccountSession(KeychainSecretStore(), http)
+    private val settings = SettingsStoreImpl(files, support / "settings.json", scope)
+    private val resolver = TideStreamResolver(
+        http, session, JavaScriptCoreEngine(), PlayerScriptCache(files, folder(NSCachesDirectory) / "player-script"), clock,
+    )
+    private val music = YouTubeMusicService(http, session) { settings.settings.value.externalLyrics }
+    private val network = NetworkWatch()
+    private val downloads = IosDownloads(resolver, settings, network)
+    private val engine = JamEngine(IosAudioEngine(resolver, network, downloads::localAudio), scope)
+    private val queue = TidePlayerController(engine, music, settings, FileQueueStorage(files, support / "player", scope), scope, clock)
+    // Jams talk to a relay, so they get a client that has never seen an account.
+    private val jams = JamController(plainClient(), queue, engine, scope, session)
+    private val actions = IosPlatformActions { topViewController()?.let { signIn(it, session) } ?: false }
+
+    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams)
+
+    init {
+        scope.launch {
+            session.load()
+            session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->
+                // The first song would otherwise wait for YouTube's player script.
+                if (account != null) resolver.warmUp()
+            }
+        }
+        // Another person's queue must not keep playing after sign-out.
+        scope.launch {
+            session.account.map { it != null }.distinctUntilChanged().drop(1).collect { signedIn -> if (!signedIn) jams.player.stop() }
+        }
+        NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) { jams.onForeground() }
+    }
+
+    private fun folder(which: ULong): Path = (NSSearchPathForDirectoriesInDomains(which, NSUserDomainMask, true).first() as String).toPath()
+
+    private fun plainClient() = HttpClient(Darwin) {
+        engine {
+            configureSession {
+                HTTPShouldSetCookies = false
+                HTTPCookieStorage = null
+                URLCache = null
+            }
+        }
+    }
+}
