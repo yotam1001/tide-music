@@ -24,17 +24,18 @@ internal actual fun localHour(): Int = NSCalendar.currentCalendar.component(NSCa
 @Composable internal actual fun DarkSystemBars(on: Boolean) {
     val controller = LocalUIViewController.current
     DisposableEffect(controller, on) {
-        StatusBar.overDark = on
+        if (on) StatusBar.darkPages++
         controller.setNeedsStatusBarAppearanceUpdate()
-        onDispose { StatusBar.overDark = false; controller.setNeedsStatusBarAppearanceUpdate() }
+        onDispose { if (on) StatusBar.darkPages--; controller.setNeedsStatusBarAppearanceUpdate() }
     }
 }
 
 /** White status bar text over the player, which is dark in every theme. Otherwise iOS follows [FollowTheme]. */
 @Suppress("DEPRECATION") // The suggested parent controller would need the same callback, in Swift.
 internal object StatusBar : ComposeUIViewControllerDelegate {
-    var overDark = false
-    override val preferredStatusBarStyle get() = if (overDark) UIStatusBarStyleLightContent else null
+    /** The open player can lie over a page that wants white text too, so they are counted. */
+    var darkPages = 0
+    override val preferredStatusBarStyle get() = if (darkPages > 0) UIStatusBarStyleLightContent else null
 }
 
 /** Gives the status bar, keyboard and system sheets Tide's theme when it differs from the phone's. */

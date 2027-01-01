@@ -1,5 +1,9 @@
 package tide.ui
 
+import tide.ui.theme.isLight
+import tide.ui.parts.LocalUi
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
@@ -21,13 +25,20 @@ internal actual fun ImageRequest.Builder.readable() = allowHardware(false)
 
 internal actual fun localHour(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
 
+/** How many things on screen want white icons: the open player can lie over a page that does too. */
+private var darkPages = 0
+
 @Composable internal actual fun DarkSystemBars(on: Boolean) {
     val view = LocalView.current
     val window = LocalActivity.current?.window ?: return
-    DisposableEffect(window, on) {
+    val settings by LocalUi.current.graph.settings.settings.collectAsState()
+    val light = isLight(settings.theme)
+    DisposableEffect(window, on, light) {
         val bars = WindowCompat.getInsetsController(window, view)
-        val before = bars.isAppearanceLightStatusBars to bars.isAppearanceLightNavigationBars
-        if (on) { bars.isAppearanceLightStatusBars = false; bars.isAppearanceLightNavigationBars = false }
-        onDispose { if (on) { bars.isAppearanceLightStatusBars = before.first; bars.isAppearanceLightNavigationBars = before.second } }
+        // Worked out each time rather than put back: what was there before may have been set for another page or theme.
+        fun apply() { val dark = light && darkPages == 0; bars.isAppearanceLightStatusBars = dark; bars.isAppearanceLightNavigationBars = dark }
+        if (on) darkPages++
+        apply()
+        onDispose { if (on) darkPages--; apply() }
     }
 }

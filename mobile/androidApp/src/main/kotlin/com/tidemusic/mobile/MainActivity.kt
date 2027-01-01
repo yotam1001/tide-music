@@ -11,7 +11,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.lifecycleScope
@@ -33,9 +33,11 @@ class MainActivity : ComponentActivity() {
             val settings by graph.settings.settings.collectAsState()
             val light = isLight(settings.theme)
             // The system picks its icon colour from its own theme, which can differ from Tide's.
-            LaunchedEffect(light) {
+            // Before the pages say what they need, which has the last word.
+            DisposableEffect(light) {
                 val bars = if (light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT) else SystemBarStyle.dark(Color.TRANSPARENT)
                 enableEdgeToEdge(bars, bars)
+                onDispose { }
             }
             val incoming by tide.incoming.collectAsState()
             TideApp(graph, incoming, tide::opened)
