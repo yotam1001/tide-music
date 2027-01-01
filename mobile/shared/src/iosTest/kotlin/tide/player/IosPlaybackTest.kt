@@ -209,6 +209,9 @@ class IosPlaybackTest {
         engine.apply(AudioSettings(normalizeVolume = false))
         pump(0.1)
         assertEquals(listOf(1f), engine.volumes())
+        engine.setVolume(0.25f)
+        pump(0.1)
+        assertEquals(listOf(0.25f), engine.volumes())
     }
 
     @Test fun a_download_survives_a_restart_and_plays_offline() {

@@ -123,6 +123,7 @@ class IosAudioEngine(
     /** The song a crossfade is leaving. */
     private var leaving: Song? = null
     private var fadeMs = 0L
+    private var master = 1f
     private var wanted = false
     private var resumeAfterInterruption = false
     private var ticker: Job? = null
@@ -235,6 +236,11 @@ class IosAudioEngine(
         if (before.speed != settings.speed) applyRate()
         applyVolume()
         publish()
+    }
+
+    override fun setVolume(volume: Float) = onMain {
+        master = volume.coerceIn(0f, 1f)
+        applyVolume()
     }
 
     /** Lets go of everything. Only tests need it: the app keeps one engine for its lifetime. */
@@ -501,8 +507,8 @@ class IosAudioEngine(
         val song = current ?: return
         val along = if (leaving == null) 1.0 else (song.positionMs.toDouble() / fadeMs).coerceIn(0.0, 1.0)
         // Equal power: the pair sounds equally loud all the way through.
-        song.player?.volume = gain(song) * sin(along * PI / 2).toFloat()
-        leaving?.let { it.player?.volume = gain(it) * cos(along * PI / 2).toFloat() }
+        song.player?.volume = master * gain(song) * sin(along * PI / 2).toFloat()
+        leaving?.let { it.player?.volume = master * gain(it) * cos(along * PI / 2).toFloat() }
     }
 
     /** AVPlayer only turns down, so quiet songs stay as they are. */
