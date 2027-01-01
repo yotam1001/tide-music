@@ -1,0 +1,53 @@
+package tide
+
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+import tide.data.MusicService
+import tide.data.SessionStore
+import tide.player.AudioSettings
+import tide.player.Downloads
+import tide.player.PlayerController
+
+enum class ThemeMode { System, Dark, Light }
+
+@Serializable
+data class Settings(
+    val theme: ThemeMode = ThemeMode.Dark,
+    /** Wash the interface with the playing song's colour, as on desktop. */
+    val tintFromArtwork: Boolean = false,
+    val audio: AudioSettings = AudioSettings(),
+    val autoplay: Boolean = true,
+    /** LRCLIB gets the song's title, artist and length, never account data. */
+    val externalLyrics: Boolean = true,
+    val animations: Boolean = true,
+    val cacheLimitMb: Int = 512,
+    val downloadOnWifiOnly: Boolean = true,
+    val searchHistory: List<String> = emptyList(),
+)
+
+interface SettingsStore {
+    val settings: StateFlow<Settings>
+    fun update(change: (Settings) -> Settings)
+}
+
+/** What each platform opens outside the shared screens. */
+interface PlatformActions {
+    /** Opens Google's own sign-in page; returns true once the session was adopted. */
+    suspend fun signIn(): Boolean
+    fun share(text: String)
+    fun openUrl(url: String)
+    val versionName: String
+    /** False hides a control this phone cannot honour. */
+    val supportsEqualizer: Boolean
+    val supportsSkipSilence: Boolean
+}
+
+/** Everything the interface needs. Each platform builds one; previews and tests use fakes. */
+class AppGraph(
+    val music: MusicService,
+    val session: SessionStore,
+    val player: PlayerController,
+    val downloads: Downloads,
+    val settings: SettingsStore,
+    val platform: PlatformActions,
+)

@@ -1,0 +1,135 @@
+package tide.player
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+import tide.model.Track
+
+enum class AudioQuality { Low, Normal, High }
+
+/** A playable address. Never logged or saved: the URL is tied to the listener. */
+data class StreamInfo(
+    val url: String,
+    val headers: Map<String, String>,
+    val mimeType: String,
+    val bitrate: Int,
+    val contentLength: Long?,
+    /** Gain in dB that brings the song to the shared loudness, or null. */
+    val loudnessGainDb: Float?,
+    val expiresAtEpochMs: Long,
+)
+
+interface StreamResolver {
+    /** [containers] limits formats to what this platform decodes, e.g. "audio/mp4" on iOS. */
+    suspend fun resolve(videoId: String, quality: AudioQuality, containers: Set<String>, fresh: Boolean = false): StreamInfo
+}
+
+/** Runs the player-script solver. WebView on Android, JavaScriptCore on iOS. */
+interface JsEngine {
+    /** Evaluate [scripts] in order in a clean context and return the last one's string result. */
+    suspend fun evaluate(scripts: List<String>): String
+}
+
+/**
+ * One platform audio output. It plays what it is told and knows nothing about the queue:
+ * [PlayerController] decides what comes next.
+ */
+interface AudioEngine {
+    val state: StateFlow<EngineState>
+    val events: Flow<EngineEvent>
+    fun load(track: Track, startAtMs: Long = 0, play: Boolean = true)
+    /** Prepare the following song, for gapless or crossfaded playback. Null clears it. */
+    fun setNext(track: Track?)
+    fun play()
+    fun pause()
+    fun seekTo(ms: Long)
+    fun stop()
+    fun apply(settings: AudioSettings)
+}
+
+data class EngineState(
+    val videoId: String? = null,
+    val playing: Boolean = false,
+    val buffering: Boolean = false,
+    /** Position when [positionAtEpochMs] was read; the UI extrapolates while playing. */
+    val positionMs: Long = 0,
+    val positionAtEpochMs: Long = 0,
+    val durationMs: Long = 0,
+)
+
+sealed interface EngineEvent {
+    /** The prepared next song became current by itself. */
+    data class AdvancedToNext(val videoId: String) : EngineEvent
+    data class Ended(val videoId: String) : EngineEvent
+    data class Failed(val videoId: String, val error: Throwable) : EngineEvent
+    /** Headset, lock screen, car or notification asked for these. */
+    data object SkipNext : EngineEvent
+    data object SkipPrevious : EngineEvent
+}
+
+@Serializable
+data class AudioSettings(
+    val quality: AudioQuality = AudioQuality.High,
+    val cellularQuality: AudioQuality = AudioQuality.High,
+    val crossfadeSeconds: Int = 0,
+    val normalizeVolume: Boolean = true,
+    val equalizerEnabled: Boolean = false,
+    /** dB at 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k and 16k Hz. */
+    val equalizerBands: List<Float> = List(10) { 0f },
+    val speed: Float = 1f,
+    val skipSilence: Boolean = false,
+)
+
+enum class RepeatMode { Off, All, One }
+
+data class PlayerState(
+    val queue: List<Track> = emptyList(),
+    val index: Int = -1,
+    val engine: EngineState = EngineState(),
+    val shuffle: Boolean = false,
+    val repeat: RepeatMode = RepeatMode.Off,
+    val autoplay: Boolean = true,
+    /** Where the queue came from, for "Playing from". */
+    val contextTitle: String = "",
+    val contextPlaylistId: String? = null,
+    val sleepAtEpochMs: Long? = null,
+    val sleepAfterTrack: Boolean = false,
+    val error: String? = null,
+) {
+    val current: Track? get() = queue.getOrNull(index)
+}
+
+/** The queue and transport, shared by both phones. */
+interface PlayerController {
+    val state: StateFlow<PlayerState>
+    fun play(tracks: List<Track>, startIndex: Int = 0, contextTitle: String = "", playlistId: String? = null, shuffle: Boolean = false)
+    fun playRadio(seed: Track)
+    fun playNext(tracks: List<Track>)
+    fun addToQueue(tracks: List<Track>)
+    fun jumpTo(index: Int)
+    fun move(from: Int, to: Int)
+    fun removeAt(index: Int)
+    fun clearUpcoming()
+    fun togglePlay()
+    fun next()
+    fun previous()
+    fun seekTo(ms: Long)
+    fun setShuffle(on: Boolean)
+    fun setRepeat(mode: RepeatMode)
+    fun setAutoplay(on: Boolean)
+    fun sleepIn(minutes: Int?)
+    fun sleepAfterTrack(on: Boolean)
+    fun stop()
+}
+
+enum class DownloadStatus { Queued, Downloading, Done, Failed }
+data class Download(val track: Track, val status: DownloadStatus, val progress: Float)
+
+interface Downloads {
+    val items: StateFlow<List<Download>>
+    fun add(tracks: List<Track>)
+    fun remove(videoIds: Set<String>)
+    /** Bytes used by downloads and by the streaming cache. */
+    suspend fun usage(): Pair<Long, Long>
+    suspend fun clearCache()
+}

@@ -1,0 +1,82 @@
+package tide.data
+
+import kotlinx.coroutines.flow.StateFlow
+import tide.model.*
+
+/** Failures the interface can explain. Messages never contain URLs, cookies or response bodies. */
+sealed class MusicError(message: String) : Exception(message) {
+    class Offline : MusicError("No connection")
+    /** The account rejected the session; only this asks the listener to sign in again. */
+    class SignedOut : MusicError("Sign in again")
+    class NeedsSignIn : MusicError("Sign in to play this")
+    class Unavailable(reason: String) : MusicError(reason)
+    class RateLimited(val retryAfterSeconds: Int?) : MusicError("YouTube Music is busy")
+    class Unexpected(what: String) : MusicError(what)
+}
+
+/** YouTube Music, read and written as the signed-in listener (or signed out where possible). */
+interface MusicService {
+    suspend fun home(continuation: String? = null): Page<Shelf>
+    suspend fun explore(): ExplorePage
+    suspend fun mood(params: String): List<Shelf>
+
+    suspend fun suggestions(query: String): List<String>
+    suspend fun search(query: String, filter: SearchFilter): Page<Shelf>
+    suspend fun searchMore(continuation: String): Page<Shelf>
+
+    suspend fun album(id: String): AlbumPage
+    suspend fun playlist(id: String): PlaylistPage
+    suspend fun playlistMore(continuation: String): Page<Track>
+    suspend fun artist(id: String): ArtistPage
+
+    suspend fun libraryPlaylists(continuation: String? = null): Page<Card>
+    suspend fun libraryAlbums(continuation: String? = null): Page<Card>
+    suspend fun libraryArtists(continuation: String? = null): Page<Card>
+    suspend fun librarySongs(continuation: String? = null): Page<Track>
+    suspend fun history(): List<Pair<String, List<Track>>>
+
+    /** Song radio. */
+    suspend fun radio(videoId: String): List<Track>
+    /** What plays after the queue ends, skipping [exclude]. */
+    suspend fun autoplay(videoId: String, playlistId: String?, exclude: Set<String>): List<Track>
+    suspend fun lyrics(track: Track): Lyrics?
+
+    suspend fun rating(videoId: String): Rating
+    suspend fun rate(videoId: String, rating: Rating)
+    suspend fun setAlbumSaved(audioPlaylistId: String, saved: Boolean)
+    suspend fun setPlaylistSaved(id: String, saved: Boolean)
+    suspend fun setSubscribed(artistId: String, subscribed: Boolean)
+    suspend fun createPlaylist(title: String, videoIds: List<String> = emptyList()): String
+    suspend fun renamePlaylist(id: String, title: String)
+    suspend fun deletePlaylist(id: String)
+    suspend fun addToPlaylist(id: String, videoIds: List<String>)
+    suspend fun removeFromPlaylist(id: String, tracks: List<Track>)
+    suspend fun moveInPlaylist(id: String, setVideoId: String, beforeSetVideoId: String?)
+}
+
+/** Who is signed in. Cookies stay behind this interface and in the platform's protected storage. */
+interface SessionStore {
+    val account: StateFlow<Account?>
+    /** True only after the service itself rejected the saved session. */
+    val rejected: StateFlow<Boolean>
+    suspend fun adopt(cookieHeader: String, userAgent: String): Account
+    suspend fun accounts(): List<Account>
+    suspend fun switchTo(account: Account)
+    suspend fun signOut()
+}
+
+/** Request headers for the current session. Internal to networking and stream resolving. */
+interface SessionHeaders {
+    /** Null when signed out. Includes Cookie, Authorization (SAPISIDHASH), X-Goog-AuthUser and the page id. */
+    suspend fun authenticated(origin: String): Map<String, String>?
+    suspend fun visitorData(): String?
+    /** Merge renewed cookies from a youtube.com response. */
+    suspend fun renewed(setCookieHeaders: List<String>)
+    suspend fun reportRejected()
+}
+
+/** Platform-protected storage: Android Keystore, iOS Keychain. */
+interface SecretStore {
+    suspend fun read(key: String): ByteArray?
+    suspend fun write(key: String, value: ByteArray?)
+}
