@@ -33,22 +33,27 @@ turn off Defender or add exclusions. Instead:
 
 ## Connecting your account
 
-Follow the [Chrome connection guide](BROWSER_COMPANION_BETA.md) in order. Loading
-the extension, registering its local connection, and importing the Music tab are
-three separate steps.
+Use **Sign in with Google** in Tide; the [account guide](ACCOUNT_SETUP.md) has the
+steps. The [browser companion](BROWSER_COMPANION_BETA.md) and the other
+[advanced imports](ACCOUNT_SETUP_ADVANCED.md) are fallbacks for when Google
+refuses that window.
+
+| Problem | Next step |
+| --- | --- |
+| Tide says the WebView2 Runtime is missing (Windows) | Install it from <https://developer.microsoft.com/microsoft-edge/webview2/>, then sign in again. Your default browser makes no difference. |
+| The sign-in window closes or stays empty | Update Tide and try again. If it returns, report it with your Windows, macOS or Linux version. |
+| Google refuses to sign in inside the window | This is common with Family Link and other supervised accounts. Follow [that section](ACCOUNT_SETUP.md#family-link-and-supervised-accounts-macos-and-windows) of the account guide. |
+| Tide shows the wrong account | Sign in again, and choose the profile that owns your playlists before **Connect this profile**. |
+| Account data is missing after connecting | Refresh Library, then close and reopen Tide. |
+| Reconnect is requested repeatedly | Update Tide and sign in once more. If it returns, report how long the sign-in lasted and the exact message. |
+
+With the browser companion:
 
 | Problem | Next step |
 | --- | --- |
 | Extension folder is invalid | Extract the Chromium ZIP. Select the folder containing `manifest.json` directly. |
 | Check local connection fails | Rerun Tide setup with the Chrome checkbox and the exact ID from `chrome://extensions`. |
 | No session was imported | Open Music Home, arm **Import selected tab**, close the popup and click Library within two minutes. |
-| Tide shows the wrong account | Select the correct Music profile in Chrome and import its tab again. Check Account and Library in Tide. |
-| Account data is missing after a successful import | Close and reopen Tide, then refresh Library. Report the popup status if it stays empty. |
-| Reconnect is requested repeatedly | Confirm Library works in Chrome and try one fresh import. If it returns, report it as a bug. A minimum session lifetime is not guaranteed. |
-
-Zen's native connection remains unresolved. Edge and Firefox have not passed
-their own recommended setup flow. [Advanced imports](ACCOUNT_SETUP_ADVANCED.md)
-are optional fallbacks, not the normal getting-started path.
 
 ## Playback and the window
 
@@ -69,6 +74,18 @@ are optional fallbacks, not the normal getting-started path.
 - **Media/Fn keys do not respond:** use Tide's controls and report the keyboard,
   Windows version and whether a game had focus. Hardware behavior remains a
   manual test item.
+
+### Error codes
+
+Some playback errors end with a short code in brackets. Include it when you
+report a problem.
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `[sign-in]` | YouTube wants your sign-in confirmed for this song. | Reconnect in **Account**, then retry. |
+| `[unavailable]` | The song may be removed, private or blocked in your region. | Choose another version or song. |
+| `[no-stream]` | YouTube offered no stream Tide can play. | Check for a Tide update, then retry. |
+| `[extractor]` | YouTube still refused the song after two retries. | Check your connection and for a Tide update, then retry. |
 
 ## Updates and disk space
 
