@@ -21,6 +21,7 @@ import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
 import platform.AVFAudio.AVAudioSessionInterruptionOptionKey
+import platform.AVFAudio.AVAudioSessionInterruptionReasonKey
 import platform.AVFAudio.AVAudioSessionInterruptionOptionShouldResume
 import platform.AVFAudio.AVAudioSessionInterruptionTypeBegan
 import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
@@ -587,7 +588,8 @@ class IosAudioEngine(
         if (note.number(AVAudioSessionInterruptionTypeKey) == AVAudioSessionInterruptionTypeBegan.toLong()) {
             val playing = wanted
             halt()
-            resumeAfterInterruption = playing
+            // A car or headset that went away must not start the music again by itself. iOS 17 and later say so.
+            resumeAfterInterruption = playing && note.number(AVAudioSessionInterruptionReasonKey) != ROUTE_DISCONNECTED
         } else {
             val options = note.number(AVAudioSessionInterruptionOptionKey) ?: 0
             val mayResume = options and AVAudioSessionInterruptionOptionShouldResume.toLong() != 0L
@@ -617,6 +619,8 @@ class IosAudioEngine(
         /** How long before the end the next song starts loading. */
         const val PREPARE_MS = 45_000L
         const val STALL_MS = 30_000L
+        /** AVAudioSessionInterruptionReasonRouteDisconnected, newer than the oldest iOS Tide runs on. */
+        const val ROUTE_DISCONNECTED = 4L
     }
 }
 

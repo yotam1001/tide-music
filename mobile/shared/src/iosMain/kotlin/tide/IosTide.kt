@@ -20,6 +20,7 @@ import platform.Foundation.NSUserDomainMask
 import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import tide.data.AccountSession
+import tide.data.Ratings
 import tide.data.YouTubeMusicService
 import tide.jam.JamController
 import tide.jam.JamEngine
@@ -30,6 +31,8 @@ import tide.platform.topViewController
 import tide.player.FileQueueStorage
 import tide.player.IosAudioEngine
 import tide.player.IosDownloads
+import tide.player.Likes
+import tide.player.RemoteModes
 import tide.player.SettingsStoreImpl
 import tide.player.TidePlayerController
 import tide.secret.KeychainSecretStore
@@ -39,7 +42,7 @@ import tide.stream.TideStreamResolver
 
 /** Builds the app once per process, on the main thread. The counterpart of `AndroidTide`. */
 class IosTide {
-    private val scope = MainScope()
+    internal val scope = MainScope()
     private val files = FileSystem.SYSTEM
     private val clock = { (NSDate().timeIntervalSince1970 * 1000).toLong() }
     private val support = folder(NSApplicationSupportDirectory) / "Tide"
@@ -52,7 +55,7 @@ class IosTide {
         http, session, JavaScriptCoreEngine(), PlayerScriptCache(files, folder(NSCachesDirectory) / "player-script"), clock,
     )
     private val music = YouTubeMusicService(http, session) { settings.settings.value.externalLyrics }
-    private val network = NetworkWatch()
+    internal val network = NetworkWatch()
     private val downloads = IosDownloads(resolver, settings, network)
     private val audio = IosAudioEngine(resolver, network, downloads::localAudio)
     private val engine = JamEngine(audio, scope)
@@ -61,11 +64,16 @@ class IosTide {
     private val jams = JamController(plainClient(), queue, engine, scope, session)
     private val actions = IosPlatformActions { topViewController()?.let { signIn(it, session) } ?: false }
 
-    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, tide.data.Ratings())
+    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings())
+
+    /** Until this ends, nobody being signed in only means it isn't known yet. */
+    internal val sessionLoaded = scope.launch { session.load() }
+    internal val likes = Likes(music, session, graph.ratings, jams.player, scope)
+    private val modes = RemoteModes(jams.player, likes, scope)
 
     init {
         scope.launch {
-            session.load()
+            sessionLoaded.join()
             session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->
                 // The first song would otherwise wait for YouTube's player script.
                 if (account != null) resolver.warmUp()

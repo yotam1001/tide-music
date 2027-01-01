@@ -27,6 +27,8 @@ import platform.AVFAudio.AVFormatIDKey
 import platform.AVFAudio.AVNumberOfChannelsKey
 import platform.AVFAudio.AVSampleRateKey
 import platform.CoreAudioTypes.kAudioFormatMPEG4AAC
+import platform.CoreFoundation.CFRunLoopRunInMode
+import platform.CoreFoundation.kCFRunLoopDefaultMode
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
@@ -60,6 +62,8 @@ internal fun toneFile(seconds: Int, hertz: Double = 440.0): String {
     writeTone(path, seconds, hertz)
     // AVAudioFile completes the file only when it is freed.
     GC.collect()
+    // Once a test has run the main loop, that freeing waits for the loop too.
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, false)
     return path
 }
 
