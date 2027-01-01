@@ -128,8 +128,8 @@ private fun Pinned(title: String, detail: String, icon: androidx.compose.ui.grap
         Box(Modifier.matchParentSize().drawBehind { tideLines(ink, lines = 9, turn = .6f, strength = .22f) })
         Icon(icon, null, Modifier.align(Alignment.TopEnd).padding(14.dp).size(24.dp), ink.copy(alpha = .92f))
         Column(Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 14.dp, top = 44.dp, bottom = 12.dp)) {
-            Words(title, Tide.type.card, color = ink)
-            Words(detail, Tide.type.meta, color = ink.copy(alpha = .82f))
+            Words(title, Tide.type.card, color = ink, lines = 2)
+            Words(detail, Tide.type.meta, color = ink.copy(alpha = .82f), lines = 2)
         }
     }
 }

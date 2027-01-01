@@ -30,6 +30,20 @@ class ServiceTest {
 
     private fun id(n: Int) = "video" + n.toString().padStart(6, '0')
 
+    @Test fun aListenIsSentOnceAndOnlyToYouTubesRecordOfPlays() = runTest {
+        suspend fun sent(address: String): List<Seen> {
+            val server = FakeServer { if ("/player" in it.url) json("""{"playbackTracking":{"videostatsPlaybackUrl":{"baseUrl":"$address"}}}""") else json("", 204) }
+            runCatching { service(server).markHeard(id(1)) }
+            return server.seen.filter { "/player" !in it.url }
+        }
+        val visit = sent("https://s.youtube.com/api/stats/playback?docid=x").single()
+        assertEquals("s.youtube.com", visit.host)
+        assertTrue("&ver=2&c=WEB_REMIX&cpn=" in visit.url)
+        for (bad in listOf("http://s.youtube.com/api/stats/playback?a=1", "https://youtube.com.evil.test/api/stats/playback?a=1", "https://user@s.youtube.com/api/stats/playback?a=1",
+            "https://s.youtube.com:444/api/stats/playback?a=1", "https://s.youtube.com/other?a=1", "https://s.youtube.com/api/stats/playback?a=1#b", "https://127.0.0.1/api/stats/playback?a=1", "https://s.youtube.com/api/stats/playback"))
+            assertTrue(sent(bad).isEmpty(), bad)
+    }
+
     @Test fun libraryPagesAndContinuation() = runTest {
         fun tile(title: String, browse: String) = """{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"$title","navigationEndpoint":{"browseEndpoint":{"browseId":"$browse"}}}]},
             "subtitle":{"runs":[{"text":"Example"},{"text":" • "},{"text":"12 songs"}]}}}"""

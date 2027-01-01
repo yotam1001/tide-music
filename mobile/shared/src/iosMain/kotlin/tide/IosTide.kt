@@ -40,6 +40,7 @@ import tide.player.Likes
 import tide.player.RemoteModes
 import tide.player.SettingsStoreImpl
 import tide.player.TidePlayerController
+import tide.player.reportListening
 import tide.secret.KeychainSecretStore
 import tide.secret.secretsOf
 import tide.stream.JavaScriptCoreEngine
@@ -88,6 +89,7 @@ class IosTide {
 
     init {
         installCovers()
+        reportListening(jams.player, music, settings, session, scope, clock)
         scope.launch {
             sessionLoaded.join()
             session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->

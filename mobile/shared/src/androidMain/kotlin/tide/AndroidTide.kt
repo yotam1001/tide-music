@@ -28,6 +28,7 @@ import tide.login.signIn
 import tide.player.AndroidPlayback
 import tide.player.androidSettings
 import tide.player.downloadDirectory
+import tide.player.reportListening
 import tide.player.who
 import tide.secret.KeystoreSecretStore
 import tide.stream.PlayerScriptCache
@@ -70,6 +71,7 @@ class AndroidTide(context: Context) {
 
     init {
         installCovers()
+        reportListening(playback.player, music, settings, session, scope, System::currentTimeMillis)
         scope.launch {
             session.load()
             // The opening page needs the connection and the processor first.

@@ -5,6 +5,7 @@ import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -89,6 +90,13 @@ internal class InnerTube(client: HttpClient) {
         } catch (error: Throwable) {
             throw networkError(error, write)
         }
+    }
+
+    /** Calls an address YouTube gave out, as the listener. Returns the status; the body is of no interest. */
+    suspend fun visit(url: String, auth: Map<String, String>): Int = try {
+        http.get(url) { auth.forEach { (name, value) -> header(name, value) } }.status.value
+    } catch (error: Throwable) {
+        throw networkError(error, write = true)
     }
 
     private fun context(pageId: String?, mobile: Boolean) = buildJsonObject {

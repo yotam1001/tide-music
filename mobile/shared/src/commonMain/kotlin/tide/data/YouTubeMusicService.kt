@@ -1,6 +1,7 @@
 package tide.data
 
 import io.ktor.client.HttpClient
+import kotlin.random.Random
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -445,6 +446,17 @@ class YouTubeMusicService(
 
     private fun target(key: String, id: String) = buildJsonObject { putJsonObject("target") { put(key, id) } }
 
+    override suspend fun markHeard(videoId: String) {
+        val id = videoId(videoId) ?: return
+        val auth = session.authenticated(MUSIC_ORIGIN) ?: throw MusicError.NeedsSignIn()
+        val body = buildJsonObject { put("videoId", id) }
+        val address = request("player", body, needsAccount = true).json["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].string
+        if (address == null || !isPlaybackRecord(address)) throw MusicError.Unexpected(UNCONFIRMED)
+        val nonce = (1..16).map { NONCE[Random.nextInt(NONCE.length)] }.joinToString("")
+        // Once: a reply that never came may still have counted.
+        if (tube.visit("$address&ver=2&c=WEB_REMIX&cpn=$nonce", auth) != 204) throw MusicError.Unexpected(UNCONFIRMED)
+    }
+
     override suspend fun rating(videoId: String): Rating {
         val video = videoId(videoId) ?: return Rating.None
         if (session.authenticated(MUSIC_ORIGIN) == null) return Rating.None
@@ -558,6 +570,16 @@ class YouTubeMusicService(
         /** Endless queues: they have no page, only an Up next list. */
         val QUEUE_ONLY = listOf("RDAMVM", "RDAMPL", "RDEM", "RDAO")
     }
+}
+
+private const val NONCE = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+private val RECORD_HOSTS = setOf("s.youtube.com", "music.youtube.com", "www.youtube.com", "youtube.com")
+
+/** The session goes along with this request, so it may only go to YouTube's own record of plays. */
+internal fun isPlaybackRecord(address: String): Boolean {
+    if (!address.startsWith("https://") || address.length > 8192 || '#' in address || address.any { it.code <= 32 || it.code >= 127 || it == '\\' }) return false
+    val rest = address.removePrefix("https://")
+    return rest.substringBefore('/') in RECORD_HOSTS && '/' + rest.substringAfter('/').substringBefore('?') == "/api/stats/playback" && '?' in rest
 }
 
 internal const val MAX_RADIO = 25

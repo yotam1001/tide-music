@@ -45,6 +45,8 @@ interface MusicService {
     suspend fun autoplay(videoId: String, playlistId: String?, exclude: Set<String>): List<Track>
     suspend fun lyrics(track: Track): Lyrics?
 
+    /** Adds a song to the account's listening history. */
+    suspend fun markHeard(videoId: String) {}
     suspend fun rating(videoId: String): Rating
     suspend fun rate(videoId: String, rating: Rating)
     suspend fun setAlbumSaved(audioPlaylistId: String, saved: Boolean)

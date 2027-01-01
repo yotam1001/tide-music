@@ -235,6 +235,10 @@ fun SoundSettingsScreen() {
             SwitchRow("Even volume", "Quiet and loud songs play at the same level", s.audio.normalizeVolume) { on -> audio { it.copy(normalizeVolume = on) } }
             if (platform.supportsSkipSilence) SwitchRow("Skip silence", "Jumps over silent gaps inside songs", s.audio.skipSilence) { on -> audio { it.copy(skipSilence = on) } }
         }
+        val account by ui.graph.session.account.collectAsState()
+        if (account != null) Group("Recommendations") {
+            SwitchRow("Listening history", "Adds what you play here to your YouTube Music history, so its recommendations learn from it", s.reportHistory) { on -> store.update { it.copy(reportHistory = on) } }
+        }
         if (s.blockedArtists.isNotEmpty()) Group("Not recommended") {
             s.blockedArtists.forEach { artist ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

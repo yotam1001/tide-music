@@ -114,8 +114,10 @@ fun MoreComing() = Box(Modifier.fillMaxWidth().height(72.dp).semantics { content
 private fun HomeBar(account: Account?) {
     val ui = LocalUi.current
     Row(Modifier.fillMaxWidth().padding(start = LocalEdges.current.side, end = 8.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.foundation.Image(rememberVectorPainter(Icons.Logo), null, Modifier.size(30.dp))
-        Words(greeting(ui.clock.hour()), Tide.type.page, Modifier.padding(start = 12.dp).weight(1f).semantics { heading() })
+        // At the largest text sizes the greeting needs the logo's room, and a second line.
+        val roomy = LocalDensity.current.fontScale < 1.3f
+        if (roomy) androidx.compose.foundation.Image(rememberVectorPainter(Icons.Logo), null, Modifier.size(30.dp))
+        Words(greeting(ui.clock.hour()), if (roomy) Tide.type.page else Tide.type.section, Modifier.padding(start = if (roomy) 12.dp else 0.dp).weight(1f).semantics { heading() }, lines = 2)
         IconAction(Icons.Settings, "Settings") { ui.open(Route.Settings) }
         if (account != null) Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { ui.sheet = Sheet.Accounts }.semantics { contentDescription = "Account: ${account.name}" }, Alignment.Center) { Avatar(account, 30.dp) }
     }
