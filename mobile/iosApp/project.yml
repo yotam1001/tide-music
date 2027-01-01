@@ -10,6 +10,11 @@ settings:
     # Free Apple ID teams need an id nobody else has used: pass both on the command line.
     TIDE_BUNDLE_ID: com.tidemusic.mobile
     DEVELOPMENT_TEAM: ""
+    # YES adds Tide's own screens to CarPlay. Apple must first grant the CarPlay audio entitlement to a paid
+    # developer account; without that grant signing fails. See docs/INSTALL_IPHONE.md.
+    TIDE_CARPLAY: "NO"
+    TIDE_ENTITLEMENTS_NO: ""
+    TIDE_ENTITLEMENTS_YES: CarPlay.entitlements
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
@@ -27,6 +32,7 @@ targets:
         INFOPLIST_FILE: Tide/Info.plist
         GENERATE_INFOPLIST_FILE: false
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: $(TIDE_ENTITLEMENTS_$(TIDE_CARPLAY))
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         FRAMEWORK_SEARCH_PATHS: $(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
@@ -48,6 +54,14 @@ targets:
             set -- "$@" "-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           fi
           bash "$SRCROOT/../scripts/gradle.sh" "$@"
+    postBuildScripts:
+      - name: Let the car and the phone show Tide together
+        basedOnDependencyAnalysis: false
+        inputFiles: [$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)]
+        script: |
+          if [ "$TIDE_CARPLAY" = YES ]; then
+            plutil -replace UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes -bool YES "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          fi
   ScreenTests:
     type: bundle.ui-testing
     platform: iOS
