@@ -5589,15 +5589,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 1 => {
                     send(&mut s, &u, PlaybackCommand::SetPaused(true));
                 }
-                5 => {
-                    if send(&mut s, &u, PlaybackCommand::Stop) {
-                        s.active_playback = false;
-                        s.radio_resume_when_ready = false;
-                        u.set_paused(true);
-                        u.set_position(0.0);
-                        u.set_duration(0.0);
-                        u.set_status_text("Stopped".into());
-                    }
+                5 if send(&mut s, &u, PlaybackCommand::Stop) => {
+                    s.active_playback = false;
+                    s.radio_resume_when_ready = false;
+                    u.set_paused(true);
+                    u.set_position(0.0);
+                    u.set_duration(0.0);
+                    u.set_status_text("Stopped".into());
                 }
                 _ => {}
             }
