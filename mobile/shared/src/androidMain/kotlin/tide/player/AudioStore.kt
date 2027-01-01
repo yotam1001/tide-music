@@ -91,6 +91,7 @@ internal class AudioStore(context: Context, private val resolver: StreamResolver
         if (known != null && !fresh && !expired) return known
         val info = try {
             runBlocking { resolver.resolve(key.videoId, key.quality, CONTAINERS, fresh || expired) }
+                .let { if ((it.contentLength ?: 1) > 0) it else it.copy(contentLength = null) }
         } catch (stop: InterruptedException) {
             throw InterruptedIOException().apply { initCause(stop) }
         } catch (error: IOException) {
