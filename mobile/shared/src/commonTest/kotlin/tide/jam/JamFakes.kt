@@ -18,7 +18,9 @@ internal class TestClock(private val test: TestScope) : JamClock {
     /** Time this phone spent asleep, which its monotonic clock does not count. */
     var slept = 0L
     override fun now() = test.testScheduler.currentTime
-    override fun wall() = 1_800_000_000_000 + test.testScheduler.currentTime + slept
+    /** How often anyone looked at it, which shows whether something still runs. */
+    var looks = 0
+    override fun wall() = 1_800_000_000_000.also { looks++ } + test.testScheduler.currentTime + slept
 }
 
 /** Plays silence in real or virtual time: songs take [loadMs] to load and [lengthMs] to finish. */

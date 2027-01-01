@@ -8,11 +8,14 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.OsConstants
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSpec
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,16 +26,25 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.Path.Companion.toOkioPath
 import tide.SettingsStore
+import tide.data.LyricsStore
 import tide.data.MusicError
+import tide.data.MusicService
 import tide.model.Track
+
+/** No room for another song. Nothing but free space helps, so this is not tried again by itself. */
+private class NoSpace : IOException("No room left")
+
+/** True also for the system's own refusal in the middle of a write. */
+private fun Throwable.isNoSpace() = causes().any {
+    it is NoSpace || it is ErrnoException && (it.errno == OsConstants.ENOSPC || it.errno == OsConstants.EDQUOT)
+}
 
 /**
  * Whole songs in the app's private storage, one at a time, in the order asked for. A half-finished
@@ -42,26 +54,17 @@ class AndroidDownloads internal constructor(
     private val context: Context,
     private val store: AudioStore,
     private val settings: SettingsStore,
+    private val music: MusicService,
+    private val lyrics: LyricsStore,
     private val scope: CoroutineScope,
 ) : Downloads {
-    @Serializable
-    private data class Entry(
-        val track: Track,
-        val status: DownloadStatus = DownloadStatus.Queued,
-        val quality: AudioQuality,
-        /** Which encoding the bytes on disk belong to. */
-        val format: String? = null,
-        val length: Long = 0,
-        val gainDb: Float? = null,
-    )
-
-    @Serializable
-    private data class Index(val songs: List<Entry> = emptyList())
-
-    private val directory = File(context.noBackupFilesDir, "downloads")
-    private val index = JsonFile(okio.FileSystem.SYSTEM, directory.toOkioPath() / "index.json", Index.serializer())
-    private val entries = LinkedHashMap<String, Entry>()
-    private val unsaved = MutableStateFlow<Index?>(null)
+    private val directory = downloadDirectory(context)
+    private val index = DownloadIndex(okio.FileSystem.SYSTEM, directory.toOkioPath())
+    /** Changes to the list reach the disk one by one, in the order they were made here. */
+    private val disk = Dispatchers.IO.limitedParallelism(1)
+    private val entries = LinkedHashMap<String, SavedDownload>()
+    /** Songs noted since the whole list was last written. */
+    private var noted = 0
     private var progress = 0f
     private var worker: Job? = null
     private var copying: Pair<String, Job>? = null
@@ -76,13 +79,12 @@ class AndroidDownloads internal constructor(
     internal val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     init {
-        for (it in index.read()?.songs.orEmpty()) {
+        for (it in index.read { file(it).length() }) {
             val finished = it.status == DownloadStatus.Done || it.status == DownloadStatus.Failed
             entries[it.track.videoId] = if (finished) it else it.copy(status = DownloadStatus.Queued)
         }
         show()
         scope.launch { checkFiles() }
-        scope.launch(Dispatchers.IO) { unsaved.filterNotNull().collect { index.write(it) } }
         connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { scope.launch { onConnection() } }
             override fun onLost(network: Network) { scope.launch { onConnection() } }
@@ -122,8 +124,8 @@ class AndroidDownloads internal constructor(
     override fun add(tracks: List<Track>) {
         for (track in tracks) {
             val known = entries[track.videoId]
-            if (known == null) entries[track.videoId] = Entry(track, quality = settings.settings.value.audio.quality)
-            else if (known.status == DownloadStatus.Failed) entries[track.videoId] = known.copy(status = DownloadStatus.Queued)
+            if (known == null) entries[track.videoId] = SavedDownload(track, quality = settings.settings.value.audio.quality)
+            else if (known.status == DownloadStatus.Failed) entries[track.videoId] = known.copy(status = DownloadStatus.Queued, reason = null)
         }
         changed()
         wake()
@@ -134,10 +136,12 @@ class AndroidDownloads internal constructor(
         changed()
         scope.launch {
             copying?.takeIf { it.first in gone }?.second?.run { cancel(); join() }
-            withContext(Dispatchers.IO) {
-                // Asked for again in the meantime: the bytes are of use.
-                gone.forEach { file(it).delete(); part(it).delete() }
-            }
+            // Asked for again in the meantime: the bytes are of use.
+            val unwanted = gone.filter { it !in entries }
+            withContext(disk) { unwanted.forEach { file(it).delete(); part(it).delete() } }
+            unwanted.forEach { if (it !in entries) lyrics.delete(it) }
+            // A full disk refused the shorter list, but there is room for it now.
+            if (noted >= NOTES) saveAll()
             wake()
         }
     }
@@ -160,6 +164,7 @@ class AndroidDownloads internal constructor(
                 startService()
                 while (allowed()) if (!download(next() ?: break)) break
             } finally {
+                if (noted > 0) saveAll()
                 _busy.value = false
             }
             if (next() != null) wakeLater()
@@ -181,6 +186,10 @@ class AndroidDownloads internal constructor(
     }
 
     private fun next() = entries.values.firstOrNull { it.status == DownloadStatus.Queued }?.track?.videoId
+
+    /** Online as far as the system can tell, rather than merely joined to some network. */
+    private fun reachable() =
+        connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
     private fun allowed(): Boolean {
         val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
@@ -204,8 +213,9 @@ class AndroidDownloads internal constructor(
             when {
                 error == null && entries[videoId]?.status == DownloadStatus.Done -> {
                     backoff.worked()
+                    val welcome = fetchLyrics(videoId)
                     delay(500)
-                    return true
+                    return welcome
                 }
                 // Stopped by us: the connection was no longer one to use. It may be back already.
                 error == null -> {
@@ -217,8 +227,12 @@ class AndroidDownloads internal constructor(
                     backoff.refused((reason as? MusicError.RateLimited)?.retryAfterSeconds)
                     return false
                 }
+                error.isNoSpace() -> {
+                    fail(videoId, "Your phone is out of storage")
+                    return true
+                }
                 (reason != null && reason !is MusicError.Offline) || error !is IOException -> {
-                    set(videoId) { it.copy(status = DownloadStatus.Failed) }
+                    fail(videoId, reason?.message)
                     return true
                 }
             }
@@ -226,7 +240,31 @@ class AndroidDownloads internal constructor(
             delay(wait)
             if (!allowed()) return false
         }
-        return false
+        // Without a working connection it is not this song's fault, and the list waits for one.
+        if (!reachable()) return false
+        fail(videoId, "The connection kept failing")
+        return true
+    }
+
+    private fun fail(videoId: String, reason: String?) {
+        set(videoId) { it.copy(status = DownloadStatus.Failed, reason = reason) }
+        note(videoId)
+    }
+
+    /** Asked once for each song; without an answer it has none offline. False when YouTube wants to be left alone. */
+    private suspend fun fetchLyrics(videoId: String): Boolean {
+        val track = entries[videoId]?.track ?: return true
+        try {
+            val found = withTimeoutOrNull(LYRICS_MS) { music.lyrics(track) }
+            if (found != null && videoId in entries) lyrics.write(videoId, found)
+        } catch (busy: MusicError.RateLimited) {
+            backoff.refused(busy.retryAfterSeconds)
+            return false
+        } catch (stop: CancellationException) {
+            throw stop
+        } catch (_: Exception) {
+        }
+        return true
     }
 
     private var failure: Throwable? = null
@@ -238,6 +276,7 @@ class AndroidDownloads internal constructor(
             val part = part(videoId)
             withContext(Dispatchers.IO) {
                 directory.mkdirs()
+                if (directory.usableSpace < SPARE_BYTES) throw NoSpace()
                 if (entry.format == null) part.delete()
                 var seen: StreamInfo? = null
                 val source = store.network { _, info, position ->
@@ -249,7 +288,12 @@ class AndroidDownloads internal constructor(
                     val have = part.length()
                     val left = runInterruptible { source.open(DataSpec.Builder().setUri(SongKey(videoId, entry.quality).uri).setPosition(have).build()) }
                     val length = if (left == C.LENGTH_UNSET.toLong()) -1 else have + left
-                    withContext(Dispatchers.Main) { set(videoId) { it.copy(format = seen?.format, length = length, gainDb = seen?.loudnessGainDb) } }
+                    if (left != C.LENGTH_UNSET.toLong() && left > directory.usableSpace) throw NoSpace()
+                    withContext(Dispatchers.Main) {
+                        set(videoId) { it.copy(format = seen?.format, length = length, gainDb = seen?.loudnessGainDb) }
+                        // On disk before the bytes are, or nobody would know later what they belong to.
+                        note(videoId)?.join()
+                    }
                     FileOutputStream(part, true).use { out ->
                         val buffer = ByteArray(64 * 1024)
                         var done = have
@@ -276,7 +320,10 @@ class AndroidDownloads internal constructor(
                     }
                     target.delete()
                     if (!part.renameTo(target)) throw IOException("The song couldn't be saved")
-                    withContext(Dispatchers.Main) { set(videoId) { it.copy(status = DownloadStatus.Done) } }
+                    withContext(Dispatchers.Main) {
+                        set(videoId) { it.copy(status = DownloadStatus.Done) }
+                        note(videoId)
+                    }
                 } catch (changed: StreamChanged) {
                     part.delete()
                     withContext(Dispatchers.Main) { set(videoId) { it.copy(format = null) } }
@@ -291,14 +338,28 @@ class AndroidDownloads internal constructor(
         }
     }
 
-    private fun set(videoId: String, change: (Entry) -> Entry) {
+    /** In memory only. What must outlive the process also goes to [note]. */
+    private fun set(videoId: String, change: (SavedDownload) -> SavedDownload) {
         entries[videoId] = change(entries[videoId] ?: return)
-        changed()
+        show()
+    }
+
+    /** Saves one song without the rest. */
+    private fun note(videoId: String): Job? {
+        val song = entries[videoId] ?: return null
+        if (++noted >= NOTES) return saveAll()
+        return scope.launch(disk) { index.note(song) }
     }
 
     private fun changed() {
         show()
-        unsaved.value = Index(entries.values.toList())
+        saveAll()
+    }
+
+    private fun saveAll(): Job {
+        noted = 0
+        val songs = entries.values.toList()
+        return scope.launch(disk) { if (!index.write(songs)) withContext(Dispatchers.Main) { noted = NOTES } }
     }
 
     private fun show() {
@@ -307,7 +368,7 @@ class AndroidDownloads internal constructor(
                 DownloadStatus.Done -> 1f
                 DownloadStatus.Downloading -> progress
                 else -> 0f
-            })
+            }, it.reason)
         }
     }
 
@@ -318,5 +379,13 @@ class AndroidDownloads internal constructor(
     private companion object {
         val RETRY_MS = longArrayOf(3_000, 15_000, 30_000)
         val SAFE = Regex("[A-Za-z0-9_-]{1,64}")
+        /** Two for each song, so the whole list is written about once in twenty songs. */
+        const val NOTES = 40
+        const val LYRICS_MS = 20_000L
+        /** Left free for the phone itself, and for the files that go with a song. */
+        const val SPARE_BYTES = 32L * 1024 * 1024
     }
 }
+
+/** Songs, their lyrics and the list of them, outside any backup. */
+internal fun downloadDirectory(context: Context) = File(context.noBackupFilesDir, "downloads")

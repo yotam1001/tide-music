@@ -99,6 +99,12 @@ class FlowTest {
         ui.block(artist, false); assertFalse(ui.isBlocked(artist))
     }
 
+    @Test fun aPastedLinkOpensWhatItLeadsTo() = flow { _ ->
+        ui.search.submit("https://music.youtube.com/browse/MPREb_abcdefghijk"); waitForIdle()
+        assertTrue(ui.route is tide.ui.state.Route.Album, "${ui.route}")
+        assertEquals("", ui.search.text)
+    }
+
     @Test fun theTabHighlightCanBeDragged() = flow {
         // Slowly, so that it is where it stops that counts and not how hard it was thrown.
         onNodeWithContentDescription("Home").performTouchInput { down(center); repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(width * .15f, 0f)); advanceEventTime(30) }; advanceEventTime(300); up() }; waitForIdle()

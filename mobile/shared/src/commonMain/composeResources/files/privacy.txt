@@ -4,17 +4,17 @@ What stays on this phone
 
 Your sign-in, as session cookies locked with a key held by the phone's own secure storage. Anyone with these cookies could use your account, so Tide sends them only to Google and YouTube, and keeps them out of backups.
 
-Your downloads, settings, recent searches, pinned playlists, blocked artists and the queue. Signing out removes the sign-in and leaves your downloads. Removing the app removes the rest.
+Your downloads with their lyrics, settings, recent searches, pinned playlists, blocked artists and the queue. Signing out removes the sign-in and leaves your downloads. Removing the app removes the rest.
 
 Who Tide talks to
 
 Google and YouTube, for everything you browse, play, like or change. They receive your session while you are signed in, and your network address as any site does. You type your Google password on Google's own page; Tide never reads it. Tide doesn't report what you play to your listening history.
 
-LRCLIB, a public lyrics library, when timed lyrics are needed. It receives the song's title, artist and length, and nothing about you. You can turn this off under Sound and lyrics.
+LRCLIB, a public lyrics library, when timed lyrics are needed and when you download a song. It receives the song's title, artist and length, and nothing about you. You can turn this off under Sound and lyrics.
 
 The Jam server, only while you are in a Jam. It receives which songs are queued and the position in them, and forgets the Jam soon after it ends. It never receives your account. You can use a server of your own.
 
-GitHub, only when you open Tide's page or report a problem. A report holds what you write and the versions you can see before you send it.
+GitHub, once a day, to see whether there is a newer Tide. It receives nothing about you, and you can turn this off under About Tide. It is also where Tide's page and problem reports open. A report holds what you write and the versions you can see before you send it.
 
 On the move
 

@@ -1,5 +1,6 @@
 package tide.ui.state
 
+import tide.data.parseLink
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +65,8 @@ class SearchModel(private val ui: TideUi) {
         val clean = query.trim()
         if (clean.isEmpty()) return
         typing?.cancel()
+        // A pasted link is an address, not words to look for.
+        parseLink(clean)?.let { back(); ui.follow(it); return }
         text = clean; submitted = clean
         ui.graph.settings.update { s -> s.copy(searchHistory = (listOf(clean) + s.searchHistory.filter { !it.equals(clean, true) }).take(12)) }
         run()

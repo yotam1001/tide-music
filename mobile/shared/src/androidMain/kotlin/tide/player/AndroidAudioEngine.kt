@@ -392,12 +392,13 @@ class AndroidAudioEngine internal constructor(
             publish(waiting = true)
             return
         }
+        val missed = wanted
         wanted = false
         endFade()
         drive()
         focus.release()
         // The original error can name addresses, so it goes no further.
-        _events.tryEmit(EngineEvent.Failed(track.videoId, known ?: MusicError.Unexpected("It couldn't be decoded")))
+        _events.tryEmit(EngineEvent.Failed(track.videoId, known ?: MusicError.Unexpected("It couldn't be decoded"), missed))
     }
 
     /** Media3 reports a joined song's loading error when the one before it has been read, just before its end. */

@@ -5,19 +5,31 @@ import android.app.NotificationManager
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import com.tidemusic.shared.R
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import tide.SettingsStore
+import tide.data.LyricsStore
 import tide.data.MusicError
 import tide.data.MusicService
 import tide.data.Ratings
@@ -40,15 +52,19 @@ class AndroidPlayback(
     val settings: SettingsStore,
     private val session: SessionStore,
     jamHttp: HttpClient,
+    lyrics: LyricsStore,
     private val scope: CoroutineScope = MainScope(),
     val ratings: Ratings = Ratings(),
 ) {
     private val app = context.applicationContext
     private val store = AudioStore(app, resolver) { settings.settings.value.cacheLimitMb * 1024L * 1024 }
-    val downloads = AndroidDownloads(app, store, settings, scope)
+    val downloads = AndroidDownloads(app, store, settings, music, lyrics, scope)
     private val engine = JamEngine(AndroidAudioEngine(app, store, downloads::saved), scope)
+    private val audio = app.getSystemService(AudioManager::class.java)
     private val queue = TidePlayerController(
         engine, music, settings, FileQueueStorage(FileSystem.SYSTEM, app.filesDir.toOkioPath() / "player", scope), scope, System::currentTimeMillis,
+        // What another app plays by then is not to be cut off.
+        online = connection(app), mayResume = { !audio.isMusicActive },
     )
     val jams = JamController(jamHttp, queue, engine, scope, session)
     /** What the interface, notification, widget and car all use. In a Jam it shows the shared queue. */
@@ -68,11 +84,14 @@ class AndroidPlayback(
     )
     private var asking: Job? = null
 
+    /** For when music that an outage stopped is no longer expected back. */
+    internal fun stayStopped() = queue.stayStopped()
+
     /** "Play … on Tide", from an assistant that opens the app to do it. */
     fun playFromSearch(intent: Intent) {
         asking?.cancel()
+        val voice = spoken(intent.getStringExtra(SearchManager.QUERY), intent.extras)
         asking = scope.launch {
-            val voice = spoken(intent.getStringExtra(SearchManager.QUERY), intent.extras)
             if (voice.query.isEmpty() && player.state.value.current != null) {
                 if (!player.state.value.engine.playing) player.togglePlay()
                 return@launch
@@ -83,6 +102,10 @@ class AndroidPlayback(
     }
 
     init {
+        // Headphones that are gone must not turn into the loudspeaker. Without sound the system doesn't warn of that itself.
+        audio.registerAudioDeviceCallback(object : AudioDeviceCallback() {
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) { if (removed.any { it.isSink }) stayStopped() }
+        }, Handler(Looper.getMainLooper()))
         scope.launch {
             listener.map { it.who }.distinctUntilChanged().collect {
                 ratings.clear()
@@ -104,6 +127,19 @@ class AndroidPlayback(
         scope.launch { settings.settings.map { it.cacheLimitMb }.distinctUntilChanged().collect { downloads.trimCache() } }
     }
 }
+
+/** Whether the phone is really online, as the system last found out. */
+private fun connection(context: Context): Flow<Boolean> = callbackFlow {
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+    val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            trySend(capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        }
+        override fun onLost(network: Network) { trySend(false) }
+    }
+    manager.registerDefaultNetworkCallback(callback)
+    awaitClose { manager.unregisterNetworkCallback(callback) }
+}.distinctUntilChanged()
 
 /** Who is listening, not their picture or name. */
 internal val Account?.who get() = this?.run { Triple(index, pageId, handle) }

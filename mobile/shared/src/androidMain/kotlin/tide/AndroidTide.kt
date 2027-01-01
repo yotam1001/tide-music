@@ -8,18 +8,26 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
+import tide.data.Updates
 import tide.data.AccountSession
+import tide.data.LinkTarget
+import tide.data.LyricsStore
 import tide.data.Ratings
 import tide.data.YouTubeMusicService
+import tide.data.parseLink
 import tide.login.signIn
 import tide.player.AndroidPlayback
 import tide.player.androidSettings
+import tide.player.downloadDirectory
 import tide.player.who
 import tide.secret.KeystoreSecretStore
 import tide.stream.PlayerScriptCache
@@ -39,12 +47,25 @@ class AndroidTide(context: Context) {
         http, session, WebViewJsEngine(app), PlayerScriptCache(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "player-script"),
         System::currentTimeMillis,
     )
-    private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }) { settings.settings.value.externalLyrics }
+    private val lyrics = LyricsStore(FileSystem.SYSTEM, downloadDirectory(app).toOkioPath())
+    private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }, lyrics) { settings.settings.value.externalLyrics }
 
     // Jams talk to a relay, so they get a client that has never seen an account.
-    val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), scope, Ratings())
+    val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), lyrics, scope, Ratings())
 
-    val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings)
+    val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings, Updates(HttpClient(OkHttp)))
+
+    private val _incoming = MutableStateFlow<LinkTarget?>(null)
+    /** What a link from another app leads to, until [opened] says that it is on the screen. */
+    val incoming: StateFlow<LinkTarget?> = _incoming.asStateFlow()
+
+    /** False when [text] holds no link that Tide can open. */
+    fun open(text: String): Boolean {
+        _incoming.value = parseLink(text) ?: return false
+        return true
+    }
+
+    fun opened() { _incoming.value = null }
 
     init {
         scope.launch {

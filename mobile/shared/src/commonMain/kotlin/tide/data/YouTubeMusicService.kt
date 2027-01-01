@@ -18,12 +18,14 @@ import kotlin.time.TimeSource
  *
  * [client] should be a plain client: no cookie storage, no logging of headers, and no retry plugin
  * (an account change must never be sent twice). [externalLyrics] is read on every lyrics request.
+ * Lyrics in [saved] are used as they are, without a request.
  */
 class YouTubeMusicService(
     client: HttpClient,
     private val session: SessionHeaders,
     /** Artists never offered by [radio] and [autoplay]. */
     private val blocked: () -> List<ArtistRef> = { emptyList() },
+    private val saved: LyricsStore? = null,
     private val externalLyrics: () -> Boolean,
 ) : MusicService {
     private val tube = InnerTube(client)
@@ -376,6 +378,11 @@ class YouTubeMusicService(
         return Watch(items, lyrics)
     }
 
+    override suspend fun song(videoId: String): Track? {
+        val id = videoId(videoId) ?: return null
+        return watch(id).items.firstOrNull { it.track.videoId == id }?.track
+    }
+
     override suspend fun radio(videoId: String): List<Track> {
         val seed = videoId(videoId) ?: return emptyList()
         return pickTracks(watch(seed, radio = true, atLeast = MAX_RADIO).items, seed).without(blocked())
@@ -404,6 +411,7 @@ class YouTubeMusicService(
 
     override suspend fun lyrics(track: Track): Lyrics? = coroutineScope {
         val video = videoId(track.videoId) ?: return@coroutineScope null
+        saved?.read(video)?.let { return@coroutineScope it }
         var failure: MusicError? = null
         val watch = try { watch(video) } catch (error: MusicError.SignedOut) { throw error } catch (error: MusicError) { failure = error; null }
         // YouTube Music's own details match LRCLIB best; the track's are used when it can't be asked.

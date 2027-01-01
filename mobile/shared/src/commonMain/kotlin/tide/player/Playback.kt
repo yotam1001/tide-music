@@ -63,7 +63,8 @@ sealed interface EngineEvent {
     /** The prepared next song became current by itself. */
     data class AdvancedToNext(val videoId: String) : EngineEvent
     data class Ended(val videoId: String) : EngineEvent
-    data class Failed(val videoId: String, val error: Throwable) : EngineEvent
+    /** [wanted] is false when the sound was already paused, so nobody waits for it to come back. */
+    data class Failed(val videoId: String, val error: Throwable, val wanted: Boolean = true) : EngineEvent
     /** Headset, lock screen, car or notification asked for these. */
     data object SkipNext : EngineEvent
     data object SkipPrevious : EngineEvent
@@ -129,7 +130,11 @@ interface PlayerController {
 }
 
 enum class DownloadStatus { Queued, Downloading, Done, Failed }
-data class Download(val track: Track, val status: DownloadStatus, val progress: Float)
+data class Download(
+    val track: Track, val status: DownloadStatus, val progress: Float,
+    /** Why it failed, in words for the listener. Null while it hasn't, or when nobody knows. */
+    val reason: String? = null,
+)
 
 interface Downloads {
     val items: StateFlow<List<Download>>

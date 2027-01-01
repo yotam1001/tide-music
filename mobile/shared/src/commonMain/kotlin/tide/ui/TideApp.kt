@@ -3,6 +3,7 @@ package tide.ui
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tide.data.LinkTarget
 import tide.ui.theme.Grain
 import tide.ui.theme.artWork
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -90,7 +91,11 @@ private val JamBarHeight = 54.dp
 
 /** The whole app. Hold one [graph] for the life of the process and pass the same one every time. */
 @Composable
-fun TideApp(graph: AppGraph) = TideApp(remember(graph) { TideUi.of(graph) })
+fun TideApp(graph: AppGraph, incoming: LinkTarget? = null, onOpened: () -> Unit = {}) {
+    val ui = remember(graph) { TideUi.of(graph) }
+    LaunchedEffect(incoming) { if (incoming != null) { ui.follow(incoming); onOpened() } }
+    TideApp(ui)
+}
 
 @Composable
 internal fun TideApp(ui: TideUi) {

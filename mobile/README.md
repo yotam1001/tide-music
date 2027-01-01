@@ -42,6 +42,10 @@ Google documents [steps 1 and 2](https://developer.android.com/training/cars/tes
 
 The browse logic is `CarLibrary.kt` in `commonMain` (tested in `CarLibraryTest`); `PlaybackService`, `CarItems` and `CarArtwork` hand it to Android. To check it without a car, follow [docs/ANDROID_AUTO_CHECKLIST.md](docs/ANDROID_AUTO_CHECKLIST.md).
 
+## YouTube links (Android)
+
+Share a song, album, playlist or artist from YouTube or YouTube Music to Tide. To open links in Tide directly, allow them once under Settings > Apps > Tide > Open by default. `parseLink` in `commonMain` decides what a link may be; `OpenActivity` takes it in.
+
 ## Rules
 
 - Signed-in playback works as on desktop: the listener's own session, no token forging.

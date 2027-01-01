@@ -4,6 +4,7 @@ import kotlin.random.Random
 import kotlin.test.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import tide.Settings
 import tide.data.MusicError
@@ -17,7 +18,17 @@ class TidePlayerControllerTest {
         val music = FakeMusic()
         val settings = FakeSettings(Settings(autoplay = autoplay))
         val scope = TestScope(UnconfinedTestDispatcher(test.testScheduler)).backgroundScope
-        val player = TidePlayerController(engine, music, settings, storage, scope, clock, Random(7))
+        val online = MutableStateFlow(true)
+        var othersPlay = false
+        val player = TidePlayerController(engine, music, settings, storage, scope, clock, Random(7), online) { !othersPlay }
+        /** The buffer runs out [afterMs] into an outage. */
+        fun cutOff(atMs: Long = 42_000, wanted: Boolean = true) {
+            online.value = false
+            engine.playedTo(atMs)
+            engine.state.value = engine.state.value.copy(playing = false)
+            engine.events.tryEmit(EngineEvent.Failed(engine.state.value.videoId!!, RuntimeException(MusicError.Offline()), wanted))
+        }
+        fun pass(ms: Long) { test.testScheduler.advanceTimeBy(ms) }
         val now get() = player.state.value
         val ids get() = now.queue.map { it.videoId }
         val next get() = engine.upNext?.videoId
@@ -327,6 +338,7 @@ class TidePlayerControllerTest {
 
     @Test fun signInAndOfflineStopInsteadOfSkipping() = world {
         for (error in listOf(MusicError.NeedsSignIn(), MusicError.Offline(), MusicError.SignedOut(), MusicError.RateLimited(5), MusicError.ServerTrouble())) {
+            online.value = false
             player.play(tracks("a", "b"))
             engine.playedTo(42_000)
             val loads = engine.loads.size
@@ -339,6 +351,73 @@ class TidePlayerControllerTest {
             assertEquals("a", engine.loads.last().first)
             assertTrue(engine.loads.last().second >= 42_000)
             assertNull(now.error)
+        }
+    }
+
+    @Test fun musicAnOutageStoppedGoesOnOnce() = world {
+        player.play(tracks("a", "b"))
+        cutOff()
+        assertFalse(now.engine.playing)
+        assertEquals("No connection", now.error)
+        pass(60_000)
+        online.value = true
+        assertEquals("a" to 42_000L, engine.loads.last())
+        assertTrue(now.engine.playing)
+        assertNull(now.error)
+        checkNext()
+        // It fails again before it really played: enough.
+        val loads = engine.loads.size
+        cutOff(atMs = 42_100)
+        online.value = true
+        assertEquals(loads, engine.loads.size)
+        // After music that did play, or a tap, another outage counts anew.
+        player.togglePlay()
+        cutOff(atMs = 50_000)
+        online.value = true
+        assertEquals("a" to 50_000L, engine.loads.last())
+    }
+
+    @Test fun aConnectionThatIsBackBeforeTheBufferEndsIsUsedAtOnce() = world {
+        player.play(tracks("a", "b"))
+        engine.playedTo(42_000)
+        engine.fail(MusicError.Offline())
+        assertEquals("a" to 42_000L, engine.loads.last())
+        assertTrue(now.engine.playing)
+        engine.fail(MusicError.Offline())
+        assertFalse(now.engine.playing, "only once")
+        assertEquals("No connection", now.error)
+    }
+
+    @Test fun musicStaysStoppedWhenNobodyExpectsIt() {
+        fun silent(after: World.() -> Unit) = world {
+            player.play(tracks("a", "b"), 1)
+            cutOff()
+            after()
+            val loads = engine.loads.size
+            online.value = true
+            assertEquals(loads, engine.loads.size)
+        }
+        silent { pass(6 * 60_000) }
+        silent { player.stayStopped() }
+        silent { player.stop() }
+        silent { player.seekTo(1_000) }
+        silent { player.previous() }
+        silent { player.removeAt(1) }
+        silent { othersPlay = true }
+        silent { player.togglePlay(); player.togglePlay() }
+        world {
+            player.play(tracks("a"))
+            cutOff(wanted = false)
+            online.value = true
+            assertEquals(1, engine.loads.size, "it was paused already")
+        }
+        world {
+            player.play(tracks("a"))
+            player.sleepIn(1)
+            cutOff()
+            pass(61_000)
+            online.value = true
+            assertEquals(1, engine.loads.size, "the sleep timer ended")
         }
     }
 
