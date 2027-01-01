@@ -1,0 +1,91 @@
+package tide.ui.state
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import tide.model.Page
+
+/** One thing a screen shows: loading, ready or failed, with quiet refreshes over what is already there. */
+@Stable
+open class Loader<T : Any>(protected val scope: CoroutineScope, private val block: suspend () -> T) {
+    var value by mutableStateOf<T?>(null)
+    var error by mutableStateOf<Throwable?>(null)
+        protected set
+    var loading by mutableStateOf(false)
+        protected set
+    private var job: Job? = null
+
+    /** Loads once. Safe to call every time a screen appears. */
+    fun ensure() { if (value == null && !loading && error == null) reload() }
+
+    fun reload(): Job {
+        job?.cancel()
+        loading = true; error = null
+        return scope.launch {
+            try {
+                value = block()
+                loading = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                error = e; loading = false
+            }
+        }.also { job = it }
+    }
+}
+
+/** A list that grows from continuations. */
+@Stable
+class Pager<T : Any>(private val scope: CoroutineScope, private val fetch: suspend (continuation: String?) -> Page<T>) {
+    var items by mutableStateOf<List<T>>(emptyList())
+    var started by mutableStateOf(false); private set
+    var loading by mutableStateOf(false); private set
+    var error by mutableStateOf<Throwable?>(null); private set
+    private var next by mutableStateOf<String?>(null)
+    private var job: Job? = null
+    val hasMore get() = next != null
+    val initial get() = !started && error == null
+
+    fun start(page: Page<T>) { job?.cancel(); items = page.items; next = page.continuation; started = true; loading = false; error = null }
+
+    /** Back to the beginning, as if never opened. */
+    fun reset() { job?.cancel(); items = emptyList(); next = null; started = false; loading = false; error = null }
+
+    fun ensure() { if (!started && !loading && error == null) reload() }
+
+    fun reload(): Job {
+        job?.cancel()
+        loading = true; error = null
+        return launch(null)
+    }
+
+    fun more() { if (next != null && !loading && error == null) { loading = true; launch(next) } }
+
+    fun retry() { error = null; if (started) more() else reload() }
+
+    /** Everything, for searching and sorting inside a long list. Stops quietly when a page fails. */
+    suspend fun all(): List<T> {
+        job?.join()
+        var guard = 0
+        while (next != null && error == null && guard++ < 200) { loading = true; launch(next).join() }
+        return items
+    }
+
+    private fun launch(from: String?): Job = scope.launch {
+        try {
+            val page = fetch(from)
+            items = if (from == null) page.items else items + page.items
+            next = page.continuation.takeIf { it != from && page.items.isNotEmpty() }
+            started = true; loading = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            error = e; loading = false
+        }
+    }.also { job = it }
+}

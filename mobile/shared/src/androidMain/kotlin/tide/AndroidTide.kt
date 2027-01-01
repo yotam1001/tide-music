@@ -1,0 +1,81 @@
+package tide
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
+import tide.data.AccountSession
+import tide.data.YouTubeMusicService
+import tide.login.signIn
+import tide.player.AndroidPlayback
+import tide.player.androidSettings
+import tide.secret.KeystoreSecretStore
+import tide.stream.PlayerScriptCache
+import tide.stream.TideStreamResolver
+import tide.stream.WebViewJsEngine
+
+/** Builds the app once per process, on the main thread. */
+class AndroidTide(context: Context) {
+    private val app = context.applicationContext
+    private val scope = MainScope()
+
+    // No cookie storage, no logging, and no silent resend: a repeated playlist edit would apply twice.
+    private val http = HttpClient(OkHttp) { engine { config { retryOnConnectionFailure(false) } } }
+    private val session = AccountSession(KeystoreSecretStore(app), http)
+    private val settings = androidSettings(app, scope)
+    private val resolver = TideStreamResolver(
+        http, session, WebViewJsEngine(app), PlayerScriptCache(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "player-script"),
+        System::currentTimeMillis,
+    )
+    private val music = YouTubeMusicService(http, session) { settings.settings.value.externalLyrics }
+
+    // Jams talk to a relay, so they get a client that has never seen an account.
+    val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), scope)
+
+    val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams)
+
+    init {
+        scope.launch {
+            session.load()
+            // Who is listening, not their picture or name.
+            session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->
+                // The first song would otherwise wait for YouTube's player script.
+                if (account != null) resolver.warmUp()
+            }
+        }
+        // Another person's queue must not keep playing after sign-out.
+        scope.launch {
+            session.account.map { it != null }.distinctUntilChanged().drop(1).collect { signedIn -> if (!signedIn) playback.player.stop() }
+        }
+    }
+
+    private inner class Actions : PlatformActions {
+        override suspend fun signIn(): Boolean = signIn(app, session)
+
+        override fun share(text: String) = open(
+            Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null),
+        )
+
+        override fun openUrl(url: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+
+        override val versionName = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
+        override val supportsEqualizer = true
+        override val supportsSkipSilence = true
+
+        private fun open(intent: Intent) {
+            try {
+                app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+    }
+}

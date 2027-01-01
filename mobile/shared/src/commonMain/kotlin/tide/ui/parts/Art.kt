@@ -1,0 +1,154 @@
+package tide.ui.parts
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import kotlinx.coroutines.delay
+import tide.model.Card
+import tide.model.CardKind
+import tide.model.Track
+import tide.ui.state.LIKED_ID
+import tide.ui.theme.ArtGradients
+import tide.ui.theme.Icons
+import tide.ui.theme.Tide
+import tide.ui.theme.artColor
+import tide.ui.theme.sizedArt
+import tide.ui.theme.stableSeed
+
+enum class Cover { Song, Album, Playlist, Artist, Liked, Supermix }
+
+fun Card.cover() = when {
+    id == LIKED_ID -> Cover.Liked
+    kind == CardKind.Playlist && id.startsWith("RDTMAK") && artworkUrl == null -> Cover.Supermix
+    kind == CardKind.Playlist -> Cover.Playlist
+    kind == CardKind.Artist -> Cover.Artist
+    kind == CardKind.Album -> Cover.Album
+    else -> Cover.Song
+}
+
+@Composable
+fun CardArt(card: Card, side: Dp, modifier: Modifier = Modifier, corner: Dp = 6.dp) =
+    Art(card.artworkUrl.takeIf { card.id != LIKED_ID }, card.id + card.title, card.cover(), side, modifier, if (card.kind == CardKind.Artist) CircleShape else RoundedCornerShape(corner))
+
+@Composable
+fun TrackArt(track: Track, side: Dp, modifier: Modifier = Modifier, corner: Dp = 5.dp) =
+    Art(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, side, modifier, RoundedCornerShape(corner))
+
+/** Artwork at one drawn size. The placeholder is the theme's own art, never a grey square. */
+@Composable
+fun Art(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(6.dp)) {
+    Box(modifier.size(side).clip(shape)) { ArtFill(url, seed, cover, side) }
+}
+
+/** The same, filling whatever its parent gives it. [side] only chooses how large a copy to ask for. */
+@Composable
+fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifier = Modifier) {
+    var shown by remember(url) { mutableStateOf(false) }
+    var loaded by remember(url) { mutableStateOf(false) }
+    val motion = Tide.motion
+    if (loaded && !shown) LaunchedEffect(url) { if (motion) delay(180); shown = true }
+    Box(modifier.fillMaxSize()) {
+        if (!shown) Placeholder(seed, cover, side)
+        if (url != null) {
+            val context = LocalPlatformContext.current
+            val px = with(LocalDensity.current) { side.roundToPx() }
+            val request = remember(url, px, motion) {
+                ImageRequest.Builder(context).data(sizedArt(url, px)).size(px).crossfade(if (motion) 140 else 0).build()
+            }
+            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onSuccess = { loaded = true })
+        }
+    }
+}
+
+@Composable
+private fun Placeholder(seed: String, cover: Cover, side: Dp) {
+    val number = remember(seed) { stableSeed(seed) }
+    val glyph = (side * .36f).coerceIn(16.dp, 72.dp)
+    when (cover) {
+        Cover.Playlist -> DefaultCover(number % 4)
+        Cover.Liked -> Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFD65A80), Color(0xFF8E2548)))), Alignment.Center) { Icon(Icons.Heart, null, Modifier.size(glyph), Color(0xFFFFF8F6)) }
+        Cover.Supermix -> Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF83203C), Color(0xFF3B1630)))), Alignment.Center) { LevelBars(false, glyph, Color(0xFFF7F0D6)) }
+        else -> {
+            val (from, to) = ArtGradients[number % ArtGradients.size]
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(from, to))), Alignment.Center) {
+                Icon(if (cover == Cover.Artist) Icons.Person else if (cover == Cover.Album) Icons.Disc else Icons.Note, null, Modifier.size(glyph), Color.White.copy(alpha = .82f))
+            }
+        }
+    }
+}
+
+private val CoverInks = listOf(
+    Triple(Color(0xFF7A2140), Color(0xFF2A0F1F), Color(0xFFF7D9D2)), Triple(Color(0xFF1F5A63), Color(0xFF0D2230), Color(0xFFD8EDE6)),
+    Triple(Color(0xFF55356F), Color(0xFF1C1430), Color(0xFFE9DAF2)), Triple(Color(0xFFA8503C), Color(0xFF3A1A1C), Color(0xFFFBE6D2)),
+)
+
+/** What a playlist without artwork wears: tide lines over one of four grounds, chosen by its id. */
+@Composable
+fun DefaultCover(variant: Int, modifier: Modifier = Modifier) {
+    val (from, to, ink) = CoverInks[variant % 4]
+    Canvas(modifier.fillMaxSize()) {
+        drawRect(Brush.linearGradient(listOf(from, to), Offset.Zero, Offset(size.width, size.height)))
+        tideLines(ink, lines = 11, turn = variant * .7f)
+    }
+}
+
+/** Tide's contour lines: one swell, drawn many times as it runs out. */
+fun DrawScope.tideLines(ink: Color, lines: Int = 12, turn: Float = 0f, strength: Float = .8f) = clipRect {
+    val w = size.width; val h = size.height
+    val rise = .10f + .05f * kotlin.math.sin(turn * 2.1f)
+    for (i in 0 until lines) {
+        val t = i / (lines - 1f)
+        val path = Path().apply {
+            moveTo(-.05f * w, h * (.46f + .50f * t + rise * t))
+            // The second curve leaves the join in the direction the first arrives, so the swell has no corner.
+            val joinY = .64f + .47f * t - rise / 2; val inX = .50f; val inY = .96f + .22f * t - rise
+            cubicTo(w * (.28f + .10f * turn.coerceAtMost(1f)), h * (.30f + .62f * t), w * inX, h * inY, w * .70f, h * joinY)
+            cubicTo(w * (1.40f - inX), h * (2 * joinY - inY), w * .98f, h * (.24f + .52f * t * t + rise), w * 1.06f, h * (.12f + .40f * t))
+        }
+        drawPath(path, ink.copy(alpha = strength * (1f - t * .88f)), style = Stroke((h * .0065f).coerceIn(.8f, 2.6f)))
+    }
+}
+
+/** The colour a cover lends its page; null until known. Kept for the session, so pages open already coloured. */
+@Composable
+fun rememberArtColor(url: String?): Color? {
+    val ui = LocalUi.current
+    val context = LocalPlatformContext.current
+    LaunchedEffect(url) {
+        if (url != null && url !in ui.artColors) artColor(SingletonImageLoader.get(context), context, url)?.let { ui.artColors[url] = it }
+    }
+    return url?.let { ui.artColors[it] }
+}

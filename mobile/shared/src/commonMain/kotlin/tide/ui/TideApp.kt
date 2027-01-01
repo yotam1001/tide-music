@@ -1,7 +1,287 @@
 package tide.ui
 
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import tide.AppGraph
+import tide.ui.jam.JamBar
+import tide.ui.parts.*
+import tide.ui.player.LyricsPanel
+import tide.ui.player.MiniHeight
+import tide.ui.player.PlayerSheet
+import tide.ui.player.QueuePanel
+import tide.ui.screens.*
+import tide.ui.state.*
+import tide.ui.theme.Icons
+import tide.ui.theme.Tide
+import tide.ui.theme.TideTheme
+import tide.ui.theme.isLight
+import kotlin.math.roundToInt
+
+private val BarHeight = 54.dp
+private val RailWidth = 84.dp
+private val JamBarHeight = 54.dp
+
+/** The whole app. Hold one [graph] for the life of the process and pass the same one every time. */
+@Composable
+fun TideApp(graph: AppGraph) = TideApp(remember(graph) { TideUi.of(graph) })
 
 @Composable
-fun TideApp() { Text("Tide") }
+internal fun TideApp(ui: TideUi) {
+    val settings by ui.graph.settings.settings.collectAsState()
+    val now by ui.now.collectAsState()
+    CompositionLocalProvider(LocalUi provides ui) {
+        val art = if (settings.tintFromArtwork) rememberArtColor(now.track?.artworkUrl) else null
+        val motion = settings.animations && !systemReducesMotion()
+        val wash = art?.let { animateColorAsState(it, if (motion) tween(600) else snap()).value }
+        TideTheme(isLight(settings.theme), wash, motion) { Shell(ui, now.track != null) }
+    }
+}
+
+@Serializable private data class Place(val tab: Tab, val stack: List<Route>)
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Shell(ui: TideUi, playing: Boolean) {
+    // Comes back to the same page after the system has closed Tide in the background.
+    var saved by rememberSaveable { mutableStateOf("") }
+    remember { if (saved.isNotEmpty()) runCatching { Json.decodeFromString<Place>(saved) }.getOrNull()?.let { ui.restore(it.tab to it.stack) } }
+    LaunchedEffect(ui.place) { ui.savedPlace().let { (tab, stack) -> saved = Json.encodeToString(Place(tab, stack)) } }
+    BackHandler(ui.canGoBack) { ui.back() }
+
+    val expansion = remember { Animatable(if (ui.playerOpen) 1f else 0f) }
+    val insets = screenInsets()
+    val direction = LocalLayoutDirection.current
+    val c = Tide.colors
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.window)) {
+        val rail = maxWidth >= 600.dp
+        val pane = maxWidth >= 1000.dp && maxHeight >= 560.dp && playing
+        val under = insets.calculateBottomPadding()
+        val mini = if (playing) MiniHeight else 0.dp
+        val below = if (rail) under else under + BarHeight
+        val jam = jamShown(ui)
+        val edges = Edges(insets.calculateTopPadding(), below + mini + if (jam) JamBarHeight else 0.dp, if (rail) 24.dp else 16.dp)
+        // A screen reader should only meet what is in front.
+        val covered = ui.sheet != null
+        Row(Modifier.fillMaxSize().hushed(covered || ui.playerOpen)) {
+            if (rail) SideRail(ui, Modifier.padding(bottom = below + mini), insets.calculateTopPadding(), insets.calculateStartPadding(direction))
+            Column(Modifier.weight(1f).padding(end = if (rail && !pane) insets.calculateEndPadding(direction) else 0.dp)) {
+                Rejected(ui, edges.top)
+                val rejected = rejectedShown(ui)
+                CompositionLocalProvider(LocalEdges provides if (rejected) edges.copy(top = 0.dp) else edges) { Pages(ui) }
+            }
+            if (pane) NowPane(ui, edges, Modifier.padding(end = insets.calculateEndPadding(direction)))
+        }
+        if (!rail) BottomFade(below + mini, mini, Modifier.align(Alignment.BottomCenter))
+        if (jam) JamStrip(ui, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).padding(bottom = below + mini, start = if (rail) RailWidth + insets.calculateStartPadding(direction) else 0.dp))
+        if (playing) PlayerSheet(below, rail, expansion, Modifier.hushed(covered))
+        if (!rail) BottomBar(ui, under, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f })
+        Toast(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
+        SheetHost(ui.sheet, ::sheetTitle, { ui.sheet = null }) { SheetContent(it) }
+    }
+}
+
+@Composable
+private fun jamShown(ui: TideUi): Boolean {
+    val jams = ui.graph.jams ?: return false
+    val state by jams.state.collectAsState()
+    return state.active && ui.route != Route.JamsRoot
+}
+
+@Composable
+private fun JamStrip(ui: TideUi, modifier: Modifier) {
+    val jams = ui.graph.jams ?: return
+    val state by jams.state.collectAsState()
+    // The full player covers the strip, so its news has to reach the listener another way.
+    LaunchedEffect(state.notice) { if (state.notice.isNotEmpty() && ui.playerOpen) ui.say(state.notice) }
+    JamBar(state, { ui.select(Tab.Jams) }, { jams.leave() }, modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp).height(JamBarHeight - 6.dp).clip(RoundedCornerShape(14.dp)))
+}
+
+private fun Modifier.hushed(on: Boolean) = if (on) clearAndSetSemantics { } else this
+
+@Composable
+private fun Pages(ui: TideUi) {
+    val holder = rememberSaveableStateHolder()
+    val places = ui.places
+    var known by remember { mutableStateOf(places) }
+    LaunchedEffect(places) { (known - places).forEach(holder::removeState); known = places }
+    val motion = Tide.motion
+    AnimatedContent(
+        Triple(ui.place, ui.route, ui.depth), Modifier.fillMaxSize(),
+        transitionSpec = {
+            val deeper = targetState.third > initialState.third
+            when {
+                !motion -> EnterTransition.None togetherWith ExitTransition.None
+                deeper -> (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 12 }) togetherWith fadeOut(tween(120))
+                else -> fadeIn(tween(170)) togetherWith fadeOut(tween(120))
+            }
+        },
+        contentKey = { it.first },
+    ) { (place, route, _) ->
+        holder.SaveableStateProvider(place) {
+            when (route) {
+                Route.HomeRoot -> HomeScreen()
+                Route.SearchRoot -> SearchScreen()
+                Route.LibraryRoot -> LibraryScreen()
+                Route.JamsRoot -> JamsPage()
+                is Route.Album -> AlbumScreen(route)
+                is Route.Playlist -> PlaylistScreen(route)
+                is Route.Artist -> ArtistScreen(route)
+                is Route.Mood -> MoodScreen(route)
+                Route.Settings -> SettingsScreen()
+                Route.Equalizer -> EqualizerScreen()
+                Route.Licences -> LicencesScreen()
+            }
+        }
+    }
+}
+
+private fun Tab.icon(on: Boolean): ImageVector = when (this) {
+    Tab.Home -> if (on) Icons.HomeOn else Icons.Home
+    Tab.Search -> if (on) Icons.SearchOn else Icons.Search
+    Tab.Library -> if (on) Icons.LibraryOn else Icons.Library
+    Tab.Jams -> if (on) Icons.PeopleOn else Icons.People
+}
+
+/** The page sinks away under the floating player and the tabs, so neither needs a slab of its own. */
+@Composable
+private fun BottomFade(height: Dp, mini: Dp, modifier: Modifier) {
+    val ground = Tide.colors.window
+    val reach = 36.dp
+    Spacer(modifier.fillMaxWidth().height(height + reach).drawBehind {
+        // Solid before the tabs begin, so nothing shows through their labels.
+        val solid = (reach + mini * .8f).toPx() / size.height
+        drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0f), solid to ground, 1f to ground))
+    })
+}
+
+@Composable
+private fun BottomBar(ui: TideUi, under: Dp, modifier: Modifier) {
+    Row(modifier.fillMaxWidth().padding(bottom = under).height(BarHeight)) {
+        ui.tabs.forEach { tab -> TabItem(tab, ui.tab == tab, Modifier.weight(1f).fillMaxHeight(), upright = false) { ui.select(tab) } }
+    }
+}
+
+@Composable
+private fun SideRail(ui: TideUi, modifier: Modifier, top: Dp, start: Dp) {
+    val c = Tide.colors
+    Column(Modifier.fillMaxHeight().background(c.chrome).then(modifier).padding(top = top + 12.dp, start = start).width(RailWidth), horizontalAlignment = Alignment.CenterHorizontally) {
+        ui.tabs.forEach { tab -> TabItem(tab, ui.tab == tab, Modifier.fillMaxWidth().height(66.dp), upright = true) { ui.select(tab) } }
+    }
+}
+
+/** The open page has a solid glyph in Tide's ink. The rail keeps desktop's berry edge as well. */
+@Composable
+private fun TabItem(tab: Tab, on: Boolean, modifier: Modifier, upright: Boolean, onClick: () -> Unit) {
+    val c = Tide.colors
+    val ink = if (on) c.accentInk else c.muted
+    Column(
+        modifier.selectable(on, role = Role.Tab, onClick = onClick).drawBehind {
+            if (on && upright) {
+                val long = 22.dp.toPx(); val thick = 3.dp.toPx()
+                drawRoundRect(c.accent, Offset(if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 0f else size.width - thick, (size.height - long) / 2), Size(thick, long), androidx.compose.ui.geometry.CornerRadius(thick / 2))
+            }
+        },
+        Arrangement.Center, Alignment.CenterHorizontally,
+    ) {
+        Icon(tab.icon(on), null, Modifier.size(24.dp), ink)
+        Words(tab.label, Tide.type.tiny, Modifier.padding(top = 2.dp), ink, align = TextAlign.Center)
+    }
+}
+
+/** The queue or the words beside the page, where a tablet has room for both. */
+@Composable
+private fun NowPane(ui: TideUi, edges: Edges, modifier: Modifier) {
+    val now by ui.now.collectAsState()
+    val track = now.track ?: return
+    Column(modifier.width(360.dp).fillMaxHeight().background(Tide.colors.chrome).padding(top = edges.top + 8.dp, bottom = edges.bottom)) {
+        val lyrics = ui.panel == PlayerPanel.Lyrics
+        Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
+            Chip("Queue", !lyrics) { ui.panel = PlayerPanel.Queue }
+            Chip("Lyrics", lyrics) { ui.panel = PlayerPanel.Lyrics }
+        }
+        if (lyrics) LyricsPanel(track, side = 20.dp) else QueuePanel(side = 16.dp, heading = false)
+    }
+}
+
+/** Only the service itself saying no asks for a new sign-in; being offline never does. */
+@Composable
+private fun rejectedShown(ui: TideUi): Boolean {
+    val rejected by ui.graph.session.rejected.collectAsState()
+    return rejected
+}
+
+@Composable
+private fun Rejected(ui: TideUi, top: Dp) {
+    if (!rejectedShown(ui)) return
+    val c = Tide.colors
+    Row(Modifier.fillMaxWidth().background(c.selected).padding(top = top, start = 16.dp, end = 8.dp).heightIn(min = 60.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Lock, null, Modifier.size(20.dp), c.selectedInk)
+        Words("YouTube Music ended your session. Sign in again to see your library.", Tide.type.meta, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), c.text, lines = 4)
+        TextAction("Sign in", color = c.selectedInk) { ui.signIn() }
+    }
+}
+
+@Composable
+private fun Toast(ui: TideUi, modifier: Modifier) {
+    val message = ui.message
+    var last by remember { mutableStateOf<Message?>(null) }
+    if (message != null) last = message
+    LaunchedEffect(message) { if (message != null) { delay(if (message.action != null) 6000 else 2600); if (ui.message === message) ui.message = null } }
+    val c = Tide.colors
+    val motion = Tide.motion
+    AnimatedVisibility(message != null, modifier, if (motion) fadeIn(tween(140)) + slideInVertically(tween(180)) { it / 3 } else EnterTransition.None, if (motion) fadeOut(tween(140)) else ExitTransition.None) {
+        last?.let {
+            val ground = if (c.light) c.text else Color(0xFFF2EBE6)
+            val ink = if (c.light) c.surface else Color(0xFF241B20)
+            Row(Modifier.padding(horizontal = 12.dp).widthIn(max = 460.dp).clip(RoundedCornerShape(14.dp)).background(ground).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 18.dp, end = if (it.action != null) 6.dp else 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Words(it.text, Tide.type.label, Modifier.weight(1f, fill = false).padding(vertical = 14.dp), ink, lines = 3)
+                if (it.action != null) TextAction(it.action, color = if (c.light) Color(0xFFF0B3A8) else Color(0xFFA32B52)) { ui.message = null; it.run() }
+            }
+        }
+    }
+}

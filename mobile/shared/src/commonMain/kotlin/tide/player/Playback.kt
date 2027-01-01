@@ -45,6 +45,8 @@ interface AudioEngine {
     fun seekTo(ms: Long)
     fun stop()
     fun apply(settings: AudioSettings)
+    /** 0..1 on top of everything else, for the sleep timer's fade. An engine may ignore it. */
+    fun setVolume(volume: Float) {}
 }
 
 data class EngineState(
@@ -106,6 +108,8 @@ interface PlayerController {
     fun playRadio(seed: Track)
     fun playNext(tracks: List<Track>)
     fun addToQueue(tracks: List<Track>)
+    /** The rest of the playlist or album that is playing, once it has loaded. Joins the shuffle when that is on. */
+    fun extend(tracks: List<Track>)
     fun jumpTo(index: Int)
     fun move(from: Int, to: Int)
     fun removeAt(index: Int)

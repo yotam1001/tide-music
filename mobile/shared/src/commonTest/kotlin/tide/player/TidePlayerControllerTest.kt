@@ -1,0 +1,461 @@
+package tide.player
+
+import kotlin.random.Random
+import kotlin.test.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.*
+import tide.Settings
+import tide.data.MusicError
+import tide.model.Track
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TidePlayerControllerTest {
+    private class World(val test: TestScope, autoplay: Boolean = false, val storage: MemoryStorage = MemoryStorage()) {
+        val clock = { test.testScheduler.currentTime + 1_000_000 }
+        val engine = FakeEngine(clock)
+        val music = FakeMusic()
+        val settings = FakeSettings(Settings(autoplay = autoplay))
+        val scope = TestScope(UnconfinedTestDispatcher(test.testScheduler)).backgroundScope
+        val player = TidePlayerController(engine, music, settings, storage, scope, clock, Random(7))
+        val now get() = player.state.value
+        val ids get() = now.queue.map { it.videoId }
+        val next get() = engine.upNext?.videoId
+        /** The engine's next song must always be the one the queue shows. */
+        fun checkNext() {
+            val expected = when {
+                now.repeat == RepeatMode.One -> now.current
+                now.index < now.queue.lastIndex -> now.queue[now.index + 1]
+                now.repeat == RepeatMode.All -> now.queue.first()
+                else -> null
+            }
+            assertEquals(expected?.videoId, next)
+        }
+    }
+
+    private fun world(autoplay: Boolean = false, storage: MemoryStorage = MemoryStorage(), body: suspend World.() -> Unit) =
+        runTest { World(this, autoplay, storage).body() }
+
+    @Test fun playsInOrderAndJoinsSongs() = world {
+        player.play(tracks("a", "b", "c"), 0, "Mix", "PL1")
+        assertEquals(listOf("a" to 0L), engine.loads)
+        assertEquals("b", next)
+        engine.finishSong()
+        assertEquals("b", now.current?.videoId)
+        assertEquals("c", next)
+        engine.finishSong()
+        assertNull(next)
+        engine.finishSong()
+        assertEquals(2, now.index)
+        assertFalse(now.engine.playing)
+        assertEquals(1, engine.loads.size, "joined songs are never loaded again")
+        player.togglePlay()
+        assertEquals("c" to 0L, engine.loads.last())
+        assertEquals("Mix", now.contextTitle)
+    }
+
+    @Test fun editsKeepTheNextSongRight() = world {
+        player.play(tracks("a", "b", "c", "d"), 1)
+        player.playNext(tracks("x", "y")); checkNext(); assertEquals("x", next)
+        player.addToQueue(tracks("z")); checkNext()
+        assertEquals(listOf("a", "b", "x", "y", "c", "d", "z"), ids)
+        player.removeAt(2); checkNext(); assertEquals("y", next)
+        player.move(5, 2); checkNext(); assertEquals("z", next)
+        player.move(1, 5); checkNext(); assertNull(next)
+        assertEquals("b", now.current?.videoId)
+        player.move(5, 0); checkNext(); assertEquals("a", next)
+        player.removeAt(1); checkNext(); assertEquals("z", next)
+        player.setRepeat(RepeatMode.One); checkNext()
+        player.setRepeat(RepeatMode.All); checkNext()
+        player.clearUpcoming(); checkNext(); assertEquals("b", next)
+        player.setRepeat(RepeatMode.Off); checkNext()
+        assertEquals(1, engine.loads.size)
+    }
+
+    @Test fun removingThePlayingSongContinuesWithTheNext() = world {
+        player.play(tracks("a", "b", "c"), 1)
+        player.removeAt(1)
+        assertEquals("c", engine.loads.last().first)
+        assertEquals(listOf("a", "c"), ids)
+        player.removeAt(1)
+        assertFalse(now.engine.playing)
+        assertEquals("a", now.current?.videoId)
+        player.removeAt(0)
+        assertEquals(-1, now.index)
+        assertNull(now.engine.videoId)
+        player.togglePlay(); player.next(); player.previous(); player.removeAt(0)
+    }
+
+    @Test fun removingThePlayingSongWhilePausedStaysPaused() = world {
+        player.play(tracks("a", "b"))
+        player.togglePlay()
+        player.removeAt(0)
+        assertEquals("b", now.current?.videoId)
+        assertFalse(now.engine.playing)
+        assertEquals(1, engine.loads.size)
+        player.togglePlay()
+        assertEquals("b" to 0L, engine.loads.last())
+    }
+
+    @Test fun anAdvanceIntoARemovedSongIsCorrected() = runTest {
+        // Events wait their turn here, so the queue can change before the player hears of the advance.
+        val clock = { testScheduler.currentTime }
+        val engine = FakeEngine(clock)
+        val player = TidePlayerController(engine, FakeMusic(), FakeSettings(Settings(autoplay = false)), MemoryStorage(), backgroundScope, clock)
+        runCurrent()
+        player.play(tracks("a", "b", "c"))
+        engine.finishSong()
+        player.removeAt(1)
+        runCurrent()
+        assertEquals("c", player.state.value.current?.videoId)
+        assertEquals("c", engine.state.value.videoId)
+        // And one that lost its successor altogether.
+        player.play(tracks("a", "b"))
+        runCurrent()
+        engine.finishSong()
+        player.clearUpcoming()
+        runCurrent()
+        assertEquals("a", player.state.value.current?.videoId)
+        assertFalse(player.state.value.engine.playing)
+    }
+
+    @Test fun aLateAdvanceDoesNotMoveANewChoice() = runTest {
+        val clock = { testScheduler.currentTime }
+        val engine = FakeEngine(clock)
+        val player = TidePlayerController(engine, FakeMusic(), FakeSettings(Settings(autoplay = false)), MemoryStorage(), backgroundScope, clock)
+        runCurrent()
+        player.play(tracks("a", "b", "c", "d"))
+        engine.finishSong()
+        player.jumpTo(3)
+        engine.fail(IllegalStateException(), "a")
+        runCurrent()
+        assertEquals(3, player.state.value.index)
+        assertEquals(listOf("a", "d"), engine.loads.map { it.first })
+        assertNull(player.state.value.error)
+    }
+
+    @Test fun shuffleCanBeUndone() = world {
+        val all = ('a'..'j').map { it.toString() }
+        player.play(all.map(::track), 3)
+        player.setShuffle(true)
+        assertEquals("d", now.current?.videoId)
+        assertEquals(0, now.index)
+        assertEquals(all.toSet(), ids.toSet())
+        assertNotEquals(all, ids)
+        checkNext()
+        player.playNext(tracks("x"))
+        player.addToQueue(tracks("y"))
+        player.removeAt(ids.indexOf("f"))
+        player.setShuffle(false)
+        assertEquals(listOf("a", "b", "c", "d", "x", "e", "g", "h", "i", "j", "y"), ids)
+        assertEquals(3, now.index)
+        checkNext()
+        assertEquals(1, engine.loads.size)
+    }
+
+    @Test fun lateSongsJoinTheShuffle() = world {
+        val first = ('a'..'j').map { it.toString() }
+        val rest = (1..40).map { "r$it" }
+        player.play(first.map(::track), 3, shuffle = true)
+        val coming = next
+        player.extend(rest.map(::track))
+        assertEquals("d", now.current?.videoId)
+        assertEquals(coming, next)
+        assertEquals((first + rest).toSet(), ids.toSet())
+        assertEquals(50, ids.size)
+        assertTrue(ids.take(12).any { it in rest })
+        checkNext()
+        player.setShuffle(false)
+        assertEquals(first + rest, ids)
+    }
+
+    @Test fun shufflePlayStartsAnywhere() = world {
+        player.play(('a'..'z').map { track(it.toString()) }, shuffle = true)
+        assertTrue(now.shuffle)
+        assertEquals(0, now.index)
+        player.play(tracks("a", "b", "c"), 2, shuffle = true)
+        assertEquals("c", now.current?.videoId)
+        player.play(tracks("a", "b"))
+        assertFalse(now.shuffle)
+    }
+
+    @Test fun repeatWraps() = world {
+        player.play(tracks("a", "b"), 1)
+        player.setRepeat(RepeatMode.All)
+        engine.finishSong()
+        assertEquals(0, now.index)
+        player.previous()
+        assertEquals(1, now.index)
+        player.next()
+        assertEquals(0, now.index)
+        player.setRepeat(RepeatMode.One)
+        repeat(3) { engine.finishSong(); assertEquals(0, now.index); assertEquals("a", next) }
+        player.next()
+        assertEquals("b", now.current?.videoId)
+        assertEquals("b", next)
+    }
+
+    @Test fun previousRestartsPastThreeSeconds() = world {
+        player.play(tracks("a", "b"), 1)
+        test.testScheduler.advanceTimeBy(3_500)
+        player.previous()
+        assertEquals(1, now.index)
+        assertEquals(0, engine.state.value.positionMs)
+        player.previous()
+        assertEquals(0, now.index)
+        player.previous()
+        assertEquals(0, now.index)
+    }
+
+    @Test fun autoplayRefillsBeforeTheEnd() = world(autoplay = true) {
+        var round = 0
+        music.onAutoplay = { round++; (1..5).map { track("r$round-$it") } + track("a") }
+        player.play(tracks("a", "b", "c", "d"), 0, "Mix", "PL1")
+        assertEquals(0, music.autoplayCalls.size)
+        engine.finishSong()
+        assertEquals(AutoplayCall("d", "PL1", setOf("a", "b", "c", "d")), music.autoplayCalls.single())
+        assertEquals(listOf("a", "b", "c", "d", "r1-1", "r1-2", "r1-3", "r1-4", "r1-5"), ids)
+        assertTrue(now.queue.last().recommended)
+        player.addToQueue(tracks("mine"))
+        assertEquals(4, ids.indexOf("mine"))
+        repeat(30) { engine.finishSong(); checkNext() }
+        assertEquals(1, engine.loads.size)
+        assertEquals("mine", music.autoplayCalls.last().videoId)
+        assertEquals(ids.size, ids.toSet().size)
+    }
+
+    @Test fun autoplayThatArrivesLateStillContinues() = world(autoplay = true) {
+        val answer = CompletableDeferred<List<Track>>()
+        music.onAutoplay = { answer.await() }
+        player.play(tracks("a"))
+        engine.finishSong()
+        assertTrue(now.engine.buffering)
+        answer.complete(tracks("r1", "r2", "r3", "r4"))
+        assertEquals("r1", now.current?.videoId)
+        assertEquals("r1", engine.loads.last().first)
+        assertEquals("r2", next)
+    }
+
+    @Test fun anOldAnswerNeverReachesANewQueue() = world(autoplay = true) {
+        val old = CompletableDeferred<List<Track>>()
+        music.onAutoplay = { if (it.videoId == "a") kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { old.await() } else emptyList() }
+        player.play(tracks("a"))
+        player.play(tracks("b"))
+        old.complete(tracks("stale"))
+        assertEquals(listOf("b"), ids)
+    }
+
+    @Test fun autoplayGivesUpAfterThreeTries() = world(autoplay = true) {
+        music.onAutoplay = { throw MusicError.Unexpected("x") }
+        player.play(tracks("a"))
+        engine.finishSong()
+        test.testScheduler.advanceTimeBy(600_000)
+        assertEquals(3, music.autoplayCalls.size)
+        assertFalse(now.engine.playing)
+        assertNotNull(now.error)
+        player.next()
+        assertEquals(4, music.autoplayCalls.size)
+    }
+
+    @Test fun turningAutoplayOffDropsItsSongs() = world(autoplay = true) {
+        music.onAutoplay = { (1..5).map { n -> track("r$n") } }
+        player.play(tracks("a", "b"))
+        player.setAutoplay(false)
+        assertEquals(listOf("a", "b"), ids)
+        assertFalse(settings.settings.value.autoplay)
+        checkNext()
+        player.setAutoplay(true)
+        assertEquals(7, ids.size)
+    }
+
+    @Test fun clearingWithAutoplayOffersOtherSongs() = world(autoplay = true) {
+        music.onAutoplay = { call -> (1..40).map { "r$it" }.filter { it !in call.exclude }.take(5).map(::track) }
+        player.play(tracks("a"))
+        assertEquals(listOf("a", "r1", "r2", "r3", "r4", "r5"), ids)
+        player.clearUpcoming()
+        assertEquals(listOf("a", "r6", "r7", "r8", "r9", "r10"), ids)
+        checkNext()
+    }
+
+    @Test fun radioStartsAtOnceAndKeepsAPlayingSeed() = world {
+        val answer = CompletableDeferred<List<Track>>()
+        music.onRadio = { answer.await() }
+        player.playRadio(track("s"))
+        assertEquals("s", now.current?.videoId)
+        answer.complete(tracks("s", "r1", "r2"))
+        assertEquals(listOf("s", "r1", "r2"), ids)
+        assertFalse(now.queue.last().recommended)
+        assertEquals("r1", next)
+        music.onRadio = { tracks("q") }
+        player.playRadio(track("s"))
+        assertEquals(1, engine.loads.size, "the seed was already playing")
+        assertEquals(listOf("s", "q"), ids)
+    }
+
+    @Test fun aBrokenSongIsSkippedWithAReason() = world {
+        player.play(tracks("a", "b", "c"))
+        engine.fail(RuntimeException(MusicError.Unavailable("Not available here")))
+        assertEquals("b", now.current?.videoId)
+        assertEquals("Skipped Song a: Not available here", now.error)
+        engine.playedTo(6_000)
+        assertNull(now.error)
+    }
+
+    @Test fun threeBrokenSongsStop() = world {
+        player.play(('a'..'j').map { track(it.toString()) })
+        player.setRepeat(RepeatMode.All)
+        repeat(3) { engine.fail(IllegalStateException()) }
+        assertEquals(3, engine.loads.size)
+        assertFalse(now.engine.playing)
+        assertNotNull(now.error)
+        player.togglePlay()
+        assertEquals(4, engine.loads.size)
+        engine.fail(IllegalStateException())
+        engine.playedTo(2_000) // Real playback in between starts the count over.
+        engine.fail(IllegalStateException())
+        engine.fail(IllegalStateException())
+        assertTrue(now.engine.playing)
+    }
+
+    @Test fun aLoneBrokenSongOnRepeatStops() = world {
+        player.play(tracks("a"))
+        player.setRepeat(RepeatMode.All)
+        engine.fail(IllegalStateException())
+        assertEquals(1, engine.loads.size)
+        assertFalse(now.engine.playing)
+    }
+
+    @Test fun signInAndOfflineStopInsteadOfSkipping() = world {
+        for (error in listOf(MusicError.NeedsSignIn(), MusicError.Offline(), MusicError.SignedOut(), MusicError.RateLimited(5))) {
+            player.play(tracks("a", "b"))
+            engine.playedTo(42_000)
+            val loads = engine.loads.size
+            engine.fail(RuntimeException(error))
+            assertEquals(0, now.index)
+            assertEquals(error.message, now.error)
+            assertFalse(now.engine.playing)
+            assertEquals(loads, engine.loads.size)
+            player.togglePlay()
+            assertEquals("a", engine.loads.last().first)
+            assertTrue(engine.loads.last().second >= 42_000)
+            assertNull(now.error)
+        }
+    }
+
+    @Test fun sleepFadesThenPauses() = world {
+        player.play(tracks("a", "b"))
+        player.sleepIn(1)
+        assertEquals(clock() + 60_000, now.sleepAtEpochMs)
+        test.testScheduler.advanceTimeBy(49_000)
+        assertEquals(1f, engine.level)
+        test.testScheduler.advanceTimeBy(6_000)
+        assertTrue(engine.level in 0.4f..0.6f)
+        test.testScheduler.advanceTimeBy(6_000)
+        assertFalse(now.engine.playing)
+        assertEquals(1f, engine.level)
+        assertNull(now.sleepAtEpochMs)
+        player.togglePlay()
+        player.sleepIn(1)
+        test.testScheduler.advanceTimeBy(55_000)
+        player.sleepIn(null)
+        assertEquals(1f, engine.level)
+        test.testScheduler.advanceTimeBy(60_000)
+        assertTrue(now.engine.playing)
+    }
+
+    @Test fun sleepAtTheEndOfTheSong() = world {
+        player.play(tracks("a", "b"))
+        player.sleepAfterTrack(true)
+        assertNull(next)
+        engine.finishSong()
+        assertFalse(now.engine.playing)
+        assertFalse(now.sleepAfterTrack)
+        assertEquals("b", now.current?.videoId)
+        player.togglePlay()
+        assertEquals("b" to 0L, engine.loads.last())
+        player.sleepAfterTrack(true)
+        player.sleepAfterTrack(false)
+        checkNext()
+    }
+
+    @Test fun comesBackPausedWhereItWas() {
+        val storage = MemoryStorage()
+        world(storage = storage) {
+            player.play(('a'..'f').map { track(it.toString()) }, 2, "Mix", "PL1")
+            player.setShuffle(true)
+            player.setRepeat(RepeatMode.All)
+            engine.finishSong()
+            engine.playedTo(61_000)
+            player.togglePlay()
+        }
+        val order = storage.queue!!.tracks.map { it.videoId }
+        world(storage = storage) {
+            assertEquals(order, ids)
+            assertEquals(1, now.index)
+            assertEquals(61_000, now.engine.positionMs)
+            assertFalse(now.engine.playing)
+            assertTrue(engine.loads.isEmpty(), "nothing is fetched until play")
+            assertTrue(now.shuffle)
+            assertEquals(RepeatMode.All, now.repeat)
+            player.seekTo(70_000)
+            player.togglePlay()
+            assertEquals(order[1] to 70_000L, engine.loads.single())
+            checkNext()
+            player.setShuffle(false)
+            assertEquals(listOf("a", "b", "c", "d", "e", "f"), ids)
+        }
+    }
+
+    @Test fun aMismatchedPositionStartsTheSongOver() {
+        world(storage = MemoryStorage(SavedQueue(tracks("a", "b"), listOf(0, 5)), SavedPosition(0, "b", 9_000))) {
+            assertEquals("b", now.current?.videoId)
+            assertEquals(0, now.engine.positionMs)
+            assertFalse(now.shuffle)
+        }
+    }
+
+    @Test fun positionIsSavedWhilePlaying() = world {
+        player.play(tracks("a"))
+        test.testScheduler.advanceTimeBy(12_000)
+        engine.playedTo(12_000)
+        assertEquals(12_000, storage.position?.positionMs)
+    }
+
+    @Test fun settingsReachTheEngine() = world {
+        settings.update { it.copy(audio = it.audio.copy(crossfadeSeconds = 6)) }
+        assertEquals(6, engine.settings?.crossfadeSeconds)
+    }
+
+    @Test fun headsetButtonsMove() = world {
+        player.play(tracks("a", "b"))
+        engine.events.tryEmit(EngineEvent.SkipNext)
+        assertEquals(1, now.index)
+        engine.events.tryEmit(EngineEvent.SkipPrevious)
+        assertEquals(0, now.index)
+    }
+
+    @Test fun randomEditsNeverLoseTheNextSong() = world {
+        val dice = Random(11)
+        player.play(('a'..'p').map { track(it.toString()) })
+        repeat(3_000) { step ->
+            val size = now.queue.size
+            when (dice.nextInt(12)) {
+                0 -> player.playNext(tracks("n$step"))
+                1 -> player.addToQueue(tracks("q$step"))
+                2, 3 -> if (size > 3) player.removeAt(dice.nextInt(size))
+                4 -> player.move(dice.nextInt(size), dice.nextInt(size))
+                5 -> player.setShuffle(dice.nextBoolean())
+                6 -> player.setRepeat(RepeatMode.entries[dice.nextInt(3)])
+                7 -> player.jumpTo(dice.nextInt(size))
+                8 -> player.next()
+                9 -> player.previous()
+                10 -> if (now.engine.playing) engine.finishSong()
+                11 -> if (dice.nextInt(20) == 0) player.clearUpcoming()
+            }
+            if (!now.engine.playing) player.togglePlay()
+            assertTrue(now.index in now.queue.indices)
+            assertEquals(now.current?.videoId, engine.state.value.videoId)
+            checkNext()
+        }
+    }
+}

@@ -1,0 +1,26 @@
+# The desktop side of InteropTest.kt. Never shipped. Build it from the repository root with the lab's locked versions:
+#   peer=mobile/shared/src/jvmTest/kotlin/tide/jam/desktop-peer
+#   cp experiments/jam/Cargo.lock $peer/ && CARGO_TARGET_DIR=experiments/jam/target cargo build --manifest-path $peer/Cargo.toml -j 4
+#   TIDE_JAM_PEER=$PWD/experiments/jam/target/debug/jam-desktop-peer mobile/scripts/gradle.sh :shared:jvmTest --tests 'tide.jam.InteropTest'
+[package]
+name = "jam-desktop-peer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "jam-desktop-peer"
+path = "main.rs"
+
+[dependencies]
+tide-jam-lab = { path = "../../../../../../../../experiments/jam", default-features = false, features = ["relay"] }
+tokio = { version = "1", features = ["net", "rt", "sync", "time"] }
+serde_json = "1"
+zeroize = "1"
+
+[profile.dev]
+debug = false
+incremental = false
