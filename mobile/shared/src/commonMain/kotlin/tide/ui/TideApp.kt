@@ -1,5 +1,6 @@
 package tide.ui
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tide.ui.theme.Grain
@@ -290,7 +291,8 @@ private fun FloatingBar(ui: TideUi, foot: Dp, modifier: Modifier) {
                     val on = ui.tab == tab
                     val near by remember(i) { derivedStateOf { pill.value.roundToInt() == i } }
                     Row(
-                        Modifier.clip(RoundedCornerShape(24.dp)).selectable(on, role = Role.Tab) { ui.select(tab) }.semantics { contentDescription = tab.label },
+                        // No ripple: it would spread from the finger inside a tab that is changing its width. The pill coming over is the answer to the tap.
+                        Modifier.selectable(on, remember { MutableInteractionSource() }, null, role = Role.Tab) { ui.select(tab) }.semantics { contentDescription = tab.label },
                         Arrangement.Center, Alignment.CenterVertically,
                     ) {
                         Icon(tab.icon(near), null, Modifier.size(24.dp), if (near) c.accentInk else c.muted)
