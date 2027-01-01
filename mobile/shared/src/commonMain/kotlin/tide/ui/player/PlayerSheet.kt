@@ -202,7 +202,8 @@ private fun Mini(track: Track, now: NowPlaying, artHidden: Boolean) {
             TrackArt(track, MiniArt, Modifier.graphicsLayer { alpha = if (artHidden) 0f else 1f }, corner = 6.dp)
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp).graphicsLayer { translationX = slide.value }) {
                 Words(track.title, Tide.type.strong)
-                Words(track.artist, Tide.type.meta, color = Tide.colors.muted)
+                // Two lines of very large text don't fit the bar; the title is the one that is missed.
+                if (LocalDensity.current.fontScale < 1.5f) Words(track.artist, Tide.type.meta, color = Tide.colors.muted)
             }
             PlayGlyph(now, 26.dp)
             IconAction(Icons.Next, "Next song", glyph = 24.dp) { ui.player.next() }
@@ -227,7 +228,8 @@ private fun WideBar(track: Track, now: NowPlaying, artHidden: Boolean) {
             TrackArt(track, MiniArt, Modifier.graphicsLayer { alpha = if (artHidden) 0f else 1f }, corner = 6.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Words(track.title, Tide.type.strong)
-                Words(track.artist, Tide.type.meta, color = Tide.colors.muted)
+                // Two lines of very large text don't fit the bar; the title is the one that is missed.
+                if (LocalDensity.current.fontScale < 1.5f) Words(track.artist, Tide.type.meta, color = Tide.colors.muted)
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 ShuffleButton(); IconAction(Icons.Previous, "Previous song", glyph = 24.dp) { ui.player.previous() }

@@ -152,7 +152,7 @@ private fun LazyListScope.explore(ui: TideUi, recent: List<String>, go: (String)
 private fun LazyListScope.moods(group: String, moods: List<MoodCategory>, first: Boolean) {
     item(key = "group $group") { SectionTitle(group, Modifier.padding(top = if (first) 8.dp else 22.dp, bottom = 10.dp)) }
     // In pieces, so that forty tiles are not all made for the two that show.
-    items(moods.chunked(6).withIndex().toList(), key = { "moods $group ${it.index}" }, contentType = { "moods" }) { MoodTiles(it.value, Modifier.padding(bottom = 10.dp)) }
+    items(moods.chunked(6).withIndex().toList(), key = { "moods $group ${it.index}" }, contentType = { "moods" }) { MoodTiles(it.value, it.index * 6, Modifier.padding(bottom = 10.dp)) }
 }
 
 /** Deep enough for white words, and far enough apart that two neighbours are never mistaken for each other. */
@@ -160,16 +160,17 @@ private val MoodInks = listOf(0xFFB23A5E, 0xFF2B6E8F, 0xFF8A4BB0, 0xFF1F7A63, 0x
 
 /** Moods as coloured sleeves, each with a tide of its own. */
 @Composable
-private fun MoodTiles(moods: List<MoodCategory>, modifier: Modifier) {
+private fun MoodTiles(moods: List<MoodCategory>, from: Int, modifier: Modifier) {
     val ui = LocalUi.current
     BoxWithConstraints(modifier.padding(horizontal = LocalEdges.current.side)) {
         val columns = if (maxWidth >= 560.dp) 3 else 2
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            moods.chunked(columns).forEach { row ->
+            moods.withIndex().chunked(columns).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { mood ->
+                    row.forEach { (i, mood) ->
                         val seed = stableSeed(mood.title)
-                        val ink = MoodInks[seed % MoodInks.size]
+                        // In order rather than by name, so that neighbours always differ.
+                        val ink = MoodInks[(from + i) % MoodInks.size]
                         Box(
                             Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(14.dp))
                                 .drawWithCache {

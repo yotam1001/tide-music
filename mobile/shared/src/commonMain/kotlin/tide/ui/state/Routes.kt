@@ -25,6 +25,7 @@ sealed interface Route {
     @Serializable data object About : Route
     @Serializable data object Equalizer : Route
     @Serializable data object Licences : Route
+    @Serializable data object Privacy : Route
 
     val key: String get() = when (this) {
         is Album -> "album ${card.id}"

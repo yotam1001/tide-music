@@ -83,9 +83,10 @@ class SearchModel(private val ui: TideUi) {
 @Stable
 class LibraryModel(private val ui: TideUi) {
     var section by mutableStateOf(LibrarySection.Playlists)
-    val playlists = Pager(ui.scope) { from -> ui.music.libraryPlaylists(from).let { p -> p.copy(items = p.items.filter { it.id != LIKED_ID }) } }
-    val albums = Pager(ui.scope) { ui.music.libraryAlbums(it) }
-    val artists = Pager(ui.scope) { ui.music.libraryArtists(it) }
+    private val card: (Card) -> Any = { it.kind to it.id }
+    val playlists = Pager(ui.scope, card) { from -> ui.music.libraryPlaylists(from).let { p -> p.copy(items = p.items.filter { it.id != LIKED_ID }) } }
+    val albums = Pager(ui.scope, card) { ui.music.libraryAlbums(it) }
+    val artists = Pager(ui.scope, card) { ui.music.libraryArtists(it) }
     val songs = Pager(ui.scope) { ui.music.librarySongs(it) }
     val history = Loader(ui.scope) { ui.music.history() }
 
@@ -112,7 +113,7 @@ class LibraryModel(private val ui: TideUi) {
 
     fun reset() {
         listOf(playlists, albums, artists).forEach { it.reset() }
-        songs.reset(); history.value = null
+        songs.reset(); history.reset()
         ensure()
     }
 }

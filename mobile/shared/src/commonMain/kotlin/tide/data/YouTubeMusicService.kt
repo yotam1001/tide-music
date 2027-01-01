@@ -22,6 +22,8 @@ import kotlin.time.TimeSource
 class YouTubeMusicService(
     client: HttpClient,
     private val session: SessionHeaders,
+    /** Artists never offered by [radio] and [autoplay]. */
+    private val blocked: () -> List<ArtistRef> = { emptyList() },
     private val externalLyrics: () -> Boolean,
 ) : MusicService {
     private val tube = InnerTube(client)
@@ -376,7 +378,7 @@ class YouTubeMusicService(
 
     override suspend fun radio(videoId: String): List<Track> {
         val seed = videoId(videoId) ?: return emptyList()
-        return pickTracks(watch(seed, radio = true, atLeast = MAX_RADIO).items, seed)
+        return pickTracks(watch(seed, radio = true, atLeast = MAX_RADIO).items, seed).without(blocked())
     }
 
     override suspend fun autoplay(videoId: String, playlistId: String?, exclude: Set<String>): List<Track> {
@@ -397,7 +399,7 @@ class YouTubeMusicService(
             .flatMap { listOfNotNull(fromPlaylist.getOrNull(it), own.getOrNull(it)) }.distinctBy { it.videoId }
         // Nothing new left: the song's radio keeps the music going.
         return mixed.ifEmpty { pickTracks(watch(seed, radio = true, atLeast = MAX_RADIO).items, seed, skip) }
-            .take(MAX_RADIO).map { it.copy(recommended = true) }
+            .without(blocked()).take(MAX_RADIO).map { it.copy(recommended = true) }
     }
 
     override suspend fun lyrics(track: Track): Lyrics? = coroutineScope {
@@ -551,6 +553,17 @@ class YouTubeMusicService(
 }
 
 internal const val MAX_RADIO = 25
+
+/** A song goes when any of its artists is blocked: by id where there is one, otherwise by the same name. */
+internal fun List<Track>.without(blocked: List<ArtistRef>): List<Track> {
+    if (blocked.isEmpty()) return this
+    val ids = blocked.mapNotNullTo(HashSet()) { it.id.ifEmpty { null } }
+    val names = blocked.mapTo(HashSet()) { it.name.trim().lowercase() }
+    return filter { track ->
+        track.artists.none { if (it.id.isNotEmpty() && ids.isNotEmpty()) it.id in ids else it.name.trim().lowercase() in names } &&
+            (track.artists.isNotEmpty() || track.artist.trim().lowercase() !in names)
+    }
+}
 
 /**
  * Keeps the service's ranking. Leaves out the seed, what was already played, disliked songs and podcasts,

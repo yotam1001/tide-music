@@ -6,6 +6,8 @@ import tide.data.MusicService
 import tide.data.Ratings
 import tide.data.SessionStore
 import tide.jam.JamController
+import tide.model.ArtistRef
+import tide.model.Card
 import tide.player.AudioSettings
 import tide.player.Downloads
 import tide.player.PlayerController
@@ -31,6 +33,10 @@ data class Settings(
     val cacheLimitMb: Int = 512,
     val downloadOnWifiOnly: Boolean = true,
     val searchHistory: List<String> = emptyList(),
+    /** What the listener pinned to Home, by account: another account can't open this one's playlists. */
+    val pins: Map<String, List<Card>> = emptyMap(),
+    /** Artists that radio and Autoplay leave out. What the listener chooses still plays. */
+    val blockedArtists: List<ArtistRef> = emptyList(),
     /** How often Tide has been started, counted until it has asked for a star. */
     val launches: Int = 0,
     /** When Tide was first opened, for the same question. */
@@ -46,6 +52,8 @@ interface SettingsStore {
 
 /** What each platform opens outside the shared screens. */
 interface PlatformActions {
+    /** The system and its version, for a problem report. */
+    val system: String get() = ""
     /** Opens Google's own sign-in page; returns true once the session was adopted. */
     suspend fun signIn(): Boolean
     fun share(text: String)

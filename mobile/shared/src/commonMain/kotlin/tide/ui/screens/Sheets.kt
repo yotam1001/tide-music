@@ -69,6 +69,10 @@ private fun SongMenu(track: Track, from: SongOrigin) {
         else -> MenuRow(Icons.Download, "Download") { run { ui.download(listOf(track)) } }
     }
     MenuRow(Icons.Person, "Go to artist") { ui.openArtist(track) }
+    track.artists.firstOrNull { it.name.isNotBlank() }?.let { artist ->
+        val blocked = ui.isBlocked(artist)
+        MenuRow(Icons.Block, if (blocked) "Recommend ${artist.name} again" else "Don't recommend ${artist.name}") { run { ui.block(artist, !blocked) } }
+    }
     if (track.albumId != null) MenuRow(Icons.Disc, "Go to album") { run { ui.openAlbum(track) } }
     if (from == SongOrigin.Player) {
         MenuRow(Icons.Sleep, "Sleep timer") { ui.sheet = Sheet.Sleep }
@@ -103,7 +107,12 @@ private fun CollectionMenu(card: Card) {
     MenuRow(Icons.AddToQueue, "Add to queue") { withTracks(ui::addToQueue) }
     MenuRow(Icons.AddToPlaylist, "Add to another playlist") { withTracks { ui.sheet = Sheet.AddToPlaylist(it) } }
     MenuRow(Icons.Download, "Download") { withTracks(ui::download) }
-    if (card.id != LIKED_ID) MenuRow(Icons.Share, "Share") { run { ui.share(card) } }
+    if (card.id != LIKED_ID) {
+        val account by ui.graph.session.account.collectAsState()
+        val pinned = ui.isPinned(card)
+        if (account != null) MenuRow(Icons.Pin, if (pinned) "Remove from Home" else "Pin to Home") { run { ui.pin(card, !pinned) } }
+        MenuRow(Icons.Share, "Share") { run { ui.share(card) } }
+    }
     if (mine) {
         MenuRow(Icons.Edit, "Rename") { ui.sheet = Sheet.Rename(card) }
         MenuRow(Icons.Trash, "Delete playlist") { ui.sheet = Sheet.Delete(card) }

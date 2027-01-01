@@ -48,10 +48,11 @@ import tide.ui.theme.Tide
 
 /**
  * The playing position, for drawing. Read it inside draw or a derived state, never straight in composition.
- * [every] is how often it moves; 0 means each frame. It rests while paused and while the app is hidden.
+ * [every] is how often it moves; 0 means each frame, but no more than about 60 a second. [rest] may ask for a pause
+ * from the position reached. It rests while paused and while the app is hidden.
  */
 @Composable
-fun rememberPosition(every: Long): MutableLongState {
+fun rememberPosition(every: Long, rest: (Long) -> Long = { 0 }): MutableLongState {
     val ui = LocalUi.current
     val position = remember { mutableLongStateOf(ui.position()) }
     val now by ui.now.collectAsState()
@@ -62,7 +63,7 @@ fun rememberPosition(every: Long): MutableLongState {
     LaunchedEffect(ui, now.playing, now.buffering, now.index, every) {
         position.longValue = ui.position()
         if (now.playing && !now.buffering) while (true) {
-            if (every > 0) delay(every)
+            delay(maxOf(every, rest(position.longValue), 8))
             withFrameMillis { }
             position.longValue = ui.position()
         }

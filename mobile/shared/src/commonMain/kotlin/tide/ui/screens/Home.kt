@@ -141,7 +141,14 @@ private fun Feature(signedIn: Boolean, lead: Card?, label: String, wide: Boolean
     if (!signedIn) { Invitation(Modifier.padding(horizontal = side, vertical = 6.dp)); return }
     val supermix = ui.home.supermix
     val playlists = ui.library.playlists.items
-    val tiles = remember(playlists, supermix) { (listOf(LikedSongs) + playlists.filter { it.id != supermix?.id }).take(6) }
+    val settings by ui.graph.settings.settings.collectAsState()
+    val pins = ui.pins(settings)
+    val tiles = remember(playlists, supermix, pins) {
+        // The library knows a playlist's newest name and cover.
+        val mine = pins.map { pin -> playlists.firstOrNull { it.id == pin.id } ?: pin }
+        val rest = playlists.filter { list -> list.id != supermix?.id && mine.none { it.id == list.id } }
+        (listOf(LikedSongs) + mine + rest).let { it.take(maxOf(6, (mine.size + 2) / 2 * 2)) }
+    }
     if (wide) Row(Modifier.padding(horizontal = side, vertical = 6.dp), Arrangement.spacedBy(12.dp)) {
         if (lead != null) Lead(lead, label, Modifier.weight(1f))
         QuickTiles(tiles, if (lead != null) 2 else 3, Modifier.weight(1f))

@@ -67,6 +67,8 @@ object Icons {
     val Lyrics = icon("Lyrics") { line("M9 6.5a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0ZM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6") }
     val Queue = icon("Queue", mirror = true) { line("M4 6.5h16M4 12h9M4 17.5h9"); fill("M16.5 12.5v6l4.3-3Z") }
     val More = icon("More") { fill(circle(5.5f, 12f, 1.1f)); fill(circle(12f, 12f, 1.1f)); fill(circle(18.5f, 12f, 1.1f)) }
+    val Pin = icon("Pin") { line("M9 4h6l-.8 6.2 3 3.3H6.8l3-3.3ZM12 13.5V20") }
+    val Block = icon("Block") { line(circle(12f, 12f, 8.2f)); line("M6.3 6.3l11.4 11.4") }
     val Star = icon("Star") { fill("M12 3.4l2.65 5.37 5.93.86-4.29 4.18 1.01 5.9L12 16.92l-5.3 2.79 1.01-5.9-4.29-4.18 5.93-.86Z") }
     val Close = icon("Close") { line("M6 6l12 12M18 6 6 18") }
     val Back = icon("Back", mirror = true) { line("M19.5 12H5M11 5.5 4.5 12l6.5 6.5") }

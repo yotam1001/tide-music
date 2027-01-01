@@ -40,6 +40,7 @@ class IosPlatformActions(private val openSignIn: suspend () -> Boolean) : Platfo
         }
     }
 
+    override val system = "iOS ${platform.UIKit.UIDevice.currentDevice.systemVersion}"
     override val versionName: String
         get() = NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: ""
 

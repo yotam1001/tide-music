@@ -179,6 +179,7 @@ class RenderTest {
         for (look in listOf(dark, light, full)) { render("settings-look", look) { open(Route.LookSettings) }; render("settings-sound", look) { open(Route.SoundSettings) } }
         render("settings-storage", dark, Fake(downloads = mixed)) { open(Route.StorageSettings) }; render("settings-about", dark) { open(Route.About) }
         for (look in listOf(dark, light)) render("equalizer", look, Fake(settings = Settings(animations = false, audio = AudioSettings(equalizerEnabled = true, equalizerBands = tide.ui.screens.Presets[6].second)))) { open(Route.Equalizer) }
+        render("privacy", dark) { open(Route.Privacy) }
         render("licences", dark) { open(Route.Licences) }
     }
 }
