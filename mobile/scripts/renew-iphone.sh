@@ -295,7 +295,7 @@ build() {
         DEVELOPMENT_TEAM="$team" TIDE_BUNDLE_ID="$bundle" TIDE_CARPLAY=NO build) >"$work/build.log" 2>&1 &&
     codesign --verify --deep --strict "$app" >/dev/null 2>&1 && expiry "$app/embedded.mobileprovision" >/dev/null; then
     rm -rf "$home/ready"
-    mkdir "$home/ready" && cp -R "$app" "$home/ready/Tide.app" && echo "$next" >"$home/ready/commit" && rm -f "$home/failed" && return 0
+    mkdir "$home/ready" && cp -R "$app" "$home/ready/Tide.app" && echo "$next" >"$home/ready/commit" && rm -f "$home/failed" && why= && return 0
   fi
   # Xcode mentions the lock screen even when it could build, so only together with a missing profile is it the reason.
   if grep -q "User interaction is not allowed" "$work/build.log" && grep -q "No Account\|No profiles for" "$work/build.log"; then
