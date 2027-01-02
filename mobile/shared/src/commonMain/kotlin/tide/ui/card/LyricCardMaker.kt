@@ -144,7 +144,7 @@ private fun Preview(layer: GraphicsLayer, shape: CardShape, words: List<String>,
     val corner = RoundedCornerShape(14.dp)
     Layout(
         { Box(Modifier.drawWithContent { layer.record(size = real) { this@drawWithContent.drawContent() }; drawLayer(layer) }) { card() } },
-        Modifier.shadow(20.dp, corner).clip(corner).clearAndSetSemantics { role = Role.Image; contentDescription = "Picture with the words: ${words.joinToString(", ")}" },
+        Modifier.shadow(20.dp, corner).clip(corner).border(1.dp, Tide.colors.text.copy(alpha = .20f), corner).clearAndSetSemantics { role = Role.Image; contentDescription = "Picture with the words: ${words.joinToString(", ")}" },
     ) { parts, limits ->
         val scale = minOf(limits.maxWidth / real.width.toFloat(), limits.maxHeight / real.height.toFloat())
         val part = parts.single().measure(Constraints.fixed(real.width, real.height))

@@ -1,5 +1,6 @@
 package tide.ui.card
 
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -60,7 +61,9 @@ import tide.ui.state.CardShape
 import tide.ui.theme.*
 
 /** Everything a card takes from the song's cover, loaded before the card is drawn: a shared picture can't fill in later. */
-internal class CardLight(val cover: Painter? = null, val small: Painter? = null, val pool: Pool? = null, val below: ImageBitmap? = null, val colour: Color? = null)
+internal class CardLight(val cover: Painter? = null, val small: Painter? = null, val pool: Pool? = null, val below: ImageBitmap? = null, val colour: Color? = null) {
+    val zoom = cover?.let(::pastFrame) ?: 1f
+}
 
 /** Null while the cover is on its way. Without a connection the card does with Tide's own art until there is one. */
 @Composable
@@ -141,7 +144,7 @@ private fun PaperCard(track: Track, lines: List<String>, shape: CardShape, light
             val right = LocalLayoutDirection.current == LayoutDirection.Rtl
             // Few words leave room for a large cover; many take it back.
             val side = remember(lines, style, right) { Covers.firstOrNull { measurer.verse(lines, style, PaperRoom - it, 34, right).size >= 23 } ?: Covers.last() }
-            Sleeve(track, light.cover, side, 6.dp)
+            Sleeve(track, light.cover, light.zoom, side, 6.dp)
             Spacer(Modifier.height(26.dp))
             VerseText(lines, ink, PaperRoom - side, 34)
         } else VerseText(lines, ink, 228.dp, 44)
@@ -164,7 +167,7 @@ private fun CoverCard(track: Track, lines: List<String>, shape: CardShape, light
     val story = shape == CardShape.Story
     val ground = lyricsPalette(light.colour).window
     Box(Modifier.fillMaxSize().drawBehind { drawWater(light.below, ground) }) {
-        Sleeve(track, light.cover, CARD_WIDE.dp, 0.dp, if (story) Modifier.softEdges(0.dp, 120.dp) else Modifier.sunk())
+        Sleeve(track, light.cover, light.zoom, CARD_WIDE.dp, 0.dp, if (story) Modifier.softEdges(0.dp, 120.dp) else Modifier.sunk())
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().shaded(light.pool?.bright ?: .4f).padding(start = Side, end = Side, bottom = if (story) 92.dp else Side)) {
             VerseText(lines, White, if (story) 250.dp else 220.dp, if (story) 36 else 30)
             Credit(track, light, White, small = false, Modifier.padding(top = if (story) 24.dp else 16.dp))
@@ -189,8 +192,8 @@ private fun Modifier.shaded(bright: Float) = drawBehind {
 }
 
 @Composable
-private fun Sleeve(track: Track, cover: Painter?, side: Dp, corner: Dp, modifier: Modifier = Modifier) = Box(modifier.size(side).clip(RoundedCornerShape(corner))) {
-    if (cover != null) Image(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+private fun Sleeve(track: Track, cover: Painter?, zoom: Float, side: Dp, corner: Dp, modifier: Modifier = Modifier) = Box(modifier.size(side).clip(RoundedCornerShape(corner))) {
+    if (cover != null) Image(cover, null, Modifier.fillMaxSize().scale(zoom), contentScale = ContentScale.Crop)
     else ArtFill(null, track.album.ifEmpty { track.title }, Cover.Song, side)
 }
 
@@ -213,7 +216,7 @@ private fun VerseText(lines: List<String>, ink: Color, high: Dp, most: Int) {
 /** Whose words they are, and the app they were made in. */
 @Composable
 private fun Credit(track: Track, light: CardLight, ink: Color, small: Boolean, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-    if (small) { Sleeve(track, light.small ?: light.cover, 44.dp, 5.dp); Spacer(Modifier.width(12.dp)) }
+    if (small) { Sleeve(track, light.small ?: light.cover, light.zoom, 44.dp, 5.dp); Spacer(Modifier.width(12.dp)) }
     Column(Modifier.weight(1f)) {
         Words(track.title, Tide.type.strong, color = ink, lines = 2)
         Words(track.artist, Tide.type.meta, color = ink.copy(alpha = .74f))

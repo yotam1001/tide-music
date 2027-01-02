@@ -68,4 +68,12 @@ class LyricPartsTest {
             assertTrue(wide * growth(wide, 80f, held) / 2 <= 80f * .07f + .01f, "$wide wide, held $held")
         assertTrue(growth(80f, 80f, 1f) > growth(80f, 80f, 0f))
     }
+
+    @Test fun aThinFrameIsToldFromAPlainGround() {
+        val ink = androidx.compose.ui.graphics.Color.White; val art = androidx.compose.ui.graphics.Color(0xFF335577)
+        fun framed(by: Int) = tide.ui.card.frameOf(200) { x, y -> if (x < by || y < by || x >= 200 - by || y >= 200 - by) ink else art }
+        assertEquals(.025f, framed(4), .0001f)
+        assertEquals(0f, framed(0)); assertEquals(0f, framed(40), "half a page of white belongs to the picture")
+        assertEquals(0f, tide.ui.card.frameOf(200) { _, y -> if (y < 4) ink else art }, "a stripe is no frame")
+    }
 }
