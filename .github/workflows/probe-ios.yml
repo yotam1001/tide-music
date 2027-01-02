@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [head, old]
+        variant: [head, head2]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,9 +33,7 @@ jobs:
           scripts/gradle.sh :shared:linkDebugTestIosSimulatorArm64
           T=tide.player.IosPlaybackTest
           play() { echo "ROUND $1 $2"; xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe" "--ktest_filter=$3" || true; }
-          for k in 1 2 3 4 5 6; do
-            play "$k" start "$T.plays_*:$T.starts_*:$T.next_song*:$T.a_length_read_twice*:$T.a_download_read_twice*"
-            play "$k" untold "$T.a_file_without_a_table_still_crossfades"
-            play "$k" plain "$T.crossfade_overlaps*"
-            play "$k" download "$T.a_download_read_twice*"
+          for k in 1 2 3; do
+            play "$k" apple tide.player.StallProbe.apple
+            play "$k" tide tide.player.StallProbe.tide
           done

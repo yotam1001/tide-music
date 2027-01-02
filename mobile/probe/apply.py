@@ -7,7 +7,7 @@ def ed(f,a,b):
     s=io.open(f,encoding='utf-8').read(); assert s.count(a)==1,(a,s.count(a)); io.open(f,'w',encoding='utf-8').write(s.replace(a,b))
 if v=='noairplay': ed(E,'AVQueuePlayer().apply { allowsExternalPlayback = false }','AVQueuePlayer()')
 if v=='oldhurry': ed(E,'!wanted || song.item == null || song.seekTarget != null','!wanted || !song.ready || song.seekTarget != null')
-ed(E,'    /** Volumes of the players in use','    internal fun probe() = listOfNotNull(current, leaving).joinToString(" | ") { "${it.track.videoId} state ${it.player?.timeControlStatus} rate ${it.player?.rate} at ${it.item?.currentTime()?.ms()} seek ${it.seekTarget} ahead ${it.aheadMs} ready ${it.ready} len ${it.durationMs} hurried ${it.hurried}" }\n\n    /** Volumes of the players in use')
+ed(E,'    /** Volumes of the players in use','    internal fun probeAt() = current?.item?.currentTime()?.ms()\n\n    internal fun probe() = listOfNotNull(current, leaving).joinToString(" | ") { "${it.track.videoId} state ${it.player?.timeControlStatus} rate ${it.player?.rate} at ${it.item?.currentTime()?.ms()} seek ${it.seekTarget} ahead ${it.aheadMs} ready ${it.ready} len ${it.durationMs} hurried ${it.hurried}" }\n\n    /** Volumes of the players in use')
 s=io.open(T,encoding='utf-8').read()
 i=s.index('fun a_download_read_twice_still_ends_on_time'); j=s.index('val from = nowMs()',i); a='until("end") { heard.isNotEmpty() }'; k=s.index(a,j)
 s=s[:k]+'until("end") { tell(offline); heard.isNotEmpty() }'+s[k+len(a):]
