@@ -36,7 +36,10 @@ interface StreamResolver {
 
 /** Runs the player-script solver. WebView on Android, JavaScriptCore on iOS. */
 interface JsEngine {
-    /** Evaluate [scripts] in order in a clean context and return the last one's string result. */
+    /**
+     * Evaluate [scripts] in order and return the last one's string result. All but the last are the same from song to
+     * song: a context that has run them may be kept and used again, but nothing else may run in it.
+     */
     suspend fun evaluate(scripts: List<String>): String
 }
 

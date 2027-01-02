@@ -51,7 +51,7 @@ private class FakeJs(var broken: Boolean = false) : JsEngine {
     override suspend fun evaluate(scripts: List<String>): String {
         if (broken) return """{"type":"error","error":"unexpected structure"}"""
         val input = Json.parseToJsonElement(
-            scripts.last().removePrefix("tideSolve(lib,tideCore,").removeSuffix(")"),
+            scripts.last().removePrefix("tideSolve(lib,tideCore,").removePrefix("Object.assign(").removeSuffix(")").substringBefore(",{preprocessed_player:"),
         ).jsonObject
         val responses = input.getValue("requests").jsonArray.joinToString(",") { request ->
             request.jsonObject.getValue("challenges").jsonArray.joinToString(",", """{"type":"result","data":{""", "}}") {

@@ -95,7 +95,7 @@ class TideStreamResolver(
     suspend fun warmUp() {
         val account = session.authenticated(MUSIC_ORIGIN)?.let(::accountKey) ?: return
         try {
-            scripts.get(clientsFor(account, null).first().script ?: return)
+            solver.warmUp(scripts.get(clientsFor(account, null).first().script ?: return).preprocessed)
         } catch (_: MusicError) {
         } catch (_: SolverException) {
         }

@@ -1,5 +1,8 @@
 package tide.ui.screens
 
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
+import androidx.compose.foundation.lazy.grid.LazyGridPrefetchStrategy
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.graphics.graphicsLayer
 import tide.ui.theme.dressed
 import androidx.compose.ui.unit.IntSize
@@ -75,6 +78,7 @@ fun HomeScreen() {
     val shown = remember(shelves.items, lead) { shelves.items.mapIndexedNotNull { i, shelf -> if (i > 0 || lead == null) shelf else shelf.copy(cards = shelf.cards - lead).takeIf { it.cards.isNotEmpty() } } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
+        val room = maxWidth
         val tile = if (maxWidth >= 600.dp) 164.dp else 146.dp
         Refreshable({ home.refresh() }) {
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp), cacheWindow = Ready) {
@@ -87,7 +91,7 @@ fun HomeScreen() {
                 }
                 if (mood != null) moodShelves(ui, mood, tile)
                 else {
-                    itemsIndexed(shown, key = { i, s -> "$i ${s.title}" }, contentType = { _, s -> if (s.songs) "songs" else "cards" }) { i, shelf -> ShelfView(shelf, if (i == 0) tile + 20.dp else tile, songsAsRows = true) }
+                    itemsIndexed(shown, key = { i, s -> "$i ${s.title}" }, contentType = { _, s -> if (s.songs) "songs" else "cards" }) { i, shelf -> ShelfView(shelf, if (i == 0) tile + 20.dp else tile, songsAsRows = true, room = room) }
                     val error = shelves.error
                     when {
                         shelves.initial -> item(key = " bones") { ShelfBones(3, tile) }
@@ -228,8 +232,13 @@ private fun Invitation(modifier: Modifier) {
 }
 
 /** One shelf. Songs become short rows, three high, so more of them fit and each keeps its menu. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun ShelfView(shelf: Shelf, side: Dp, songsAsRows: Boolean = false, modifier: Modifier = Modifier) {
+fun ShelfView(
+    shelf: Shelf, side: Dp, songsAsRows: Boolean = false, modifier: Modifier = Modifier,
+    /** The page's width, where it is known. What is in a shelf that has to measure it first can't be made ahead bit by bit. */
+    room: Dp? = null,
+) {
     val ui = LocalUi.current
     val edge = LocalEdges.current.side
     val keys = remember(shelf) { uniqueKeys(shelf.cards) { it.id } }
@@ -239,10 +248,13 @@ fun ShelfView(shelf: Shelf, side: Dp, songsAsRows: Boolean = false, modifier: Mo
             val current by ui.currentId.collectAsState()
             val now by ui.now.collectAsState()
             val row = 64.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.25f)
-            BoxWithConstraints {
-                val width = (maxWidth - edge * 2 - 20.dp).coerceIn(240.dp, 340.dp)
+            val rows: @Composable (Dp) -> Unit = { across ->
+                val width = (across - edge * 2 - 20.dp).coerceIn(240.dp, 340.dp)
                 CompositionLocalProvider(LocalEdges provides LocalEdges.current.copy(side = 0.dp)) {
-                    LazyHorizontalGrid(GridCells.Fixed(3), Modifier.height(row * 3), contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    LazyHorizontalGrid(
+                        GridCells.Fixed(3), Modifier.height(row * 3), rememberLazyGridState(prefetchStrategy = remember { LazyGridPrefetchStrategy(6) }),
+                        contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
                         itemsIndexed(shelf.cards, key = { i, _ -> keys[i] }) { _, card ->
                             val track = remember(card) { card.toTrack() }
                             SongRow(track, current == card.id, now.playing, Modifier.width(width), side = 0.dp, pulls = false, onMenu = { ui.sheet = Sheet.Song(track) }) { ui.playSong(track) }
@@ -250,7 +262,8 @@ fun ShelfView(shelf: Shelf, side: Dp, songsAsRows: Boolean = false, modifier: Mo
                     }
                 }
             }
-        } else LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (room != null) rows(room) else BoxWithConstraints { rows(maxWidth) }
+        } else LazyRow(state = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(4) }), contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             itemsIndexed(shelf.cards, key = { i, _ -> keys[i] }, contentType = { _, c -> c.kind }) { _, card -> CardTile(card, side, onMenu = menuFor(card)) { ui.tap(card) } }
         }
     }
