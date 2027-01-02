@@ -158,6 +158,7 @@ class RenderTest {
             val long = Fake(settings = Settings(), player = FakePlayer(listOf(Songs.track(1).copy(title = title)) + (2..5).map { Songs.track(it) }))
             render("player-$name", dark, long, open(PlayerPanel.Art)); render("queue-$name", dark, long, open(PlayerPanel.Queue))
         }
+        render("player-hebrew", dark, Fake(settings = Settings(), player = FakePlayer((0..5).map { Songs.hebrew(it) })), open(PlayerPanel.Art))
         render("player-untimed", dark, Fake(FakeMusic(timed = "none"), settings = Settings()), open(PlayerPanel.Art))
         render("player-card", dark, Fake(settings = Settings(fullScreenCover = false)), open(PlayerPanel.Art))
         all.forEach { render("lyrics", it, place = open(PlayerPanel.Lyrics)) }

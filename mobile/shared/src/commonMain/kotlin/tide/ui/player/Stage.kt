@@ -27,7 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -35,8 +34,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -75,8 +72,7 @@ internal fun Stage(track: Track, modifier: Modifier = Modifier) {
     val position = rememberPosition(if (Tide.motion) 25 else 100, settings.lyricsShiftMs.toLong()) { rests.at(it) }
     val at by remember(lines) { derivedStateOf { lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 60 } } }
     val motion = Tide.motion
-    // At the edge where the song's name stands under it, whatever the language.
-    val style = Tide.type.lyric.copy(fontSize = 27.sp, lineHeight = 33.sp, textAlign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) TextAlign.Left else TextAlign.Right)
+    val style = Tide.type.lyric.copy(fontSize = 27.sp, lineHeight = 33.sp)
     // The Lyrics page reads the words out; here they would interrupt at every line, and it is one button.
     Box(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Lyrics"; role = Role.Button; onClick { open(); true } }, Alignment.BottomStart) {
         AnimatedContent(at, contentAlignment = Alignment.BottomStart, transitionSpec = {
