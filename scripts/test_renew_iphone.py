@@ -50,6 +50,7 @@ elif name == "git":
     if args[0] == "merge-base":
         old, new = args[2:]; line = state["branch"]
         sys.exit(0 if old in line and (new.startswith("refs/") or new in line and line.index(old) <= line.index(new)) else 1)
+    if args[0] == "show": print(state["script"])
     if args[0] == "checkout": (here / "mobile/iosApp").mkdir(parents=True, exist_ok=True); (here / "HEAD").write_text(args[-1])
 elif name == "xcrun" and args[0] == "python3": os.execv(sys.executable, [sys.executable] + args[1:])
 elif name == "xcrun" and args[0] == "xctrace":
@@ -87,7 +88,7 @@ class RenewIphoneTests(unittest.TestCase):
                         PATH=f"{tools}:{os.environ['PATH']}")
         self.state = dict(power="AC", free=9_000_000, entitlement="get-task-allow", build_error="", new_days=7,
                           tunnel="connected", installed=True, running=False, accepts=True,
-                          playing=False, offline=False, branch=["aaa", "bbb", "ccc"], runs=[["bbb", "success"], ["aaa", "success"]])
+                          playing=False, offline=False, script="echo the next script", branch=["aaa", "bbb", "ccc"], runs=[["bbb", "success"], ["aaa", "success"]])
 
     def run_script(self, *args, **state):
         (self.root / "state.json").write_text(json.dumps({**self.state, **state}))
@@ -294,6 +295,29 @@ class RenewIphoneTests(unittest.TestCase):
         self.run_script()
         self.assertEqual("bbb", self.kept_program())
         self.assertGreater(self.days_left(), 6.9)
+
+    def test_an_update_brings_its_own_script(self):
+        script = self.kept / "renew.sh"
+        for text, taken in (("#!/bin/bash\nif then", False), ("", False), ("#!/bin/bash\necho the next script", True)):
+            with self.subTest(text):
+                self.updating()
+                before = script.read_text()
+                self.run_script(script=text)
+                self.assertEqual("bbb", self.kept_program())
+                self.assertEqual(text + "\n" if taken else before, script.read_text())
+                self.assertTrue(os.access(script, os.X_OK))
+                self.assertFalse((self.kept / "renew.sh.new").exists())
+
+    def test_status_says_since_when_updates_fail(self):
+        self.updating()
+        self.assertNotIn("failing", self.run_script("--status").stdout)
+        self.run_script(build_error="it does not compile")
+        (self.kept / "failing").write_text("2027-01-01 10:00")
+        self.run_script(build_error="it does not compile", runs=[["ccc", "success"]])
+        self.assertIn("failing since 2027-01-01 10:00", self.run_script("--status").stdout)
+        (self.kept / "failed").unlink()
+        self.run_script()
+        self.assertNotIn("failing", self.run_script("--status").stdout)
 
     def test_updates_can_be_turned_off(self):
         self.updating()

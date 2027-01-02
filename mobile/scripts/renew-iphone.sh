@@ -246,6 +246,8 @@ short() { printf %.7s "$1"; }
 version() { echo "Tide $(value CFBundleShortVersionString "$1/Info.plist") ($(short "${2:-unknown}"))"; }
 # What an update waits for is shown by --status. It is no news, so it is neither logged nor notified.
 hold() { echo "$1"; echo "$1" >"$home/waiting"; exit 0; }
+# Remembers when a run of failures began. Only --status tells, until something works again.
+failing() { [ -f "$home/failing" ] || date '+%Y-%m-%d %H:%M' >"$home/failing"; }
 source_git() { GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 git -C "$cache/source" "$@" 2>/dev/null; }
 
 # Sets $next to the newest commit of the branch whose checks passed. Empty when there is none; fails when offline.
@@ -295,7 +297,7 @@ build() {
         DEVELOPMENT_TEAM="$team" TIDE_BUNDLE_ID="$bundle" TIDE_CARPLAY=NO build) >"$work/build.log" 2>&1 &&
     codesign --verify --deep --strict "$app" >/dev/null 2>&1 && expiry "$app/embedded.mobileprovision" >/dev/null; then
     rm -rf "$home/ready"
-    mkdir "$home/ready" && cp -R "$app" "$home/ready/Tide.app" && echo "$next" >"$home/ready/commit" && rm -f "$home/failed" && why= && return 0
+    mkdir "$home/ready" && cp -R "$app" "$home/ready/Tide.app" && echo "$next" >"$home/ready/commit" && rm -f "$home/failed" "$home/failing" && why= && return 0
   fi
   # Xcode mentions the lock screen even when it could build, so only together with a missing profile is it the reason.
   if grep -q "User interaction is not allowed" "$work/build.log" && grep -q "No Account\|No profiles for" "$work/build.log"; then
@@ -303,6 +305,7 @@ build() {
   fi
   [ "${tried%% *}" = "$next" ] || say "Could not build $(short "$next"): $(grep -m1 'error:' "$work/build.log" | sed 's/.*error: //' | cut -c1-160)"
   echo "$next $(date +%s)" >"$home/failed"
+  failing
   why="$(short "$next") could not be built. It is tried again every few hours"
   return 1
 }
@@ -364,9 +367,14 @@ update() {
   if [ "$(expiry "$app/embedded.mobileprovision")" -lt "$(expiry "$home/Tide.app/embedded.mobileprovision")" ]; then
     sign "$app" "$home/Tide.app" || hold "$(short "$ready") is ready, but could not be signed"
   fi
-  put "$app" || hold "$(short "$ready") is ready, but the iPhone refused it. It is tried again"
+  put "$app" || { failing; hold "$(short "$ready") is ready, but the iPhone refused it. It is tried again"; }
   echo "$ready" >"$home/commit"
-  rm -rf "$home/ready" "$home/waiting"
+  rm -rf "$home/ready" "$home/waiting" "$home/failing"
+  # The next run is by the script that belongs to this version. The one running now keeps its own file.
+  if source_git show "$ready:mobile/scripts/renew-iphone.sh" >"$home/renew.sh.new" && head -1 "$home/renew.sh.new" | grep -q "^#!.*bash" && bash -n "$home/renew.sh.new" 2>/dev/null; then
+    chmod 700 "$home/renew.sh.new" && mv "$home/renew.sh.new" "$home/renew.sh"
+  fi
+  rm -f "$home/renew.sh.new"
   say "Updated to $(version "$home/Tide.app" "$ready")"
 }
 
@@ -378,7 +386,7 @@ case "${1:-}" in
   --now) kept 0; renew 1 ;;
   --updates) kept 1; touch "$home/updates"; echo "Newer versions of Tide install by themselves once their checks have passed." ;;
   --no-updates)
-    rm -rf "$home/updates" "$home/ready" "$home/waiting" "$home/failed" "$home/checked" "$cache"
+    rm -rf "$home/updates" "$home/ready" "$home/waiting" "$home/failed" "$home/failing" "$home/checked" "$cache"
     echo "Tide stays at this version. It is still renewed if that is turned on." ;;
   --setup)
     [ $# -eq 3 ] || [ $# -eq 4 ] || { echo "Usage: renew-iphone.sh --setup <Tide.app> <iPhone UDID> [commit]"; exit 2; }
@@ -391,6 +399,7 @@ case "${1:-}" in
     echo "Expires $(date -r "$(expiry "$home/Tide.app/embedded.mobileprovision")" '+%Y-%m-%d %H:%M')"
     if [ -f "$home/updates" ]; then
       echo "Updates are on, last checked $(cat "$home/checked" 2>/dev/null || echo never)"
+      if [ -f "$home/failing" ]; then echo "Updates have been failing since $(cat "$home/failing")"; fi
       if [ -f "$home/waiting" ]; then echo "Update: $(cat "$home/waiting")"; fi
     else
       echo "Updates are off"
