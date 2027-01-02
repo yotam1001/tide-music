@@ -193,14 +193,18 @@ private fun NamedCover(number: Int, name: String, side: Dp) {
  * How far a page is pulled below the top of the screen. iPhones let a page bounce there; what lies behind its top then
  * stretches to fill the gap, as in Apple Music and Spotify, instead of leaving a bare strip.
  */
-internal class Stretch {
+internal class Stretch(private val on: Boolean) {
     var by by mutableFloatStateOf(0f); private set
     /** Goes on what stands at the very top of the page. */
-    val watch = Modifier.onGloballyPositioned { by = it.positionInRoot().y.coerceAtLeast(0f) }
+    val watch = Modifier.onGloballyPositioned { by = if (on) it.positionInRoot().y.coerceAtLeast(0f) else 0f }
 }
 
 @Composable
-internal fun rememberStretch() = remember { Stretch() }
+internal fun rememberStretch(): Stretch {
+    // Under a banner the page has no room of its own at the top, and its place is then no measure of a bounce.
+    val on = LocalEdges.current.top > 0.dp
+    return remember(on) { Stretch(on) }
+}
 
 /** A picture at the top grows from its lower edge. */
 internal fun GraphicsLayerScope.stretch(pull: Stretch) {

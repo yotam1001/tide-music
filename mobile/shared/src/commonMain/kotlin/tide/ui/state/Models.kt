@@ -32,15 +32,18 @@ class HomeModel(private val ui: TideUi) {
         keeping?.cancel()
         keeping = ui.scope.launch {
             store.home(who)?.let { old -> shelves.show(old.shelves); old.explore?.let(explore::show); ui.library.playlists.show(old.playlists) }
-            repeat(15) {
-                delay(4_000)
-                if (!shelves.started || shelves.stale) return@repeat
-                store.keepHome(who, SavedHome(shelves.items.take(10), explore.value, ui.library.playlists.items.take(12)))
-                return@launch
-            }
+            // A moment after the real page, so that its covers and the playlists are there too; without a connection that can take long.
+            do delay(4_000) while (!shelves.started || shelves.stale)
+            store.keepHome(who, SavedHome(shelves.items.take(10), explore.value, ui.library.playlists.items.take(12)))
         }
     }
     fun refresh(): Job = ui.scope.launch { explore.reload(); ui.library.playlists.takeIf { ui.graph.session.account.value != null }?.reload(); shelves.reload().join() }
+    /** Whatever of this page failed is asked for once more. */
+    fun again() {
+        if (shelves.error != null) shelves.retry()
+        if (explore.error != null) explore.reload() else explore.ensure()
+        if (ui.library.playlists.error != null) ui.library.playlists.retry()
+    }
     fun choose(next: MoodCategory?) { mood = next; next?.let { ui.mood(it.params).ensure() } }
     fun reset() {
         mood = null; shelves.reset()

@@ -108,9 +108,10 @@ internal class AudioStore(context: Context, private val resolver: StreamResolver
         fetch.task = ahead.submit {
             try {
                 if (fetch.stopped || isComplete(key)) return@submit
-                // The beginning is there, but what comes after it still needs the address.
-                if (cache.isCached(key.cacheKey, 0, START_BYTES)) { address(key, false); return@submit }
                 val from = SystemClock.elapsedRealtime()
+                // Before the cache is touched: a range that waits for an address would be closed to the player meanwhile.
+                address(key, false)
+                if (fetch.stopped || cache.isCached(key.cacheKey, 0, START_BYTES)) return@submit
                 val source = cached.createDataSource()
                 try {
                     source.open(DataSpec.Builder().setUri(key.uri).setLength(START_BYTES).build())

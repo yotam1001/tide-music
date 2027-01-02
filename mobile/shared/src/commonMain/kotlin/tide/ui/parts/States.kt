@@ -95,7 +95,7 @@ fun Failed(error: Throwable, modifier: Modifier = Modifier, onRetry: () -> Unit)
 
 /** A page that failed for want of a connection tries again by itself, less and less often. */
 @Composable
-private fun ComesBack(error: Throwable, onRetry: () -> Unit) {
+internal fun ComesBack(error: Throwable, onRetry: () -> Unit) {
     val ui = LocalUi.current
     if (error is MusicError.Offline) LaunchedEffect(error) {
         delay((4_000L shl ui.quietRetries.coerceAtMost(3)))
@@ -104,10 +104,10 @@ private fun ComesBack(error: Throwable, onRetry: () -> Unit) {
     }
 }
 
-/** A failed page inside a list that already has content. */
+/** A failed page inside a list that already has content. [itself] is false where the page around it sees to trying again. */
 @Composable
-fun FailedRow(error: Throwable, onRetry: () -> Unit) {
-    ComesBack(error, onRetry)
+fun FailedRow(error: Throwable, itself: Boolean = true, onRetry: () -> Unit) {
+    if (itself) ComesBack(error, onRetry)
     Row(Modifier.fillMaxWidth().padding(horizontal = LocalEdges.current.side, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Words(problem(error).title, Tide.type.meta, Modifier.weight(1f), Tide.colors.muted, lines = 2)
         TextAction("Try again", onClick = onRetry)

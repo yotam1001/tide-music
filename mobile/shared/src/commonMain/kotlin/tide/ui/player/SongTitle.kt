@@ -31,7 +31,7 @@ internal fun SongTitle(text: String, style: TextStyle, lines: Int = 1, modifier:
     val room = constraints.maxWidth
     val (size, rows) = remember(text, style, room, lines) {
         fun fits(by: Float, rows: Int) = !measure.measure(text, style.times(by), maxLines = rows, constraints = Constraints(maxWidth = room)).hasVisualOverflow
-        listOf(1f, .9f, SMALLEST).firstOrNull { fits(it, 1) }?.let { it to 1 } ?: if (lines > 1) SMALLEST to lines else 1f to 0
+        listOf(1f, .9f, SMALLEST).firstOrNull { fits(it, 1) }?.let { it to 1 } ?: if (lines > 1 && fits(SMALLEST, lines)) SMALLEST to lines else 1f to 0
     }
     val look = style.times(size)
     if (rows > 0) return@BoxWithConstraints Words(text, look, modifier, lines = rows)

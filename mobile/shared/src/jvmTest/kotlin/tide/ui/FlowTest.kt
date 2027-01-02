@@ -150,7 +150,9 @@ class FlowTest {
         val music = FakeMusic(MusicError.Offline())
         flow(Fake(music, pages = store), { kotlinx.coroutines.runBlocking { store.keepHome(who!!, old) } }) {
             onNodeWithText("Kept from yesterday").assertExists()
-            music.fail = null; ui.home.shelves.retry(); waitForIdle()
+            music.fail = null
+            // Nobody scrolls down to the row that says so; the page sees to it.
+            mainClock.advanceTimeBy(5_000); waitForIdle()
             assertFalse(ui.home.shelves.stale); onNodeWithText("Kept from yesterday").assertDoesNotExist()
             kotlinx.coroutines.runBlocking { ui.graph.session.signOut() }; waitForIdle()
             assertFalse(files.exists("/pages".toPath()), "Nothing stays after signing out")
@@ -173,12 +175,12 @@ class FlowTest {
 
     @Test fun thePageTopFillsTheGapOfABounce() = runDesktopComposeUiTest(width = 200, height = 400) {
         setContent {
-            tide.ui.theme.TideTheme(false, null, false) {
+            tide.ui.theme.TideTheme(false, null, false) { CompositionLocalProvider(tide.ui.parts.LocalEdges provides tide.ui.parts.Edges(24.dp, 0.dp, 16.dp)) {
                 // As far down as an iPhone's bounce would have it.
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.Blue).padding(top = 100.dp)) {
                     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().softTop(null, Color.Red, 200.dp))
                 }
-            }
+            } }
         }
         waitForIdle()
         val seen = onRoot().captureToImage().toPixelMap()
