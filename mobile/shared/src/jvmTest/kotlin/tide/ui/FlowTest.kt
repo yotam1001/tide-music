@@ -496,6 +496,18 @@ class FlowTest {
         assertEquals(listOf("jumpTo 1"), fake.player.calls)
     }
 
+    @Test fun theQueueClosesWithASwipeDown() = flow(start = { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        fun from(text: String, y: Float) { onAllNodesWithText(text).onLast().performTouchInput { swipe(center, center.copy(y = center.y + y), 300) }; waitForIdle() }
+        from("Night Bus", 60f); assertEquals(PlayerPanel.Queue, ui.panel, "A short pull springs back")
+        from("Night Bus", 500f); assertEquals(PlayerPanel.Art, ui.panel); assertTrue(ui.playerOpen, "Only the queue closes")
+        ui.panel = PlayerPanel.Queue; waitForIdle(); from("Playing from", 500f); assertEquals(PlayerPanel.Art, ui.panel); assertTrue(ui.playerOpen)
+        // Further down in the list the same swipe scrolls it back first.
+        ui.panel = PlayerPanel.Queue; waitForIdle()
+        onAllNodes(hasScrollToNodeAction()).onLast().performTouchInput { swipe(center, center.copy(y = center.y - 400f), 300) }; waitForIdle()
+        onAllNodes(hasScrollToNodeAction()).onLast().performTouchInput { swipe(center, center.copy(y = center.y + 120f), 400) }; waitForIdle()
+        assertEquals(PlayerPanel.Queue, ui.panel); assertEquals(emptyList(), fake.player.calls)
+    }
+
     @Test fun queueReordersByHandleAndRemovesBySwipe() = flow(start = { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
         onNodeWithTag("Move Night Bus", useUnmergedTree = true).performTouchInput { down(center); repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, 22f)); advanceEventTime(16) }; up() }
         waitForIdle()

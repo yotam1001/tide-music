@@ -190,14 +190,17 @@ private fun Upright(
 ) {
     val turning = remember { Turning() }
     val front = inFront(track, turning)
+    val ui = LocalUi.current
+    val taken = rememberTakenDown { ui.panel = PlayerPanel.Art }
     if (bleed) BleedCover(turning, panel == PlayerPanel.Art, width, side, progress, margin)
-    Column(safe.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+    // With the queue open a swipe down closes the queue, and only from the cover the player.
+    Column((if (panel == PlayerPanel.Queue) Modifier.takesDown(taken) else Modifier).then(safe).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val inner = Modifier.widthIn(max = 600.dp)
         val onCover = bleed && panel == PlayerPanel.Art
         if (onCover) CloseOverCover(fade.align(Alignment.Start)) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
         // On a tall phone the line being sung stands large where the cover has sunk into its colours.
         val stage = onCover && height >= 740.dp
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().then(if (panel == PlayerPanel.Queue) with(taken) { Modifier.follows() } else Modifier)) {
             if (!bleed || panel != PlayerPanel.Art) Region(turning, track, panel, progress, root, margin, fade)
             if (stage) Stage(front, fade.then(inner).turned(turning, 90.dp).align(Alignment.BottomCenter).padding(bottom = 14.dp))
         }
