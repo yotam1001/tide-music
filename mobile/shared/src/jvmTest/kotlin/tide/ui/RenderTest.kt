@@ -221,8 +221,11 @@ class RenderTest {
         }
         for (look in listOf(small, large, tablet, rtl)) { page("a", look, rich()); page("b", look, rich(), face = pictures) }
         for (look in listOf(tall, tallLight, tallLarge)) page("a", look, rich(false))
-        for (look in listOf(dark, light)) page("empty", look, Fake(listening = listened(0)))
+        for (look in listOf(dark, light)) page("empty", look, Fake(FakeMusic(empty = true), listening = listened(0)))
         page("off", dark, Fake(listening = listened(0), settings = Settings(animations = false, keepListening = false)))
+        // The first time, with nothing but YouTube Music's own history.
+        for ((name, face) in listOf("a" to tide.ui.screens.TideFace.Number, "b" to pictures)) for (span in 0..2) page("$name-first-time-$span", if (span == 0) dark else charts, Fake(FakeMusic(past = TunesPast), listening = listened(0), player = FakePlayer()), span, face)
+        render("your-tide-in-library", dark, rich()) { select(Tab.Library) }
         render("your-tide-in-history", dark, rich()) { select(Tab.Library); library.section = LibrarySection.History }
         render("your-tide-in-history-signed-out", dark, Fake(session = FakeSession(false), player = FakePlayer(), listening = listened(7, null))) { select(Tab.Library); library.section = LibrarySection.History }
         render("your-tide-in-accounts", dark, rich()) { sheet = Sheet.Accounts }

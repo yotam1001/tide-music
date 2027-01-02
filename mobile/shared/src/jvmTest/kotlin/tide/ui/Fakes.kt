@@ -75,6 +75,9 @@ object Tunes {
     fun track(i: Int) = all[i].let { (title, who, art) -> Track("t$i", title, people[who].name, listOf(people[who]), artworkUrl = "art://$art") }
 }
 
+/** The same listener's YouTube Music history, as it comes: names of days, then of weeks and months. */
+val TunesPast = kotlin.random.Random(3).let { random -> listOf("Today" to 5, "Yesterday" to 11, "This week" to 34, "Last week" to 41, "December 2026" to 90, "November 2026" to 19).map { (title, n) -> title to List(n) { Tunes.track((random.nextFloat() * random.nextFloat() * Tunes.size).toInt()).copy(durationSeconds = 170 + random.nextInt(120)) } } }
+
 /**
  * An invented listener who plays most in the evening and keeps coming back to a few songs, [lead] above all.
  * [days] of it up to [NOW], without the last [quiet] ones.
@@ -105,7 +108,7 @@ fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int
 }
 
 /** [timed] is how closely the lyrics are timed: by word, by line or not at all. */
-class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word") : MusicService {
+class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word", val past: List<Pair<String, List<Track>>>? = null) : MusicService {
     val calls = mutableListOf<String>()
     private suspend fun <T> answer(call: String, value: () -> T): T { calls += call; if (hang) CompletableDeferred<Unit>().await(); fail?.let { throw it }; return value() }
     private fun cards(kind: CardKind, n: Int, from: Int = 0) = (from until from + n).map { Songs.card(kind, it) }
@@ -147,7 +150,7 @@ class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val heb
     override suspend fun libraryAlbums(continuation: String?) = answer("libraryAlbums") { Page(cards(CardKind.Album, 6)) }
     override suspend fun libraryArtists(continuation: String?) = answer("libraryArtists") { Page(cards(CardKind.Artist, 8)) }
     override suspend fun librarySongs(continuation: String?) = answer("librarySongs") { Page((0..15).map { Songs.track(it) }) }
-    override suspend fun history() = answer("history") { listOf("Today" to (0..3).map { Songs.track(it) }, "Yesterday" to (4..9).map { Songs.track(it) }) }
+    override suspend fun history() = answer("history") { past ?: if (empty) emptyList() else listOf("Today" to (0..3).map { Songs.track(it) }, "Yesterday" to (4..9).map { Songs.track(it) }) }
     override suspend fun radio(videoId: String) = answer("radio") { emptyList<Track>() }
     override suspend fun autoplay(videoId: String, playlistId: String?, exclude: Set<String>) = answer("autoplay") { emptyList<Track>() }
     override suspend fun lyrics(track: Track) = answer("lyrics") { if (empty) null else if (track.videoId.startsWith("h")) Songs.hebrewLyrics else when (timed) { "line" -> Songs.lyrics.copy(lines = Songs.lyrics.lines.map { it.copy(words = emptyList()) }); "none" -> Songs.lyrics.copy(lines = Songs.lyrics.lines.filter { it.text.isNotEmpty() }.map { LyricLine(it.text) }, synced = false); else -> Songs.lyrics } }

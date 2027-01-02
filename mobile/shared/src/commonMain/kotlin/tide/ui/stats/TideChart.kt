@@ -48,14 +48,16 @@ internal fun TideChart(tide: YourTide, look: ChartLook, modifier: Modifier = Mod
     val highest = bars.maxOf { it.seconds }.coerceAtLeast(1).toFloat()
     val levels = remember(bars) { bars.map { it.seconds / highest } }
     var picked by remember(tide.span) { mutableStateOf<Int?>(null) }
-    val named = picked ?: bars.indices.maxBy { bars[it].seconds }
+    // No day is called the busiest unless it surely was.
+    val named = picked ?: tide.best?.let { best -> bars.indexOfFirst { it.at == best.bar.at } } ?: -1
     val narrow = LocalDensity.current.fontScale > 1.2f
     Column(modifier) {
         Words(comparison(tide) ?: if (tide.span == Span.Year) "Month by month" else "Day by day", Tide.type.section, Modifier.padding(horizontal = side).semantics { heading() }, lines = 3)
-        if (tide.seconds > 0) Row(Modifier.padding(horizontal = side).padding(top = 4.dp).clearAndSetSemantics { }) {
+        if (named >= 0) Row(Modifier.padding(horizontal = side).padding(top = 4.dp).clearAndSetSemantics { }) {
             Words((if (picked != null) "" else if (tide.span == Span.Year) "Most in " else "Most on ") + barName(tide.span, bars[named]), Tide.type.meta, Modifier.weight(1f), c.muted, lines = 2)
-            Words(heardLength(bars[named].seconds), Tide.type.label, Modifier.padding(start = 12.dp))
+            Words(barLength(bars[named]), Tide.type.label, Modifier.padding(start = 12.dp))
         }
+        else if (tide.seconds > 0) Words(if (tide.span == Span.Year) "Slide across to see each month" else "Slide across to see each day", Tide.type.meta, Modifier.padding(horizontal = side).padding(top = 4.dp).clearAndSetSemantics { }, c.muted)
         // Time runs from left to right in every language's charts.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             val edge = with(LocalDensity.current) { side.toPx() }
@@ -74,8 +76,8 @@ internal fun TideChart(tide: YourTide, look: ChartLook, modifier: Modifier = Mod
                         water(levels, ::x, top, room, 0f, c.accentInk, c.accent.copy(alpha = .42f), lines = 8, line = 2.5.dp.toPx(), hair = 1.dp.toPx())
                         drawRect(Brush.horizontalGradient(0f to Color.Transparent, (edge / size.width) to Color.Black, 1f - edge / size.width to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                         fun point(i: Int) = Offset(x(i.toFloat()), top + room * (1 - levels[i]))
-                        if (dots) bars.indices.forEach { i -> if (i != named || tide.seconds == 0) { drawCircle(c.window, 5.dp.toPx(), point(i)); drawCircle(c.accentInk, 3.dp.toPx(), point(i)) } }
-                        if (tide.seconds > 0) {
+                        if (dots) bars.indices.forEach { i -> if (i != named && !bars[i].vague) { drawCircle(c.window, 5.dp.toPx(), point(i)); drawCircle(c.accentInk, 3.dp.toPx(), point(i)) } }
+                        if (named >= 0) {
                             val at = point(named)
                             drawLine(c.accentInk.copy(alpha = .55f), at, Offset(at.x, size.height), 1.5.dp.toPx())
                             drawCircle(c.window, 8.5.dp.toPx(), at); drawCircle(c.text, 5.5.dp.toPx(), at)
@@ -88,14 +90,14 @@ internal fun TideChart(tide: YourTide, look: ChartLook, modifier: Modifier = Mod
                 Row(Modifier.fillMaxSize().padding(horizontal = side)) {
                     bars.forEachIndexed { i, bar ->
                         Box(Modifier.weight(1f).fillMaxHeight().selectable(i == named, remember { MutableInteractionSource() }, null, role = Role.RadioButton) { picked = i }
-                            .semantics { contentDescription = "${barName(tide.span, bar)}, ${if (bar.seconds == 0) "nothing" else spokenLength(bar.seconds)}" })
+                            .semantics { contentDescription = "${barName(tide.span, bar)}, ${barLength(bar, spoken = true)}" })
                     }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 8.dp).clearAndSetSemantics { }) {
                 bars.indices.forEach { i ->
                     val last = tide.span == Span.Month && i == bars.lastIndex
-                    Box(Modifier.weight(1f), Alignment.Center) { barLabel(tide, i, narrow)?.let { Words(it, Tide.type.tiny, Modifier.wrapContentWidth(if (last) Alignment.End else Alignment.CenterHorizontally, unbounded = true), if (i == named && tide.seconds > 0) c.text else c.muted) } }
+                    Box(Modifier.weight(1f), Alignment.Center) { barLabel(tide, i, narrow)?.let { Words(it, Tide.type.tiny, Modifier.wrapContentWidth(if (last) Alignment.End else Alignment.CenterHorizontally, unbounded = true), if (i == named) c.text else c.muted) } }
                 }
             }
         }

@@ -2,6 +2,7 @@ package tide.data
 
 import tide.model.ArtistRef
 import tide.model.Track
+import kotlin.math.roundToInt
 
 private const val HOUR_MS = 3_600_000L
 private const val DAY_MS = 24 * HOUR_MS
@@ -38,15 +39,19 @@ internal fun weekdayOf(day: Long): Int = (day + 3).mod(7L).toInt()
 enum class Span(val label: String, val bars: Int) { Week("Week", 7), Month("Month", 30), Year("Year", 12) }
 
 /** One day, or one month of a year: [at] counts as [localDay] or [monthOf] does. */
-data class Bar(val at: Long, val seconds: Int)
+data class Bar(
+    val at: Long, val seconds: Int,
+    /** True where part of it is only known to lie somewhere around this day; it is then spread out evenly. */
+    val vague: Boolean = false,
+)
 /** [was] is the place in the time before, counted from 0; null when it wasn't played then. */
 data class RankedSong(val track: Track, val plays: Int, val seconds: Int, val was: Int? = null)
 /** [track] is the artist's most played song, whose cover stands for them while there is no photo. Not the top song, which is shown already. */
 data class RankedArtist(val artist: ArtistRef, val track: Track, val plays: Int, val seconds: Int, val was: Int? = null)
 
 enum class PartOfDay(val label: String, val hours: IntRange) { Night("night", 0..4), Morning("morning", 5..11), Afternoon("afternoon", 12..17), Evening("evening", 18..23) }
-/** The day or month with the most listening, and the part of the day it gathered in. */
-data class Best(val bar: Bar, val part: PartOfDay)
+/** The day or month with the most listening, and the part of the day it gathered in, if that is known. */
+data class Best(val bar: Bar, val part: PartOfDay?)
 
 /** What the page "Your tide" says about one span. */
 data class YourTide(
@@ -66,6 +71,8 @@ data class YourTide(
     val streak: Int,
     /** False when nothing was ever kept. */
     val any: Boolean,
+    /** Whether some of it comes from YouTube Music's history. */
+    val older: Boolean,
 ) {
     /** Whether the places can be compared with the time before. */
     val compared: Boolean get() = before != null && before > 0
@@ -78,26 +85,58 @@ internal fun yourTide(plays: List<Heard>, span: Span, now: Long, zone: (Long) ->
     val last = key(now)
     val first = last - span.bars + 1
     val shown = plays.filter { key(it.at) in first..last }
-    val byBar = shown.groupBy { key(it.at) }
-    val bars = (first..last).map { Bar(it, byBar[it].orEmpty().total()) }
-    val earlier = if (plays.isEmpty() || key(plays.minOf { it.at }) > first - span.bars) null else plays.filter { key(it.at) in first - span.bars until first }
+    val spread = Spread(shown, first..last, zone) { if (span == Span.Year) monthOf(it) else it }
+    val older = shown.any { it.days != null }
+    val then = plays.filter { key(it.at) in first - span.bars until first }
+    // YouTube Music lists a song once where it may have played often, so its lists are no measure for a comparison.
+    val earlier = if (plays.isEmpty() || older || then.any { it.days != null } || key(plays.minOf { it.at }) > first - span.bars) null else then
     val songsThen = earlier?.let(::rankedSongs).orEmpty().withIndex().associate { (i, it) -> it.track.videoId to i }
     val artistsThen = earlier?.let(::rankedArtists).orEmpty().withIndex().associate { (i, it) -> it.artist.key to i }
     return YourTide(
         span, shown.total(), shown.size,
-        bars, rankedSongs(shown).map { it.copy(was = songsThen[it.track.videoId]) }, rankedArtists(shown).map { it.copy(was = artistsThen[it.artist.key]) }, hoursOf(shown, zone),
+        spread.bars, rankedSongs(shown).map { it.copy(was = songsThen[it.track.videoId]) }, rankedArtists(shown).map { it.copy(was = artistsThen[it.artist.key]) }, hoursOf(shown, zone),
         before = earlier?.total(),
-        best = bars.maxByOrNull { it.seconds }?.takeIf { it.seconds > 0 }?.let { Best(it, partOf(byBar.getValue(it.at), zone)) },
-        streak = streak(plays.mapTo(HashSet()) { localDay(it.at, zone) }, localDay(now, zone)),
-        any = plays.isNotEmpty(),
+        best = spread.best()?.let { bar -> Best(bar, partOf(shown.filter { it.days == null && key(it.at) == bar.at }, bar.seconds, zone)) },
+        streak = streak(plays.filter { it.days.let { days -> days == null || days.first == days.last } }.mapTo(HashSet()) { it.days?.first ?: localDay(it.at, zone) }, localDay(now, zone)),
+        any = plays.isNotEmpty(), older = older,
     )
+}
+
+/** The plays over the bars. One that is only known to lie within some days gives each of them an equal part. */
+private class Spread(plays: List<Heard>, range: LongRange, zone: (Long) -> Long, key: (Long) -> Long) {
+    private val sure = LongArray(range.count())
+    private val about = DoubleArray(sure.size)
+    /** What a bar could be at most, if everything vague around it fell there. */
+    private val most = LongArray(sure.size)
+    val bars: List<Bar>
+
+    init {
+        for (play in plays) {
+            val days = play.days ?: localDay(play.at, zone).let { it..it }
+            val places = days.map { key(it) }.filter { it in range }.map { (it - range.first).toInt() }
+            if (places.isEmpty()) continue
+            if (places.first() == places.last()) sure[places[0]] += play.seconds.toLong()
+            else { places.forEach { about[it] += play.seconds / places.size.toDouble() }; places.distinct().forEach { most[it] += play.seconds.toLong() } }
+        }
+        for (i in sure.indices) most[i] += sure[i]
+        // Rounded along the way, so that the bars still add up to the whole.
+        var exact = 0.0; var given = 0
+        bars = sure.indices.map { i -> exact += sure[i] + about[i]; val now = (exact - given).roundToInt(); given += now; Bar(range.first + i, now, about[i] > 0) }
+    }
+
+    /** The bar that is the highest whatever the vague plays were; null when that isn't known. */
+    fun best(): Bar? {
+        val i = sure.indices.maxByOrNull { sure[it] }?.takeIf { sure[it] > 0 } ?: return null
+        return bars[i].takeIf { sure.indices.all { other -> other == i || most[other] <= sure[i] } }
+    }
 }
 
 private fun List<Heard>.total() = sumOf { it.seconds }
 
 private fun rankedSongs(plays: List<Heard>) = plays.groupBy { it.track.videoId }.values
-    .map { RankedSong(it.last().track, it.size, it.total()) }
-    .sortedWith(compareByDescending<RankedSong> { it.plays }.thenByDescending { it.seconds })
+    .map { all -> RankedSong(all.last().track, all.size, all.total()) to all.maxOf { it.at } }
+    // Of songs played as often as each other, the one heard last.
+    .sortedWith(compareByDescending<Pair<RankedSong, Long>> { it.first.plays }.thenByDescending { it.second }).map { it.first }
 
 /** A duet counts for whoever is named first, so the artists' times add up to the whole. */
 private fun rankedArtists(plays: List<Heard>): List<RankedArtist> {
@@ -109,13 +148,16 @@ private fun rankedArtists(plays: List<Heard>): List<RankedArtist> {
 }
 
 private val ArtistRef.key get() = id.ifEmpty { name.lowercase() }
-private fun partOf(plays: List<Heard>, zone: (Long) -> Long) = PartOfDay.entries.maxBy { part -> plays.filter { localHourOf(it.at, zone) in part.hours }.total() }
+/** Null when most of the day's music has no hour. */
+private fun partOf(plays: List<Heard>, whole: Int, zone: (Long) -> Long): PartOfDay? = if (plays.total() * 2 < whole || plays.isEmpty()) null else PartOfDay.entries.maxBy { part -> plays.filter { localHourOf(it.at, zone) in part.hours }.total() }
 
 private fun Track.lead() = artists.firstOrNull { it.name.isNotBlank() } ?: ArtistRef("", artist)
 
 private fun hoursOf(plays: List<Heard>, zone: (Long) -> Long): List<Int> {
     val raw = IntArray(24)
-    plays.forEach { raw[localHourOf(it.at, zone)] += it.seconds }
+    val own = plays.filter { it.days == null }
+    // One or two songs are not a habit yet.
+    if (own.size >= 4) own.forEach { raw[localHourOf(it.at, zone)] += it.seconds }
     return List(24) { (raw[(it + 23) % 24] + 2 * raw[it] + raw[(it + 1) % 24]) / 4 }
 }
 

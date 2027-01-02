@@ -268,7 +268,35 @@ class FlowTest {
         assertFalse(fake.settings.settings.value.keepListening)
         ui.open(Route.YourTide); waitForIdle()
         onNodeWithText("Counting is off").assertExists(); tap("Turn on")
-        assertTrue(fake.settings.settings.value.keepListening); onNodeWithText("It starts with a song").assertExists()
+        assertTrue(fake.settings.settings.value.keepListening); onNodeWithText("It starts with a song").assertDoesNotExist()
+        assertEquals(1, fake.music.calls.count { it == "history" }, "With counting on again, the first filling comes")
+    }
+
+    private fun kept(who: String? = ui.who) = kotlinx.coroutines.runBlocking { ui.graph.listening!!.plays(who ?: "guest") }
+
+    @Test fun yourTideBeginsWithTheAccountsHistoryOnce() = flow(Fake(FakeMusic(past = TunesPast), listening = listened(0)), { open(Route.YourTide) }) { fake ->
+        assertEquals(TunesPast.sumOf { it.second.size }, kept().size); assertTrue(kept().all { it.days != null })
+        onNodeWithText("It starts with a song").assertDoesNotExist()
+        ui.back(); waitForIdle(); ui.open(Route.YourTide); waitForIdle()
+        assertEquals(1, fake.music.calls.count { it == "history" })
+        // Another account gets its own, and the first keeps what it had.
+        val first = ui.who
+        kotlinx.coroutines.runBlocking { fake.session.switchTo(fake.session.accounts()[1]) }; waitForIdle()
+        assertNotEquals(first, ui.who); assertEquals(2, fake.music.calls.count { it == "history" }); assertEquals(kept(first).size, kept().size)
+        // Deleted is deleted, until it is asked for.
+        ui.forgetListening(); waitForIdle(); ui.back(); waitForIdle(); ui.open(Route.YourTide); waitForIdle()
+        assertTrue(kept().isEmpty()); assertEquals(2, fake.music.calls.count { it == "history" }); assertTrue(kept(first).isNotEmpty())
+        tap("Use my YouTube Music history"); assertTrue(kept().isNotEmpty())
+    }
+
+    @Test fun yourTideAsksForNoHistoryItMayNotHave() {
+        for (fake in listOf(Fake(session = FakeSession(false), player = FakePlayer(), listening = listened(0, null)), Fake(listening = listened(0), settings = Settings(animations = false, keepListening = false)), Fake(listening = listened(40))))
+            flow(fake, { open(Route.YourTide) }) { assertFalse("history" in fake.music.calls) }
+        // Without a connection the page is simply new, and asks again the next time.
+        flow(Fake(FakeMusic(MusicError.Offline()), listening = listened(0)), { open(Route.YourTide) }) { fake ->
+            onNodeWithText("It starts with a song").assertExists(); assertNull(ui.message)
+            fake.music.fail = null; ui.back(); waitForIdle(); ui.open(Route.YourTide); waitForIdle(); assertTrue(kept().isNotEmpty())
+        }
     }
 
     @Test fun aBlockedArtistLeavesWhatWasOfferedAndStaysInWhatWasChosen() {

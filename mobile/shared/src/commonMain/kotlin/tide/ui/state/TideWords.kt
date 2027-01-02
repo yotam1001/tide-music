@@ -29,6 +29,12 @@ fun grouped(n: Int): String = n.toString().reversed().chunked(3).joinToString(",
 fun barName(span: Span, bar: Bar): String =
     if (span == Span.Year) "${monthName(bar.at)} ${bar.at / 12}" else dateOf(bar.at).let { "${DAYS[weekdayOf(bar.at)]} ${it.day} ${MONTHS[it.month - 1]}" }
 
+/** Its length, and whether that is exact. */
+fun barLength(bar: Bar, spoken: Boolean = false): String = if (bar.seconds == 0) { if (spoken) "nothing" else "0 min" } else (if (bar.vague) "about " else "") + if (spoken) spokenLength(bar.seconds) else heardLength(bar.seconds)
+
+/** "in the last 7 days", for when no day of them can be named. */
+fun spanWords(span: Span) = when (span) { Span.Week -> "in the last 7 days"; Span.Month -> "in the last 30 days"; Span.Year -> "in the last 12 months" }
+
 /** What stands under a bar; null where there is no room. A month is counted back from today in weeks. */
 fun barLabel(tide: YourTide, i: Int, narrow: Boolean): String? {
     val at = tide.bars[i].at
@@ -65,7 +71,7 @@ fun hourName(hour: Int): String = when (hour) {
 fun bestTime(tide: YourTide): String? {
     val best = tide.best ?: return null
     return when (tide.span) {
-        Span.Week -> if (best.bar == tide.bars.last() && tide.bars.count { it.seconds > 0 } == 1) "today" else "on ${DAYS[weekdayOf(best.bar.at)]} ${best.part.label}"
+        Span.Week -> if (best.bar == tide.bars.last() && tide.bars.count { it.seconds > 0 } == 1) "today" else "on ${DAYS[weekdayOf(best.bar.at)]}" + best.part?.let { " ${it.label}" }.orEmpty()
         Span.Month -> dateOf(best.bar.at).let { "on ${it.day} ${MONTHS[it.month - 1]}" }
         Span.Year -> "in ${monthName(best.bar.at)}"
     }

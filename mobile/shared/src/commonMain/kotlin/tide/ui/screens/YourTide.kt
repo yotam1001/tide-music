@@ -100,6 +100,8 @@ fun YourTideScreen() {
     val tide = rememberTide(Span.entries[ui.tideSpan])
     val faces = rememberFaces(tide)
     val settings by ui.graph.settings.settings.collectAsState()
+    val account by ui.graph.session.account.collectAsState()
+    LaunchedEffect(account, settings.keepListening) { ui.fillTide() }
     val edges = LocalEdges.current
     val list = rememberLazyListState()
     var all by rememberSaveable { mutableStateOf(false) }
@@ -128,7 +130,7 @@ fun YourTideScreen() {
                 }
                 when {
                     tide == null -> {}
-                    !tide.any -> item(key = "empty") { Empty(settings.keepListening) }
+                    !tide.any -> item(key = "empty") { if (ui.filling) Centred { RowBones(5) } else Empty(settings.keepListening) }
                     else -> {
                         item(key = "chart") { Centred { TideChart(tide, LocalChartLook.current, Modifier.padding(top = 32.dp)) } }
                         if (tide.plays == 0) item(key = "quiet") { Centred { Words("Nothing played in this time. Try a longer one.", Tide.type.body, Modifier.padding(horizontal = edges.side, vertical = 20.dp), c.muted, lines = 3) } }
@@ -137,7 +139,7 @@ fun YourTideScreen() {
                             artists(tide, faces, ui)
                             item(key = "hours") { Centred { HighTide(tide) } }
                         }
-                        item(key = "foot") { Centred { Foot(settings.keepListening) } }
+                        item(key = "foot") { Centred { Foot(settings.keepListening, tide.older) } }
                     }
                 }
             }
@@ -294,7 +296,7 @@ private fun level(hours: List<Int>, hour: Float): Float {
 }
 
 @Composable
-private fun Foot(counting: Boolean) {
+private fun Foot(counting: Boolean, older: Boolean) {
     val ui = LocalUi.current
     val side = LocalEdges.current.side
     Hairline(Modifier.padding(horizontal = side).padding(top = 34.dp, bottom = 14.dp))
@@ -303,6 +305,7 @@ private fun Foot(counting: Boolean) {
         TextAction("Turn on") { ui.graph.settings.update { it.copy(keepListening = true) } }
     }
     Words("Counted on this phone and never sent anywhere. A song counts after 30 seconds, or half of a short one. Tide remembers a year.", Tide.type.meta, Modifier.padding(horizontal = side), Tide.colors.muted, lines = 6)
+    if (older) Words("Older plays come from your YouTube Music history. It doesn't say when in the day you played a song or for how long, so each counts as one whole song.", Tide.type.meta, Modifier.padding(horizontal = side).padding(top = 8.dp), Tide.colors.muted, lines = 6)
     TextAction("Delete your listening", Modifier.padding(start = side - 12.dp), Tide.colors.muted) { ui.sheet = Sheet.ForgetListening }
 }
 
@@ -316,7 +319,12 @@ private fun Empty(counting: Boolean) {
             else "Counting is off" to "Turn it on and this page adds up your songs and hours, on this phone only."
             Words(title, Tide.type.page, Modifier.semantics { heading() }, lines = 3)
             Words(body, Tide.type.body, Modifier.padding(top = 8.dp, bottom = 22.dp), Tide.colors.muted, lines = 8)
-            if (counting) MainButton("Find something to play") { ui.select(Tab.Home) }
+            val account by ui.graph.session.account.collectAsState()
+            if (counting) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MainButton("Find something to play") { ui.select(Tab.Home) }
+                // Only offered here after a deletion; otherwise it has happened by itself.
+                if (account != null) QuietButton("Use my YouTube Music history") { ui.fillTide(asked = true) }
+            }
             else MainButton("Turn on") { ui.graph.settings.update { it.copy(keepListening = true) } }
         }
     }

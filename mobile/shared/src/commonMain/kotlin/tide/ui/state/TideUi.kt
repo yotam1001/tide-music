@@ -25,6 +25,7 @@ import tide.AppGraph
 import tide.data.MusicError
 import tide.data.without
 import tide.data.LinkTarget
+import tide.data.Filling
 import tide.data.accountNumber
 import tide.data.listenerKey
 import tide.model.*
@@ -324,6 +325,37 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         say(if (on) "Pinned to Home" else "Removed from Home")
     }
 
+    /** True while older plays are being fetched. */
+    var filling by mutableStateOf(false); private set
+    private var filler: Job? = null
+    private var fillingFor: String? = null
+
+    /**
+     * Gives a new "Your tide" something to show: the account's own YouTube Music history, fetched once. Not where Tide
+     * has counted for two weeks already, and not after the listener deleted it, unless it is [asked] for.
+     */
+    fun fillTide(asked: Boolean = false) {
+        val store = graph.listening ?: return
+        val account = graph.session.account.value ?: return
+        if (!graph.settings.settings.value.keepListening) return
+        val who = listenerKey(account)
+        if (filling && fillingFor == who) return
+        filler?.cancel()
+        filling = true; fillingFor = who
+        filler = scope.launch {
+            try {
+                val thin = store.plays(who).none { it.at < clock.now() - THIN_MS }
+                if (!asked && (store.filling(who) != Filling.Open || !thin)) return@launch
+                val history = music.history()
+                // Another account may have taken over while this one's history was on its way.
+                if (graph.session.account.value == account && graph.settings.settings.value.keepListening) store.fill(who, history, clock.now(), clock.zone)
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+                // Tried again the next time the page opens. The page works without it.
+                if (asked) say(shortProblem("Couldn't get your history", e))
+            } finally { if (fillingFor == who) filling = false }
+        }
+    }
+
     fun forgetListening() { act("Couldn't delete your listening", "Your listening is deleted") { graph.listening?.clear(listenerKey(graph.session.account.value)) } }
 
     fun isBlocked(artist: ArtistRef) = graph.settings.settings.value.blockedArtists.any { it.same(artist) }
@@ -425,6 +457,8 @@ internal fun starDue(settings: tide.Settings, now: Long) =
     !settings.starAnswered && settings.launches >= STAR_AFTER_LAUNCHES && settings.firstOpenedMs > 0 && now - settings.firstOpenedMs >= STAR_AFTER_MS
 
 private const val MAX_PINS = 8
+/** Older than this, Tide's own record is enough. */
+private const val THIN_MS = 14 * 24 * 60 * 60_000L
 private const val UPDATE_EVERY_MS = 24 * 60 * 60_000L
 
 class LyricsResult(val lyrics: Lyrics?)

@@ -69,7 +69,7 @@ class YourTideTest {
     @Test fun placesAreComparedWithTheTimeBefore() {
         val then = listOf(heard(8, "a"), heard(9, "a"), heard(10, "b"), heard(20, "z"))
         val tide = (then + heard(0, "b") + heard(1, "b") + heard(2, "a") + heard(1, "c", 50, "Vera Moss")).over(Span.Week)
-        assertEquals(listOf("b" to 1, "a" to 0, "c" to null), tide.songs.map { it.track.videoId to it.was })
+        assertEquals(listOf("b" to 1, "c" to null, "a" to 0), tide.songs.map { it.track.videoId to it.was })
         assertEquals(listOf(0, null), tide.artists.map { it.was }); assertTrue(tide.compared)
         assertFalse(listOf(heard(0)).over(Span.Week).compared)
     }

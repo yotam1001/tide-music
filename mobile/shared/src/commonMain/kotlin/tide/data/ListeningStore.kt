@@ -18,8 +18,16 @@ import tide.model.Track
 import tide.player.JsonFile
 import tide.ui.theme.stableSeed
 
-/** One song that was really listened to: when it began, and for how many [seconds] it was heard. */
-data class Heard(val at: Long, val track: Track, val seconds: Int)
+/**
+ * One song that was really listened to: when it began, and for how many [seconds] it was heard.
+ * One from YouTube Music's history has [days] instead of a moment: it was heard on one of them, counted as [localDay]
+ * does. Its [at] then only says where it is filed, and its [seconds] are the song's whole length.
+ */
+data class Heard(val at: Long, val track: Track, val seconds: Int, val days: LongRange? = null)
+
+/** Whether older plays may be fetched: they come once, and after a deletion only when asked for. */
+@Serializable
+enum class Filling { Open, Done, Deleted }
 
 /** A number made from the account, never its name. Someone without an account has a record too. */
 internal fun listenerKey(account: Account?): String = account?.let(::accountNumber) ?: "guest"
@@ -36,24 +44,40 @@ class ListeningStore(
 ) {
     /** A song played forty times is written down once; its plays point at it. */
     @Serializable
-    private data class Month(val songs: List<Song> = emptyList(), val plays: List<Play> = emptyList())
+    private data class Month(val songs: List<Song> = emptyList(), val plays: List<Play> = emptyList(), val older: List<Older> = emptyList())
     @Serializable
     private data class Song(val id: String, val title: String, val artist: String, val artists: List<ArtistRef> = emptyList(), val cover: String? = null)
     @Serializable
     private data class Play(val at: Long, val song: Int, val seconds: Int)
+    /** From YouTube Music's history: heard on a day [from]..[to]. */
+    @Serializable
+    private data class Older(val at: Long, val song: Int, val seconds: Int, val from: Long, val to: Long)
 
     private val changed = MutableStateFlow(0)
     /** Goes up whenever something was added or removed. */
     val changes: StateFlow<Int> = changed.asStateFlow()
 
     /** Adds a play, or brings up to date the one that began at the same moment. */
-    suspend fun keep(who: String, play: Heard) = withContext(disk) {
-        val path = path(who, play.at)
-        val fresh = !files.exists(path)
-        val before = read(path).filter { it.at != play.at || it.track.videoId != play.track.videoId }
-        file(path).write(packed((before + play).takeLast(MONTH_LIMIT)))
-        if (fresh) paths(who).dropLast(MONTHS).forEach(::delete)
+    suspend fun keep(who: String, play: Heard) = withContext(disk) { add(who, listOf(play)) }
+
+    private fun add(who: String, plays: List<Heard>) {
+        plays.groupBy { path(who, it.at) }.forEach { (path, news) ->
+            val same = news.mapTo(HashSet()) { it.at to it.track.videoId }
+            file(path).write(packed((read(path).filter { (it.at to it.track.videoId) !in same } + news).takeLast(MONTH_LIMIT)))
+        }
+        paths(who).dropLast(MONTHS).forEach(::delete)
         changed.update { it + 1 }
+    }
+
+    suspend fun filling(who: String): Filling = withContext(disk) { fillFile(who).read() ?: Filling.Open }
+
+    /** Adds the plays of YouTube Music's [history] that Tide didn't hear itself. */
+    suspend fun fill(who: String, history: List<Pair<String, List<Track>>>, now: Long, zone: (Long) -> Long) = withContext(disk) {
+        val own = paths(who).flatMap(::read).filter { it.days == null }
+        // An earlier filling goes: this one holds the same plays.
+        paths(who).forEach { path -> read(path).let { all -> if (all.any { it.days != null }) file(path).write(packed(all.filter { it.days == null })) } }
+        add(who, olderPlays(history, own, now, zone))
+        fillFile(who).write(Filling.Done)
     }
 
     /** Oldest first. A damaged month is left out. */
@@ -70,7 +94,7 @@ class ListeningStore(
 
     /** Forgets one listener, or everyone. */
     suspend fun clear(who: String? = null) = withContext(disk) {
-        if (who != null) { paths(who).forEach(::delete); delete(directory / "$who$FACE_FILE") }
+        if (who != null) { paths(who).forEach(::delete); delete(directory / "$who$FACE_FILE"); fillFile(who).write(Filling.Deleted) }
         else try { files.deleteRecursively(directory, mustExist = false) } catch (_: okio.IOException) { }
         changed.update { it + 1 }
     }
@@ -80,15 +104,17 @@ class ListeningStore(
         val month = monthOf(localDay(at) { 0 })
         return directory / "$who-${month.floorDiv(12L).toString().padStart(4, '0')}-${(month.mod(12L) + 1).toString().padStart(2, '0')}.json"
     }
-    private fun paths(who: String) = files.listOrNull(directory).orEmpty().filter { it.name.startsWith("$who-") && it.name.endsWith(".json") && !it.name.endsWith(FACE_FILE) }.sortedBy { it.name }
+    private fun paths(who: String) = files.listOrNull(directory).orEmpty().filter { it.name.startsWith("$who-") && it.name.endsWith(".json") && !it.name.endsWith(FACE_FILE) && !it.name.endsWith(FILL_FILE) }.sortedBy { it.name }
     private fun delete(path: Path) { try { files.delete(path, mustExist = false) } catch (_: okio.IOException) { } }
     private fun faceFile(who: String) = JsonFile(files, directory / "$who$FACE_FILE", MapSerializer(String.serializer(), String.serializer()))
+    private fun fillFile(who: String) = JsonFile(files, directory / "$who$FILL_FILE", Filling.serializer())
     private fun file(path: Path) = JsonFile(files, path, Month.serializer())
 
     private fun read(path: Path): List<Heard> {
         val month = file(path).read() ?: return emptyList()
         val tracks = month.songs.map { Track(it.id, it.title, it.artist, it.artists, artworkUrl = it.cover) }
-        return month.plays.mapNotNull { play -> tracks.getOrNull(play.song)?.let { Heard(play.at, it, play.seconds) } }
+        return month.plays.mapNotNull { play -> tracks.getOrNull(play.song)?.let { Heard(play.at, it, play.seconds) } } +
+            month.older.mapNotNull { play -> tracks.getOrNull(play.song)?.let { Heard(play.at, it, play.seconds, play.from..play.to) } }
     }
 
     private fun packed(plays: List<Heard>): Month {
@@ -96,7 +122,11 @@ class ListeningStore(
         val songs = LinkedHashMap<String, Song>()
         plays.forEach { (_, t) -> songs[t.videoId] = Song(t.videoId, t.title.take(200), t.artist.take(200), t.artists.take(6), t.artworkUrl) }
         val places = songs.keys.withIndex().associate { (i, id) -> id to i }
-        return Month(songs.values.toList(), plays.map { Play(it.at, places.getValue(it.track.videoId), it.seconds) })
+        val (own, older) = plays.partition { it.days == null }
+        return Month(
+            songs.values.toList(), own.map { Play(it.at, places.getValue(it.track.videoId), it.seconds) },
+            older.map { Older(it.at, places.getValue(it.track.videoId), it.seconds, it.days!!.first, it.days.last) },
+        )
     }
 
     internal companion object {
@@ -104,6 +134,7 @@ class ListeningStore(
         const val MONTHS = 13
         const val FACES = 60
         private const val FACE_FILE = "-faces.json"
+        private const val FILL_FILE = "-filling.json"
         /** More than a hundred songs a day, every day. */
         const val MONTH_LIMIT = 4_000
     }

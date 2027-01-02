@@ -45,6 +45,7 @@ import tide.ui.theme.Tide
 internal class Leaders(val tide: YourTide, val face: String?, val onSong: () -> Unit, val onArtist: () -> Unit, val onSongMenu: () -> Unit) {
     val song = tide.songs.first()
     val artist = tide.artists.first()
+    val songKind = if (song.plays > 1) "Top song" else "Latest song"
 }
 
 /** The one large number. It fills the same part of the page at any text size: it is as large as it can be already. */
@@ -79,12 +80,16 @@ internal fun Story(tide: YourTide, face: String?, modifier: Modifier = Modifier)
     val artist = tide.artists.first()
     val loud = SpanStyle(color = c.text)
     val text = buildAnnotatedString {
-        append("You played "); appendInlineContent("song", " "); append(" ")
+        // Nothing was played twice: then no song leads, and the first is the one heard last.
+        if (song.plays == 1 && tide.plays > 1) append("You played ${grouped(tide.songs.size)} songs, most recently ") else append("You played ")
+        appendInlineContent("song", " "); append(" ")
         withStyle(loud) { append(whole(song.track.title)) }
-        append(" ${if (song.plays == 1) "once" else if (song.plays == 2) "twice" else "${grouped(song.plays)} times"}")
-        append(", spent ${heardLength(artist.seconds)} with "); appendInlineContent("artist", " "); append(" ")
+        if (song.plays > 1 || tide.plays == 1) append(" ${if (song.plays == 1) "once" else if (song.plays == 2) "twice" else "${grouped(song.plays)} times"}")
+        append(", spent ${if (tide.older) "about " else ""}${heardLength(artist.seconds)} with "); appendInlineContent("artist", " "); append(" ")
         withStyle(loud) { append(whole(artist.artist.name)) }
-        bestTime(tide)?.let { append(if (it == "today") " and heard it all " else " and listened most "); withStyle(loud) { append(it) } }
+        val best = bestTime(tide)
+        append(if (best == null) " " else if (best == "today") " and heard it all " else " and listened most ")
+        withStyle(loud) { append(best ?: spanWords(tide.span)) }
         append(".")
     }
     val room = Placeholder(1.28.em, 1.18.em, PlaceholderVerticalAlign.TextCenter)
@@ -106,7 +111,7 @@ internal fun PicturePair(leaders: Leaders, modifier: Modifier = Modifier) = BoxW
     val side = (maxWidth - gap) / 2
     val high = min(side * 1.24f, 300.dp)
     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-        Picture(leaders.song.track.artworkUrl, leaders.song.track.title, Cover.Song, "Top song", leaders.song.track.title, count(leaders.song.plays, "play"), side, high, leaders.onSongMenu, leaders.onSong)
+        Picture(leaders.song.track.artworkUrl, leaders.song.track.title, Cover.Song, leaders.songKind, leaders.song.track.title, count(leaders.song.plays, "play"), side, high, leaders.onSongMenu, leaders.onSong)
         Picture(leaders.face ?: leaders.artist.track.artworkUrl, leaders.artist.artist.name, Cover.Artist, "Top artist", leaders.artist.artist.name, heardLength(leaders.artist.seconds), side, high, null, leaders.onArtist)
     }
 }
@@ -167,7 +172,7 @@ internal fun Diptych(leaders: Leaders, high: Dp, modifier: Modifier = Modifier) 
             }
         }
         Row(Modifier.fillMaxSize().padding(horizontal = LocalEdges.current.side), Arrangement.spacedBy(18.dp)) {
-            Half(c.text, "Top song", leaders.song.track.title, count(leaders.song.plays, "play"), "Play", leaders.onSongMenu, leaders.onSong)
+            Half(c.text, leaders.songKind, leaders.song.track.title, count(leaders.song.plays, "play"), "Play", leaders.onSongMenu, leaders.onSong)
             Half(c.text, "Top artist", leaders.artist.artist.name, heardLength(leaders.artist.seconds), "Open", null, leaders.onArtist)
         }
     }
