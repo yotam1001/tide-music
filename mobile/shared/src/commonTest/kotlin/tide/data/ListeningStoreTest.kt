@@ -25,6 +25,17 @@ class ListeningStoreTest {
         assertEquals(emptyList(), store().plays("77")); assertEquals(emptyList(), store().plays("guest"))
     }
 
+    @Test fun theLastWeekIsKnownAndStaysUpToDate() = runTest {
+        val store = store()
+        fun play(at: Long, title: String) = Heard(at, Track(title, title, "Mira Vale"), 60)
+        store.keep("7", play(now - 9 * DAY, "Old")); store.keep("7", play(now - 5 * DAY, "One (Official Video)"))
+        assertEquals(mapOf("One (Official Video)" to now - 5 * DAY, "mira vale\none" to now - 5 * DAY), store.lately("7", now))
+        store.keep("7", play(now, "One (Official Video)"))
+        assertEquals(now, store.lately("7", now)["mira vale\none"])
+        assertTrue(store.lately("77", now).isEmpty()); assertEquals(2, store.lately("7", now).size)
+        store.clear("7"); assertTrue(store.lately("7", now).isEmpty())
+    }
+
     @Test fun aPlayThatGoesOnIsStillOnePlay() = runTest {
         val store = store()
         for (seconds in listOf(30, 90, 150)) store.keep("7", heard(now, seconds = seconds))

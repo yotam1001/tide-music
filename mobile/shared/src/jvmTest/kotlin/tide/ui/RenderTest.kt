@@ -169,6 +169,24 @@ class RenderTest {
         render("mood", dark) { open(Route.Mood("Focus", "mFocus")) }
     }
 
+    /** The three orders of the queue, and new songs among one's own. */
+    @Test fun smartShuffle() {
+        fun tunes(smart: Boolean) = (0..12).map { Tunes.track(it).copy(suggested = smart && it % 5 == 4) }
+        fun queue(shuffle: Boolean, smart: Boolean, how: tide.player.NewSongs = tide.player.NewSongs.Ready, songs: List<tide.model.Track> = tunes(smart)) = Fake(player = FakePlayer(songs)).also { it.player.state.value = it.player.state.value.copy(shuffle = shuffle, smart = smart, newSongs = how, contextTitle = "Grey mornings") }
+        val at = open(PlayerPanel.Queue)
+        render("queue-own", dark, queue(false, false), at); render("queue-shuffled", dark, queue(true, false), at)
+        for (look in listOf(dark, light, small, large, rtl, side, tablet)) render("queue-smart", look, queue(true, true), at)
+        render("queue-smart-largest", Look("small", 720, 1280, 2f, font = 2f), queue(true, true), at)
+        render("queue-smart-looking", dark, queue(true, true, tide.player.NewSongs.Looking, tunes(false)), at); render("queue-smart-offline", dark, queue(true, true, tide.player.NewSongs.Offline, tunes(false)), at)
+        render("queue-smart-kept", dark, queue(true, true), at, then = { keepSong(Tunes.track(4).copy(suggested = true)) })
+        render("queue-smart-hebrew", rtl, queue(true, true, songs = (0..5).map { Songs.hebrew(it).copy(suggested = it == 2) }), at)
+        // Covers from nearly black to nearly white.
+        render("queue-smart-covers", Look("dark", 1080, 3400, 2.75f), queue(true, true, songs = (0..14).map { Tunes.track(it).copy(suggested = it > 0) }), at)
+        for (look in listOf(dark, small, large, side, tablet, rtl)) render("player-new-song", look, Fake(settings = Settings(), player = FakePlayer((0..5).map { Tunes.track(it).copy(suggested = it == 0) })).also { it.player.state.value = it.player.state.value.copy(shuffle = true, smart = true) }, open(PlayerPanel.Art))
+        render("player-smart", dark, Fake(settings = Settings()).also { it.player.state.value = it.player.state.value.copy(shuffle = true, smart = true) }, open(PlayerPanel.Art))
+        render("library-how-to-shuffle", dark) { sheet = Sheet.HowToShuffle { } }
+    }
+
     @Test fun player() {
         all.forEach { render("player", it, Fake(settings = Settings()), open(PlayerPanel.Art)) }
         for ((name, title) in listOf("two-rows" to "The Less We Know About The Harbour", "three-rows" to "Flowers in a Hurricane (feat. The Lizard Wizards of the North) [Extended Mix]")) {

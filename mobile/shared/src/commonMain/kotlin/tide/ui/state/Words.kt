@@ -77,3 +77,8 @@ fun <T> uniqueKeys(items: List<T>, id: (T) -> String): List<String> {
     val seen = HashMap<String, Int>()
     return items.map { val base = id(it); val n = seen[base] ?: 0; seen[base] = n + 1; if (n == 0) base else "$base#$n" }
 }
+
+/** What a song that Smart shuffle mixed in is called wherever it is shown. */
+internal val tide.model.Track.newWords: String? get() = if (suggested) "New for you" else null
+/** The artist, with a word before it for a song that is not the listener's own. */
+internal val tide.model.Track.byline: String get() = newWords?.let { "$it  ·  $artist" } ?: artist

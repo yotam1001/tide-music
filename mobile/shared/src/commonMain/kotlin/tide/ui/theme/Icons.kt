@@ -57,6 +57,10 @@ object Icons {
     val Next = icon("Next") { fill("M6 6 15 12 6 18Z"); line("M18.3 6v12", 2f) }
     val Previous = icon("Previous") { fill("M18 6 9 12 18 18Z"); line("M5.7 6v12", 2f) }
     val Shuffle = icon("Shuffle") { line("M3.5 7h2.8c1.3 0 2.4.6 3.1 1.7l4.3 6.6c.7 1.1 1.8 1.7 3.1 1.7h3.4M3.5 17h2.8c1.3 0 2.4-.6 3.1-1.7l.5-.8M13.2 9.5l.5-.8C14.4 7.6 15.5 7 16.8 7h3.4M17.7 4.4 20.3 7 17.7 9.6M17.7 14.4 20.3 17 17.7 19.6") }
+    /** Songs one after the other. */
+    val InOrder = icon("InOrder", mirror = true) { line("M4 6.5h16M4 12h16M4 17.5h10") }
+    /** Smart shuffle: what washes up now and then. */
+    val Smart = icon("Smart") { line("M3.5 9.6c2.6-3 5-3 8.5-.4s5.9 2.6 8.5-.4M3.5 16c2.6-3 5-3 8.5-.4s5.9 2.6 8.5-.4") }
     val Repeat = icon("Repeat") { line(ARROW_LOOP) }
     val RepeatOne = icon("RepeatOne") { line(ARROW_LOOP); line("M11.2 10.6 12.4 10v4.2", 1.5f) }
     val Like = icon("Like") { line(THUMB); line(THUMB_BASE) }

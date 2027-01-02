@@ -47,7 +47,8 @@ data class NowPlaying(
     val durationMs: Long = 0, val error: String? = null,
 )
 
-class Message(val text: String, val action: String? = null, val run: () -> Unit = {})
+/** One line, with one thing to do about it or two. */
+class Message(val text: String, val action: String? = null, val run: () -> Unit = {}, val other: String? = null, val runOther: () -> Unit = {})
 
 /**
  * Everything the screens share: where the listener is, what is open over it, and the actions
@@ -291,6 +292,65 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         }
     }
 
+    // New songs from Smart shuffle.
+
+    /** Those the listener kept, and where each went; null while it is on its way. */
+    internal val kept = mutableStateMapOf<String, Card?>()
+
+    /** Puts a new song where it belongs: the listener's own playlist that plays, or else Liked Songs. False when it can't. */
+    internal fun keepSong(track: Track): Boolean {
+        val id = track.videoId
+        if (id in kept) return false
+        if (graph.session.account.value == null) { say("Sign in to keep songs", "Sign in") { signIn() }; return false }
+        val before = ratings[id] ?: Rating.None
+        kept[id] = null; mine(track, true)
+        act("Couldn't keep ${track.title}", undo = { kept.remove(id); mine(track, false) }) {
+            val place = ownList()
+            put(track, place)
+            kept[id] = place
+            message = Message("Kept in ${place.title}", "Undo", { letGo(track, place, before) }, "Change") { sheet = Sheet.AddToPlaylist(listOf(track), place) }
+        }
+        return true
+    }
+
+    private fun letGo(track: Track, place: Card, before: Rating) {
+        kept.remove(track.videoId); mine(track, false)
+        act("Couldn't take it out of ${place.title}", undo = { kept[track.videoId] = place; mine(track, true) }) { take(track, place, before) }
+    }
+
+    /** Puts a kept song somewhere else. */
+    internal fun moveKept(track: Track, from: Card, to: Card) {
+        sheet = null
+        if (from.id == to.id) return
+        act("Couldn't move it to ${to.title}", "Kept in ${to.title}") { put(track, to); kept[track.videoId] = to; take(track, from, Rating.None) }
+    }
+
+    private fun mine(track: Track, yes: Boolean) { player.state.value.queue.indexOfFirst { it.videoId == track.videoId && it.suggested == yes }.let { if (it >= 0) player.keepSuggestion(it, yes) } }
+
+    private suspend fun ownList(): Card {
+        val queue = player.state.value
+        val id = queue.contextPlaylistId?.takeIf { it.startsWith("PL") } ?: return LikedSongs
+        val page = playlist(Card(CardKind.Playlist, id, queue.contextTitle)).also { it.ensure() }.page
+        // Whose it is only the real page says, not the one kept from another day.
+        page.settle()
+        return page.value?.takeIf { it.owned }?.card ?: LikedSongs
+    }
+
+    private suspend fun put(track: Track, place: Card) {
+        if (place.id == LIKED_ID) { music.rate(track.videoId, Rating.Liked); keep(track.videoId, Rating.Liked) }
+        else { music.addToPlaylist(place.id, listOf(track.videoId)); (details["playlist ${place.id}"] as? PlaylistModel)?.stale() }
+    }
+
+    private suspend fun take(track: Track, place: Card, before: Rating) {
+        if (place.id == LIKED_ID) { music.rate(track.videoId, before); keep(track.videoId, before); return }
+        // Only the row's own number takes it out, and that stands in the list as it is now.
+        val model = playlist(place)
+        model.page.reload().join()
+        val row = model.tracks.all().lastOrNull { it.videoId == track.videoId && it.setVideoId != null } ?: throw MusicError.Unavailable("It isn't there any more")
+        music.removeFromPlaylist(place.id, listOf(row))
+        model.stale()
+    }
+
     fun playNext(tracks: List<Track>) { player.playNext(tracks); say(if (tracks.size == 1) "Plays next" else "${count(tracks.size, "song")} play next") }
     fun addToQueue(tracks: List<Track>) { player.addToQueue(tracks); say(if (tracks.size == 1) "Added to queue" else "${count(tracks.size, "song")} added to queue") }
     fun download(tracks: List<Track>) { graph.downloads.add(tracks); say(if (tracks.size == 1) "Downloading" else "Downloading ${count(tracks.size, "song")}") }
@@ -401,7 +461,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         if (!on) { say("${artist.name} can be recommended again"); return }
         // What was already offered goes too; what the listener chose stays.
         val state = player.state.value
-        val gone = state.queue.withIndex().filter { (i, t) -> i > state.index && t.recommended && listOf(t).without(listOf(artist)).isEmpty() }.map { it.index }
+        val gone = state.queue.withIndex().filter { (i, t) -> i > state.index && (t.recommended || t.suggested) && listOf(t).without(listOf(artist)).isEmpty() }.map { it.index }
         gone.asReversed().forEach(player::removeAt)
         say("You won't be offered ${artist.name}", "Undo") { block(artist, false) }
     }
@@ -458,7 +518,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         // A different listener means different pages.
         scope.launch {
             graph.session.account.map { it?.let { a -> a.index to (a.pageId ?: a.handle) } }.distinctUntilChanged().drop(1).collect {
-                details.clear(); graph.ratings.clear()
+                details.clear(); kept.clear(); graph.ratings.clear()
                 home.reset(); library.reset()
                 home.ensure()
                 currentId.value?.let(::learnRating)

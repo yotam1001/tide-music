@@ -42,6 +42,7 @@ import tide.login.signIn
 import tide.player.AndroidPlayback
 import tide.player.androidSettings
 import tide.player.downloadDirectory
+import tide.player.heardLately
 import tide.player.keepListening
 import tide.player.reportListening
 import tide.player.who
@@ -80,10 +81,11 @@ class AndroidTide(context: Context) {
     private val lyrics = LyricsStore(FileSystem.SYSTEM, downloadDirectory(app).toOkioPath())
     private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }, lyrics) { settings.settings.value.externalLyrics }
 
-    // Jams talk to a relay, so they get a client that has never seen an account.
-    val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), lyrics, scope, Ratings())
-
     private val listening = ListeningStore(FileSystem.SYSTEM, app.filesDir.toOkioPath() / "listening")
+
+    // Jams talk to a relay, so they get a client that has never seen an account.
+    val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), lyrics, scope, Ratings(), heardLately(listening, settings, session, scope, System::currentTimeMillis))
+
     private val cards = CardShelf(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "cards", System::currentTimeMillis)
 
     val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings, Updates(HttpClient(OkHttp)),

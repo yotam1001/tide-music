@@ -52,10 +52,10 @@ private fun linear(v: Float): Double = if (v <= .04045f) v / 12.92 else ((v + .0
 internal fun light(c: Color) = .2126 * linear(c.red) + .7152 * linear(c.green) + .0722 * linear(c.blue)
 
 /** As little black over [picture] as white letters need on its lightest part. */
-internal fun dimFor(picture: List<Color>): Float {
+internal fun dimFor(picture: List<Color>, contrast: Double = 3.4): Float {
     val lightest = picture.maxByOrNull(::light) ?: return 0f
     var dim = 0f
-    // 3.4 to 1: large bold letters need 3.
-    while (dim < .8f && 1.05 / (light(Color(lightest.red * (1 - dim), lightest.green * (1 - dim), lightest.blue * (1 - dim))) + .05) < 3.4) dim += .02f
+    // Without more being asked 3.4 to 1: large bold letters need 3.
+    while (dim < .8f && 1.05 / (light(Color(lightest.red * (1 - dim), lightest.green * (1 - dim), lightest.blue * (1 - dim))) + .05) < contrast) dim += .02f
     return dim
 }

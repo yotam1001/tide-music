@@ -42,6 +42,7 @@ import tide.player.Likes
 import tide.player.RemoteModes
 import tide.player.SettingsStoreImpl
 import tide.player.TidePlayerController
+import tide.player.heardLately
 import tide.player.keepListening
 import tide.player.reportListening
 import tide.secret.KeychainSecretStore
@@ -71,15 +72,16 @@ class IosTide {
     private val downloads = IosDownloads(resolver, settings, network, lyrics, music::lyrics)
     private val audio = IosAudioEngine(resolver, network, downloads::localAudio)
     private val engine = JamEngine(audio, scope)
+    // Beside the downloads, which iCloud backups leave out: this never leaves the phone.
+    private val listening = ListeningStore(files, IosDownloads.defaultDirectory() / "listening")
     private val queue = TidePlayerController(
         engine, music, settings, FileQueueStorage(files, support / "player", scope), scope, clock,
         // What another app plays by then is not to be cut off.
         online = network.state.map { it.online }.distinctUntilChanged(), mayResume = { !AVAudioSession.sharedInstance().isOtherAudioPlaying() },
+        lately = heardLately(listening, settings, session, scope, clock)::value,
     ).also { audio.onOutputGone = it::stayStopped }
     // Jams talk to a relay, so they get a client that has never seen an account.
     private val jams = JamController(plainClient(), queue, engine, scope, session)
-    // Beside the downloads, which iCloud backups leave out: this never leaves the phone.
-    private val listening = ListeningStore(files, IosDownloads.defaultDirectory() / "listening")
     private val cards = CardShelf(files, folder(NSCachesDirectory) / "cards", clock)
     private val actions = IosPlatformActions(cards) { topViewController()?.let { signIn(it, session) } ?: false }
 

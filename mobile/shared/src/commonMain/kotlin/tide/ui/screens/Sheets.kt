@@ -12,6 +12,9 @@ import androidx.compose.ui.unit.dp
 import tide.model.*
 import tide.player.DownloadStatus
 import tide.ui.parts.*
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import tide.ui.player.Order
 import tide.ui.player.sleepWords
 import tide.ui.player.speedWords
 import tide.ui.state.*
@@ -20,7 +23,7 @@ import tide.ui.theme.Tide
 import kotlin.math.roundToInt
 
 fun sheetTitle(sheet: Sheet) = when (sheet) {
-    is Sheet.Song -> "Options for ${sheet.track.title}"; is Sheet.AddToPlaylist -> "Add to playlist"; is Sheet.NewPlaylist -> "New playlist"
+    is Sheet.Song -> "Options for ${sheet.track.title}"; is Sheet.AddToPlaylist -> if (sheet.instead == null) "Add to playlist" else "Keep it in"; is Sheet.HowToShuffle -> "Shuffle"; is Sheet.NewPlaylist -> "New playlist"
     is Sheet.PlaylistMenu -> "Options for ${sheet.card.title}"; is Sheet.Rename -> "Rename playlist"; is Sheet.Delete -> "Delete playlist"; is Sheet.Artists -> "Artists"
     Sheet.Sleep -> "Sleep timer"; Sheet.Speed -> "Playback speed"; is Sheet.OfPath -> "Options for the path"; Sheet.Accounts -> "Accounts"; Sheet.SignOut -> "Sign out"; Sheet.ForgetListening -> "Delete your listening"
 }
@@ -28,7 +31,8 @@ fun sheetTitle(sheet: Sheet) = when (sheet) {
 @Composable
 fun ColumnScope.SheetContent(sheet: Sheet) = when (sheet) {
     is Sheet.Song -> SongMenu(sheet.track, sheet.from)
-    is Sheet.AddToPlaylist -> AddToPlaylist(sheet.tracks)
+    is Sheet.AddToPlaylist -> AddToPlaylist(sheet.tracks, sheet.instead)
+    is Sheet.HowToShuffle -> HowToShuffle(sheet.start)
     is Sheet.NewPlaylist -> NameSheet("New playlist", "", "Create") { ui, name -> ui.createPlaylist(name, sheet.tracks) }
     is Sheet.PlaylistMenu -> CollectionMenu(sheet.card)
     is Sheet.Rename -> NameSheet("Rename playlist", sheet.card.title, "Rename") { ui, name -> ui.renamePlaylist(sheet.card, name) }
@@ -108,7 +112,8 @@ private fun CollectionMenu(card: Card) {
     Hairline(Modifier.padding(horizontal = 20.dp))
     Spacer(Modifier.height(6.dp))
     MenuRow(Icons.Play, "Play") { run { ui.playAll(card) } }
-    MenuRow(Icons.Shuffle, "Shuffle") { run { ui.playAll(card, shuffle = true) } }
+    val shuffled by ui.graph.settings.settings.collectAsState()
+    MenuRow(Icons.Shuffle, "Shuffle", if (shuffled.smartShuffle) "With a new song now and then" else null) { run { ui.playAll(card, shuffle = true) } }
     MenuRow(Icons.PlayNext, "Play next") { withTracks(ui::playNext) }
     MenuRow(Icons.AddToQueue, "Add to queue") { withTracks(ui::addToQueue) }
     MenuRow(Icons.AddToPlaylist, "Add to another playlist") { withTracks { ui.sheet = Sheet.AddToPlaylist(it) } }
@@ -126,10 +131,26 @@ private fun CollectionMenu(card: Card) {
 }
 
 @Composable
-private fun AddToPlaylist(tracks: List<Track>) {
+private fun HowToShuffle(start: () -> Unit) {
+    val ui = LocalUi.current
+    val settings by ui.graph.settings.settings.collectAsState()
+    SheetTitle("Shuffle", "The next one starts the same way")
+    for (order in listOf(Order.Shuffled, Order.Smart)) {
+        val smart = order == Order.Smart
+        val on = settings.smartShuffle == smart
+        MenuRow(order.icon, order.label, order.does, Modifier.semantics { selected = on }, if (on) Tide.colors.accentInk else Tide.colors.muted, trailing = if (on) ({ Icon(Icons.Check, null, Modifier.size(20.dp), Tide.colors.accentInk) }) else null) {
+            ui.sheet = null
+            ui.graph.settings.update { it.copy(smartShuffle = smart) }
+            start()
+        }
+    }
+}
+
+@Composable
+private fun AddToPlaylist(tracks: List<Track>, instead: Card?) {
     val ui = LocalUi.current
     val account by ui.graph.session.account.collectAsState()
-    SheetTitle("Add to playlist", if (tracks.size == 1) tracks[0].title else count(tracks.size, "song"))
+    SheetTitle(if (instead == null) "Add to playlist" else "Keep it in", if (tracks.size == 1) tracks[0].title else count(tracks.size, "song"))
     if (account == null) {
         Words("Playlists are kept in your YouTube Music account.", Tide.type.body, Modifier.padding(horizontal = 20.dp), Tide.colors.muted, lines = 3)
         MainButton("Sign in", Modifier.padding(20.dp)) { ui.sheet = null; ui.signIn() }
@@ -137,10 +158,11 @@ private fun AddToPlaylist(tracks: List<Track>) {
     }
     val playlists = ui.library.playlists
     LaunchedEffect(Unit) { playlists.ensure() }
-    MenuRow(Icons.Plus, "New playlist", tint = Tide.colors.accentInk, ink = Tide.colors.accentInk) { ui.sheet = Sheet.NewPlaylist(tracks) }
+    if (instead == null) MenuRow(Icons.Plus, "New playlist", tint = Tide.colors.accentInk, ink = Tide.colors.accentInk) { ui.sheet = Sheet.NewPlaylist(tracks) }
     CompositionLocalProvider(LocalEdges provides Edges(side = 20.dp)) {
         // Mixes are YouTube's to fill, not the listener's.
-        playlists.items.filter { !it.id.startsWith("RD") }.forEach { card -> CardRow(card, art = 44.dp) { ui.addToPlaylist(card, tracks) } }
+        if (instead != null && instead.id != LIKED_ID) CardRow(LikedSongs, art = 44.dp) { ui.moveKept(tracks[0], instead, LikedSongs) }
+        playlists.items.filter { !it.id.startsWith("RD") && it.id != instead?.id }.forEach { card -> CardRow(card, art = 44.dp) { if (instead == null) ui.addToPlaylist(card, tracks) else ui.moveKept(tracks[0], instead, card) } }
         when {
             playlists.initial -> RowBones(4, 44.dp)
             playlists.error != null -> FailedRow(playlists.error!!) { playlists.retry() }

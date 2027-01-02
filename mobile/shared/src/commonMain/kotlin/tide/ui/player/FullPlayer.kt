@@ -146,7 +146,11 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                     Column(Modifier.weight(1.1f).fillMaxHeight().padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         TopBar(track, fade)
                         Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 16.dp)) { Region(turning, track, PlayerPanel.Art, progress, root, margin, fade) }
-                        Column(Modifier.widthIn(max = 560.dp).padding(bottom = 28.dp)) { Title(track, now, false, fade); WaveSeek(fade); Transport(now, fade.padding(top = 6.dp), 72.dp) }
+                        Column(Modifier.widthIn(max = 560.dp).padding(bottom = 28.dp)) {
+                            val queue by ui.queue.collectAsState()
+                            val fresh = ui.isNew(track, queue)
+                            if (fresh) NewSongRow(track, fade)
+                            Title(track, now, false, fade, told = fresh); WaveSeek(fade); Transport(now, fade.padding(top = 6.dp), 72.dp) }
                     }
                     Column(Modifier.weight(1f).fillMaxHeight().then(fade).padding(top = 8.dp, end = 24.dp, bottom = 20.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = .26f))) {
                         val panel = if (ui.panel == PlayerPanel.Lyrics) PlayerPanel.Lyrics else PlayerPanel.Queue
@@ -206,7 +210,10 @@ private fun Upright(
             if (stage) Stage(front, fade.then(inner).turned(turning, 90.dp).align(Alignment.BottomCenter).padding(bottom = 14.dp))
         }
         Column(inner.padding(horizontal = 24.dp)) {
-            Title(front, now, panel != PlayerPanel.Art, fade, small = height < 700.dp, menu = onCover, words = Modifier.turned(turning, 56.dp))
+            val queue by ui.queue.collectAsState()
+            val fresh = panel == PlayerPanel.Art && height >= 600.dp && ui.isNew(front, queue)
+            if (fresh) NewSongRow(front, fade.turned(turning, 56.dp))
+            Title(front, now, panel != PlayerPanel.Art, fade, told = fresh, small = height < 700.dp, menu = onCover, words = Modifier.turned(turning, 56.dp))
             WaveSeek(fade) { if (onCover) Unusual() }
             val air = ((height - 640.dp) / 14).coerceIn(4.dp, 16.dp)
             Transport(now, fade.padding(top = air / 2, bottom = air + 4.dp), if (height < 700.dp) 62.dp else 72.dp)
@@ -462,7 +469,7 @@ private fun TopBar(track: Track, modifier: Modifier) {
 }
 
 @Composable
-private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Modifier, small: Boolean = false, menu: Boolean = false, words: Modifier = Modifier) {
+private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Modifier, /** Something over it says already that the song is new. */ told: Boolean = false, small: Boolean = false, menu: Boolean = false, words: Modifier = Modifier) {
     val ui = LocalUi.current
     val c = Tide.colors
     Row(modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -476,7 +483,7 @@ private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Mod
             Row(Modifier.clickable(onClickLabel = "Go to artist") { ui.openArtist(track) }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (track.explicit) { Explicit(); Spacer(Modifier.width(7.dp)) }
                 Words(when (now.error) {
-                    null -> track.artist
+                    null -> if (told) track.artist else track.byline
                     // It is the connection and not the song, and it mends itself.
                     OFFLINE -> "No connection. Plays on when it's back."
                     else -> now.error
@@ -541,7 +548,7 @@ private fun Dock(track: Track, modifier: Modifier, upNext: Boolean = false) {
         if (travel != null) TravelStrip(travel, Modifier.weight(1f).fillMaxHeight())
         Row(
             (if (upNext && travel == null) Modifier.weight(1f) else Modifier).fillMaxHeight().background(if (queue) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Queue) }
-                .semantics { contentDescription = "Queue"; if (queue) stateDescription = "On" else if (next != null) stateDescription = "Next is ${next.title}" }.padding(start = 14.dp, end = 16.dp),
+                .semantics { contentDescription = "Queue"; if (queue) stateDescription = "On" else if (next != null) stateDescription = "Next is ${next.title}" + if (state.smart) ". Smart shuffle is on" else "" }.padding(start = 14.dp, end = 16.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
         ) {
             if (next != null && travel == null) TrackArt(next, 32.dp, corner = 7.dp)
@@ -551,6 +558,7 @@ private fun Dock(track: Track, modifier: Modifier, upNext: Boolean = false) {
                     Words(next.title, Tide.type.strong)
                 }
             }
+            if (state.smart && travel == null) Icon(Icons.Smart, null, Modifier.size(20.dp), c.accentInk)
             Icon(Icons.Queue, null, Modifier.size(22.dp), if (queue) c.accentInk else c.text)
         }
     }

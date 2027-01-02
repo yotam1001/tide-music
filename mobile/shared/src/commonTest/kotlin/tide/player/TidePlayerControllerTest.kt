@@ -20,7 +20,8 @@ class TidePlayerControllerTest {
         val scope = TestScope(UnconfinedTestDispatcher(test.testScheduler)).backgroundScope
         val online = MutableStateFlow(true)
         var othersPlay = false
-        val player = TidePlayerController(engine, music, settings, storage, scope, clock, Random(7), online) { !othersPlay }
+        var lately = emptyMap<String, Long>()
+        val player = TidePlayerController(engine, music, settings, storage, scope, clock, Random(7), online, { !othersPlay }, { lately }, UnconfinedTestDispatcher(test.testScheduler))
         /** The buffer runs out [afterMs] into an outage. */
         fun cutOff(atMs: Long = 42_000, wanted: Boolean = true) {
             online.value = false
@@ -177,6 +178,162 @@ class TidePlayerControllerTest {
         assertEquals(3, now.index)
         checkNext()
         assertEquals(1, engine.loads.size)
+    }
+
+    private fun by(artist: String, id: String) = track(id).copy(artist = artist, title = id)
+    private val World.own get() = now.queue.filter { !it.suggested }.map { it.videoId }
+    private val World.fresh get() = now.queue.filter { it.suggested }
+    private fun twenty() = (1..20).map { by("Artist ${it % 7}", "s$it") }
+
+    @Test fun smartShuffleMixesInNewSongsAndTakesThemOut() = world {
+        val radios = mutableListOf<String>()
+        music.onRadio = { seed -> radios += seed; (1..25).map { by("New ${it % 9}", "$seed-$it") } + by("Artist 1", "s1") + by("New 3", "recent") }
+        lately = mapOf("recent" to clock())
+        player.play(twenty(), 4, "Mix", "PL1")
+        player.setSmartShuffle(true)
+        assertTrue(now.smart && now.shuffle)
+        assertEquals("s5", now.current?.videoId)
+        assertEquals(2, radios.size)
+        assertTrue(fresh.size in 2..4, "${fresh.size} new ones")
+        assertEquals(twenty().map { it.videoId }.toSet(), own.toSet()); assertEquals(20, own.size)
+        fun spaced() = now.queue.indices.filter { now.queue[it].suggested }.zipWithNext { a, b -> assertTrue(b - a in 5..6, "$a then $b") }
+        spaced()
+        repeat(15) { engine.finishSong(); checkNext(); spaced() }
+        assertEquals(20, own.size)
+        assertTrue("recent" !in ids); assertEquals(ids.size, ids.toSet().size)
+        now.queue.zipWithNext { a, b -> if (a.suggested || b.suggested) assertNotEquals(a.artist, b.artist) }
+        assertTrue(radios.size <= 4, "${radios.size} requests")
+        assertEquals(settings.settings.value.suggestedSongs.toSet(), fresh.map { it.videoId }.toSet())
+        player.setSmartShuffle(false)
+        assertTrue(now.shuffle && !now.smart)
+        assertTrue(fresh.all { it === now.current })
+        player.setShuffle(false)
+        assertEquals(twenty().map { it.videoId }, own)
+        checkNext()
+    }
+
+    @Test fun aNewSongThatWasOfferedIsNotOfferedAgain() = world {
+        music.onRadio = { (1..25).map { by("New $it", "new$it") } }
+        val seen = mutableSetOf<String>()
+        repeat(4) {
+            player.play(twenty()); player.setSmartShuffle(true)
+            fresh.forEach { assertTrue(seen.add(it.videoId), "${it.videoId} came back") }
+        }
+        // Three times two requests is all there is in an hour.
+        assertTrue(seen.size >= 6, "${seen.size}")
+    }
+
+    @Test fun shuffleStartsTheWayItWasChosenLast() = world {
+        music.onRadio = { seed -> (1..25).map { by("New $it", "$seed-$it") } }
+        player.play(twenty(), shuffle = true); assertFalse(now.smart)
+        player.setSmartShuffle(true); player.play(twenty(), shuffle = true)
+        assertTrue(now.smart && fresh.isNotEmpty()); assertEquals(NewSongs.Ready, now.newSongs)
+        player.play(twenty()); assertFalse(now.smart || now.shuffle, "In order stays in order")
+        player.setShuffle(true); assertTrue(now.smart, "As the lock screen does it")
+        player.setShuffle(false); player.setSmartShuffle(false); assertTrue(now.shuffle && !now.smart)
+        player.play(twenty(), shuffle = true); assertFalse(now.smart)
+    }
+
+    @Test fun itTellsHowTheSearchIsGoing() = world {
+        val answer = CompletableDeferred<List<Track>>()
+        music.onRadio = { answer.await() }
+        player.play(twenty()); player.setSmartShuffle(true)
+        assertEquals(NewSongs.Looking, now.newSongs)
+        answer.complete((1..25).map { by("New $it", "new$it") }); assertEquals(NewSongs.Ready, now.newSongs); assertTrue(fresh.isNotEmpty())
+        music.onRadio = { throw MusicError.Offline() }
+        player.play(twenty()); player.setSmartShuffle(true)
+        assertEquals(NewSongs.Offline, now.newSongs)
+        music.onRadio = { seed -> (1..25).map { by("Late $it", "$seed-late$it") } }
+        online.value = false; online.value = true
+        assertEquals(NewSongs.Ready, now.newSongs); assertTrue(fresh.isNotEmpty(), "The connection brings them")
+    }
+
+    @Test fun aKeptSongCanBecomeNewAgain() = world {
+        music.onRadio = { seed -> (1..25).map { by("New $it", "$seed-$it") } }
+        player.play(twenty()); player.setSmartShuffle(true)
+        val at = now.queue.indexOfFirst { it.suggested }; val order = ids
+        player.keepSuggestion(at); player.keepSuggestion(at, keep = false)
+        assertTrue(now.queue[at].suggested); assertEquals(order[at], ids[at]); checkNext()
+        player.setShuffle(false); assertEquals(twenty().map { it.videoId }, ids)
+    }
+
+    @Test fun aNewSongCanBeLeftOutOrKept() = world {
+        music.onRadio = { seed -> (1..25).map { by("New $it", "$seed-$it") } }
+        player.play(twenty()); player.setSmartShuffle(true)
+        val (first, second) = now.queue.indices.filter { now.queue[it].suggested }
+        val kept = now.queue[second].videoId
+        player.keepSuggestion(second)
+        val gone = now.queue[first].videoId
+        val at = now.queue[first + 1].videoId
+        player.removeAt(first)
+        assertEquals(at, now.queue[first].videoId, "No other takes its place")
+        assertTrue(gone !in ids)
+        player.setShuffle(false)
+        assertEquals(twenty().map { it.videoId } + kept, ids)
+        assertTrue(now.queue.none { it.suggested })
+    }
+
+    @Test fun withoutAnAnswerItIsSimplyAShuffle() = world {
+        var asked = 0
+        music.onRadio = { asked++; throw MusicError.Offline() }
+        player.play(twenty()); player.setSmartShuffle(true)
+        assertTrue(now.shuffle); assertEquals(20, ids.size)
+        repeat(10) { engine.finishSong(); checkNext() }
+        assertEquals(2, asked, "It waits before it asks again")
+        pass(6 * 60_000L); engine.finishSong()
+        assertEquals(4, asked)
+        repeat(8) { pass(5 * 60_000L + 1); player.previous(); player.next() }
+        assertEquals(6, asked, "No more than that in one hour")
+    }
+
+    @Test fun aNewSongThatPlaysMayFinishAndTheLockScreenKnowsTwoStates() = world {
+        music.onRadio = { seed -> (1..25).map { by("New $it", "$seed-$it") } }
+        player.play(twenty()); player.setSmartShuffle(true)
+        player.setShuffle(true)
+        assertTrue(now.smart, "On leaves it smart")
+        val at = now.queue.indexOfFirst { it.suggested }
+        val before = ids[at - 1]
+        player.jumpTo(at)
+        val new = now.current!!.videoId
+        player.playNext(tracks("x"))
+        player.setShuffle(false)
+        assertFalse(now.smart || now.shuffle)
+        assertEquals(new, now.current?.videoId)
+        assertEquals(listOf(before, new, "x"), ids.subList(now.index - 1, now.index + 2))
+        assertEquals(22, ids.size); checkNext()
+        player.setShuffle(true); player.setShuffle(false)
+        assertEquals(22, ids.toSet().size)
+    }
+
+    @Test fun smartShuffleComesBackAfterARestart() {
+        val storage = MemoryStorage()
+        var order = emptyList<String>()
+        world(storage = storage) {
+            music.onRadio = { seed -> (1..25).map { by("New $it", "$seed-$it") } }
+            player.play(twenty()); player.setSmartShuffle(true); order = ids
+        }
+        world(storage = storage) {
+            assertEquals(order, ids); assertTrue(now.smart && now.shuffle); assertTrue(fresh.isNotEmpty())
+            player.setShuffle(false)
+            assertEquals(twenty().map { it.videoId }, ids)
+        }
+    }
+
+    @Test fun aLongListIsPutInOrderBehindTheScenes() = world {
+        val all = (1..2_000).map { by("Artist ${it % 60}", "s$it") }
+        repeat(8) {
+            player.play(all)
+            val took = listOf({ player.setSmartShuffle(false) }, { player.setSmartShuffle(true) }, { player.setShuffle(false) }).map { kotlin.time.measureTime { it() }.inWholeMicroseconds / 1000f }
+            if (it == 7) { println("PROBE 2000 songs: shuffle, smart and in order took $took ms, sorting included"); assertTrue(took.max() < 150, "$took") }
+        }
+        player.setSmartShuffle(false)
+        player.play(all.take(1_000), shuffle = true)
+        player.extend(all.drop(1_000))
+        assertEquals(all.map { it.videoId }.toSet(), ids.toSet()); assertEquals(2_000, ids.size)
+        now.queue.drop(1).zipWithNext { a, b -> assertNotEquals(a.artist, b.artist) }
+        checkNext()
+        player.setShuffle(false)
+        assertEquals(all.map { it.videoId }, ids)
     }
 
     @Test fun lateSongsJoinTheShuffle() = world {
@@ -553,7 +710,7 @@ class TidePlayerControllerTest {
                 1 -> player.addToQueue(tracks("q$step"))
                 2, 3 -> if (size > 3) player.removeAt(dice.nextInt(size))
                 4 -> player.move(dice.nextInt(size), dice.nextInt(size))
-                5 -> player.setShuffle(dice.nextBoolean())
+                5 -> if (dice.nextBoolean()) player.setShuffle(dice.nextBoolean()) else player.setSmartShuffle(dice.nextBoolean())
                 6 -> player.setRepeat(RepeatMode.entries[dice.nextInt(3)])
                 7 -> player.jumpTo(dice.nextInt(size))
                 8 -> player.next()

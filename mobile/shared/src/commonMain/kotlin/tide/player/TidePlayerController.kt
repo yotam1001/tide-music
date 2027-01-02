@@ -2,8 +2,10 @@ package tide.player
 
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -12,9 +14,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tide.SettingsStore
 import tide.data.MusicError
 import tide.data.MusicService
+import tide.data.key
+import tide.data.lead
+import tide.data.without
 import tide.model.Track
 
 /**
@@ -40,13 +46,17 @@ class TidePlayerController(
     private val random: Random = Random.Default,
     online: Flow<Boolean> = emptyFlow(),
     private val mayResume: () -> Boolean = { true },
+    /** When songs of the last week were heard, by video id and by [songKey]; see [heardLately]. */
+    private val lately: () -> Map<String, Long> = { emptyMap() },
+    /** Where long lists are put in order. */
+    private val worker: CoroutineDispatcher = Dispatchers.Default,
 ) : PlayerController {
     /** A place in the queue. The same song can hold several. */
     private class Entry(val id: Long, val track: Track)
 
     private var nextId = 0L
     private var queue = emptyList<Entry>()
-    /** The order before shuffling; null while not shuffled. */
+    /** The order before shuffling; null while not shuffled. Never holds what Smart shuffle mixed in, unless it was playing when that ended. */
     private var unshuffled: List<Entry>? = null
     private var index = -1
     private var repeat = RepeatMode.Off
@@ -77,6 +87,27 @@ class TidePlayerController(
     /** Songs played or offered since the app started, so Autoplay does not circle back. */
     private val heard = LinkedHashSet<String>()
 
+    /** A long list was only shuffled roughly, and its real order is still to come. */
+    private var rough = false
+    private var orderJob: Job? = null
+
+    private var smart = false
+    /** New songs waiting for a place in the queue. */
+    private val ideas = ArrayList<Track>()
+    private var ideasJob: Job? = null
+    /** When radios were asked for them, within the last hour. */
+    private val askedAt = ArrayDeque<Long>()
+    private var askAgainAt = 0L
+    /** The last radios couldn't be reached. */
+    private var cutOffFromIdeas = false
+    private val askedAbout = HashSet<String>()
+    /** Places after which a new song was taken out by hand. Another doesn't take its place. */
+    private val declinedAfter = HashSet<Long>()
+    /** New songs that have played, so that a repeated queue brings others. */
+    private val sounded = HashSet<Long>()
+    /** The listener's list when [ideas] were last compared with it. */
+    private var compared: List<Entry>? = null
+
     private var sleepJob: Job? = null
     private var sleepAt: Long? = null
     private var sleepAfterTrack = false
@@ -102,7 +133,7 @@ class TidePlayerController(
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.events.collect(::onEvent) }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect(::onEngine) }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { online.collect { connected = it; if (it) onConnection() } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { online.collect { connected = it; if (it) { onConnection(); ideasAgain() } } }
     }
 
     // Queue
@@ -110,11 +141,12 @@ class TidePlayerController(
     override fun play(tracks: List<Track>, startIndex: Int, contextTitle: String, playlistId: String?, shuffle: Boolean) {
         if (tracks.isEmpty()) return
         newQueue(contextTitle, playlistId)
-        queue = tracks.map(::entry)
+        queue = tracks.map { entry(it.mine()) }
         index = startIndex.coerceIn(queue.indices)
         if (shuffle) {
             if (startIndex <= 0) index = random.nextInt(queue.size)
             shuffleAroundCurrent()
+            smart = settings.settings.value.smartShuffle
         }
         load(index)
         commit()
@@ -124,7 +156,7 @@ class TidePlayerController(
         val playing = current?.takeIf { it.track.videoId == seed.videoId && parkedAt == null && !waiting }
         newQueue("${seed.title} radio", null)
         radioSeed = seed
-        queue = listOf(playing ?: entry(seed.copy(recommended = false)))
+        queue = listOf(playing?.let { Entry(it.id, it.track.mine()) } ?: entry(seed.mine()))
         index = 0
         if (playing == null) load(0) else if (!engine.state.value.playing) engine.play()
         commit()
@@ -141,12 +173,13 @@ class TidePlayerController(
     override fun extend(tracks: List<Track>) {
         val order = unshuffled ?: return addToQueue(tracks)
         if (tracks.isEmpty()) return
-        val added = tracks.map { entry(it.copy(recommended = false)) }
+        val added = tracks.map { entry(it.mine()) }
+        shelveIdeas()
         unshuffled = order.inserted(order.indexOfLast { !it.track.recommended } + 1, added)
         val end = maxOf(queue.indexOfLast { !it.track.recommended }, index) + 1
         // Songs already coming up keep their order, so what the engine has prepared stays next.
         val kept = minOf(index + 2, end)
-        queue = queue.subList(0, kept) + (queue.subList(kept, end) + added).shuffled(random) + queue.subList(end, queue.size)
+        queue = queue.subList(0, kept) + mixed(queue.subList(kept, end) + added, queue.subList(0, kept)) + queue.subList(end, queue.size)
         if (waiting) advance(index + 1)
         commit()
     }
@@ -154,10 +187,10 @@ class TidePlayerController(
     private fun insert(tracks: List<Track>, at: (List<Entry>) -> Int) {
         if (tracks.isEmpty()) return
         if (queue.isEmpty()) return play(tracks)
-        val added = tracks.map { entry(it.copy(recommended = false)) }
+        val added = tracks.map { entry(it.mine()) }
         val spot = at(queue)
         unshuffled = unshuffled?.let { list ->
-            val home = if (spot == index + 1) list.indexOf(current) + 1 else at(list)
+            val home = if (spot == index + 1) homeOfCurrent(list) else at(list)
             list.inserted(home, added)
         }
         queue = queue.inserted(spot, added)
@@ -184,6 +217,7 @@ class TidePlayerController(
         val gone = queue.getOrNull(index) ?: return
         val wasCurrent = index == this.index
         val shouldPlay = view().playing
+        if (gone.track.suggested && index > 0) declinedAfter += queue[index - 1].id
         drop(setOf(gone))
         when {
             !wasCurrent -> Unit
@@ -226,12 +260,53 @@ class TidePlayerController(
     override fun setShuffle(on: Boolean) {
         if (on == (unshuffled != null)) return
         val playing = current
-        if (on) shuffleAroundCurrent() else {
-            queue = unshuffled.orEmpty()
+        if (on) { shuffleAroundCurrent(); smart = settings.settings.value.smartShuffle } else {
+            forgetIdeas()
+            val order = unshuffled.orEmpty()
+            // A new song that is playing may finish, after the song it was heard behind.
+            queue = if (playing == null || playing in order) order else order.inserted(homeOfCurrent(order), listOf(playing))
             unshuffled = null
             index = queue.indexOf(playing)
+            orderJob?.cancel(); orderJob = null
+            rough = false
         }
         commit()
+    }
+
+    override fun setSmartShuffle(on: Boolean) {
+        if (current == null) return
+        if (settings.settings.value.smartShuffle != on) settings.update { it.copy(smartShuffle = on) }
+        if (unshuffled != null && on == smart) return
+        if (unshuffled == null) shuffleAroundCurrent()
+        if (on) smart = true else forgetIdeas()
+        commit()
+    }
+
+    override fun keepSuggestion(index: Int, keep: Boolean) {
+        if (!keep) {
+            val mine = queue.getOrNull(index)?.takeIf { smart && !it.track.suggested && !it.track.recommended } ?: return
+            val idea = Entry(mine.id, mine.track.copy(suggested = true))
+            queue = queue.map { if (it === mine) idea else it }
+            unshuffled = unshuffled?.filter { it !== mine }
+            if (prepared === mine) prepared = idea
+            return commit()
+        }
+        val idea = queue.getOrNull(index)?.takeIf { it.track.suggested } ?: return
+        val mine = Entry(idea.id, idea.track.mine())
+        queue = queue.map { if (it === idea) mine else it }
+        unshuffled = unshuffled?.let { list ->
+            if (idea in list) list.map { if (it === idea) mine else it } else list.inserted(list.indexOfLast { !it.track.recommended } + 1, listOf(mine))
+        }
+        if (prepared === idea) prepared = mine
+        commit()
+    }
+
+    private fun Track.mine() = if (recommended || suggested) copy(recommended = false, suggested = false) else this
+
+    /** Where in [list] something belongs that comes after the playing song, which itself may be new to the list. */
+    private fun homeOfCurrent(list: List<Entry>): Int {
+        for (i in index downTo 0) list.indexOf(queue[i]).let { if (it >= 0) return it + 1 }
+        return 0
     }
 
     /** The playing song first, then the listener's songs, then Autoplay's. */
@@ -239,8 +314,174 @@ class TidePlayerController(
         val playing = current
         unshuffled = queue
         val (offered, chosen) = queue.filter { it !== playing }.partition { it.track.recommended }
-        queue = listOfNotNull(playing) + chosen.shuffled(random) + offered.shuffled(random)
+        val own = listOfNotNull(playing).let { it + mixed(chosen, it) }
+        queue = own + mixed(offered, own)
         if (playing != null) index = 0
+    }
+
+    /** [list] in an order to be heard in after [before]. A long one is only shuffled for now, and [arrange] does the rest. */
+    private fun mixed(list: List<Entry>, before: List<Entry>): List<Entry> {
+        if (list.size <= AT_ONCE) return spreadOut(list.map { it.track }, before.takeLast(2).map { it.track }, lately(), clock(), random).map(list::get)
+        rough = true
+        val heard = lately()
+        val last = before.lastOrNull()?.track?.lead()?.key
+        val plain = list.shuffled(random)
+        // The first one stays, since the engine gets it ready at once.
+        val first = plain.firstOrNull { it.track.lead().key != last && it.track.videoId !in heard } ?: plain.first()
+        return listOf(first) + plain.filter { it !== first }
+    }
+
+    /** Puts a long list in its real order away from the main thread. What plays and what follows stay. */
+    private fun arrange() {
+        orderJob?.cancel()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            while (unshuffled != null) {
+                val seen = queue
+                val from = minOf(index + 2, seen.size)
+                val end = maxOf(seen.indexOfLast { !it.track.recommended } + 1, from)
+                val coming = seen.subList(from, end)
+                val before = seen.subList(maxOf(from - 2, 0), from).map { it.track }
+                val heard = lately(); val now = clock(); val seed = random.nextInt()
+                val order = withContext(worker) { spreadOut(coming.map { it.track }, before, heard, now, Random(seed)) }
+                // Something changed meanwhile, so once more.
+                if (queue !== seen || minOf(index + 2, seen.size) != from) continue
+                queue = seen.subList(0, from) + order.map(coming::get) + seen.subList(end, seen.size)
+                break
+            }
+            orderJob = null
+            commit()
+        }
+        orderJob = job
+        job.start()
+    }
+
+    // Smart shuffle
+
+    /** Takes the coming new songs out of the queue, to be placed again. */
+    private fun shelveIdeas() {
+        val coming = queue.drop(index + 2).filter { it.track.suggested }
+        if (coming.isEmpty()) return
+        ideas.addAll(0, coming.map { it.track })
+        drop(coming.toSet())
+    }
+
+    /** Ends Smart shuffle. Only a new song that is playing stays. */
+    private fun forgetIdeas() {
+        smart = false
+        cutOffFromIdeas = false
+        ideasJob?.cancel(); ideasJob = null
+        ideas.clear(); askedAbout.clear(); declinedAfter.clear(); sounded.clear()
+        compared = null
+        val gone = queue.filter { it.track.suggested && it !== current }
+        if (gone.isNotEmpty()) drop(gone.toSet())
+    }
+
+    private fun isMine(track: Track): Boolean {
+        val artist = track.lead().key
+        return unshuffled.orEmpty().any { !it.track.suggested && (it.track.videoId == track.videoId || it.track.lead().key == artist && it.track.songKey == track.songKey) }
+    }
+
+    /** Gives the new songs their places: one after every four or five of the listener's, a few ahead, never right behind what plays. */
+    private fun weave() {
+        if (!smart || rough || orderJob != null || index < 0) return
+        // A new round of a repeated queue.
+        if (index == 0 && repeat == RepeatMode.All) queue.filter { it.id in sounded && it !== current }.let { if (it.isNotEmpty()) drop(it.toSet()) }
+        if (compared !== unshuffled) {
+            // The rest of a long playlist may bring a song that was new until now.
+            compared = unshuffled
+            ideas.removeAll(::isMine)
+            queue.filterIndexed { i, it -> i > index && it.track.suggested && isMine(it.track) }.let { if (it.isNotEmpty()) drop(it.toSet()) }
+        }
+        var since = 0
+        for (i in index downTo 0) { if (queue[i].track.suggested || queue[i].id in declinedAfter) break; since++ }
+        val line = ArrayList(queue)
+        val placed = ArrayList<String>()
+        var at = index + 1
+        var ahead = 0
+        while (at < line.size && ahead < IDEAS_WITHIN && !line[at].track.recommended) {
+            val before = line[at - 1]
+            val here = line[at]
+            if (here.track.suggested) since = 0 else {
+                if (at > index + 1 && since >= 4 + before.id % 2) fitting(before.track, here.track)?.let {
+                    line.add(at++, entry(it))
+                    placed += it.videoId
+                    since = 0
+                }
+                since = if (here.id in declinedAfter) 0 else since + 1
+                ahead++
+            }
+            at++
+        }
+        if (placed.isEmpty()) return
+        queue = line
+        settings.update { it.copy(suggestedSongs = (it.suggestedSongs - placed.toSet() + placed).takeLast(IDEAS_KEPT)) }
+    }
+
+    /** A new song to stand between these two, by none of their artists. */
+    private fun fitting(before: Track, after: Track): Track? {
+        val near = (before.artists + before.lead() + after.artists + after.lead()).mapTo(HashSet()) { it.key }
+        val blocked = settings.settings.value.blockedArtists
+        ideas.removeAll { listOf(it).without(blocked).isEmpty() }
+        val at = ideas.indexOfFirst { idea -> idea.lead().key !in near && idea.artists.none { it.key in near } }
+        return if (at < 0) null else ideas.removeAt(at)
+    }
+
+    /**
+     * Asks the radios of two of the listener's songs for new ones, when those at hand run out: about once in two
+     * hours of music. Without an answer it stays a plain shuffle, and a later song asks again.
+     */
+    private fun fetchIdeas() {
+        if (!smart || ideasJob != null || ideas.size >= IDEAS_LOW || rough || orderJob != null) return
+        val now = clock()
+        while (askedAt.isNotEmpty() && now - askedAt.first() !in 0 until HOUR_MS) askedAt.removeFirst()
+        if (now < askAgainAt || askedAt.size >= ASK_AN_HOUR) return
+        val coming = queue.drop(index).takeWhile { !it.track.recommended }.filter { !it.track.suggested }.map { it.track }
+        // Too short for a single one to find a place.
+        if (coming.size < 5) return
+        val near = coming.take(25).filter { it.videoId !in askedAbout }.ifEmpty { askedAbout.clear(); coming.take(25) }
+        val seeds = near.shuffled(random).distinctBy { it.lead().key }.take(minOf(2, ASK_AN_HOUR - askedAt.size))
+        val asked = generation
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var unreachable = false
+            val found = seeds.map { seed ->
+                askedAt.addLast(clock())
+                askedAbout += seed.videoId
+                try { music.radio(seed.videoId) } catch (stop: CancellationException) { throw stop } catch (error: Exception) { if (error is MusicError.Offline) unreachable = true; emptyList() }
+            }
+            val mine = unshuffled.orEmpty().map { it.track }
+            val known = heard + settings.settings.value.suggestedSongs + ideas.map { it.videoId } + queue.map { it.track.videoId }
+            val recent = lately()
+            val fresh = withContext(worker) {
+                val keys = mine.mapTo(HashSet()) { it.songKey }
+                found.map { songs -> songs.filter { song -> song.videoId !in known && song.videoId !in recent && song.songKey.let { it !in recent && keys.add(it) } } }
+            }
+            if (asked != generation || !smart) return@launch
+            // Some of those nearest to the song rather than always the first ones, and from both radios in turn.
+            val picks = fresh.map { songs -> songs.take(15).shuffled(random).distinctBy { it.lead().key }.take(IDEAS_EACH) }
+            for (i in 0 until IDEAS_EACH) picks.forEach { songs -> songs.getOrNull(i)?.let { ideas += it.copy(recommended = false, suggested = true, setVideoId = null) } }
+            cutOffFromIdeas = unreachable && picks.all { it.isEmpty() }
+            if (picks.all { it.isEmpty() }) askAgainAt = clock() + ASK_AGAIN_MS
+            compared = null
+            ideasJob = null
+            commit()
+        }
+        ideasJob = job
+        job.start()
+        if (ideasJob != null) publish()
+    }
+
+    /** The connection is back, so what it kept from being found is looked for at once. */
+    private fun ideasAgain() {
+        if (!smart || !cutOffFromIdeas) return
+        askAgainAt = 0
+        fetchIdeas()
+    }
+
+    private fun newSongs() = when {
+        !smart || ideas.isNotEmpty() || (index + 1 until queue.size).any { queue[it].track.suggested } -> NewSongs.Ready
+        ideasJob != null || orderJob != null -> NewSongs.Looking
+        cutOffFromIdeas -> NewSongs.Offline
+        else -> NewSongs.Ready
     }
 
     override fun setRepeat(mode: RepeatMode) {
@@ -503,7 +744,7 @@ class TidePlayerController(
         parkedAt = null
         stayStopped()
         startedAt = fromMs
-        current?.let { remember(it.track.videoId) }
+        current?.let { remember(it.track.videoId); if (it.track.suggested) sounded += it.id }
     }
 
     private fun park(atMs: Long) {
@@ -551,7 +792,7 @@ class TidePlayerController(
                 val seed = radioSeed
                 val found = try {
                     if (seed != null) music.radio(seed.videoId) else {
-                        val chosen = queue.lastOrNull { !it.track.recommended } ?: queue.last()
+                        val chosen = queue.lastOrNull { !it.track.recommended && !it.track.suggested } ?: queue.last()
                         // A seed with nothing new left: continue from where the music went.
                         val from = if (attempts == 1) chosen else queue.last()
                         music.autoplay(from.track.videoId, contextPlaylistId, exclusions()).map { it.copy(recommended = true) }
@@ -618,6 +859,9 @@ class TidePlayerController(
         clearTrouble()
         sleepAfterTrack = false
         unshuffled = null
+        forgetIdeas()
+        orderJob?.cancel(); orderJob = null
+        rough = false
         contextTitle = title
         contextPlaylistId = playlistId
     }
@@ -638,10 +882,13 @@ class TidePlayerController(
     }
 
     private fun commit() {
+        weave()
         engineNext()
         fetchMore()
         publish()
         save()
+        if (rough) { rough = false; arrange() }
+        fetchIdeas()
     }
 
     /** What the listener should see; the engine may still be on the song before. */
@@ -673,6 +920,8 @@ class TidePlayerController(
             index = index,
             engine = view(),
             shuffle = unshuffled != null,
+            smart = smart,
+            newSongs = newSongs(),
             repeat = repeat,
             autoplay = autoplay,
             contextTitle = contextTitle,
@@ -685,11 +934,11 @@ class TidePlayerController(
 
     private fun save() {
         savedAt = clock()
-        val shape = listOf(queue, unshuffled, repeat, contextTitle, contextPlaylistId)
+        val shape = listOf(queue, unshuffled, repeat, contextTitle, contextPlaylistId, smart)
         if (shape != savedQueue) {
             savedQueue = shape
             val places = queue.withIndex().associate { (i, it) -> it.id to i }
-            storage.save(SavedQueue(queue.map { it.track }, unshuffled?.mapNotNull { places[it.id] }, repeat, contextTitle, contextPlaylistId))
+            storage.save(SavedQueue(queue.map { it.track }, unshuffled?.mapNotNull { places[it.id] }, repeat, contextTitle, contextPlaylistId, smart))
         }
         val at = SavedPosition(index, current?.track?.videoId.orEmpty(), position())
         if (at != savedPosition) storage.save(at)
@@ -700,7 +949,12 @@ class TidePlayerController(
         val (saved, at) = storage.load() ?: return
         if (saved.tracks.isEmpty()) return
         queue = saved.tracks.map(::entry)
-        unshuffled = saved.unshuffled?.takeIf { it.sorted() == queue.indices.toList() }?.map(queue::get)
+        // Every song once, except that those mixed in may be missing.
+        unshuffled = saved.unshuffled?.takeIf { order ->
+            val places = order.toSet()
+            places.size == order.size && places.all { it in queue.indices } && queue.indices.all { it in places || queue[it].track.suggested }
+        }?.map(queue::get)
+        smart = saved.smart && unshuffled != null
         repeat = saved.repeat
         contextTitle = saved.contextTitle
         contextPlaylistId = saved.contextPlaylistId
@@ -714,6 +968,17 @@ class TidePlayerController(
 
     private companion object {
         const val RESTART_AFTER_MS = 3_000L
+        /** Lists up to this long are put in order within a frame. */
+        const val AT_ONCE = 300
+        /** New songs are placed among this many of the listener's coming ones. */
+        const val IDEAS_WITHIN = 14
+        const val IDEAS_LOW = 2
+        /** From each radio, so that no song's likes fill the whole queue. */
+        const val IDEAS_EACH = 4
+        const val IDEAS_KEPT = 500
+        const val ASK_AN_HOUR = 6
+        const val ASK_AGAIN_MS = 5 * 60_000L
+        const val HOUR_MS = 3_600_000L
         const val REFILL_AT = 2
         const val MAX_ATTEMPTS = 3
         const val RETRY_MS = 10_000L

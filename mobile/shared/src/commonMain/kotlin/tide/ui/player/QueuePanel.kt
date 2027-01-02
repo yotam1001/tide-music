@@ -19,6 +19,10 @@ import tide.ui.parts.*
 import tide.ui.state.Sheet
 import tide.ui.state.SongOrigin
 import tide.ui.state.uniqueKeys
+import tide.ui.state.newWords
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.unit.IntOffset
 import tide.ui.theme.Icons
 import tide.ui.theme.Tide
 
@@ -40,18 +44,19 @@ fun QueuePanel(modifier: Modifier = Modifier, side: Dp = 20.dp, heading: Boolean
     CompositionLocalProvider(LocalEdges provides LocalEdges.current.copy(side = side)) {
         LazyColumn(modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = 20.dp)) {
             item(key = " head") {
-                Row(Modifier.padding(start = side, end = side - 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column { Row(Modifier.padding(start = side, end = side - 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        if (heading) Words(if (current) "Queue" else "Up next", Tide.type.section, Modifier.semantics { heading() })
+                        if (heading) Words(if (current) "Queue" else "Up next", Tide.type.page, Modifier.semantics { heading() })
                         if (source && state.contextTitle.isNotEmpty()) Words("Playing from ${state.contextTitle}", Tide.type.meta, Modifier.padding(top = 1.dp), c.muted)
                     }
-                    if (!current) { ShuffleButton(); RepeatButton() }
-                    if (coming.isNotEmpty()) TextAction("Clear") { ui.player.clearUpcoming(); ui.say("Queue cleared") }
+                    if (!current) RepeatButton()
+                    if (coming.isNotEmpty()) TextAction("Clear", color = c.text.copy(alpha = .74f)) { ui.player.clearUpcoming(); ui.say("Queue cleared") }
                 }
+                OrderChoice(state, Modifier.padding(start = side, end = side, top = 4.dp, bottom = 8.dp)) }
             }
             if (song != null) item(key = " now") {
                 SongRow(
-                    song, choosable = false, active = true, playing = now.playing, modifier = Modifier.padding(horizontal = side - 12.dp, vertical = 6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(c.selected), side = 12.dp, showTime = true,
+                    song, choosable = false, active = true, playing = now.playing, modifier = Modifier.padding(horizontal = side - 12.dp, vertical = 6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(c.selected), side = 12.dp, showTime = true, mark = song.newWords,
                     onMenu = { ui.sheet = Sheet.Song(song, SongOrigin.Player) },
                 ) { ui.player.togglePlay() }
             }
@@ -60,21 +65,21 @@ fun QueuePanel(modifier: Modifier = Modifier, side: Dp = 20.dp, heading: Boolean
                 val track = coming[source]
                 val key = keys[source]
                 val at = range.first + offset
-                SwipeAway({ ui.player.removeAt(first + source) }, Modifier.then(if (reorder.heldKey == key || !Tide.motion) Modifier else Modifier.animateItem()).lifted(reorder, key)) {
-                    SongRow(
+                val moves = Modifier.semantics {
+                    customActions = listOfNotNull(
+                        if (at > 0) CustomAccessibilityAction("Move up") { ui.player.move(first + source, first + source - 1); true } else null,
+                        if (at < order.lastIndex) CustomAccessibilityAction("Move down") { ui.player.move(first + source, first + source + 1); true } else null,
+                        CustomAccessibilityAction("Remove from queue") { ui.player.removeAt(first + source); true },
+                    )
+                }
+                val menu = { ui.sheet = Sheet.Song(track, SongOrigin.Queue(first + source)) }
+                SwipeAway({ ui.player.removeAt(first + source) }, Modifier.then(if (reorder.heldKey == key || !Tide.motion) Modifier else Modifier.animateItem(placementSpec = spring(.9f, 320f, IntOffset.VisibilityThreshold))).lifted(reorder, key)) {
+                    if (ui.isNew(track, state)) NewSongCard(track, Modifier.padding(horizontal = (side - 8.dp).coerceAtLeast(0.dp), vertical = 6.dp).then(moves), reorder, key, menu) { ui.player.jumpTo(first + source) }
+                    else SongRow(
                         track, choosable = false, active = false, playing = false,
-                        modifier = Modifier.background(if (reorder.heldKey == key) c.raised else androidx.compose.ui.graphics.Color.Transparent).semantics {
-                            customActions = listOfNotNull(
-                                if (at > 0) CustomAccessibilityAction("Move up") { ui.player.move(first + source, first + source - 1); true } else null,
-                                if (at < order.lastIndex) CustomAccessibilityAction("Move down") { ui.player.move(first + source, first + source + 1); true } else null,
-                                CustomAccessibilityAction("Remove from queue") { ui.player.removeAt(first + source); true },
-                            )
-                        },
-                        onMenu = { ui.sheet = Sheet.Song(track, SongOrigin.Queue(first + source)) },
-                        trailing = {
-                            IconAction(Icons.More, "Options for ${track.title}", tint = c.muted) { ui.sheet = Sheet.Song(track, SongOrigin.Queue(first + source)) }
-                            DragHandle(reorder, key, track.title)
-                        },
+                        modifier = Modifier.background(if (reorder.heldKey == key) c.raised else androidx.compose.ui.graphics.Color.Transparent).then(moves),
+                        onMenu = menu, title = Tide.type.strong.copy(fontSize = Tide.type.row.fontSize, lineHeight = Tide.type.row.lineHeight), corner = 11.dp,
+                        trailing = { DragHandle(reorder, key, track.title) },
                     ) { ui.player.jumpTo(first + source) }
                 }
             }

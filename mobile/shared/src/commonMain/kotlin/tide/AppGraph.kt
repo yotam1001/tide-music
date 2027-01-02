@@ -47,6 +47,10 @@ data class Settings(
     val searchHistory: List<String> = emptyList(),
     /** What the listener pinned to Home, by account: another account can't open this one's playlists. */
     val pins: Map<String, List<Card>> = emptyMap(),
+    /** What Shuffle was the last time: with new songs or without. The next one starts the same way. */
+    val smartShuffle: Boolean = false,
+    /** Songs that Smart shuffle has offered, newest last. None of them is offered again while it stands here. */
+    val suggestedSongs: List<String> = emptyList(),
     /** Artists that radio and Autoplay leave out. What the listener chooses still plays. */
     val blockedArtists: List<ArtistRef> = emptyList(),
     /** Asks GitHub once a day whether there is a newer Tide. */

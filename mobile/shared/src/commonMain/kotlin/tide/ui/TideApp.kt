@@ -470,6 +470,7 @@ private fun Toast(ui: TideUi, modifier: Modifier) {
             Row(Modifier.padding(horizontal = 12.dp).widthIn(max = 460.dp).clip(RoundedCornerShape(14.dp)).background(ground).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 18.dp, end = if (it.action != null) 6.dp else 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Words(it.text, Tide.type.label, Modifier.weight(1f, fill = false).padding(vertical = 14.dp), ink, lines = 3)
                 if (it.action != null) TextAction(it.action, color = if (c.light) Color(0xFFF0B3A8) else Color(0xFFA32B52)) { ui.message = null; it.run() }
+                if (it.other != null) TextAction(it.other, color = if (c.light) Color(0xFFF0B3A8) else Color(0xFFA32B52)) { ui.message = null; it.runOther() }
             }
         }
     }

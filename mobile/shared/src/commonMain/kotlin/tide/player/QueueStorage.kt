@@ -15,11 +15,12 @@ import tide.model.Track
 @Serializable
 data class SavedQueue(
     val tracks: List<Track>,
-    /** While shuffled: positions in [tracks], in the order before shuffling. */
+    /** While shuffled: positions in [tracks], in the order before shuffling. Without those that Smart shuffle mixed in. */
     val unshuffled: List<Int>? = null,
     val repeat: RepeatMode = RepeatMode.Off,
     val contextTitle: String = "",
     val contextPlaylistId: String? = null,
+    val smart: Boolean = false,
 )
 
 /** Kept apart from the queue because it changes every few seconds. */

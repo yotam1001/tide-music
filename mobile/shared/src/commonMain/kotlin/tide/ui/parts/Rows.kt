@@ -1,5 +1,6 @@
 package tide.ui.parts
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tide.model.Card
@@ -71,7 +73,10 @@ fun LevelBars(moving: Boolean, side: Dp, ink: Color, modifier: Modifier = Modifi
 @Composable
 fun SongRow(
     track: Track, active: Boolean, playing: Boolean, modifier: Modifier = Modifier, number: Int? = null, showTime: Boolean = false, downloaded: Boolean = false,
-    side: Dp = LocalEdges.current.side, detail: String = track.artist, trailing: (@Composable RowScope.() -> Unit)? = null,
+    side: Dp = LocalEdges.current.side, detail: String = track.artist,
+    /** Something about the song that stands in the accent before [detail]. */
+    mark: String? = null,
+    title: TextStyle = Tide.type.row, corner: Dp = 5.dp, trailing: (@Composable RowScope.() -> Unit)? = null,
     /** False where a row is not one of many to choose from, such as the queue. */
     choosable: Boolean = true,
     /** False inside something that is itself swiped sideways. */
@@ -98,19 +103,20 @@ fun SongRow(
             Box(Modifier.width(30.dp), Alignment.CenterStart) { if (active) LevelBars(playing, 18.dp, c.accentInk) else Words("$number", Tide.type.time, color = c.muted) }
         } else {
             Box {
-                TrackArt(track, 48.dp)
-                if (active) Box(Modifier.size(48.dp).clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = .55f)), Alignment.Center) { LevelBars(playing, 20.dp, Color.White) }
+                TrackArt(track, 48.dp, corner = corner)
+                if (active) Box(Modifier.size(48.dp).clip(RoundedCornerShape(corner)).background(Color.Black.copy(alpha = .55f)), Alignment.Center) { LevelBars(playing, 20.dp, Color.White) }
             }
             Spacer(Modifier.width(13.dp))
         }
         Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
             val badges = track.explicit || downloaded
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Words(track.title, Tide.type.row, Modifier.weight(1f, fill = false), if (active) c.accentInk else c.text)
+                Words(track.title, title, Modifier.weight(1f, fill = false), if (active) c.accentInk else c.text)
                 if (detail.isEmpty() && badges) { Spacer(Modifier.width(8.dp)); Badges(track, downloaded) }
             }
             if (detail.isNotEmpty()) Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (badges) { Badges(track, downloaded); Spacer(Modifier.width(6.dp)) }
+                if (mark != null) { Words(mark, Tide.type.meta, color = c.accentInk); Words("  ·  ", Tide.type.meta, Modifier.clearAndSetSemantics { }, c.muted) }
                 Words(detail, Tide.type.meta, color = c.muted)
             }
         }

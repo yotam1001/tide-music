@@ -41,7 +41,10 @@ sealed interface Route {
 /** What covers the screen from the bottom, one at a time. */
 sealed interface Sheet {
     data class Song(val track: Track, val from: SongOrigin = SongOrigin.Elsewhere) : Sheet
-    data class AddToPlaylist(val tracks: List<Track>) : Sheet
+    /** [instead] is where a song was just kept, which another place then replaces. */
+    data class AddToPlaylist(val tracks: List<Track>, val instead: Card? = null) : Sheet
+    /** [start] begins the music, after the kind of shuffle has been chosen. */
+    data class HowToShuffle(val start: () -> Unit) : Sheet
     data class NewPlaylist(val tracks: List<Track> = emptyList()) : Sheet
     data class PlaylistMenu(val card: Card) : Sheet
     data class Rename(val card: Card) : Sheet

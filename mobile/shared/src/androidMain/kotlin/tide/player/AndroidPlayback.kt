@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -55,6 +56,7 @@ class AndroidPlayback(
     lyrics: LyricsStore,
     private val scope: CoroutineScope = MainScope(),
     val ratings: Ratings = Ratings(),
+    lately: StateFlow<Map<String, Long>> = MutableStateFlow(emptyMap()),
 ) {
     private val app = context.applicationContext
     private val store = AudioStore(app, resolver) { settings.settings.value.cacheLimitMb * 1024L * 1024 }
@@ -64,7 +66,7 @@ class AndroidPlayback(
     private val queue = TidePlayerController(
         engine, music, settings, FileQueueStorage(FileSystem.SYSTEM, app.filesDir.toOkioPath() / "player", scope), scope, System::currentTimeMillis,
         // What another app plays by then is not to be cut off.
-        online = connection(app), mayResume = { !audio.isMusicActive },
+        online = connection(app), mayResume = { !audio.isMusicActive }, lately = lately::value,
     )
     val jams = JamController(jamHttp, queue, engine, scope, session)
     /** What the interface, notification, widget and car all use. In a Jam it shows the shared queue. */
