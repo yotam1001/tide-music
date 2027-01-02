@@ -90,7 +90,7 @@ private fun rememberFaces(tide: YourTide?): Map<String, String> {
 
 /** Which first screen and which chart to draw. Only until one of each is chosen. */
 internal enum class TideFace { Number, Pictures }
-internal val LocalTideFace = staticCompositionLocalOf { TideFace.Number }
+internal val LocalTideFace = staticCompositionLocalOf { TideFace.Pictures }
 internal val LocalChartLook = staticCompositionLocalOf { ChartLook.Swell }
 
 /** What was listened to lately, counted on this phone. The page wears the colours of the song played most. */
