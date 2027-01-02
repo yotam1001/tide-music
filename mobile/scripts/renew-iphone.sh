@@ -312,32 +312,25 @@ build() {
 
 # Whether Tide on the iPhone is closed or doing nothing. Returns 1 while it is busy, and 2 when that can't be told.
 idle() {
-  local id before after
+  local id used try
   xcrun devicectl device info processes --device "$device" --timeout 60 >"$work/running" 2>/dev/null && [ -s "$work/running" ] || return 2
   id=$(awk '/\/Tide\.app\/Tide/ {print $1; exit}' "$work/running")
   [ -n "$id" ] || return 0
-  # Looking wakes even a sleeping app a little, so what counts is the minute between two looks. Asleep, Tide uses less
-  # than 1 ms of it; playing with the screen locked it uses several hundred.
-  before=$(used "$id" -1) || return 2
-  sleep 60
-  after=$(used "$id" 0) || return 2
-  [ "$after" -ge "$before" ] && [ $((after - before)) -lt 30000000 ]
-}
-
-# Nanoseconds of processor time that process $1 has used: the first (0) or last (-1) reading of a short look.
-used() {
-  local try
   # Over Wi-Fi a locked iPhone often doesn't answer the first time.
-  for try in 1 2 3 4 5; do look "$1" "$2" "$try" && return; sleep 5; done
-  return 1
+  for try in 1 2 3 4 5; do used=$(look "$id" "$try") && break; used=; sleep 5; done
+  [ -n "$used" ] || return 2
+  # Being watched wakes even a sleeping app a little: about 35 ms of this. Playing with the screen locked uses several hundred.
+  [ "$used" -ge 0 ] && [ "$used" -lt 80000000 ]
 }
 
+# Nanoseconds of processor time process $1 uses during most of a minute. One recording, since a locked iPhone that
+# answered once is often asleep again when it is asked a second time.
 look() {
-  local trace="$work/use-$(date +%s)-$3.trace"
-  perl -e 'alarm shift; exec @ARGV' 120 xcrun xctrace record --template "Activity Monitor" --device "$device" --attach "$1" \
-    --time-limit 5s --output "$trace" >/dev/null 2>&1
+  local trace="$work/use-$2.trace"
+  perl -e 'alarm shift; exec @ARGV' 180 xcrun xctrace record --template "Activity Monitor" --device "$device" --attach "$1" \
+    --time-limit 60s --output "$trace" >/dev/null 2>&1
   xcrun xctrace export --input "$trace" --xpath '/trace-toc/run/data/table[@schema="sysmon-process"]' >"$work/use.xml" 2>/dev/null
-  xcrun python3 - "$work/use.xml" "$1" "$2" <<'END' 2>/dev/null
+  xcrun python3 - "$work/use.xml" "$1" <<'END' 2>/dev/null
 import sys, xml.etree.ElementTree as tree
 root = tree.parse(sys.argv[1]).getroot()
 ids = {e.get("id"): e for e in root.iter() if e.get("id")}
@@ -347,8 +340,9 @@ for row in root.iter("row"):
     cell = dict(zip(names, (ids[e.get("ref")] if e.get("ref") else e for e in row)))
     if "(%s)" % sys.argv[2] in (cell["process"].get("fmt") or ""):
         seen.append(sum(int(cell[n].text) for n in ("cpu-total-user", "cpu-total-system")))
-# Nothing readable proves nothing.
-print(seen[int(sys.argv[3])])
+# One reading a second. Too few prove nothing, and the first ones are the start of the recording itself.
+if len(seen) < 50: sys.exit(1)
+print(seen[-1] - seen[5])
 END
 }
 
