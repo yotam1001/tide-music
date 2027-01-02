@@ -310,27 +310,45 @@ build() {
   return 1
 }
 
-# Whether Tide on the iPhone is closed or doing nothing: music takes processor time in any 15 seconds.
+# Whether Tide on the iPhone is closed or doing nothing. Returns 1 while it is busy, and 2 when that can't be told.
 idle() {
-  local id
-  xcrun devicectl device info processes --device "$device" --timeout 60 >"$work/running" 2>/dev/null && [ -s "$work/running" ] || return 1
+  local id before after
+  xcrun devicectl device info processes --device "$device" --timeout 60 >"$work/running" 2>/dev/null && [ -s "$work/running" ] || return 2
   id=$(awk '/\/Tide\.app\/Tide/ {print $1; exit}' "$work/running")
   [ -n "$id" ] || return 0
-  perl -e 'alarm shift; exec @ARGV' 180 xcrun xctrace record --template "Activity Monitor" --device "$device" --attach "$id" \
-    --time-limit 15s --output "$work/use.trace" >/dev/null 2>&1
-  xcrun xctrace export --input "$work/use.trace" --xpath '/trace-toc/run/data/table[@schema="sysmon-process"]' >"$work/use.xml" 2>/dev/null
-  xcrun python3 - "$work/use.xml" "$id" <<'END' 2>/dev/null
+  # Looking wakes even a sleeping app a little, so what counts is the minute between two looks. Asleep, Tide uses less
+  # than 1 ms of it; playing with the screen locked it uses several hundred.
+  before=$(used "$id" -1) || return 2
+  sleep 60
+  after=$(used "$id" 0) || return 2
+  [ "$after" -ge "$before" ] && [ $((after - before)) -lt 30000000 ]
+}
+
+# Nanoseconds of processor time that process $1 has used: the first (0) or last (-1) reading of a short look.
+used() {
+  local try
+  # Over Wi-Fi a locked iPhone often doesn't answer the first time.
+  for try in 1 2 3 4 5; do look "$1" "$2" "$try" && return; sleep 5; done
+  return 1
+}
+
+look() {
+  local trace="$work/use-$(date +%s)-$3.trace"
+  perl -e 'alarm shift; exec @ARGV' 120 xcrun xctrace record --template "Activity Monitor" --device "$device" --attach "$1" \
+    --time-limit 5s --output "$trace" >/dev/null 2>&1
+  xcrun xctrace export --input "$trace" --xpath '/trace-toc/run/data/table[@schema="sysmon-process"]' >"$work/use.xml" 2>/dev/null
+  xcrun python3 - "$work/use.xml" "$1" "$2" <<'END' 2>/dev/null
 import sys, xml.etree.ElementTree as tree
 root = tree.parse(sys.argv[1]).getroot()
 ids = {e.get("id"): e for e in root.iter() if e.get("id")}
 names = [e.text for e in root.iter("mnemonic")]
-used = []
+seen = []
 for row in root.iter("row"):
     cell = dict(zip(names, (ids[e.get("ref")] if e.get("ref") else e for e in row)))
     if "(%s)" % sys.argv[2] in (cell["process"].get("fmt") or ""):
-        used.append(tuple(cell[n].text for n in ("cpu-total-user", "cpu-total-system")))
-# Too few readings prove nothing.
-sys.exit(0 if len(used) > 8 and len(set(used)) == 1 else 1)
+        seen.append(sum(int(cell[n].text) for n in ("cpu-total-user", "cpu-total-system")))
+# Nothing readable proves nothing.
+print(seen[int(sys.argv[3])])
 END
 }
 
@@ -360,7 +378,11 @@ update() {
     rm -f "$home/waiting"; echo "No newer Tide has passed its checks."; exit 0
   fi
   reach || hold "$(short "$ready") is ready. $why"
-  idle || hold "$(short "$ready") is ready and waits until Tide isn't playing on the iPhone"
+  idle
+  case $? in
+    1) hold "$(short "$ready") is ready and waits until Tide isn't playing on the iPhone" ;;
+    2) hold "$(short "$ready") is ready. The iPhone did not say whether Tide is playing" ;;
+  esac
   app="$work/Tide.app"
   cp -R "$home/ready/Tide.app" "$app" || hold "$(short "$ready") is ready, but could not be copied"
   # A renewal since the build has brought a later profile, which the update must not undo.
