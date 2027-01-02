@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -107,7 +108,7 @@ internal fun BoxScope.RecordCover(track: Track, look: RecordLook, front: Boolean
     val on by remember(look) { derivedStateOf { look.round > 0f } }
     val whole by remember(look) { derivedStateOf { look.round >= 1f } }
     val spin = remember(track.videoId) { Spin() }
-    val hand = remember(track.videoId) { Hand(ui, spin, scope, haptics, track.videoId) }
+    val hand = remember(track.videoId) { Turner(ui, spin, scope, haptics, track.videoId) }
     hand.motion = Tide.motion
     LaunchedEffect(hand, front, whole) { if (!front || !whole) hand.finish() }
     // The player can be closed while a flick still carries on; the song goes to where it had got.
@@ -256,7 +257,7 @@ private fun Shine(look: RecordLook, modifier: Modifier) {
  * A flick carries on, slows down, and then counts as letting go.
  */
 @Stable
-private class Hand(val ui: TideUi, val spin: Spin, val scope: CoroutineScope, val haptics: HapticFeedback, val videoId: String) {
+private class Turner(val ui: TideUi, val spin: Spin, val scope: CoroutineScope, val haptics: HapticFeedback, val videoId: String) {
     var held by mutableStateOf(false); private set
     var motion = true
     private var at = 0.0
@@ -320,7 +321,7 @@ private class Hand(val ui: TideUi, val spin: Spin, val scope: CoroutineScope, va
  * Turns the record with a finger that moves round it. One that moves towards the middle, away from it or on the label
  * is left to the pages, for another song, and to the sheet.
  */
-private fun Modifier.turnedBy(hand: Hand, on: Boolean): Modifier = if (!on) this else pointerInput(hand) {
+private fun Modifier.turnedBy(hand: Turner, on: Boolean): Modifier = if (!on) this else pointerInput(hand) {
     val middle = Offset(size.width / 2f, size.height / 2f)
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)

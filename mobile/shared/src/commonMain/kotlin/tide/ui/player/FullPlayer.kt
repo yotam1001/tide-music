@@ -401,7 +401,7 @@ private fun CardCover(turning: Turning, progress: () -> Float, root: () -> Layou
                     val card = look.round <= 0f
                     shape = RoundedCornerShape(18.dp); clip = card; shadowElevation = if (card) 28.dp.toPx() else 0f
                 }.semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" }) {
-                    RecordCover(track, look, page == state.index, side, side, side, side / 2, 18.dp, { (page - pager.currentPage - pager.currentPageOffsetFraction) * width / side * if (rtl) -1 else 1 }) {
+                    RecordCover(track, look, page == state.index, side, side, side, side / 2, 18.dp, { (page - pager.currentPage - pager.currentPageOffsetFraction) * (width / side) * if (rtl) -1 else 1 }) {
                         ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, side)
                     }
                 }
