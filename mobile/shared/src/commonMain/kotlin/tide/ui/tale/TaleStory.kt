@@ -234,7 +234,7 @@ private val Pairs = listOf(
 /** A cover's colour, made deep enough for white words; without a strong one, the scene's [own]. */
 private fun ground(art: Color?, own: Color): Color {
     // Brown and grey are no colours for a whole screen.
-    fun strong(it: Color) = maxOf(it.red, it.green, it.blue).let { top -> top > 0f && (top - minOf(it.red, it.green, it.blue)) / top > .42f }
+    fun strong(it: Color) = maxOf(it.red, it.green, it.blue).let { top -> top > 0f && (top - minOf(it.red, it.green, it.blue)) / top > .50f }
     var ground = art?.takeIf { !it.plain && strong(it) } ?: own
     // A dull cover's colour is too tired for a whole screen.
     val grey = (ground.red + ground.green + ground.blue) / 3
