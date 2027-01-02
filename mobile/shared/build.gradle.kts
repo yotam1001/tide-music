@@ -52,6 +52,7 @@ kotlin {
             implementation(libs.ktor.okhttp)
             implementation(libs.coroutines.android)
             implementation(libs.activity.compose)
+            implementation(libs.javascriptengine)
             api(libs.media3.exoplayer)
             api(libs.media3.session)
             implementation(libs.media3.datasource)

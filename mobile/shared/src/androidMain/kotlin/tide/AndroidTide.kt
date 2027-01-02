@@ -45,6 +45,7 @@ import tide.player.reportListening
 import tide.player.who
 import tide.secret.KeystoreSecretStore
 import tide.stream.PlayerScriptCache
+import tide.stream.SandboxJsEngine
 import tide.stream.TideStreamResolver
 import tide.stream.WebViewJsEngine
 import tide.ui.parts.installCovers
@@ -62,7 +63,7 @@ class AndroidTide(context: Context) {
     private val session = AccountSession(KeystoreSecretStore(app), http)
     private val settings = androidSettings(app, scope)
     private val resolver = TideStreamResolver(
-        http, session, WebViewJsEngine(app), PlayerScriptCache(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "player-script"),
+        http, session, SandboxJsEngine(app, WebViewJsEngine(app)), PlayerScriptCache(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "player-script"),
         clock = System::currentTimeMillis,
         approach = ::approach,
         // Silent unless asked for with `setprop log.tag.TideTiming DEBUG`. Says what took how long, never about which song.
