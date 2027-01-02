@@ -174,6 +174,50 @@ class IosPlaybackTest {
         } finally { engine.stop(); phone.stop() }
     }
 
+    @Test fun two_quick_seeks_end_at_the_last_one() = quickSeeks(2)
+
+    @Test fun five_quick_seeks_end_at_the_last_one() = quickSeeks(5)
+
+    /** Scrubbing, or tapping one lyric line after another, to places that are still far from loaded. */
+    private fun quickSeeks(count: Int) {
+        val phone = ToneServer(countedTwice(toneFile(240)))
+        phone.delayMs = 300; phone.bytesPerSecond = 120_000
+        resolver.server = phone; resolver.durationMs = 240_000
+        try {
+            engine.load(track("a"))
+            until("sound") { state.playing && !state.buffering && state.positionMs > 300 }
+            var target = 0L
+            repeat(count) { i ->
+                target = 200_000L - i * 35_000
+                engine.seekTo(target)
+                // Long enough for the cancelled one to report, and for the timer to come round.
+                repeat(4) { pump(0.06); assertTrue(state.positionMs in target..target + 1_500, "at ${state.positionMs} after asking for $target") }
+            }
+            val asked = nowMs()
+            until("sound from the last place", 30) {
+                assertTrue(state.positionMs in target..target + 5_000, "at ${state.positionMs} after asking for $target")
+                state.playing && !state.buffering && state.positionMs > target + 300
+            }
+            println("MEASURED $count quick seeks: sound after ${nowMs() - asked} ms")
+            assertEquals(count, engine.seeks, "seeks that cut each other off")
+            assertTrue(events.isEmpty(), "$events")
+        } finally { engine.stop(); phone.stop() }
+    }
+
+    @Test fun a_restored_song_that_fails_is_let_go() {
+        for (place in listOf(3_000L, 0L)) {
+            resolver.expired = Int.MAX_VALUE
+            engine.soon(track("a"), place)
+            assertTrue(engine.preparing)
+            until("the failed song to go") { !engine.preparing }
+            assertTrue(events.isEmpty(), "$events")
+            resolver.expired = 0
+            engine.load(track("a"), place)
+            until("sound") { state.playing && !state.buffering && state.positionMs > place + 300 }
+            engine.stop()
+        }
+    }
+
     @Test fun a_file_without_a_table_is_played_as_it_is() = withDoubledFile(untold) {
         nextSongFollows()
         assertTrue(abs(state.durationMs - TONE_SECONDS * 1000) < 200, "duration ${state.durationMs}")
@@ -214,10 +258,12 @@ class IosPlaybackTest {
         engine.setNext(track("b"))
         until("sound") { !state.buffering && state.playing && state.videoId == "a" && state.positionMs > 4_300 }
         val startedAt = nowMs()
+        val before = state
         val left = state.durationMs - state.positionMs
         until("next song") { state.videoId == "b" && !state.buffering && state.positionMs > 500 }
         val gap = (nowMs() - startedAt) - left - state.positionMs
         println("MEASURED gap between songs: $gap ms (includes up to 250 ms of polling)")
+        println("MEASURED exact gap: ${(state.positionAtEpochMs - state.positionMs) - (before.positionAtEpochMs - before.positionMs + before.durationMs)} ms")
         assertTrue(gap < 400, "gap of $gap ms")
         assertEquals(listOf<EngineEvent>(EngineEvent.AdvancedToNext("b")), events)
 

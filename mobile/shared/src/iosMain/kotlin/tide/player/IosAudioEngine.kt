@@ -34,6 +34,7 @@ import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVAudioTimePitchAlgorithmTimeDomain
+import platform.AVFoundation.allowsExternalPlayback
 import platform.AVFoundation.AVPlayerActionAtItemEndAdvance
 import platform.AVFoundation.AVPlayerActionAtItemEndPause
 import platform.AVFoundation.AVPlayerItem
@@ -112,6 +113,8 @@ class IosAudioEngine(
         /** Where to continue once the item can seek. Shown as the position until then. */
         var seekTarget: Long? = null
         var seeking = false
+        /** How many were asked for. Only the latest one's answer counts. */
+        var seeks = 0
         var missedSeeks = 0
         /** The one fresh address was used; earned back by playing on past [trustedAt]. */
         var refreshed = false
@@ -242,7 +245,12 @@ class IosAudioEngine(
         open(song)
         scope.launch {
             // What comes after the place it was left at has to be fetched, not the beginning.
-            while (song === waiting && song.seekTarget != null && !song.seeking) { if (song.ready) seek(song) else delay(100) }
+            while (song === waiting && !song.ready) {
+                // Nothing would wake it again. Play then starts over, with a new address if need be.
+                if (song.item?.status == AVPlayerItemStatusFailed) return@launch clearWaiting()
+                delay(100)
+            }
+            if (song === waiting && song.seekTarget != null && !song.seeking) seek(song)
         }
     }
 
@@ -274,6 +282,7 @@ class IosAudioEngine(
         endFade()
         song.ended = false
         song.seekTarget = ms.coerceIn(0, song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        song.missedSeeks = 0
         if (song.ready) seek(song)
         keepTicking()
         publish()
@@ -336,6 +345,12 @@ class IosAudioEngine(
     /** Volumes of the players in use, current song first. For tests. */
     internal fun volumes(): List<Float> = listOfNotNull(current?.player?.volume, leaving?.player?.volume)
 
+    /** How often the current song's player was asked to seek. For tests. */
+    internal val seeks get() = current?.seeks ?: 0
+
+    /** A song is being made ready for after the app opened. For tests. */
+    internal val preparing get() = waiting != null
+
     // Opening songs
 
     private fun open(song: Song) = open(song, fresh = false)
@@ -345,7 +360,7 @@ class IosAudioEngine(
         launchKept({ song.resolving = it }) {
             try {
                 if (fresh || song.source == null || song.source?.expired == true) song.source = resolve(song, fresh)
-                if (song === current) attach(song, AVQueuePlayer()) else if (song === waiting) attach(song, AVQueuePlayer(), early = true)
+                if (song === current) attach(song, newPlayer()) else if (song === waiting) attach(song, newPlayer(), early = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -393,6 +408,9 @@ class IosAudioEngine(
         applyVolume()
         if (song === current) applyRate()
     }
+
+    /** Over AirPlay the phone sends sound. A receiver that fetched the song itself could not: it has neither the playlist nor the headers. */
+    private fun newPlayer() = AVQueuePlayer().apply { allowsExternalPlayback = false }
 
     /** Takes the song out of its player and forgets that player. Keeps the source. */
     private fun detach(song: Song) {
@@ -598,7 +616,7 @@ class IosAudioEngine(
         if (shared != null && following.item != null && following.player !== shared) detach(following)
         if (following.item == null && (due || !following.later && song.settled)) {
             if (following.source?.expired == true) return open(following, fresh = true)
-            attach(following, shared ?: AVQueuePlayer(), early = shared == null)
+            attach(following, shared ?: newPlayer(), early = shared == null)
         }
         if (crossfade > 0 && leaving == null && following.ready && song.seekTarget == null &&
             song.durationMs > 0 && song.remainingMs <= crossfade
@@ -664,11 +682,12 @@ class IosAudioEngine(
         val target = song.seekTarget ?: return
         song.seeking = true
         song.hurried = false
+        val number = ++song.seeks
         val zero = CMTimeMake(0, 1)
         item.seekToTime(CMTimeMake(target, 1000), toleranceBefore = zero, toleranceAfter = zero) { done ->
             onMain {
-                if (song.item !== item) return@onMain
-                // Dragging sends many; an older one finishing must not cancel the latest.
+                // Dragging sends many, and each new one ends the one before it. That says nothing about the latest.
+                if (song.item !== item || number != song.seeks) return@onMain
                 if (song.seekTarget == target) {
                     // The place could not be fetched. The song is about to fail and has to go on from there, so it is
                     // kept for a moment; the next tick asks again.
@@ -678,6 +697,7 @@ class IosAudioEngine(
                     song.seeking = false
                     if (song === current) { applyRate(); publish() }
                 } else if (song.seekTarget != null) {
+                    // Another place was chosen without asking the player yet.
                     seek(song)
                 }
             }
