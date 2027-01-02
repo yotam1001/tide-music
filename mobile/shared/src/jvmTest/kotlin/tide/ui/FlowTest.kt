@@ -228,6 +228,12 @@ class FlowTest {
 
     private fun ComposeUiTest.scrollTo(text: String) { onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text)); waitForIdle() }
 
+    /** Brings something on a long page into it and presses it, wherever it then lies: the tabs hover over the foot of the page. */
+    private fun ComposeUiTest.pressOnPage(what: SemanticsMatcher) {
+        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(what); waitForIdle()
+        onAllNodes(what and hasClickAction()).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); waitForIdle()
+    }
+
     @Test fun yourTideOpensFromTheAccountAndPlaysWhatItLists() = flow(Fake(listening = listened(40))) { fake ->
         ui.sheet = Sheet.Accounts; waitForIdle(); tap("Your tide")
         assertEquals(Route.YourTide, ui.route); assertNull(ui.sheet)
@@ -235,15 +241,14 @@ class FlowTest {
         fun top(span: tide.data.Span) = kotlinx.coroutines.runBlocking { store.tide(ui.who!!, span, NOW, FixedClock.zone) }
         val week = top(tide.data.Span.Week)
         onNodeWithContentDescription("${spokenLength(week.seconds)} of listening").assertExists()
-        // Further than what is pressed: the tabs hover over the foot of the page.
-        scrollTo(week.songs[2].track.title); onNodeWithContentDescription("Friday 15 January", substring = true).performClick(); waitForIdle()
+        pressOnPage(hasContentDescription("Friday 15 January", substring = true))
         onNodeWithText("Friday 15 January", useUnmergedTree = true).assertExists()
-        scrollTo(week.songs[6].track.title); press("Play my top songs")
+        pressOnPage(hasContentDescription("Play my top songs"))
         assertEquals("play ${week.songs.size.coerceAtMost(25)} 0 Your top songs null false", fake.player.calls.last())
         assertEquals(week.songs.first().track.videoId, ui.currentId.value)
-        onAllNodesWithText(week.songs[2].track.title).onFirst().performClick(); waitForIdle()
+        pressOnPage(hasText(week.songs[2].track.title))
         assertTrue(" 2 Your top songs" in fake.player.calls.last(), fake.player.calls.last())
-        scrollTo("High tide"); onAllNodesWithText(week.artists[1].artist.name).onLast().performClick(); waitForIdle()
+        scrollTo("Top artists"); pressOnPage(hasText(week.artists[1].artist.name) and hasText(heardLength(week.artists[1].seconds)))
         assertEquals("artist ${week.artists[1].artist.id}", ui.route.key)
         // The photos of the first three were asked for once each, and are remembered.
         val asked = week.artists.take(3).map { "artist ${it.artist.id}" }
