@@ -175,6 +175,7 @@ class TideStreamResolver(
                 loudnessGainDb = loudnessGain(format, response.playerConfig?.audioConfig),
                 expiresAtEpochMs = queryValue(url, "expire")?.toLongOrNull()?.times(1000)
                     ?: (clock() + (response.streamingData?.expiresInSeconds?.toLongOrNull() ?: DEFAULT_LIFETIME_S) * 1000),
+                durationMs = format.approxDurationMs?.toLongOrNull(),
             )
             return response to Entry(info, streamClient, clock())
         }

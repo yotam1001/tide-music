@@ -17,7 +17,17 @@ data class StreamInfo(
     /** Gain in dB that brings the song to the shared loudness, or null. */
     val loudnessGainDb: Float?,
     val expiresAtEpochMs: Long,
+    /** How long the song is, as the service says. */
+    val durationMs: Long? = null,
 )
+
+/**
+ * The length to believe when a player measured [told]. Apple's reads twice the length from some of YouTube's files:
+ * the song then ends halfway and silence follows. Half of it is exact; [known], often in whole seconds, only tells
+ * the two cases apart.
+ */
+internal fun trueLength(told: Long, known: Long?): Long =
+    if (known != null && known > 0 && told.toDouble() / known in 1.9..2.1) told / 2 else told
 
 interface StreamResolver {
     /** [containers] limits formats to what this platform decodes, e.g. "audio/mp4" on iOS. */

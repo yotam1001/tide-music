@@ -47,6 +47,7 @@ import platform.AVFoundation.actionAtItemEnd
 import platform.AVFoundation.audioTimePitchAlgorithm
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
+import platform.AVFoundation.forwardPlaybackEndTime
 import platform.AVFoundation.pause
 import platform.AVFoundation.rate
 import platform.AVFoundation.seekToTime
@@ -91,7 +92,7 @@ class IosAudioEngine(
     private val network: NetworkWatch,
     private val localAudio: (videoId: String) -> LocalAudio? = { null },
 ) : AudioEngine {
-    private class Source(val url: NSURL, val headers: Map<String, String>, val gainDb: Float?, val expiresAt: Long)
+    private class Source(val url: NSURL, val headers: Map<String, String>, val gainDb: Float?, val expiresAt: Long, val lengthMs: Long? = null)
 
     private class Song(val track: Track) {
         var source: Source? = null
@@ -109,7 +110,17 @@ class IosAudioEngine(
 
         val ready get() = item?.status == AVPlayerItemStatusReadyToPlay
         val positionMs get() = seekTarget ?: item?.currentTime()?.ms() ?: 0
-        val durationMs get() = item?.takeIf { ready }?.duration?.ms() ?: track.durationSeconds?.times(1000L) ?: 0
+        private val knownMs get() = source?.lengthMs ?: track.durationSeconds?.times(1000L)
+        val durationMs get() = item?.takeIf { ready }?.duration?.ms()?.let { trueLength(it, knownMs) } ?: knownMs ?: 0
+        private var trimmed: AVPlayerItem? = null
+
+        /** Ends the song where its sound does, when the file claims to be longer. */
+        fun trim() {
+            val item = item?.takeIf { ready && it !== trimmed } ?: return
+            val told = item.duration.ms() ?: return
+            trimmed = item
+            if (durationMs < told) item.forwardPlaybackEndTime = CMTimeMake(durationMs, 1000)
+        }
         val remainingMs get() = durationMs - positionMs
     }
 
@@ -306,7 +317,7 @@ class IosAudioEngine(
         val quality = if (network.state.value.cellular) settings.cellularQuality else settings.quality
         val info = resolver.resolve(id, quality, setOf("audio/mp4"), fresh)
         val url = NSURL.URLWithString(info.url) ?: throw MusicError.Unexpected("Unusable stream address")
-        return Source(url, info.headers, info.loudnessGainDb, info.expiresAtEpochMs)
+        return Source(url, info.headers, info.loudnessGainDb, info.expiresAtEpochMs, info.durationMs)
     }
 
     /** Puts the song's source in [player], after whatever it already plays. */
@@ -481,6 +492,8 @@ class IosAudioEngine(
             retry(song, song.item?.error.toMusicError("Playback failed"))
             return current != null
         }
+        song.trim()
+        next?.trim()
         if (song.ready && song.seekTarget != null && !song.seeking) seek(song)
         if (song.refreshed && song.ready && song.seekTarget == null) {
             if (song.trustedAt == Long.MAX_VALUE) song.trustedAt = song.positionMs + 10_000

@@ -65,6 +65,13 @@ class TidePlayerControllerTest {
         assertEquals("Mix", now.contextTitle)
     }
 
+    @Test fun aLengthReadTwiceIsHalved() {
+        assertEquals(241_500, trueLength(483_000, 242_000))
+        assertEquals(242_300, trueLength(242_300, 242_000))
+        assertEquals(483_000, trueLength(483_000, null))
+        assertEquals(300_000, trueLength(300_000, 242_000), "a longer version is not a mistake")
+    }
+
     @Test fun editsKeepTheNextSongRight() = world {
         player.play(tracks("a", "b", "c", "d"), 1)
         player.playNext(tracks("x", "y")); checkNext(); assertEquals("x", next)

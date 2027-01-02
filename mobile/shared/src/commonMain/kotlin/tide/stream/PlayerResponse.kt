@@ -46,6 +46,7 @@ internal data class Format(
     val bitrate: Int = 0,
     val averageBitrate: Int? = null,
     val contentLength: String? = null,
+    val approxDurationMs: String? = null,
     val loudnessDb: Float? = null,
     val trackAbsoluteLoudnessLkfs: Float? = null,
     val audioChannels: Int? = null,
