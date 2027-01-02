@@ -23,9 +23,11 @@ internal actual fun ImageRequest.Builder.readable() = this
 
 internal actual fun localHour(): Int = NSCalendar.currentCalendar.component(NSCalendarUnitHour, NSDate()).toInt()
 
+internal actual fun zoneOffsetMs(at: Long): Long = offsetMs(NSTimeZone.localTimeZone, at)
+
 /** Apple counts its seconds from 2001. */
-internal actual fun zoneOffsetMs(at: Long): Long =
-    NSTimeZone.localTimeZone.secondsFromGMTForDate(NSDate(timeIntervalSinceReferenceDate = at / 1000.0 - 978_307_200.0)).toLong() * 1000
+internal fun offsetMs(zone: NSTimeZone, at: Long): Long =
+    zone.secondsFromGMTForDate(NSDate(timeIntervalSinceReferenceDate = at / 1000.0 - 978_307_200.0)).toLong() * 1000
 
 @Composable internal actual fun DarkSystemBars(on: Boolean) {
     val controller = LocalUIViewController.current
