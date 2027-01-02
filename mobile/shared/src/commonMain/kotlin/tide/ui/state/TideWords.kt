@@ -10,6 +10,27 @@ import kotlin.math.abs
 
 // How "Your tide" puts numbers and dates into words.
 
+/** Two days are a line, and not a shape. */
+internal const val DAYS_FOR_A_CHART = 3
+
+/** What the page can be about. A season is YouTube's own recap of one. */
+enum class Period(val label: String, val span: Span) { Week("Week", Span.Week), Month("Month", Span.Month), Season("Season", Span.Month), Year("Year", Span.Year) }
+
+/**
+ * The periods worth offering, when Tide has known the listening for [days]: a month only once it says more than the
+ * week does, and until then the last season or the year if YouTube has made a recap of it.
+ */
+internal fun periods(days: Int, season: Boolean, year: Boolean): List<Period> = listOfNotNull(
+    Period.Week, if (days > 14) Period.Month else if (season) Period.Season else null, Period.Year.takeIf { year || days > 31 },
+)
+
+/** "Sep–Nov 2026", or "Jun 2026" for one month. */
+internal fun seasonName(months: LongRange, short: Boolean): String {
+    fun name(month: Long) = monthName(month).let { if (short) it.take(3) else it }
+    val year = months.last / 12
+    return if (months.first == months.last) "${name(months.first)} $year" else "${name(months.first)}${if (short) "–" else " to "}${name(months.last)} $year"
+}
+
 private val MONTHS = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 private val DAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 private fun monthName(month: Long) = MONTHS[month.mod(12L).toInt()]
@@ -59,6 +80,14 @@ fun knownSince(tide: YourTide, today: Long): String? {
     if (!tide.partial || !tide.any) return null
     val about = tide.bars.any { it.group?.first == tide.from }
     return "Tide knows your listening since ${if (tide.from == today) "today" else if (tide.from == today - 1) "yesterday" else (if (about) "about " else "") + dayMonth(tide.from)}."
+}
+
+/** When the days begin to be drawn, while too few of them are known. Null once they are, and for a year, which that says nothing about. */
+fun chartBegins(tide: YourTide, today: Long): String? {
+    val missing = DAYS_FOR_A_CHART - tide.sure
+    if (missing <= 0 || tide.span == Span.Year || tide.plays == 0) return null
+    val day = today + missing
+    return "From ${if (missing == 1) "tomorrow" else DAYS[weekdayOf(day)]} you'll see your days here, drawn as water."
 }
 
 /** What stands under a bar; null where there is no room. Few days go by their names, and many are counted back from today in weeks. */

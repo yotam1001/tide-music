@@ -93,9 +93,13 @@ data class YourTide(
     /** The first day of the span that the record reaches, and whether the span began before it. */
     val from: Long,
     val partial: Boolean,
+    /** The first day of the whole record. */
+    val begun: Long,
     /** Artists never heard before this span; null unless the record goes back a month before it. */
     val fresh: List<RankedArtist>?,
 ) {
+    /** How many of the days or months are really known, which is what a chart can be drawn of. */
+    val sure: Int get() = bars.count { it.known == Known.Yes }
     /** Whether [songs] is a real ranking. */
     val counted: Boolean get() = songs.isNotEmpty()
     /** Whether the places can be compared with the time before. */
@@ -136,7 +140,7 @@ internal fun yourTide(plays: List<Heard>, span: Span, now: Long, zone: (Long) ->
         // The busiest day of a week of which only four days are known may have been one of the others.
         best = spread.best()?.takeIf { begun <= opening }?.let { bar -> Best(bar, partOf(own.filter { keyAt(it.at) == bar.at }, bar.seconds, zone)) },
         streak = streak(plays.filter { it.days.let { days -> days == null || days.first == days.last } }.mapTo(HashSet()) { it.days?.first ?: localDay(it.at, zone) }, today),
-        any = plays.isNotEmpty(), older = older, from = maxOf(begun, opening), partial = begun > opening,
+        any = plays.isNotEmpty(), older = older, from = maxOf(begun, opening), partial = begun > opening, begun = begun,
         fresh = if (begun > opening - 28) null else artists.filter { it.artist.key !in met },
     )
 }

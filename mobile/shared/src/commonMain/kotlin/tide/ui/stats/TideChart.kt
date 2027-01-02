@@ -42,8 +42,8 @@ import tide.ui.state.*
 import tide.ui.theme.Tide
 import kotlin.math.roundToInt
 
-/** Two days are a line and not a shape: until there are three, the page says since when it knows instead. */
-internal val YourTide.hasShape get() = seconds > 0 && bars.count { it.known != Known.No } >= 3
+/** Until there are enough days to draw, the page says when there will be. */
+internal val YourTide.hasShape get() = seconds > 0 && sure >= DAYS_FOR_A_CHART
 
 /** From 0 to 1 once, when this is first shown; at rest from then on, and always without motion. */
 @Composable

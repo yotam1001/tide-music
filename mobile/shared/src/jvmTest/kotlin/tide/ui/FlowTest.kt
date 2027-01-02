@@ -284,7 +284,7 @@ class FlowTest {
         val asked = week.artists.take(3).map { "artist ${it.artist.id}" }
         assertEquals(asked.toSet(), fake.music.calls.filter { it in asked }.toSet()); assertEquals(3, kotlinx.coroutines.runBlocking { store.faces(ui.who!!) }.size)
         ui.back(); waitForIdle(); assertEquals(1, fake.music.calls.count { it == asked[0] })
-        ui.tideSpan = 1; waitForIdle()
+        ui.tidePeriod = Period.Month; waitForIdle()
         onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(0); waitForIdle()
         onNodeWithContentDescription("${spokenLength(top(tide.data.Span.Month).seconds)} of listening").assertExists()
     }
@@ -329,23 +329,31 @@ class FlowTest {
         onNodeWithText("Top song").assertDoesNotExist(); onNodeWithText("1 play", substring = true).assertDoesNotExist()
         scrollTo("Lately"); onNodeWithText("Top songs").assertDoesNotExist()
         assertTrue(fake.music.calls.none { it.startsWith("playlist RC") }, "No recap is about a week")
-        ui.tideSpan = 2; waitForIdle()
+        ui.tidePeriod = Period.Month; waitForIdle(); onNodeWithContentDescription("175 songs").assertExists() // A month would only repeat the week.
+        onNodeWithText("Month").assertDoesNotExist()
+        ui.tidePeriod = Period.Year; waitForIdle()
         // The year's own recap, opened once; never the other three.
         assertEquals(listOf("playlist RC"), fake.music.calls.filter { it.startsWith("playlist RC") })
         onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(0); waitForIdle()
-        onNodeWithContentDescription("The year 2026").assertExists(); onNodeWithText("Top song").assertExists()
-        ui.tideSpan = 1; waitForIdle()
+        onNodeWithContentDescription("The year 2026").assertExists(); onNodeWithContentDescription("Number one, top song").assertExists(); onNodeWithContentDescription("Number one, top artist").assertExists()
+        tap("Season"); onNodeWithContentDescription("September to November 2026").assertExists()
         assertEquals(listOf("playlist RC", "playlist RCx"), fake.music.calls.filter { it.startsWith("playlist RC") })
-        scrollTo("Last season"); ui.tideSpan = 2; waitForIdle(); ui.back(); waitForIdle(); ui.open(Route.YourTide); waitForIdle()
+        ui.tidePeriod = Period.Year; waitForIdle(); ui.back(); waitForIdle(); ui.open(Route.YourTide); waitForIdle()
         assertEquals(2, fake.music.calls.count { it.startsWith("playlist RC") }, "Both are kept")
     }
 
     @Test fun myTideBecomesAPicture() = flow(Fake(listening = listened(40)), { open(Route.YourTide) }) { fake ->
-        pressOnPage(hasText("Share my tide")); assertNotNull(ui.poster)
+        pressOnPage(hasContentDescription("Share my tide")); assertNotNull(ui.poster)
         onAllNodesWithText("Square").onLast().performClick(); waitForIdle()
         tap("Share picture"); waitUntil(timeoutMillis = 5_000) { fake.platform.pictures.isNotEmpty() }
         assertEquals(1080 to 1080, fake.platform.pictures.single().let { it.width to it.height })
         assertTrue(ui.back()); assertNull(ui.poster); assertEquals(Route.YourTide, ui.route)
+    }
+
+    @Test fun aRecapThatDoesNotOpenCanBeTriedAgain() = flow(Fake(FakeMusic(past = RealPast, recaps = Recaps), listening = listened(0)), { home.ensure(); open(Route.YourTide) }) { fake ->
+        fake.music.fail = MusicError.Offline(); tap("Season")
+        onNodeWithText("Your recap didn't open.").assertExists()
+        fake.music.fail = null; tap("Try again"); onNodeWithContentDescription("September to November 2026").assertExists()
     }
 
     @Test fun yourTideAsksForNoHistoryItMayNotHave() {

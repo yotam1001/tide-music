@@ -6,6 +6,7 @@ import tide.ui.parts.LocalUi
 import tide.ui.card.LyricCard
 import tide.ui.card.Poster
 import tide.ui.card.TidePoster
+import tide.ui.card.rememberRowPictures
 import tide.ui.card.pixels
 import tide.ui.card.rememberCardLight
 import tide.ui.jam.JamScreen
@@ -209,15 +210,13 @@ class RenderTest {
         val tall = Look("tall", 1080, 6400, 2.75f); val tallLight = Look("tall-light", 1080, 6400, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 8200, 2.75f, font = 1.5f)
         val long = Look("long", 1080, 3000, 2.75f); val longLight = Look("long-light", 1080, 3000, 2.75f, theme = ThemeMode.Light)
         val year = listened(400)
-        fun page(name: String, look: Look, fake: Fake, span: Int = 0) = render("your-tide-$name", look, fake, { home.ensure(); tideSpan = span; open(Route.YourTide) })
+        fun page(name: String, look: Look, fake: Fake, period: Period = Period.Week) = render("your-tide-$name", look, fake, { home.ensure(); tidePeriod = period; open(Route.YourTide) })
         fun rich(player: Boolean = true) = if (player) Fake(listening = year) else Fake(listening = year, player = FakePlayer())
         // What the owner has: YouTube's history with every song once, with and without YouTube's recaps.
         fun real(recaps: Boolean, player: Boolean = true) = FakeMusic(past = RealPast, recaps = if (recaps) Recaps else emptyList()).let { if (player) Fake(it, listening = listened(0)) else Fake(it, listening = listened(0), player = FakePlayer()) }
-        for ((i, span) in listOf("week", "month", "year").withIndex()) {
-            for (look in listOf(dark, light)) { page(span, look, rich(), i); page("real-$span", look, real(true), i) }
-            page("real-$span", tall, real(true, false), i); page(span, long, rich(false), i)
-            page("real-plain-$span", long, real(false, false), i)
-        }
+        for (period in listOf(Period.Week, Period.Month, Period.Year)) { val name = period.label.lowercase(); for (look in listOf(dark, light)) page(name, look, rich(), period); page(name, long, rich(false), period) }
+        for (period in listOf(Period.Week, Period.Season, Period.Year)) { val name = period.label.lowercase(); for (look in listOf(dark, light)) page("real-$name", look, real(true), period); page("real-$name", tall, real(true, false), period) }
+        page("real-plain", long, real(false, false)); page("past-month", tall, Fake(FakeMusic(past = TunesPast, recaps = Recaps), listening = listened(0), player = FakePlayer()), Period.Month)
         for ((name, lead) in listOf("white" to 11, "black" to 3, "loud" to 7, "grey" to 6, "hebrew" to 2)) { val store = listened(40, lead = lead); for (look in listOf(dark, light)) page(name, look, Fake(listening = store)) }
         page("quiet", long, Fake(listening = listened(30, perDay = 2), player = FakePlayer())); page("first-day", longLight, Fake(listening = listened(1), player = FakePlayer())); page("four-days", long, Fake(listening = listened(4), player = FakePlayer()))
         page("none", dark, Fake(listening = listened(40, quiet = 9), player = FakePlayer()))
@@ -247,11 +246,12 @@ class RenderTest {
     }
 
     /** What the page would offer to share, worked out without drawing the page. */
-    private fun posterOf(ui: TideUi, span: tide.data.Span, real: Boolean): Poster = kotlinx.coroutines.runBlocking {
+    private fun posterOf(ui: TideUi, period: Period, real: Boolean): Poster = kotlinx.coroutines.runBlocking {
         val store = ui.graph.listening!!
         if (real) store.fill(ui.who!!, RealPast, NOW, FixedClock.zone)
-        val known = store.tide(ui.who!!, span, NOW, FixedClock.zone)
-        val recap = if (real && span == tide.data.Span.Year) tide.data.Recap("RC", "2026 Recap", ui.music.playlist("RC").tracks.items) else null
+        val known = store.tide(ui.who!!, period.span, NOW, FixedClock.zone)
+        val card = if (!real || period == Period.Week) null else if (period == Period.Season) Recaps[1] else Recaps[0]
+        val recap = card?.let { tide.data.Recap(it.id, it.title, ui.music.playlist(it.id).tracks.items) }
         val faces = (recap?.artists ?: known.artists).take(3).associate { it.artist.id to ui.music.artist(it.artist.id).card.artworkUrl!! }
         (if (recap != null) tide.ui.screens.front(ui, recap, faces) else tide.ui.screens.front(ui, known, faces, tide.data.localDay(NOW, FixedClock.zone))).poster
     }
@@ -260,22 +260,22 @@ class RenderTest {
     @Test fun tidePosters() {
         val year = listened(400)
         fun real() = Fake(FakeMusic(past = RealPast, recaps = Recaps), listening = listened(0))
-        val kinds = listOf<Triple<String, () -> Fake, tide.data.Span>>(
-            Triple("week", { Fake(listening = year) }, tide.data.Span.Week), Triple("year", { Fake(listening = year) }, tide.data.Span.Year),
-            Triple("real-week", ::real, tide.data.Span.Week), Triple("real-year", ::real, tide.data.Span.Year),
-            Triple("white", { Fake(listening = listened(40, lead = 11)) }, tide.data.Span.Week), Triple("black", { Fake(listening = listened(40, lead = 3)) }, tide.data.Span.Week), Triple("hebrew", { Fake(listening = listened(40, lead = 2)) }, tide.data.Span.Week),
+        val kinds = listOf<Triple<String, () -> Fake, Period>>(
+            Triple("week", { Fake(listening = year) }, Period.Week), Triple("year", { Fake(listening = year) }, Period.Year),
+            Triple("real-week", ::real, Period.Week), Triple("real-season", ::real, Period.Season), Triple("real-year", ::real, Period.Year),
+            Triple("white", { Fake(listening = listened(40, lead = 11)) }, Period.Week), Triple("black", { Fake(listening = listened(40, lead = 3)) }, Period.Week), Triple("hebrew", { Fake(listening = listened(40, lead = 2)) }, Period.Week),
         )
-        for ((name, fake, span) in kinds) for (shape in CardShape.entries) {
+        for ((name, fake, period) in kinds) for (shape in CardShape.entries) {
             val made = fake()
-            val poster = posterOf(TideUi(made.graph, FixedClock, kotlinx.coroutines.Dispatchers.Unconfined), span, name.startsWith("real"))
+            val poster = posterOf(TideUi(made.graph, FixedClock, kotlinx.coroutines.Dispatchers.Unconfined), period, name.startsWith("real"))
             show("tide-poster-$name", Look(shape.label.lowercase(), shape.pixels.width, shape.pixels.height, 3f), made, {}, null) { ui ->
                 CompositionLocalProvider(LocalUi provides ui) { TideTheme(false, null, false) {
-                    val first = rememberCardLight(poster.first.url); val second = rememberCardLight(poster.second.url)
-                    if (first != null && second != null) TidePoster(poster, shape, first, second)
+                    val first = rememberCardLight(poster.first.url); val second = rememberCardLight(poster.second.url); val covers = rememberRowPictures(poster.rows)
+                    if (first != null && second != null && covers != null) TidePoster(poster, shape, first, second, covers)
                 } }
             }
         }
-        for (look in listOf(dark, small)) render("tide-poster-maker", look, Fake(listening = year), { open(Route.YourTide); poster = posterOf(this, tide.data.Span.Week, false) })
+        for (look in listOf(dark, small)) render("tide-poster-maker", look, Fake(listening = year), { open(Route.YourTide); poster = posterOf(this, Period.Week, false) })
     }
 
     @Test fun settings() {

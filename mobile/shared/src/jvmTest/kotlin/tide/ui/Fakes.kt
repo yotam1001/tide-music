@@ -85,7 +85,7 @@ object Many {
         // The first few come back again and again.
         val who = if (i % 9 == 0) 4 else if (i % 7 == 1) 1 else if (i % 11 == 2) 8 else if (i % 13 == 3) 0 else 9 + i * 5 % 52
         val name = if (who < 9) Tunes.people[who] else ArtistRef("UC${20 + who}", more[(who - 9) % more.size] + if (who - 9 >= more.size) " ${(who - 9) / more.size + 1}" else "")
-        return Track("m$i", "${one[i % one.size]} ${two[i * 4 % two.size]}" + if (i % 17 == 5) " (Recorded at the Old Lighthouse, Side Two)" else "", name.name, listOf(name), if (who == 1) "Midnight Geometry" else "Album $who ${i % 5}", if (who == 1) "MPREkj" else "MPRE$who${i % 5}", 150 + i * 37 % 140, "art://${if (who < 9) arts[(who + i % 3) % arts.size] else arts[i % arts.size]}")
+        return Track("m$i", (if (i % 6 == 0) "${name.name} - " else "") + "${one[i % one.size]} ${two[i * 4 % two.size]}" + when { i % 17 == 5 -> " (Recorded at the Old Lighthouse, Side Two)"; i % 5 == 1 -> " (Official Audio)"; i % 11 == 4 -> " (Live)"; else -> "" }, name.name, listOf(name), if (who == 1) "Midnight Geometry" else "Album $who ${i % 5}", if (who == 1) "MPREkj" else "MPRE$who${i % 5}", 150 + i * 37 % 140, "art://${if (who < 9) arts[(who + i % 3) % arts.size] else arts[i % arts.size]}")
     }
 }
 

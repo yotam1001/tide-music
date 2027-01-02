@@ -83,8 +83,8 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     var cardLook by mutableStateOf(CardLook.Cover)
     var cardShape by mutableStateOf(CardShape.Story)
     var panel by mutableStateOf(PlayerPanel.Art)
-    /** Which [tide.data.Span] "Your tide" shows, by its place. */
-    var tideSpan by mutableStateOf(0)
+    /** What "Your tide" is about, where there is enough to say about it. */
+    var tidePeriod by mutableStateOf(Period.Week)
     /** Asks the screen in front to scroll to its top; the tab bar does this on a second tap. */
     var topRequests by mutableStateOf(0); private set
 

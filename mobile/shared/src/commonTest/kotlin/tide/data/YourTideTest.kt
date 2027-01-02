@@ -90,6 +90,23 @@ class YourTideTest {
         assertFalse(tide.counted); assertEquals(listOf("a", "b", "c"), tide.lately.map { it.videoId }); assertEquals(listOf("Mira Vale" to 2, "Vera Moss" to 1), tide.artists.map { it.artist.name to it.songs })
     }
 
+    @Test fun aChartWaitsForThreeKnownDays() {
+        val today = now / DAY
+        fun begins(vararg daysAgo: Int) = chartBegins(daysAgo.map { heard(it) }.over(Span.Week), today)
+        assertEquals("From Sunday you'll see your days here, drawn as water.", begins(0)); assertEquals("From tomorrow you'll see your days here, drawn as water.", begins(0, 1)); assertNull(begins(0, 1, 2)); assertNull(begins(0, 9))
+        assertNull(chartBegins(listOf(heard(0)).over(Span.Year), today)); assertNull(chartBegins(emptyList<Heard>().over(Span.Week), today))
+        // Days that are only known together are not three known days.
+        val loose = listOf(heard(0), heard(1)) + List(5) { Heard(now - 4 * DAY + it, song("o$it", "Mira Vale"), 200, today - 6..today - 2) }
+        assertEquals(2, loose.over(Span.Week).sure); assertNotNull(chartBegins(loose.over(Span.Week), today))
+    }
+
+    @Test fun onlyPeriodsWithSomethingOfTheirOwnAreOffered() {
+        assertEquals(listOf(Period.Week), periods(8, season = false, year = false)); assertEquals(listOf(Period.Week, Period.Season, Period.Year), periods(8, season = true, year = true))
+        assertEquals(listOf(Period.Week, Period.Year), periods(14, season = false, year = true)); assertEquals(listOf(Period.Week, Period.Month), periods(15, season = true, year = false))
+        assertEquals(listOf(Period.Week, Period.Month, Period.Year), periods(32, season = false, year = false))
+        assertEquals("Sep–Nov 2026", seasonName(recapMonths("September-November Recap '26")!!, true)); assertEquals("September to November 2026", seasonName(recapMonths("September-November Recap '26")!!, false)); assertEquals("October 2026", seasonName(recapMonths("October Recap '26")!!, false))
+    }
+
     @Test fun newArtistsNeedAMonthOfKnowing() {
         val plays = listOf(heard(40), heard(1), heard(0, "n", by = "Ada Lisle"))
         assertEquals(listOf("Ada Lisle"), plays.over(Span.Week).fresh?.map { it.artist.name }); assertNull(plays.drop(1).over(Span.Week).fresh)

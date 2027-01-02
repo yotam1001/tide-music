@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -20,6 +21,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -36,9 +39,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import tide.data.cleanTitle
 import tide.model.Track
 import tide.ui.parts.*
 import tide.ui.theme.Tide
+import tide.ui.theme.mix
+import tide.ui.theme.plain
 
 /**
  * One of the two pictures at the top of the page. [big] is a place, or how many songs: whatever is certain, and nothing
@@ -46,13 +52,18 @@ import tide.ui.theme.Tide
  */
 internal class Leader(
     val big: String?, val kind: String, val name: String, val detail: String, val url: String?, val cover: Cover,
-    val verb: String = "Open", val onMenu: (() -> Unit)? = null, val onClick: () -> Unit = {},
+    val verb: String = "Open", val onMenu: (() -> Unit)? = null,
+    /** How a screen reader begins, in place of [big] and [kind]. */
+    val spoken: String = when (big) { null -> kind; "1" -> "Number one, ${kind.lowercase()}"; else -> "$big $kind" },
+    val onClick: () -> Unit = {},
 )
 
 /** The one large number, such as "8 hr 45 min" or "200 songs". It fills the same part of the page at any text size: it is as large as it can be already. */
 @Composable
 internal fun Total(text: String, spoken: String, modifier: Modifier = Modifier, rise: () -> Float = { 1f }) = BoxWithConstraints(modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = spoken }) {
-    val size = with(LocalDensity.current) { min(maxWidth * .225f, 104.dp).toSp() }
+    // Smaller where the words are many: a digit is a little over half as wide as it is high, and the unit a third of it.
+    val long = text.split(" ").chunked(2).sumOf { (it[0].length * .60f + (it.getOrNull(1)?.length ?: 0) * .22f + .28f).toDouble() }.toFloat()
+    val size = with(LocalDensity.current) { min(min(maxWidth * .225f, 104.dp), maxWidth / long).toSp() }
     val part = rise()
     Text(
         buildAnnotatedString {
@@ -83,7 +94,7 @@ internal class Telling(private val loud: Color) {
     fun strong(words: String) { text.withStyle(SpanStyle(color = loud)) { append(words) } }
     /** Keeps a Hebrew title in one piece inside an English sentence. */
     private fun title(words: String) = strong("\u2068${shortName(words)}\u2069")
-    fun song(track: Track) { picture { TrackArt(track, it, corner = 5.dp) }; title(track.title) }
+    fun song(track: Track) { picture { TrackArt(track, it, corner = 5.dp) }; title(track.cleanTitle) }
     fun face(url: String?, name: String) = picture { Art(url, name, Cover.Artist, it, shape = CircleShape) }
     fun artist(url: String?, name: String) { face(url, name); title(name) }
 }
@@ -128,42 +139,85 @@ internal fun SplitPictures(modifier: Modifier, first: @Composable (wide: Dp) -> 
     }) { second(reach) }
 }
 
+/** How light a picture is on the whole, from 0 to 1; null until it is there. */
 @Composable
-internal fun Diptych(first: Leader, second: Leader, high: Dp, modifier: Modifier = Modifier) {
+private fun rememberBrightness(url: String?): Float? {
+    val soft = rememberSoftArt(url) ?: return null
+    return remember(soft) { soft.toPixelMap().let { map -> (0 until map.width * map.height).map { map[it % map.width, it / map.width].luminance() }.average().toFloat() } }
+}
+
+/** The colours of the words on the two pictures, and of the ground laid under them. */
+private class OnPictures(val ink: Color, val ground: Color, /** Dark pictures on a light page: paper laid over black only turns grey. */ val island: Boolean)
+
+@Composable
+private fun onPictures(first: Leader, second: Leader, art: Color?): OnPictures {
     val c = Tide.colors
+    val darkest = listOf(rememberBrightness(first.url), rememberBrightness(second.url)).mapNotNull { it }.minOrNull() ?: .5f
+    val deep = (art ?: Color(0xFF7D3A55)).mix(Color(0xFF0B0B0D), .34f)
+    return if (c.light && darkest < .09f) OnPictures(c.onPhoto, deep, true)
+    // A page without a colour of its own takes a little of the picture's.
+    else OnPictures(c.text, if (c.light || art == null) c.window else c.window.mix(art, .88f), false)
+}
+
+/** The lower edge of pictures that don't melt into the page: one long swell, as between them. */
+private fun DrawScope.shore(): Path = Path().apply {
+    val low = 20.dp.toPx(); val h = size.height
+    moveTo(0f, h - low * 1.5f); cubicTo(size.width * .30f, h + low * .9f, size.width * .58f, h - low * 2.3f, size.width, h - low * .6f)
+}
+
+@Composable
+internal fun Diptych(first: Leader, second: Leader, art: Color?, high: Dp, modifier: Modifier = Modifier) {
+    val look = onPictures(first, second, art)
+    val ground = look.ground
     Box(modifier.fillMaxWidth().height(high)) {
         Box(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-            drawContent()
-            drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .50f), .18f to Color.Black.copy(alpha = .28f), .34f to Color.Transparent))
-            // A veil of the page's own ground, so that its ink reads on a white cover as on a black one.
-            drawRect(Brush.verticalGradient(.34f to c.window.copy(alpha = 0f), .62f to c.window.copy(alpha = .46f), .84f to c.window.copy(alpha = .78f)))
-            drawRect(Brush.verticalGradient(.56f to Color.Black, .84f to Color.Black.copy(alpha = .40f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
-        }) { SplitPictures(Modifier.fillMaxSize(), { PictureOf(first, it, high) }, { PictureOf(second, it, high) }) }
-        Row(Modifier.fillMaxSize().padding(horizontal = LocalEdges.current.side), Arrangement.spacedBy(18.dp)) { Half(first); Half(second) }
+            fun shade() {
+                drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .50f), .18f to Color.Black.copy(alpha = .28f), .34f to Color.Transparent))
+                // A veil of the page's own ground, so that its ink reads on a white cover as on a black one.
+                drawRect(Brush.verticalGradient(.44f to ground.copy(alpha = 0f), .68f to ground.copy(alpha = if (look.island) .62f else .50f), .86f to ground.copy(alpha = .82f)))
+            }
+            if (look.island) {
+                val edge = shore()
+                val inside = Path().apply { addPath(edge); lineTo(size.width, 0f); lineTo(0f, 0f); close() }
+                clipPath(inside) { this@drawWithContent.drawContent(); shade() }
+                drawPath(edge, (art ?: Color.White).mix(Color.White, .60f), style = Stroke(2.5.dp.toPx()))
+            } else {
+                drawContent(); shade()
+                drawRect(Brush.verticalGradient(.60f to Color.Black, .86f to Color.Black.copy(alpha = .40f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            }
+        }) { SplitPictures(Modifier.fillMaxSize(), { PictureOf(first, art, it, high) }, { PictureOf(second, art, it, high) }) }
+        Row(Modifier.fillMaxSize().padding(horizontal = LocalEdges.current.side).padding(bottom = if (look.island) 30.dp else 0.dp), Arrangement.spacedBy(18.dp)) { Half(first, look); Half(second, look) }
     }
 }
 
 @Composable
-private fun PictureOf(leader: Leader, wide: Dp, high: Dp) = ArtFill(leader.url?.let { if (leader.cover == Cover.Artist) facing(it) else it }, leader.name, leader.cover, high, ratio = wide / high)
+private fun PictureOf(leader: Leader, art: Color?, wide: Dp, high: Dp) {
+    val own = rememberArtColor(leader.url)
+    Box(Modifier.fillMaxSize()) {
+        ArtFill(leader.url?.let { if (leader.cover == Cover.Artist) facing(it) else it }, leader.name, leader.cover, high, ratio = wide / high)
+        // A grey picture stands in the light of the other one.
+        if (own?.plain == true && art?.plain == false) Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(listOf(art.copy(alpha = .22f), art.copy(alpha = .46f)))) })
+    }
+}
 
 /** Asks Google's image host to keep a face in a narrow crop, as YouTube Music itself does: without it a wide photo is cut down the middle. */
 internal fun facing(url: String): String = if (Regex("=w\\d+-h\\d+").containsMatchIn(url) && "-p" !in url.substringAfterLast("=")) url.replace(Regex("(=w\\d+-h\\d+)"), "$1-p") else url
 
 @Composable
-private fun RowScope.Half(leader: Leader) {
-    val c = Tide.colors
-    val ground = c.window
+private fun RowScope.Half(leader: Leader, look: OnPictures) {
+    val ink = look.ink
+    val ground = look.ground
     Column(Modifier.weight(1f).fillMaxHeight().tap(leader.onClick, leader.onMenu, leader.verb), Arrangement.Bottom) {
-        if (leader.big != null) Numeral(leader.big, c.text, Modifier.offset(x = (-4).dp).drawBehind {
-            val middle = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - 44.dp.toPx() else 44.dp.toPx(), size.height * .52f)
-            drawCircle(Brush.radialGradient(0f to ground.copy(alpha = .46f), .5f to ground.copy(alpha = .26f), 1f to ground.copy(alpha = 0f), center = middle, radius = 104.dp.toPx()), 104.dp.toPx(), middle)
-        }, if (leader.big.length > 2) 88.dp else 116.dp)
+        if (leader.big != null) Numeral(leader.big, ink, Modifier.offset(x = (-3).dp).drawBehind {
+            val middle = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - 40.dp.toPx() else 40.dp.toPx(), size.height * .52f)
+            drawCircle(Brush.radialGradient(0f to ground.copy(alpha = .46f), .5f to ground.copy(alpha = .26f), 1f to ground.copy(alpha = 0f), center = middle, radius = 92.dp.toPx()), 92.dp.toPx(), middle)
+        }, if (leader.big.length > 2) 76.dp else 94.dp)
         // As high with a short name as with a long one, so the two places stand on one line.
         Column(Modifier.padding(top = 2.dp).heightIn(min = with(LocalDensity.current) { 78.sp.toDp() })) {
             // A number over it belongs to the words: "14", "songs by".
-            Words(leader.kind, Tide.type.label, if (leader.big == null) Modifier else Modifier.semantics { contentDescription = "${leader.big} ${leader.kind}" }, c.text.copy(alpha = .84f))
-            Words(leader.name, Tide.type.card, color = c.text, lines = 2)
-            if (leader.detail.isNotEmpty()) Words(leader.detail, Tide.type.meta, color = c.text.copy(alpha = .84f))
+            Words(leader.kind, Tide.type.label, Modifier.semantics { contentDescription = leader.spoken }, ink.copy(alpha = .84f))
+            Words(leader.name, Tide.type.card, color = ink, lines = 2)
+            if (leader.detail.isNotEmpty()) Words(leader.detail, Tide.type.meta, color = ink.copy(alpha = .84f), lines = 2)
         }
     }
 }
