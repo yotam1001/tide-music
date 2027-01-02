@@ -413,6 +413,32 @@ class FlowTest {
         assertTrue(fake.player.calls.none { it.startsWith("play") })
     }
 
+    @Test fun theMovementCanBeCaughtAnywhere() = flow(aPath()) { fake ->
+        val songs = path()
+        // From here on the test moves the clock itself.
+        mainClock.autoAdvance = false; fake.settings.update { it.copy(animations = true) }; mainClock.advanceTimeBy(600)
+        val stripes = onNodeWithContentDescription(folded(songs)); val start = stripes.fetchSemanticsNode().boundsInRoot.top
+        fun edge() = onNodeWithContentDescription("Song 2 of ${songs.size}", substring = true).fetchSemanticsNode().boundsInRoot.top
+        stripes.performClick(); mainClock.advanceTimeBy(120); val early = edge(); mainClock.advanceTimeBy(100); val later = edge()
+        assertTrue(later < early && early < start + 40f, "On its way up: $start, $early, $later")
+        // Back while it is still opening: it turns round from where it is, without a jump.
+        ui.back(); mainClock.advanceTimeByFrame(); mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeBy(3_000)
+        assertFalse(ui.path!!.open); assertEquals(start, onNodeWithContentDescription(folded(songs)).fetchSemanticsNode().boundsInRoot.top, 1f, "All the way home")
+        // And a finger that takes hold of it in the middle has the last word.
+        onNodeWithContentDescription(folded(songs)).performClick(); mainClock.advanceTimeBy(120)
+        onRoot().performTouchInput { down(center); repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, 60f)) }; up() }
+        mainClock.advanceTimeBy(3_000)
+        if (ui.path!!.open) assertTrue(edge() < start - 100f) else assertEquals(start, onNodeWithContentDescription(folded(songs)).fetchSemanticsNode().boundsInRoot.top, 1f)
+    }
+
+    @Test fun anotherWayChangesTheStripesInPlace() = flow(aPath()) {
+        val first = path(); press("More for this path"); tap("Another way"); waitForIdle()
+        val second = ui.path(Songs.track(0), Songs.track(7)).songs
+        assertEquals(first.first(), second.first()); assertEquals(first.last(), second.last()); onNodeWithContentDescription(folded(second)).assertIsDisplayed()
+        press(folded(second)); onNodeWithContentDescription("Song 2 of ${second.size}", substring = true).assertIsDisplayed()
+    }
+
     @Test fun aBandPlaysFromThereAndThePlayerKnowsTheWay() = flow(aPath()) { fake ->
         val songs = path(); press(folded(songs))
         onNodeWithContentDescription("Song 3 of ${songs.size}", substring = true).performTouchInput { longClick() }; waitForIdle(); assertEquals(Sheet.Song(songs[2]), ui.sheet); ui.back(); waitForIdle()

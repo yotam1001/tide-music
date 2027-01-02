@@ -65,7 +65,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -211,18 +210,19 @@ private fun Journey(ui: TideUi, stage: PathStage, model: PathModel) = BoxWithCon
         Folds(highDp.toPx(), stripe, least, 64.dp.toPx(), head * squeeze, foot * squeeze, settled)
     }
 
-    val fold = remember(stage) { Animatable(if (stage.open) 1f else 0f) }
+    val fold = remember(stage) { Slid(if (stage.open) 1f else 0f) }
     val scrolled = remember(stage) { mutableFloatStateOf(0f) }
-    val away = remember(stage) { Animatable(0f) }
-    var moving by remember { mutableStateOf<Job?>(null) }
+    val away = remember(stage) { Slid(0f) }
+    // Where the fold is on its way to.
+    var aim by remember(stage) { mutableStateOf(stage.open) }
     fun settle(open: Boolean, speed: Float = 0f) {
         if (open != stage.open) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-        stage.open = open
-        moving?.cancel()
-        moving = scope.launch { if (motion) fold.animateTo(if (open) 1f else 0f, Settle, speed) else fold.snapTo(if (open) 1f else 0f); if (!open) scrolled.floatValue = 0f }
+        stage.open = open; aim = open
+        val end = if (open) 1f else 0f
+        scope.launch { if (motion) fold.to(end, Settle, speed) else fold.put(end); if (fold.value == 0f) scrolled.floatValue = 0f }
     }
     // Back, or the player, opened or closed it.
-    LaunchedEffect(stage.open) { if (fold.targetValue != (if (stage.open) 1f else 0f)) settle(stage.open) }
+    LaunchedEffect(stage.open) { if (aim != stage.open) settle(stage.open) }
     val there = { var sum = 0f; for (band in bands) sum += band.there.value; sum }
     val upper = { folds.top(fold.value, there(), slack.value) }
     val lower = { folds.bottom(fold.value, there(), slack.value) }
@@ -236,8 +236,8 @@ private fun Journey(ui: TideUi, stage: PathStage, model: PathModel) = BoxWithCon
             pull.far += by * pull.sign
             val part = pull.far / folds.travel
             val now = (if (pull.begun > .5f) pull.begun - part else pull.begun + part).coerceIn(0f, 1f)
-            scope.launch { fold.snapTo(now) }
-        } else scope.launch { away.snapTo((away.value + by).coerceAtLeast(0f)) }
+            fold.put(now)
+        } else away.put((away.value + by).coerceAtLeast(0f))
     }
     Box(
         Modifier.fillMaxSize().graphicsLayer { translationY = away.value; clip = away.value > 0f; shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp) }.background(Ground)
@@ -247,7 +247,6 @@ private fun Journey(ui: TideUi, stage: PathStage, model: PathModel) = BoxWithCon
                     val near = 26.dp.toPx(density.density)
                     pull.folding = able && (stage.open || fold.value > .02f || at.y in upper() - near..lower() + near)
                     pull.sign = 0f; pull.far = 0f; pull.begun = fold.value
-                    if (pull.folding) moving?.cancel()
                 },
                 onDragStopped = { speed ->
                     if (pull.folding) {
@@ -255,7 +254,7 @@ private fun Journey(ui: TideUi, stage: PathStage, model: PathModel) = BoxWithCon
                         val ahead = (if (pull.begun > .5f) -speed else speed) * pull.sign / folds.travel
                         settle(if (abs(ahead) > 1.1f) ahead > 0 else fold.value > if (pull.begun > .5f) .75f else .25f, ahead)
                     } else if (away.value > folds.high * .22f || speed > 1400f) ui.path = null
-                    else scope.launch { if (motion) away.animateTo(0f, Settle, speed) else away.snapTo(0f) }
+                    else scope.launch { if (motion) away.to(0f, Settle, speed) else away.put(0f) }
                 },
             ),
     ) {
@@ -264,11 +263,12 @@ private fun Journey(ui: TideUi, stage: PathStage, model: PathModel) = BoxWithCon
         Box(Modifier.fillMaxSize().then(if (scrolls) Modifier.scrollable(rememberScrollableState { by -> val before = scrolled.floatValue; scrolled.floatValue = (before - by).coerceIn(0f, folds.spare); before - scrolled.floatValue }, Orientation.Vertical) else Modifier)) {
             val now by ui.now.collectAsState()
             val journey = rememberTravel(ui)
-            bands.forEachIndexed { i, band ->
+            bands.toList().forEachIndexed { i, band ->
                 val number = if (stops == null) i + 1 else stops.indexOfFirst { it.track.videoId == band.track.videoId } + 1
                 key(band.track.videoId) {
                     Stripe(band, folds, { fold.value }, {
-                        var before = 0f; for (k in 0 until i) before += bands[k].there.value
+                        // Asked while drawing, when there may already be fewer than when this was made: counted up to itself, and never by number.
+                        var before = 0f; for (one in bands) { if (one.track.videoId == band.track.videoId) break; before += one.there.value }
                         folds.edge(fold.value, before, there(), slack.value, band.late, scrolled.floatValue)
                     }, side, rtl, lit = journey != null && now.track?.videoId == band.track.videoId, playing = now.playing,
                         if (stage.open && !band.leaving) Modifier.tap({ travel(ui, model, number - 1) }, { ui.sheet = Sheet.Song(band.track) }, "Play from here")
