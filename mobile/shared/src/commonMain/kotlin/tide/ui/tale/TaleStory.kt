@@ -335,7 +335,7 @@ private fun OpeningScene(ui: TideUi, tale: Tale, scene: Opening, room: Room, gro
     val side = room.unit * .40f
     Box(Modifier.fillMaxSize().clearAndSetSemantics { }.drawWithContent {
         drawContent()
-        drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .42f), .16f to Color.Black.copy(alpha = .10f), .30f to ground.copy(alpha = .12f), .60f to ground.copy(alpha = .90f), .74f to ground))
+        drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .62f), .13f to Color.Black.copy(alpha = .30f), .20f to Color.Black.copy(alpha = .06f), .30f to ground.copy(alpha = .12f), .60f to ground.copy(alpha = .90f), .74f to ground))
     }.graphicsLayer { rotationZ = -11f; scaleX = 1.22f; scaleY = 1.22f }, Alignment.TopCenter) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.wrapContentWidth(unbounded = true)) {
             val columns = if (room.wide > 700.dp) 6 else 3

@@ -326,7 +326,7 @@ private fun BleedCover(turning: Turning, shown: Boolean, width: Dp, side: Dp, pr
             // Only the clock lies on the cover, and it stays readable on a white one.
             drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .38f * t), Color.Transparent), endY = 96.dp.toPx()))
             // A long name can bring the sung line up over its foot, where a white cover would swallow it.
-            drawRect(Brush.verticalGradient(.58f to Color.Transparent, 1f to Color.Black.copy(alpha = .50f * t)))
+            drawRect(Brush.verticalGradient(.58f to Color.Transparent, 1f to Color.Black.copy(alpha = .26f * t)))
             drawRect(Brush.verticalGradient(.66f to Color.Black, .76f to left(.84f), .84f to left(.52f), .91f to left(.22f), .96f to left(.05f), .99f to left(0f), 1f to left(0f)), blendMode = BlendMode.DstIn)
         },
         beyondViewportPageCount = 1, key = { it }, userScrollEnabled = shown,
