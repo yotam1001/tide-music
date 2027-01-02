@@ -206,6 +206,15 @@ class FlowTest {
         assertEquals(tide.ui.state.Tab.Search, ui.tab)
     }
 
+    @Test fun aSongPulledAsideIsQueued() = flow(start = { select(Tab.Library); library.section = tide.ui.state.LibrarySection.Songs }) { fake ->
+        val song = ui.library.songs.items[1]
+        val row = onAllNodesWithText(song.title).onLast()
+        row.performTouchInput { swipe(center, center.copy(x = center.x + 60f), 200) }; waitForIdle()
+        assertEquals(emptyList(), fake.player.calls, "A small move is not meant")
+        row.performTouchInput { swipe(center, center.copy(x = center.x + 300f), 200) }; waitForIdle()
+        assertEquals(listOf("addToQueue [${song.videoId}]"), fake.player.calls)
+    }
+
     @Test fun swipingTheCoverSkips() = flow(start = { playerOpen = true }) { fake ->
         onNodeWithContentDescription("Cover of Low Season").performTouchInput { swipeLeft() }; waitForIdle()
         assertEquals(listOf("jumpTo 1"), fake.player.calls)

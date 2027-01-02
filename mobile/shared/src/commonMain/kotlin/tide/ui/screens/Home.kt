@@ -243,7 +243,7 @@ fun ShelfView(shelf: Shelf, side: Dp, songsAsRows: Boolean = false, modifier: Mo
                     LazyHorizontalGrid(GridCells.Fixed(3), Modifier.height(row * 3), contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         itemsIndexed(shelf.cards, key = { i, _ -> keys[i] }) { _, card ->
                             val track = remember(card) { card.toTrack() }
-                            SongRow(track, current == card.id, now.playing, Modifier.width(width), side = 0.dp, onMenu = { ui.sheet = Sheet.Song(track) }) { ui.playSong(track) }
+                            SongRow(track, current == card.id, now.playing, Modifier.width(width), side = 0.dp, pulls = false, onMenu = { ui.sheet = Sheet.Song(track) }) { ui.playSong(track) }
                         }
                     }
                 }

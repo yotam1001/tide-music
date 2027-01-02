@@ -77,7 +77,7 @@ fun SearchScreen() {
                     items(matching, key = { "past $it" }) { Suggestion(Icons.History, it, { search.type(it) }) { go(it) } }
                     // What was probably meant comes first: it opens or plays without a page of results in between.
                     items(search.suggestions.found, key = { "found ${it.kind} ${it.id}" }) { card ->
-                        CardRow(card, active = card.kind == CardKind.Song && card.id == current, playing = now.playing, onMenu = menuFor(card)) { keyboard?.hide(); focus.clearFocus(); ui.tap(card) }
+                        CardRow(card, active = card.kind == CardKind.Song && card.id == current, playing = now.playing, onPull = if (card.kind == CardKind.Song) ({ ui.addToQueue(listOf(card.toTrack())) }) else null, onMenu = menuFor(card)) { keyboard?.hide(); focus.clearFocus(); ui.tap(card) }
                     }
                     items((search.suggestions.words - matching.toSet()).distinct(), key = { "new $it" }) { Suggestion(Icons.Search, it, { search.type(it) }) { go(it) } }
                 }
@@ -108,7 +108,7 @@ private fun LazyListScope.results(ui: TideUi, pager: Pager<tide.model.Shelf>, fi
         if (filter == SearchFilter.All || (s == 0 && shelf.title.isNotEmpty() && pager.items.size > 1)) item(key = "title $s") { SectionTitle(shelf.title, Modifier.padding(top = if (s == 0) 12.dp else 22.dp, bottom = 6.dp)) }
         if (top) item(key = "top") { TopResult(shelf.cards[0]) }
         else itemsIndexed(shelf.cards, key = { i, card -> "$s $i ${card.id}" }, contentType = { _, c -> c.kind }) { _, card ->
-            CardRow(card, active = card.kind == CardKind.Song && card.id == current, playing = playing, onMenu = menuFor(card)) { ui.tap(card) }
+            CardRow(card, active = card.kind == CardKind.Song && card.id == current, playing = playing, onPull = if (card.kind == CardKind.Song) ({ ui.addToQueue(listOf(card.toTrack())) }) else null, onMenu = menuFor(card)) { ui.tap(card) }
         }
     }
     if (error != null) item(key = " more") { FailedRow(error) { pager.retry() } } else if (pager.hasMore) item(key = " more") { MoreComing() }
