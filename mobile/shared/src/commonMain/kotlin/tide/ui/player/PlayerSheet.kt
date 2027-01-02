@@ -104,7 +104,7 @@ private fun playerGround(track: Track): Color {
  * travels with it. [below] is what the sheet rests on: the tab bar.
  */
 @Composable
-fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, AnimationVector1D>, modifier: Modifier = Modifier) {
+internal fun PlayerSheet(below: Dp, wide: Boolean, expansion: Slid, modifier: Modifier = Modifier) {
     val ui = LocalUi.current
     val now by ui.now.collectAsState()
     val track = now.track ?: return
@@ -114,7 +114,7 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
 
     LaunchedEffect(ui.playerOpen, motion) {
         val to = if (ui.playerOpen) 1f else 0f
-        if (motion) expansion.animateTo(to, tween(320, easing = FastOutSlowInEasing)) else expansion.snapTo(to)
+        if (motion) expansion.to(to, tween(320, easing = FastOutSlowInEasing)) else expansion.put(to)
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -123,7 +123,7 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
         val rest = full - with(density) { (below + MiniHeight).toPx() }
         val anim = expansion
         val margin = if (wide) 0.dp else MiniMargin
-        val drag = rememberDraggableState { by -> scope.launch { anim.snapTo((anim.value - by / rest).coerceIn(0f, 1f)) } }
+        val drag = rememberDraggableState { by -> anim.put((anim.value - by / rest).coerceIn(0f, 1f)) }
         val visible by remember { derivedStateOf { anim.value > 0f } }
         val ground = playerGround(track)
         val soft = rememberSoftArt(track.artworkUrl)
@@ -134,7 +134,7 @@ fun PlayerSheet(below: Dp, wide: Boolean, expansion: Animatable<Float, Animation
                 .onPlaced { root = it }
                 .draggable(drag, Orientation.Vertical, onDragStopped = { velocity ->
                     val open = if (abs(velocity) > 900) velocity < 0 else anim.value > if (ui.playerOpen) .82f else .22f
-                    if (open == ui.playerOpen) { if (motion) anim.animateTo(if (open) 1f else 0f, spring(stiffness = 500f)) else anim.snapTo(if (open) 1f else 0f) }
+                    if (open == ui.playerOpen) { if (motion) anim.to(if (open) 1f else 0f, spring(stiffness = 500f)) else anim.put(if (open) 1f else 0f) }
                     ui.playerOpen = open
                 })
                 .drawBehind {
@@ -205,7 +205,7 @@ private fun Mini(track: Track, now: NowPlaying, artHidden: Boolean) {
     Box(Modifier.fillMaxWidth().padding(horizontal = MiniMargin).height(MiniHeight).clip(RoundedCornerShape(MiniCorner))) {
         Row(
             Modifier.fillMaxSize().clickable(onClickLabel = "Open the player", role = Role.Button) { ui.playerOpen = true }
-                .draggable(rememberDraggableState { slide.value += it }, Orientation.Horizontal, onDragStarted = { settling?.cancel(); leaving = null }, onDragStopped = { speed -> settling = scope.launch {
+                .draggable(rememberDraggableState { slide.put(slide.value + it) }, Orientation.Horizontal, onDragStarted = { settling?.cancel(); leaving = null }, onDragStopped = { speed -> settling = scope.launch {
                     val far = slide.value
                     val way = if (far < 0) -1 else 1
                     if (abs(far) < with(density) { 56.dp.toPx() } && abs(speed) < 900 || speed * way < -300) slide.to(0f, spring(stiffness = 500f), speed)
@@ -217,7 +217,7 @@ private fun Mini(track: Track, now: NowPlaying, artHidden: Boolean) {
                         // At once, so that the work of a new song is done while the old one is on its way out.
                         if (way < 0) ui.player.next() else ui.player.previous()
                         try { if (motion) slide.to(way * edge, tween(140, easing = LinearEasing)) } finally { leaving = null }
-                        if (motion) { slide.value = -way * edge * .6f; slide.to(0f, tween(260, easing = LinearOutSlowInEasing)) } else slide.value = 0f
+                        if (motion) { slide.put(-way * edge * .6f); slide.to(0f, tween(260, easing = LinearOutSlowInEasing)) } else slide.put(0f)
                     }
                 } }).padding(start = MiniGap, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

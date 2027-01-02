@@ -191,17 +191,17 @@ fun DragHandle(reorder: Reorder, key: Any, title: String) {
 @Composable
 fun SwipeAway(onGone: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
-    val x = remember { Animatable(0f) }
+    val x = remember { Slid(0f) }
     var width by remember { mutableIntStateOf(1) }
     val c = Tide.colors
     val gone by rememberUpdatedState(onGone)
     Box(
         modifier.onSizeChanged { width = it.width.coerceAtLeast(1) }.draggable(
-            rememberDraggableState { scope.launch { x.snapTo(x.value + it) } }, Orientation.Horizontal, enabled,
+            rememberDraggableState { x.put(x.value + it) }, Orientation.Horizontal, enabled,
             onDragStopped = { velocity ->
                 if (abs(x.value) > width * .36f || (abs(velocity) > 1600 && velocity * x.value > 0)) {
-                    x.animateTo(if (x.value > 0) width.toFloat() else -width.toFloat(), tween(140)); gone()
-                } else x.animateTo(0f, tween(160))
+                    if (x.to(if (x.value > 0) width.toFloat() else -width.toFloat(), tween(140))) gone()
+                } else x.to(0f, tween(160))
             },
         ),
     ) {
@@ -220,9 +220,7 @@ fun SwipeAway(onGone: () -> Unit, modifier: Modifier = Modifier, enabled: Boolea
 internal fun Modifier.pullToQueue(enabled: Boolean, onQueue: () -> Unit): Modifier {
     if (!enabled) return this
     val scope = rememberCoroutineScope()
-    val x = remember { Animatable(0f) }
-    // Where the finger is. [x] follows a moment later, and several moves can come at once.
-    var at by remember { mutableFloatStateOf(0f) }
+    val x = remember { Slid(0f) }
     val haptics = LocalHapticFeedback.current
     val way = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     val far = with(LocalDensity.current) { 76.dp.toPx() }
@@ -230,17 +228,15 @@ internal fun Modifier.pullToQueue(enabled: Boolean, onQueue: () -> Unit): Modifi
     val ink = Tide.colors.accentInk
     val motion = Tide.motion
     val pull = rememberDraggableState { moved ->
-        val before = at
+        val before = x.value
         val by = moved * way
         val to = (before + if (before >= far && by > 0) by * .2f else by).coerceAtLeast(0f)
         if (before < far && to >= far) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
-        at = to
-        scope.launch { x.snapTo(at) }
+        x.put(to)
     }
-    return draggable(pull, Orientation.Horizontal, onDragStarted = { at = x.value }, onDragStopped = {
-        if (at >= far) queue()
-        at = 0f
-        if (motion) x.animateTo(0f, spring(.8f, 500f)) else x.snapTo(0f)
+    return draggable(pull, Orientation.Horizontal, onDragStopped = {
+        if (x.value >= far) queue()
+        if (motion) x.to(0f, spring(.8f, 500f)) else x.put(0f)
     }).drawBehind {
         if (x.value <= 0f) return@drawBehind
         val near = (x.value / far).coerceAtMost(1f)

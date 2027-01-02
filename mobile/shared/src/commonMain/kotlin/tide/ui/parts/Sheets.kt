@@ -42,18 +42,20 @@ fun <T : Any> SheetHost(current: T?, title: (T) -> String, onClose: () -> Unit, 
     var last by remember { mutableStateOf<T?>(null) }
     if (current != null) last = current
     val shown = last ?: return
-    val open = remember { Animatable(0f) }
+    val open = remember { Slid(0f) }
     var height by remember { mutableFloatStateOf(1f) }
     val motion = Tide.motion
     val scope = rememberCoroutineScope()
     val close by rememberUpdatedState(onClose)
     LaunchedEffect(current != null, motion) {
         val target = if (current != null) 1f else 0f
-        if (motion) open.animateTo(target, tween(if (current != null) 240 else 180, easing = FastOutSlowInEasing)) else open.snapTo(target)
+        if (motion) open.to(target, tween(if (current != null) 240 else 180, easing = FastOutSlowInEasing)) else open.put(target)
         if (current == null) last = null
     }
-    fun settle(velocity: Float) { if (open.value < .72f || velocity > 1100) close() else scope.launch { open.animateTo(1f, tween(140)) } }
-    fun pull(by: Float) { scope.launch { open.snapTo((open.value - by / height).coerceIn(0f, 1f)) } }
+    val here by rememberUpdatedState(current != null)
+    fun settle(velocity: Float) { if (!here) return; if (open.value < .72f || velocity > 1100) close() else scope.launch { open.to(1f, tween(140)) } }
+    // One that is already going away can't be held back.
+    fun pull(by: Float) { if (here) open.put((open.value - by / height).coerceIn(0f, 1f)) }
     val scroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {

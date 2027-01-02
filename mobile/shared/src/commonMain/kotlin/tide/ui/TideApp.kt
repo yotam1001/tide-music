@@ -130,7 +130,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
 
     // Made once here rather than inside the first frame that needs it, but only when Compose can draw.
     LaunchedEffect(Unit) { withContext(artWork) { Grain } }
-    val expansion = remember { Animatable(if (ui.playerOpen) 1f else 0f) }
+    val expansion = remember { Slid(if (ui.playerOpen) 1f else 0f) }
     val insets = screenInsets()
     val direction = LocalLayoutDirection.current
     val c = Tide.colors
@@ -279,7 +279,7 @@ private fun FloatingBar(ui: TideUi, foot: Dp, modifier: Modifier) {
     val open = tabs.indexOf(ui.tab).coerceAtLeast(0)
     val pill = remember { Slid(open.toFloat()) }
     var held by remember { mutableStateOf(false) }
-    suspend fun settle(at: Int) { if (motion) pill.to(at.toFloat(), spring(.72f, 420f)) else pill.value = at.toFloat() }
+    suspend fun settle(at: Int) { if (motion) pill.to(at.toFloat(), spring(.72f, 420f)) else pill.put(at.toFloat()) }
     LaunchedEffect(open, held) { if (!held) settle(open) }
     val rtl = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     BoxWithConstraints(
@@ -294,7 +294,7 @@ private fun FloatingBar(ui: TideUi, foot: Dp, modifier: Modifier) {
         val drag = rememberDraggableState { by ->
             val before = pill.value.roundToInt()
             val to = (pill.value + (if (rtl) -by else by) / each).coerceIn(0f, tabs.lastIndex.toFloat())
-            pill.value = to
+            pill.put(to)
             if (to.roundToInt() != before) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         }
         Layout(

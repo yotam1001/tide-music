@@ -63,6 +63,13 @@ class FlowTest {
         assertEquals(emptyList(), fake.player.calls)
     }
 
+    @Test fun aCardThatWasOnlyNudgedGoesBackToItsPlace() = flow {
+        repeat(4) { i ->
+            onAllNodesWithText("Mira Vale").onLast().performTouchInput { down(center); repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(if (i % 2 == 0) 0f else 9f, -14f), 8) }; up() }; waitForIdle()
+            assertFalse(ui.playerOpen); onNodeWithContentDescription("Close the player").assertDoesNotExist()
+        }
+    }
+
     @Test fun lyricsSwipeDownToThePlayer() = flow(start = { playerOpen = true; panel = PlayerPanel.Lyrics }) {
         fun swipeBy(y: Float) { onRoot().performTouchInput { swipe(center, center.copy(y = center.y + y), 300) }; waitForIdle() }
         onNodeWithContentDescription("Close the lyrics").performTouchInput { swipe(center, center.copy(y = center.y + 900f), 300) }; waitForIdle()
