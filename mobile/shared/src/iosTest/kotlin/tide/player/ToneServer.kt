@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okio.Buffer
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.SYSTEM
@@ -83,6 +84,48 @@ private fun writeTone(path: String, seconds: Int, hertz: Double) {
         repeat(frames) { samples[it] = (0.02 * sin(2 * PI * hertz * it / 44_100)).toFloat() }
     }
     check(file.writeFromBuffer(buffer, error = null)) { "Could not write the tone" }
+}
+
+/**
+ * The tone in [path] laid out as YouTube does: the sound in a fragment, and its length in the header as well.
+ * AVFoundation adds the two up and reads twice the length.
+ */
+internal fun countedTwice(path: String): String {
+    val old = FileSystem.SYSTEM.read(path.toPath()) { readByteArray() }
+    fun int(at: Int) = (0..3).fold(0) { sum, i -> sum shl 8 or (old[at + i].toInt() and 0xff) }
+    fun box(type: String, vararg parts: ByteArray) = Buffer().writeInt(8 + parts.sumOf { it.size }).writeUtf8(type).apply { parts.forEach { write(it) } }.readByteArray()
+    fun ints(vararg values: Int) = Buffer().apply { values.forEach { writeInt(it) } }.readByteArray()
+    var sizes = IntArray(0)
+    var sound = 0
+    fun boxes(from: Int, to: Int): List<ByteArray> = buildList {
+        var at = from
+        while (at < to) {
+            val end = at + int(at)
+            when (val type = old.decodeToString(at + 4, at + 8)) {
+                "ftyp" -> add(old.copyOfRange(at, end))
+                // One track, 1024 samples a packet.
+                "moov" -> add(box(type, *boxes(at + 8, end).toTypedArray(), box("mvex", box("trex", ints(0, 1, 1, 1024, 0, 0)))))
+                "trak", "mdia", "minf", "stbl" -> add(box(type, *boxes(at + 8, end).toTypedArray()))
+                "mvhd", "tkhd", "mdhd", "hdlr", "smhd", "dinf", "stsd" -> add(old.copyOfRange(at, end))
+                "stts", "stsc" -> add(box(type, ints(0, 0)))
+                "stsz" -> { sizes = IntArray(int(at + 16)) { i -> int(at + 20 + 4 * i) }; add(box(type, ints(0, 0, 0))) }
+                "stco" -> { sound = int(at + 16); add(box(type, ints(0, 0))) }
+            }
+            at = end
+        }
+    }
+    val header = boxes(0, old.size)
+    fun fragment(offset: Int) = box(
+        "moof", box("mfhd", ints(0, 1)),
+        box("traf", box("tfhd", ints(0x020000, 1)), box("tfdt", ints(0, 0)), box("trun", ints(0x000201, sizes.size, offset), ints(*sizes))),
+    )
+    val twice = "$path.twice.m4a"
+    FileSystem.SYSTEM.write(twice.toPath()) {
+        header.forEach { write(it) }
+        write(fragment(fragment(0).size + 8))
+        write(box("mdat", old.copyOfRange(sound, sound + sizes.sum())))
+    }
+    return twice
 }
 
 /**
