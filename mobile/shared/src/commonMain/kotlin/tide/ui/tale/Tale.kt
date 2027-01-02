@@ -28,7 +28,10 @@ internal class Amount(val before: String, val number: Int, val unit: String, val
 internal class Star(val before: String, val name: String, val detail: String, override val cover: String?, val kind: Cover, val plays: List<Track>, val artist: ArtistRef? = null) : Scene
 internal class Placed(val place: Int?, val name: String, val detail: String, val url: String?, val kind: Cover)
 /** Up to five in their order, the first one last to arrive. */
-internal class Five(val title: String, val rows: List<Placed>, val plays: List<Track>) : Scene { override val cover get() = rows.first().url }
+internal class Five(val title: String, val rows: List<Placed>, val plays: List<Track>) : Scene {
+    /** Not the first one's, which filled the screen just before. */
+    override val cover get() = rows.getOrElse(1) { rows.first() }.url
+}
 /** The hour with the most listening, in the water of a whole day. */
 internal class HighWater(val hours: List<Int>, val peak: Int, val detail: String, override val cover: String?) : Scene
 /** All of it in one picture, to share. */

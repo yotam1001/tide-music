@@ -59,7 +59,9 @@ import tide.data.Span
 import tide.data.YourTide
 import tide.data.listenerKey
 import tide.model.Track
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import tide.ui.parts.*
 import tide.ui.stats.*
 import tide.ui.tale.Tale
@@ -198,7 +200,10 @@ fun YourTideScreen() {
         val c = Tide.colors
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val low = maxHeight < 700.dp
-            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 28.dp)) {
+            // The page waits behind the story that is about to begin, unless that takes too long.
+            var late by remember { mutableStateOf(false) }
+            LaunchedEffect(ui.taleDue) { if (ui.taleDue) { delay(1500); late = true } }
+            LazyColumn(Modifier.fillMaxSize().graphicsLayer { alpha = if (ui.taleDue && !late) 0f else 1f }, list, contentPadding = PaddingValues(bottom = edges.bottom + 28.dp)) {
                 item(key = "top") {
                     Column(Modifier.fillMaxWidth().softTop(if (lent) front?.second?.url else front?.first?.url, c.window, if (front != null) 760.dp else 620.dp)) {
                         if (front != null) {

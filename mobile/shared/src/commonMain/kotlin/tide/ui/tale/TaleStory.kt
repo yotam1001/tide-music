@@ -42,6 +42,9 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -52,6 +55,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -212,6 +216,11 @@ private class Room(val wide: Dp, val high: Dp, val bars: PaddingValues) {
 /** A cover's colour, made deep enough for white words; without one, a colour of Tide's own. */
 private fun ground(art: Color?, number: Int): Color {
     var ground = art?.takeIf { !it.plain } ?: listOf(Color(0xFF9C2F52), Color(0xFF146B66), Color(0xFF6B45B0), Color(0xFFA8502F), Color(0xFF2C58A8))[number % 5]
+    // A dull cover's colour is too tired for a whole screen.
+    val grey = (ground.red + ground.green + ground.blue) / 3
+    val strength = (.30f / (maxOf(ground.red, ground.green, ground.blue) - minOf(ground.red, ground.green, ground.blue))).coerceIn(1f, 2.2f)
+    fun louder(part: Float) = (grey + (part - grey) * strength).coerceIn(0f, 1f)
+    ground = Color(louder(ground.red), louder(ground.green), louder(ground.blue))
     while (ground.luminance() > .13f) ground = ground.mix(Color.Black, .92f)
     // And never so dark that the colour is gone.
     while (ground.luminance() < .035f) ground = ground.mix(Color.White, .94f)
@@ -268,12 +277,31 @@ private fun SceneOf(ui: TideUi, tale: Tale, scene: Scene, room: Room, number: In
     }
 }
 
+/** Cuts off the air a font keeps over its capitals and under its baseline, which at these sizes is as high as a line of words. */
+private fun Modifier.tight(size: androidx.compose.ui.unit.TextUnit) = layout { text, limits ->
+    val placed = text.measure(limits)
+    val em = size.toPx()
+    val top = (placed[FirstBaseline] - em * .78f).roundToInt()
+    val high = (placed[LastBaseline] + em * .26f).roundToInt() - top
+    layout(placed.width, high) { placed.place(0, -top) }
+}
+
 /** Words as large as [wide] allows, and not larger than [most]. */
 @Composable
 private fun Loud(text: String, wide: Dp, most: Dp, modifier: Modifier = Modifier, lines: Int = 1, color: Color = Color.White) {
-    val longest = if (lines == 1) text.length else maxOf(text.split(" ").maxOf { it.length }, (text.length + lines - 1) / lines)
-    val size = with(LocalDensity.current) { min(most, wide / (longest.coerceAtLeast(1) * .60f)).toSp() }
-    Text(text, modifier, color, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), maxLines = lines, softWrap = lines > 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    // Measured and not guessed, so that no word is ever broken.
+    val measure = rememberTextMeasurer()
+    val style = Tide.type.hero.copy(letterSpacing = (-.03f).em)
+    val size = with(LocalDensity.current) {
+        val (part, whole) = remember(text, lines, style, this) {
+            val trial = style.copy(fontSize = 100.dp.toSp())
+            fun wide(words: String) = measure.measure(words, trial, maxLines = 1, softWrap = false).size.width / 100.dp.toPx()
+            if (lines == 1) wide(text) to 0f else text.split(" ").maxOf(::wide) to wide(text)
+        }
+        // A long name also has to fit its lines, with some room lost where they break.
+        min(most, wide * .985f / maxOf(part, whole / lines * 1.18f, .1f)).toSp()
+    }
+    Text(text, modifier.tight(size), color, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), maxLines = lines, softWrap = lines > 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -293,7 +321,7 @@ private fun OpeningScene(ui: TideUi, tale: Tale, scene: Opening, room: Room, gro
             }
         }
     }
-    Canvas(Modifier.fillMaxWidth().height(room.high * .24f)) { water(.62f * since(time(), .5f, 1.6f), time(), ink.copy(alpha = .55f)) }
+    Canvas(Modifier.fillMaxWidth().height(room.high * .17f)) { water(.62f * since(time(), .5f, 1.6f), time(), ink.copy(alpha = .55f)) }
     Column(Modifier.width(room.inner).padding(horizontal = room.side).padding(bottom = room.foot + 20.dp)) {
         Column(Modifier.semantics(mergeDescendants = true) { heading() }) {
             scene.lines.forEachIndexed { i, line -> Loud(line, room.inner - room.side * 2, room.unit * .36f, Modifier.arrives(time, .15f + i * .16f, 60.dp)) }
@@ -309,15 +337,15 @@ private fun OpeningScene(ui: TideUi, tale: Tale, scene: Opening, room: Room, gro
 
 @Composable
 private fun AmountScene(scene: Amount, room: Room, ink: Color, time: () -> Float) {
-    Canvas(Modifier.fillMaxSize()) { water(.40f * since(time(), .5f, 2.2f), time(), ink) }
+    Canvas(Modifier.fillMaxSize()) { water(.36f * since(time(), .5f, 2.2f), time(), ink) }
     Column(Modifier.fillMaxSize().wrapContentWidth().width(room.inner).padding(horizontal = room.side).padding(top = room.top + room.high * .07f).semantics(mergeDescendants = true) { contentDescription = "${scene.before} ${scene.number} ${scene.unit}. ${scene.after}" }) {
         val wide = room.inner - room.side * 2
         Words(scene.before, Tide.type.page, Modifier.arrives(time, .1f).clearAndSetSemantics { }, Color.White.copy(alpha = .90f), lines = 3)
         val whole = grouped(scene.number)
         val rising by remember(scene) { derivedStateOf { grouped((scene.number * since(time(), .6f, 1.9f)).roundToInt()) } }
         // As large as the whole number lets it be from the first digit on.
-        val size = with(LocalDensity.current) { min(room.unit * .50f, wide / (whole.length * .59f)).toSp() }
-        Text(rising, Modifier.padding(top = 10.dp).arrives(time, .5f, 50.dp).clearAndSetSemantics { }, Color.White, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), maxLines = 1, softWrap = false)
+        val size = with(LocalDensity.current) { min(room.unit * .50f, wide / (whole.length * .62f)).toSp() }
+        Text(rising, Modifier.padding(top = 22.dp, bottom = 4.dp).arrives(time, .5f, 50.dp).clearAndSetSemantics { }.tight(size), Color.White, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), maxLines = 1, softWrap = false)
         Loud(scene.unit, wide, room.unit * .15f, Modifier.arrives(time, .8f).clearAndSetSemantics { })
         Words(scene.after, Tide.type.section, Modifier.padding(top = 18.dp).arrives(time, 2.1f).clearAndSetSemantics { }, Color.White.copy(alpha = .90f), lines = 4)
     }
@@ -333,14 +361,16 @@ private fun StarScene(ui: TideUi, scene: Star, room: Room, ground: Color, ink: C
     Box(Modifier.fillMaxSize().padding(horizontal = room.side).graphicsLayer { alpha = 1 - since(time(), REVEAL, .35f); translationY = -since(time(), REVEAL, .5f) * 60.dp.toPx() }.clearAndSetSemantics { }, Alignment.Center) {
         Loud(scene.before, room.inner - room.side * 2, room.unit * .15f, Modifier.width(room.inner - room.side * 2).arrives(time, .1f, 40.dp), lines = 3)
     }
+    // Covers are square, and a face is easier to find in a square as well.
+    val high = minOf(room.wide * 1.14f, room.high * .66f)
     if (pictured) Box(Modifier.fillMaxSize().flooded { since(time(), REVEAL - .2f, 1.1f) }.clearAndSetSemantics { }) {
-        Box(Modifier.fillMaxWidth().height(room.high * .70f).clipToBounds().drawWithContent {
+        Box(Modifier.fillMaxWidth().height(high).clipToBounds().drawWithContent {
             drawContent()
-            drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .46f), .20f to Color.Transparent, .50f to ground.copy(alpha = 0f), .80f to ground.copy(alpha = .80f), 1f to ground))
+            drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .46f), .20f to Color.Transparent, .54f to ground.copy(alpha = 0f), .84f to ground.copy(alpha = .80f), 1f to ground))
         }.graphicsLayer { val near = 1.16f - .16f * ((time() - REVEAL) / 5f).coerceIn(0f, 1f); scaleX = near; scaleY = near }) {
-            ArtFill(scene.cover?.let { if (scene.kind == Cover.Artist) facing(it) else it }, scene.name, scene.kind, maxOf(room.wide, room.high * .70f), ratio = room.wide / (room.high * .70f))
+            ArtFill(scene.cover?.let { if (scene.kind == Cover.Artist) facing(it) else it }, scene.name, scene.kind, maxOf(room.wide, high), ratio = room.wide / high)
         }
-        Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(room.high * .302f).background(Brush.verticalGradient(listOf(ground, ground.mix(Color.Black, .74f)))))
+        Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(room.high - high + 1.dp).background(Brush.verticalGradient(listOf(ground, ground.mix(Color.Black, .74f)))))
     } else Canvas(Modifier.fillMaxSize()) { water(.46f * since(time(), REVEAL, 1.4f), time(), ink) }
     Column(Modifier.width(room.inner).padding(horizontal = room.side).padding(bottom = room.foot + if (pictured) 10.dp else room.high * .28f)) {
         Column(Modifier.semantics(mergeDescendants = true) { contentDescription = "${scene.before} ${scene.name}. ${scene.detail}" }) {
