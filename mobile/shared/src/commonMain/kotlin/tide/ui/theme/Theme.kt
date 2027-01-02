@@ -59,6 +59,9 @@ data class Palette(
 /** Black, white or grey: no colour to dress a page in. */
 internal val Color.plain get() = maxOf(red, green, blue) - minOf(red, green, blue) < .08f
 
+/** Strong enough to fill a whole screen: brown and grey are not. */
+internal val Color.vivid get() = maxOf(red, green, blue).let { top -> top > 0f && (top - minOf(red, green, blue)) / top > .50f }
+
 /** The same page with its accent taken from a cover, so an album's buttons belong to the album. */
 fun Palette.dressed(art: Color?): Palette {
     if (art == null) return this
