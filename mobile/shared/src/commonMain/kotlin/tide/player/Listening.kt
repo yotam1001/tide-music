@@ -5,12 +5,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import tide.SettingsStore
+import tide.data.Heard
+import tide.data.ListeningStore
 import tide.data.MusicService
 import tide.data.SessionStore
+import tide.data.listenerKey
+import tide.model.Track
 
 /**
  * Decides when a song counts as listened to, by desktop Tide's rule: half of it, but at least 5 and at most 30 seconds
@@ -24,6 +29,10 @@ internal class Listening {
     private var wasPlaying = false
     private var furthest = 0L
     private var told = false
+
+    /** How much of this play was heard so far, and whether that already makes it a listen. */
+    val heardSoFarMs get() = heardMs
+    val counted get() = told
 
     /** True once per play, when it has just become a listen. */
     fun observe(videoId: String?, index: Int, playing: Boolean, positionMs: Long, durationMs: Long, now: Long): Boolean {
@@ -46,28 +55,65 @@ internal class Listening {
     private companion object { const val MAX_GAP_MS = 12_000L }
 }
 
+/** Shows [listening] the player at every change, and every few seconds while something plays. [seen] hears each time whether the song has just become a listen. */
+private suspend fun PlayerController.watch(listening: Listening, clock: () -> Long, seen: (song: Track?, playing: Boolean, counts: Boolean) -> Unit) {
+    fun look() {
+        val shown = state.value
+        val engine = shown.engine
+        val playing = engine.playing && !engine.buffering
+        val now = clock()
+        val position = engine.positionMs + if (playing) (now - engine.positionAtEpochMs).coerceAtLeast(0) else 0
+        seen(shown.current, playing, listening.observe(shown.current?.videoId, shown.index, playing, position, engine.durationMs, now))
+    }
+    state.map { Triple(it.current?.videoId, it.index, it.engine.playing && !it.engine.buffering) }.distinctUntilChanged()
+        .collectLatest { (_, _, playing) -> look(); while (playing) { delay(5_000); look() } }
+}
+
 /** Adds what is played to the account's listening history, unless the listener turned that off. Sent once; never repeated. */
 fun reportListening(player: PlayerController, music: MusicService, settings: SettingsStore, session: SessionStore, scope: CoroutineScope, clock: () -> Long) {
     scope.launch {
         combine(settings.settings.map { it.reportHistory }, session.account.map { it != null }) { asked, signedIn -> asked && signedIn }
             .distinctUntilChanged().collectLatest { on ->
-                if (!on) return@collectLatest
-                val listening = Listening()
-                fun look() {
-                    val state = player.state.value
-                    val engine = state.engine
-                    val playing = engine.playing && !engine.buffering
-                    val now = clock()
-                    val position = engine.positionMs + if (playing) (now - engine.positionAtEpochMs).coerceAtLeast(0) else 0
-                    val song = state.current?.videoId
-                    if (listening.observe(song, state.index, playing, position, engine.durationMs, now) && song != null) scope.launch {
+                if (on) player.watch(Listening(), clock) { song, _, counts ->
+                    if (counts && song != null) scope.launch {
                         // It is a favour to the recommendations, never worth a message or a second try.
-                        try { music.markHeard(song) } catch (error: CancellationException) { throw error } catch (_: Exception) { }
+                        try { music.markHeard(song.videoId) } catch (error: CancellationException) { throw error } catch (_: Exception) { }
                     }
                 }
-                // A look at every change, and every few seconds while something plays.
-                player.state.map { Triple(it.current?.videoId, it.index, it.engine.playing && !it.engine.buffering) }.distinctUntilChanged()
-                    .collectLatest { (_, _, playing) -> look(); while (playing) { delay(5_000); look() } }
             }
+    }
+}
+
+/**
+ * Keeps what is listened to in [store], for the page "Your tide", unless the listener turned that off.
+ * With or without an account, and only on this phone. Signing out removes it.
+ */
+fun keepListening(player: PlayerController, store: ListeningStore, settings: SettingsStore, session: SessionStore, scope: CoroutineScope, clock: () -> Long) {
+    scope.launch {
+        combine(settings.settings.map { it.keepListening }, session.account.map(::listenerKey), ::Pair).distinctUntilChanged().collectLatest { (on, who) ->
+            if (!on) return@collectLatest
+            val listening = Listening()
+            var play: Heard? = null
+            var saved = 0
+            fun save() {
+                val now = play ?: return
+                // Between signing out and this hearing of it, the last song must not come back.
+                if (now.seconds <= saved || listenerKey(session.account.value) != who) return
+                saved = now.seconds
+                scope.launch { store.keep(who, now) }
+            }
+            player.watch(listening, clock) { song, playing, counts ->
+                if (!listening.counted) { save(); play = null; return@watch }
+                val seconds = (listening.heardSoFarMs / 1000).toInt()
+                if (counts && song != null) { play = Heard(clock() - listening.heardSoFarMs, song, seconds); saved = 0; save() }
+                else play = play?.copy(seconds = seconds)
+                // Not at every look: a file is written each time. At most a minute is lost when the phone closes Tide.
+                if (!playing || seconds - saved >= 60) save()
+            }
+        }
+    }
+    scope.launch {
+        // All of it: the channels of one Google account sign out together.
+        session.account.map { it != null }.distinctUntilChanged().drop(1).collect { signedIn -> if (!signedIn) store.clear() }
     }
 }

@@ -66,6 +66,8 @@ fun LibraryScreen() {
             when {
                 section == LibrarySection.Downloads -> LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding, cacheWindow = Ready) { downloads(ui, downloads, current, now.playing) }
                 account == null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+                    // Counted on the phone, so it is there without an account.
+                    item { TideCard() }
                     item { SignInNotice("Your library lives in your account", "Sign in to see your playlists, songs, albums and artists here. Downloads work without an account.") }
                 }
                 else -> Refreshable({ library.refresh() }) {
@@ -73,20 +75,21 @@ fun LibraryScreen() {
                         when (section) {
                             LibrarySection.Playlists -> {
                                 val start: @Composable ColumnScope.() -> Unit = { MainButton("New playlist", icon = Icons.Plus) { ui.sheet = Sheet.NewPlaylist() } }
-                                item(key = "pinned") {
+                                item(key = "pinned") { Column {
                                     val saved = downloads.count { it.status == DownloadStatus.Done }
                                     Row(Modifier.padding(horizontal = edges.side, vertical = 6.dp), Arrangement.spacedBy(12.dp)) {
                                         Pinned("Liked Songs", "Every song you liked", Icons.Heart, Color(0xFFD65A80), Color(0xFF7A1F42), Modifier.weight(1f)) { ui.tap(LikedSongs) }
                                         Pinned("Downloads", if (saved == 0) "Nothing saved yet" else count(saved, "song"), Icons.Download, Color(0xFF3E8E9B), Color(0xFF123B52), Modifier.weight(1f)) { library.section = LibrarySection.Downloads }
                                     }
-                                }
+                                    TideCard()
+                                } }
                                 if (covers) grid(library.playlists, ui, columns, tile, Icons.Queue, "No playlists yet", "Make one for a mood, a trip or a person.", start)
                                 else cards(library.playlists, ui, Icons.Queue, "No playlists yet", "Make one for a mood, a trip or a person.", start)
                             }
                             LibrarySection.Artists -> if (covers) grid(library.artists, ui, columns + 1, (maxAcross - edges.side * 2 - 14.dp * columns) / (columns + 1), Icons.Person, "No artists yet", "Artists you subscribe to or play a lot show up here.") else cards(library.artists, ui, Icons.Person, "No artists yet", "Artists you subscribe to or play a lot show up here.")
                             LibrarySection.Albums -> grid(library.albums, ui, columns, tile, Icons.Disc, "No albums yet", "Save an album and it shows up here.")
                             LibrarySection.Songs -> songs(library.songs, ui, current, now.playing, downloaded)
-                            LibrarySection.History -> history(library.history, ui, current, now.playing)
+                            LibrarySection.History -> { item(key = "tide") { TideCard() }; history(library.history, ui, current, now.playing) }
                             LibrarySection.Downloads -> {}
                         }
                     }

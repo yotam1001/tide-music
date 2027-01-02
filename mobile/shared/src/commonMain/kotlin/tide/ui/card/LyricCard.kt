@@ -79,12 +79,15 @@ internal fun rememberCardLight(url: String?): CardLight? {
     return light
 }
 
+/** A picture ready to be drawn into another, or null without a connection. */
+internal suspend fun cardPicture(loader: ImageLoader, context: PlatformContext, address: String, side: Int): Painter? {
+    // Readable, because some phones can't draw their fast kind of bitmap into a picture.
+    val request = ImageRequest.Builder(context).data(address).size(side).scale(Scale.FILL).readable().build()
+    return (loader.execute(request) as? SuccessResult)?.image?.asPainter(context, FilterQuality.Medium)
+}
+
 private suspend fun cardLight(loader: ImageLoader, context: PlatformContext, url: String): CardLight? {
-    suspend fun load(address: String, side: Int): Painter? {
-        // Readable, because some phones can't draw their fast kind of bitmap into a picture.
-        val request = ImageRequest.Builder(context).data(address).size(side).scale(Scale.FILL).readable().build()
-        return (loader.execute(request) as? SuccessResult)?.image?.asPainter(context, FilterQuality.Medium)
-    }
+    suspend fun load(address: String, side: Int) = cardPicture(loader, context, address, side)
     val cover = listOfNotNull(largestStill(url), sizedArt(url, 1080), url).distinct().firstNotNullOfOrNull { load(it, 1080) } ?: return null
     return CardLight(cover, load(sizedArt(url, 240), 160), pool(loader, context, url), extendedArt(loader, context, url, 0f, CardShape.Square.high / CardShape.Story.high.toFloat()), artColor(loader, context, url))
 }

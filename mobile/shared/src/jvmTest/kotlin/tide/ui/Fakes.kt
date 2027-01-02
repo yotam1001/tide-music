@@ -12,6 +12,7 @@ import tide.jam.JamEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import okio.Path.Companion.toPath
 import tide.AppGraph
 import tide.PlatformActions
 import tide.Settings
@@ -25,7 +26,8 @@ import tide.ui.state.LIKED_ID
 import tide.ui.state.TideClock
 
 const val NOW = 1_800_000_000_000L
-val FixedClock = TideClock({ NOW }, { 20 })
+/** Friday 15 January 2027, 20:00, twelve hours ahead of UTC. */
+val FixedClock = TideClock({ NOW }, { 20 }, { 12 * 3_600_000L })
 
 /** An invented catalogue. Names belong to nobody. */
 object Songs {
@@ -61,8 +63,70 @@ object Songs {
     }, true, "LRCLIB")
 }
 
+/** What the invented listener plays: long and short titles, a Hebrew artist, and covers that are light, dark, grey and loud. */
+object Tunes {
+    val people = (listOf("Mira Vale", "Kilo & June", "North Arcade", "Hollow Coast", "Ada Lisle", "Vera Moss", "Echo Frame", "True North").mapIndexed { i, n -> ArtistRef("UC$i", n) } + ArtistRef("UC8", "תחנת לילה"))
+    private val all = listOf(
+        Triple("Understory", 4, 4), Triple("Paper Lanterns", 1, 204), Triple("לילה לבן", 8, 202), Triple("Night Bus", 1, 201), Triple("The Long Way Round Before the Morning", 3, 11), Triple("A Quiet Sun", 6, 6),
+        Triple("Glasshouse", 4, 203), Triple("Salt and Static", 2, 202), Triple("Kitchen Radio", 0, 8), Triple("Small Hours", 5, 5), Triple("Amber Room", 0, 0), Triple("Second Floor (Live at the Harbour Hall)", 7, 200),
+        Triple("Overpass", 3, 3), Triple("מכתב מהים", 8, 7), Triple("Northbound", 7, 15), Triple("Low Season", 0, 12), Triple("Signals", 2, 2), Triple("Tide Lines", 5, 13),
+    )
+    val size = all.size
+    fun track(i: Int) = all[i].let { (title, who, art) -> Track("t$i", title, people[who].name, listOf(people[who]), artworkUrl = "art://$art") }
+}
+
+/** Two hundred different songs, as many as YouTube Music's history holds, by sixty-odd artists, some with many songs. */
+object Many {
+    private val one = listOf("Slow", "Paper", "Second", "Northern", "Small", "Glass", "Amber", "Quiet", "Hollow", "Early", "Salt", "Distant", "Open", "Winter")
+    private val two = listOf("Harbour", "Lanterns", "Floor", "Signal", "Hours", "House", "Room", "Sun", "Coast", "Train", "Static", "Thunder", "Window", "Garden", "Letters")
+    private val more = listOf("Ida Fenn", "The Low Tides", "Marlow", "Juno Park", "Osk", "Pale Harbour", "Lena Roe", "Sunday Engine", "Teo Lark", "Winter Radio", "אור ים", "Cass & Co", "Hana Birk", "Old Ferry", "Nils Amber", "Mother Night Choir", "Velvet Atlas")
+    private val arts = listOf(204, 4, 201, 0, 202, 6, 203, 11, 200, 1, 3, 7, 15, 2, 8, 13)
+    fun track(i: Int): Track {
+        // The first few come back again and again.
+        val who = if (i % 9 == 0) 4 else if (i % 7 == 1) 1 else if (i % 11 == 2) 8 else if (i % 13 == 3) 0 else 9 + i * 5 % 52
+        val name = if (who < 9) Tunes.people[who] else ArtistRef("UC${20 + who}", more[(who - 9) % more.size] + if (who - 9 >= more.size) " ${(who - 9) / more.size + 1}" else "")
+        return Track("m$i", (if (i % 6 == 0) "${name.name} - " else "") + "${one[i % one.size]} ${two[i * 4 % two.size]}" + when { i % 17 == 5 -> " (Recorded at the Old Lighthouse, Side Two)"; i % 5 == 1 -> " (Official Audio)"; i % 11 == 4 -> " (Live)"; else -> "" }, name.name, listOf(name), if (who == 1) "Midnight Geometry" else "Album $who ${i % 5}", if (who == 1) "MPREkj" else "MPRE$who${i % 5}", 150 + i * 37 % 140, "art://${if (who < 9) arts[(who + i % 3) % arts.size] else arts[i % arts.size]}")
+    }
+}
+
+/** What a real account's history looks like: every song once, however often it played, and about a week of it. */
+val RealPast = listOf("Today" to 24, "Yesterday" to 31, "This week" to 120, "Last week" to 25).let { groups -> var at = 0; groups.map { (title, n) -> title to List(n) { Many.track(at++) } } }
+val Recaps = listOf("2026 Recap", "September-November Recap '26", "June-August Recap '26", "2025 Recap").mapIndexed { i, name -> Card(CardKind.Playlist, "RC" + "x".repeat(i), name, "YouTube Music", "art://${i + 2}") }
+
+/** The same listener's YouTube Music history, as it comes: names of days, then of weeks and months. */
+val TunesPast = kotlin.random.Random(3).let { random -> listOf("Today" to 5, "Yesterday" to 11, "This week" to 34, "Last week" to 41, "December 2026" to 90, "November 2026" to 19).map { (title, n) -> title to List(n) { Tunes.track((random.nextFloat() * random.nextFloat() * Tunes.size).toInt()).copy(durationSeconds = 170 + random.nextInt(120)) } } }
+
+/**
+ * An invented listener who plays most in the evening and keeps coming back to a few songs, [lead] above all.
+ * [days] of it up to [NOW], without the last [quiet] ones.
+ */
+fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int = 15, lead: Int = 0, quiet: Int = 0): tide.data.ListeningStore {
+    val store = tide.data.ListeningStore(okio.fakefilesystem.FakeFileSystem(), "/listening".toPath(), Dispatchers.Unconfined)
+    val random = kotlin.random.Random(11)
+    val hours = listOf(7, 8, 8, 9, 13, 17, 18, 18, 19, 20, 20, 21, 21, 21, 22, 22, 23)
+    val today = NOW + 12 * 3_600_000L - 20 * 3_600_000L - 12 * 3_600_000L
+    // What someone likes drifts from week to week, so places change.
+    fun pick(ago: Int): Int {
+        val weights = List(Tunes.size) { i -> (if (i == lead) 9f else 4.2f / (1 + i * .35f)) * (if (i == lead) 1.5f else 1.1f + kotlin.math.sin(i * 1.7f + ago / 6f)) }
+        var left = random.nextFloat() * weights.sum()
+        return weights.indexOfFirst { left -= it; left <= 0 }.coerceAtLeast(0)
+    }
+    kotlinx.coroutines.runBlocking {
+        for (ago in days - 1 downTo quiet) {
+            // A quiet spring, a busy autumn, and now and then a day without any.
+            val season = .75f + .45f * kotlin.math.sin(ago / 48f + 1.4f)
+            if (ago == 12 || ago > 12 && random.nextFloat() < .07f) continue
+            repeat((perDay * season * (.35f + random.nextFloat() * 1.1f)).toInt().coerceAtLeast(1)) { n ->
+                val at = today - ago * 86_400_000L + hours.filter { ago > 0 || it < 20 }.random(random) * 3_600_000L + n * 240_000L
+                store.keep(tide.data.listenerKey(who), tide.data.Heard(at, Tunes.track(pick(ago)), 190 + random.nextInt(110)))
+            }
+        }
+    }
+    return store
+}
+
 /** [timed] is how closely the lyrics are timed: by word, by line or not at all. */
-class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word") : MusicService {
+class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word", val past: List<Pair<String, List<Track>>>? = null, val recaps: List<Card> = emptyList()) : MusicService {
     val calls = mutableListOf<String>()
     private suspend fun <T> answer(call: String, value: () -> T): T { calls += call; if (hang) CompletableDeferred<Unit>().await(); fail?.let { throw it }; return value() }
     private fun cards(kind: CardKind, n: Int, from: Int = 0) = (from until from + n).map { Songs.card(kind, it) }
@@ -73,7 +137,7 @@ class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val heb
                 Shelf("Listen again", listOf(Songs.card(CardKind.Album, 0), Songs.card(CardKind.Artist, 4), Songs.card(CardKind.Playlist, 0), Songs.card(CardKind.Album, 2), Songs.card(CardKind.Artist, 5), Songs.supermix)),
                 Shelf("Quick picks", if (hebrew) (0..8).map { i -> Songs.hebrew(i).let { Card(CardKind.Song, it.videoId, it.title, it.artist, it.artworkUrl, it.artists) } } else cards(CardKind.Song, 12, 3)),
                 Shelf("Albums for you", cards(CardKind.Album, 6)), Shelf("Artists you might like", cards(CardKind.Artist, 6)),
-            ), "more",
+            ) + if (recaps.isEmpty()) emptyList() else listOf(Shelf("Recaps", recaps)), "more",
         )
     }
     override suspend fun explore() = answer("explore") {
@@ -92,19 +156,20 @@ class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val heb
     override suspend fun searchMore(continuation: String) = answer("searchMore") { Page<Shelf>(emptyList()) }
     override suspend fun album(id: String) = answer("album $id") { val n = id.removePrefix("MPRE").toIntOrNull() ?: 0; val c = Songs.card(CardKind.Album, n); AlbumPage(c, "2026", (0..10).map { Songs.track(it * 8 + n % 8).copy(album = c.title, artist = c.artists[0].name, artists = c.artists, artworkUrl = c.artworkUrl) }, false, "OLAK$n") }
     override suspend fun playlist(id: String) = answer("playlist $id") {
+        recaps.firstOrNull { it.id == id }?.let { card -> PlaylistPage(card, "", false, null, Page(List(if ("Recap" in card.title && '-' in card.title) 30 else 100) { i -> if (i < Tunes.size) Tunes.track((i * 7 + 4 + card.id.length) % Tunes.size) else Many.track(i * 3) })) } ?:
         if (empty) PlaylistPage(Songs.playlists[0].copy(id = id), "", true, null, Page(emptyList())) else
         PlaylistPage(if (id == LIKED_ID) Card(CardKind.Playlist, LIKED_ID, "Liked Music", "", "art://1") else Songs.playlists.firstOrNull { it.id == id } ?: Songs.supermix, if (id == "PL0") "For grey mornings with too many tabs open." else "", id.startsWith("PL"), null, Page((0..13).map { if (it == 2 || it == 5) Songs.hebrew(it) else Songs.track(it) }))
     }
     override suspend fun playlistMore(continuation: String) = answer("playlistMore") { Page<Track>(emptyList()) }
     override suspend fun artist(id: String) = answer("artist $id") {
         val n = id.removePrefix("UC").toIntOrNull() ?: 0
-        ArtistPage(Songs.card(CardKind.Artist, n), "A songwriter from a harbour town who records at night and plays most of the instruments alone. The songs are quiet until they are not. This text is long enough to need a second look, and it keeps going for a while so that the page has something to fold away.", false, (0..4).map { Songs.track(it * 8 + n) }, "PLsongs", listOf(Shelf("Albums", cards(CardKind.Album, 5)), Shelf("Fans might also like", cards(CardKind.Artist, 6, n + 1))))
+        ArtistPage(Songs.card(CardKind.Artist, n).copy(artworkUrl = "art://${100 + n}"), "A songwriter from a harbour town who records at night and plays most of the instruments alone. The songs are quiet until they are not. This text is long enough to need a second look, and it keeps going for a while so that the page has something to fold away.", false, (0..4).map { Songs.track(it * 8 + n) }, "PLsongs", listOf(Shelf("Albums", cards(CardKind.Album, 5)), Shelf("Fans might also like", cards(CardKind.Artist, 6, n + 1))))
     }
     override suspend fun libraryPlaylists(continuation: String?) = answer("libraryPlaylists") { Page(if (empty) emptyList() else Songs.playlists) }
     override suspend fun libraryAlbums(continuation: String?) = answer("libraryAlbums") { Page(cards(CardKind.Album, 6)) }
     override suspend fun libraryArtists(continuation: String?) = answer("libraryArtists") { Page(cards(CardKind.Artist, 8)) }
     override suspend fun librarySongs(continuation: String?) = answer("librarySongs") { Page((0..15).map { Songs.track(it) }) }
-    override suspend fun history() = answer("history") { listOf("Today" to (0..3).map { Songs.track(it) }, "Yesterday" to (4..9).map { Songs.track(it) }) }
+    override suspend fun history() = answer("history") { past ?: if (empty) emptyList() else listOf("Today" to (0..3).map { Songs.track(it) }, "Yesterday" to (4..9).map { Songs.track(it) }) }
     override suspend fun radio(videoId: String) = answer("radio") { emptyList<Track>() }
     override suspend fun autoplay(videoId: String, playlistId: String?, exclude: Set<String>) = answer("autoplay") { emptyList<Track>() }
     override suspend fun lyrics(track: Track) = answer("lyrics") { if (empty) null else if (track.videoId.startsWith("h")) Songs.hebrewLyrics else when (timed) { "line" -> Songs.lyrics.copy(lines = Songs.lyrics.lines.map { it.copy(words = emptyList()) }); "none" -> Songs.lyrics.copy(lines = Songs.lyrics.lines.filter { it.text.isNotEmpty() }.map { LyricLine(it.text) }, synced = false); else -> Songs.lyrics } }
@@ -186,12 +251,12 @@ class Fake(
     val music: FakeMusic = FakeMusic(), val session: FakeSession = FakeSession(),
     val player: FakePlayer = FakePlayer((0..5).map { Songs.track(it) } + (6..12).map { Songs.track(it, recommended = true) }),
     val downloads: FakeDownloads = FakeDownloads(), settings: Settings = Settings(animations = false), val platform: FakePlatform = FakePlatform(),
-    pages: tide.data.PageStore? = null,
+    pages: tide.data.PageStore? = null, listening: tide.data.ListeningStore? = null,
 ) {
     val settings = FakeSettings(settings)
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val jams = JamController(HttpClient(MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }), player, JamEngine(SilentEngine, scope), scope, null)
-    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams, pages = pages)
+    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams, pages = pages, listening = listening)
 }
 
 private object SilentEngine : AudioEngine {

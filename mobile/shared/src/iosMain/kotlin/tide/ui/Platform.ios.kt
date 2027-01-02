@@ -10,6 +10,8 @@ import coil3.request.ImageRequest
 import platform.Foundation.NSCalendar
 import platform.Foundation.NSCalendarUnitHour
 import platform.Foundation.NSDate
+import platform.Foundation.NSTimeZone
+import platform.Foundation.localTimeZone
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIStatusBarStyleLightContent
 import platform.UIKit.UIUserInterfaceStyle
@@ -20,6 +22,10 @@ internal actual fun ImageRequest.Builder.readable() = this
 @Composable internal actual fun systemReducesMotion(): Boolean = remember { UIAccessibilityIsReduceMotionEnabled() }
 
 internal actual fun localHour(): Int = NSCalendar.currentCalendar.component(NSCalendarUnitHour, NSDate()).toInt()
+
+/** Apple counts its seconds from 2001. */
+internal actual fun zoneOffsetMs(at: Long): Long =
+    NSTimeZone.localTimeZone.secondsFromGMTForDate(NSDate(timeIntervalSinceReferenceDate = at / 1000.0 - 978_307_200.0)).toLong() * 1000
 
 @Composable internal actual fun DarkSystemBars(on: Boolean) {
     val controller = LocalUIViewController.current
