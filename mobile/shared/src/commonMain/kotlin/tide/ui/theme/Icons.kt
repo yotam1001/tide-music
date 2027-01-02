@@ -100,6 +100,9 @@ object Icons {
     val Lock = icon("Lock") { line("M6.5 10.5h11c.6 0 1 .4 1 1v7c0 .6-.4 1-1 1h-11c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1ZM8.3 10.5V7.8a3.7 3.7 0 0 1 7.4 0v2.7") }
     val Remove = icon("Remove") { line("M5 12h14", 1.9f) }
 
+    /** The app's mark in one colour, the same as Android's `ic_tide_status`, for where its own colours would clash. */
+    val Mark = icon("Mark") { fill("M12 3a9 9 0 0 0-8.9 7.7C4.6 9.7 6.2 9.2 8 9.9c2.6 1 4.3 3.3 7 3.4c2.2.1 4-1 5.9-2.5A9 9 0 0 0 12 3ZM3.1 13.5a9 9 0 0 0 17.8-.2c-1.9 1.3-3.8 2.1-6 2c-3.2-.2-5-2.5-7.5-3.4c-1.5-.5-3 .2-4.3 1.6Z") }
+
     /** The app's mark, traced from `ui/assets/tide-logo.svg`. Draw it untinted. */
     val Logo: ImageVector = ImageVector.Builder("Tide", 32.dp, 32.dp, 896f, 896f).apply {
         addGroup(translationX = -64f, translationY = -64f)

@@ -1,12 +1,18 @@
 package tide
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.core.content.FileProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +22,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import tide.data.Updates
@@ -38,6 +45,9 @@ import tide.stream.TideStreamResolver
 import tide.stream.WebViewJsEngine
 import tide.ui.parts.installCovers
 
+/** Lets other apps read a shared picture, one address at a time. A class of its own, so it can't collide with another library's. */
+class CardFiles : FileProvider()
+
 /** Builds the app once per process, on the main thread. */
 class AndroidTide(context: Context) {
     private val app = context.applicationContext
@@ -58,6 +68,8 @@ class AndroidTide(context: Context) {
 
     // Jams talk to a relay, so they get a client that has never seen an account.
     val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), lyrics, scope, Ratings())
+
+    private val cards = CardShelf(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "cards", System::currentTimeMillis)
 
     val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings, Updates(HttpClient(OkHttp)),
         PageStore(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "pages"))
@@ -81,6 +93,7 @@ class AndroidTide(context: Context) {
             session.load()
             // The opening page needs the connection and the processor first.
             delay(1_200)
+            withContext(Dispatchers.IO) { cards.sweep() }
             session.account.map { it.who }.distinctUntilChanged().collect { account ->
                 // The first song would otherwise wait for YouTube's player script.
                 if (account != null) resolver.warmUp()
@@ -99,6 +112,15 @@ class AndroidTide(context: Context) {
         override fun share(text: String) = open(
             Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null),
         )
+
+        override suspend fun sharePicture(picture: ImageBitmap) {
+            val file = withContext(Dispatchers.IO) { cards.keep { picture.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, outputStream()) } }
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.cards", file.toFile())
+            val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // The system's own sheet may only show the picture, and read it, through this.
+            send.clipData = ClipData.newRawUri(null, uri)
+            open(Intent.createChooser(send, null))
+        }
 
         override fun openUrl(url: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 

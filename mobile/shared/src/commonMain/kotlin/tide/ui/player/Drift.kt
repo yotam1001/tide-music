@@ -88,24 +88,29 @@ private class Water {
         turn = (turn + 1) % sheets.size
         scope.draw(Density(1f), LayoutDirection.Ltr, canvases[turn], Size(WIDE.toFloat(), TALL.toFloat())) {
             drawRect(ground)
-            if (fade < 1f) before?.let { paint(it, 1f) }
-            now?.let { paint(it, fade) }
+            if (fade < 1f) before?.let { paint(it, 1f, clock) }
+            now?.let { paint(it, fade, clock) }
         }
         picture.value = sheets[turn]
     }
+}
 
-    private fun DrawScope.paint(pool: Pool, strength: Float) {
-        val across = hypot(size.width, size.height)
-        turned(pool.sheet, across * 1.06f, 0f, 0f, clock * 5.5f, strength)
-        turned(pool.disc, across * .86f, size.width * -.34f, size.height * -.26f, 140f - clock * 9f, strength)
-        turned(pool.disc, across * .74f, size.width * .38f, size.height * .24f, 250f + clock * 12f, strength)
-        // White words have to stand on any cover, so a bright one is dimmed more.
-        val dim = (.16f + pool.bright * .62f).coerceIn(.24f, .62f)
-        fun shade(by: Float) = Color.Black.copy(alpha = by.coerceAtMost(.72f) * strength)
-        drawRect(Brush.verticalGradient(0f to shade(dim + .06f), .4f to shade(dim), 1f to shade(dim + .16f)))
-    }
+private fun DrawScope.paint(pool: Pool, strength: Float, clock: Float) {
+    val across = hypot(size.width, size.height)
+    turned(pool.sheet, across * 1.06f, 0f, 0f, clock * 5.5f, strength)
+    turned(pool.disc, across * .86f, size.width * -.34f, size.height * -.26f, 140f - clock * 9f, strength)
+    turned(pool.disc, across * .74f, size.width * .38f, size.height * .24f, 250f + clock * 12f, strength)
+    // White words have to stand on any cover, so a bright one is dimmed more.
+    val dim = (.16f + pool.bright * .62f).coerceIn(.24f, .62f)
+    fun shade(by: Float) = Color.Black.copy(alpha = by.coerceAtMost(.72f) * strength)
+    drawRect(Brush.verticalGradient(0f to shade(dim + .06f), .4f to shade(dim), 1f to shade(dim + .16f)))
+}
 
-    private fun DrawScope.turned(picture: ImageBitmap, side: Float, x: Float, y: Float, degrees: Float, strength: Float) = withTransform({
-        translate(size.width / 2 + x, size.height / 2 + y); rotate(degrees, androidx.compose.ui.geometry.Offset.Zero)
-    }) { drawImage(picture, dstOffset = IntOffset((-side / 2).toInt(), (-side / 2).toInt()), dstSize = IntSize(side.toInt(), side.toInt()), alpha = strength, filterQuality = FilterQuality.Medium) }
+private fun DrawScope.turned(picture: ImageBitmap, side: Float, x: Float, y: Float, degrees: Float, strength: Float) = withTransform({
+    translate(size.width / 2 + x, size.height / 2 + y); rotate(degrees, androidx.compose.ui.geometry.Offset.Zero)
+}) { drawImage(picture, dstOffset = IntOffset((-side / 2).toInt(), (-side / 2).toInt()), dstSize = IntSize(side.toInt(), side.toInt()), alpha = strength, filterQuality = FilterQuality.Medium) }
+
+/** One moment of the same water, for a picture that stays still. Small, to be stretched as [Drift] is. */
+internal fun stillWater(pool: Pool, ground: Color, wide: Int, tall: Int): ImageBitmap = ImageBitmap(wide, tall).also { sheet ->
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(sheet), Size(wide.toFloat(), tall.toFloat())) { drawRect(ground); paint(pool, 1f, clock = 0f) }
 }

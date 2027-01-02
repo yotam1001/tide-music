@@ -3,6 +3,9 @@ package tide.ui
 import tide.ui.theme.TideTheme
 import tide.ui.theme.Tide
 import tide.ui.parts.LocalUi
+import tide.ui.card.LyricCard
+import tide.ui.card.pixels
+import tide.ui.card.rememberCardLight
 import tide.ui.jam.JamScreen
 import tide.ui.jam.JamActions
 import tide.jam.JamState
@@ -155,6 +158,28 @@ class RenderTest {
         for (timed in listOf("word", "line", "none")) render("lyrics-moving-$timed", dark, Fake(FakeMusic(timed = timed), settings = Settings()), open(PlayerPanel.Lyrics))
         render("lyrics-moving", rtl, Fake(settings = Settings(), player = FakePlayer((0..5).map { Songs.hebrew(it) })), open(PlayerPanel.Lyrics))
         render("lyrics-none", dark, Fake(FakeMusic(empty = true)), open(PlayerPanel.Lyrics))
+    }
+
+    /** The pictures themselves, pixel for pixel as they are shared. */
+    @Test fun lyricCards() {
+        val one = listOf("Slow harbour, hold me while the evening falls")
+        val four = listOf("All the lights are leaning on the sea", "Nothing here is asking much of me", "Left the window open to the sound", "Every boat was turning slowly round")
+        val long = listOf("I told the operator I would wait on the line until the morning if I had to, just to hear you say you were all right", "And she said honey, everybody waits for somebody", "So I counted all the headlights coming over the bridge and I gave every one of them your name", "Until I ran out of names")
+        val hebrew = listOf("שמעתי אותך מזמזמת מעבר לקיר", "נמל שקט, תחזיק אותי עד הבוקר")
+        val songs = listOf(Triple("one", Songs.track(0), one), Triple("four", Songs.track(2), four), Triple("long", Songs.track(11), long), Triple("hebrew", Songs.hebrew(1), hebrew), Triple("hebrew-four", Songs.hebrew(2), hebrew + listOf("כל האורות נשענים על המים", "Night Bus, קו אחרון הביתה")), Triple("bare", Songs.track(4).copy(artworkUrl = null), one))
+        for (shape in CardShape.entries) for (look in CardLook.entries) for ((name, track, lines) in songs)
+            show("lyrics-card-${look.label.lowercase()}-$name", Look(shape.label.lowercase(), shape.pixels.width, shape.pixels.height, 3f), Fake(), {}, null) { ui ->
+                CompositionLocalProvider(LocalUi provides ui) { TideTheme(false, null, false) { rememberCardLight(track.artworkUrl)?.let { LyricCard(track, lines, look, shape, it) } } }
+            }
+    }
+
+    @Test fun sharingLyrics() {
+        fun draft(track: tide.model.Track, lines: IntRange): TideUi.() -> Unit = { panel = PlayerPanel.Lyrics; playerOpen = true; lyricDraft = LyricDraft(track).apply { chosen = lines } }
+        for (look in all) render("lyrics-share", look, place = draft(Songs.track(0), 1..3))
+        render("lyrics-share-square", dark) { draft(Songs.track(0), 1..2)(); cardLook = CardLook.Cover; cardShape = CardShape.Square }
+        render("lyrics-share-paper", dark) { draft(Songs.track(0), 3..3)(); cardLook = CardLook.Paper }
+        render("lyrics-share", rtl, Fake(player = FakePlayer((0..5).map { Songs.hebrew(it) })), draft(Songs.hebrew(0), 1..2))
+        render("lyrics-share-none", dark, Fake(FakeMusic(empty = true))) { lyricDraft = LyricDraft(Songs.track(0)) }
     }
 
     /** The cover on its way from the mini player, and a page mid-list with motion on. */

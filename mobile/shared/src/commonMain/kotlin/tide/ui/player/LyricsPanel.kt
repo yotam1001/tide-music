@@ -1,5 +1,6 @@
 package tide.ui.player
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -16,8 +17,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -46,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -62,6 +65,8 @@ import tide.model.LyricLine
 import tide.model.Lyrics
 import tide.model.Track
 import tide.ui.parts.*
+import tide.ui.state.LyricDraft
+import tide.ui.state.placeOf
 import tide.ui.theme.Icons
 import tide.ui.theme.Tide
 import kotlin.math.PI
@@ -77,7 +82,7 @@ internal fun LyricsPanel(track: Track, modifier: Modifier = Modifier, side: Dp =
     val lyrics = loader.value?.lyrics
     Box(modifier.fillMaxSize()) {
         when {
-            lyrics != null && lyrics.lines.isNotEmpty() -> key(track.videoId) { Lines(lyrics, side, page, pull) }
+            lyrics != null && lyrics.lines.isNotEmpty() -> key(track.videoId) { Lines(track, lyrics, side, page, pull) }
             loader.value != null -> Notice(Icons.Lyrics, "No lyrics for this song", "Nobody has added them yet, or it's an instrumental.", Modifier.align(Alignment.Center))
             loader.error != null -> Failed(loader.error!!, Modifier.align(Alignment.Center)) { loader.reload() }
             else -> Loading(Modifier.padding(horizontal = side, vertical = 28.dp)) { listOf(230, 280, 190, 260, 300, 170).forEach { Bone(it.dp, 24.dp, Modifier.padding(bottom = 26.dp)) } }
@@ -135,7 +140,7 @@ private class Glide(count: Int) {
 private enum class Hand { Away, Down, Pulls }
 
 @Composable
-private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean, pull: Pull?) {
+private fun Lines(track: Track, lyrics: Lyrics, side: Dp, page: Boolean, pull: Pull?) {
     val ui = LocalUi.current
     val list = rememberLazyListState()
     val motion = Tide.motion
@@ -231,7 +236,7 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean, pull: Pull?) {
             if (page && !lyrics.synced) item { Words("These words aren't timed to the music. Scroll as you listen.", Tide.type.meta, Modifier.padding(horizontal = side).padding(top = 24.dp, bottom = 10.dp), Tide.colors.muted, lines = 2) }
             itemsIndexed(lines, key = { i, _ -> i }) { i, line ->
                 val away = if (!lyrics.synced || reading) 0 else abs(i - current.coerceAtLeast(0))
-                Line(line, lines.getOrNull(i + 1)?.startMs, i == current, away, lyrics.synced, page && motion, style, position, side, { glide.at(i) }, { lit(i, glide.at(i)) }) {
+                Line(line, lines.getOrNull(i + 1)?.startMs, i == current, away, lyrics.synced, page && motion, style, position, side, { glide.at(i) }, { lit(i, glide.at(i)) }, { ui.lyricDraft = LyricDraft(track, lyrics.placeOf(line, i)) }) {
                     line.startMs?.let { ui.player.seekTo((it - settings.lyricsShiftMs).coerceAtLeast(0)); reading = false; if (!ui.now.value.playing) ui.player.togglePlay() }
                 }
             }
@@ -248,12 +253,14 @@ private const val LEAD_MS = 280L
 
 /** [away] is how many lines lie between this one and the one being sung. */
 @Composable
-private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, synced: Boolean, focus: Boolean, style: TextStyle, position: LongState, side: Dp, shift: () -> Float, seen: () -> Float, onTap: () -> Unit) {
+private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, synced: Boolean, focus: Boolean, style: TextStyle, position: LongState, side: Dp, shift: () -> Float, seen: () -> Float, onHold: () -> Unit, onTap: () -> Unit) {
     val motion = Tide.motion
     val c = Tide.colors
     val ink = c.text
     val rest = if (c.light) .52f else .44f
-    val pause = synced && line.text.isBlank()
+    val blank = line.text.isBlank()
+    val pause = synced && blank
+    val seeks = synced && line.startMs != null
     val timed = remember(line) { if (synced && !pause) wordSpans(line) else emptyList() }
     // The last word is allowed to end, even when the next line has begun.
     val finishing by remember(timed) { derivedStateOf { timed.isNotEmpty() && position.longValue in timed.first().startMs..timed.last().endMs + SETTLE } }
@@ -286,11 +293,15 @@ private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, sync
             }
             .semantics(mergeDescendants = true) {
                 if (active) stateDescription = "Singing now"
-                if (synced && line.startMs != null) { role = Role.Button; onClick("Play from here") { onTap(); true } }
+                if (seeks) { role = Role.Button; onClick("Play from here") { onTap(); true } }
+                if (!blank) onLongClick("Share this line") { onHold(); true }
             },
     ) {
         // Beside the words rather than around them, so that its rounded corners don't cut their glow.
-        if (synced && line.startMs != null) Spacer(Modifier.matchParentSize().clearAndSetSemantics { }.clip(RoundedCornerShape(10.dp)).clickable(onClick = onTap))
+        // A line without a time has nowhere to seek to, so a tap on it shows nothing; holding it still shares it.
+        if (seeks || !blank) Spacer(Modifier.matchParentSize().clearAndSetSemantics { }.clip(RoundedCornerShape(10.dp)).combinedClickable(
+            remember { MutableInteractionSource() }, if (seeks) LocalIndication.current else null, onLongClick = if (blank) null else onHold, onClick = { if (seeks) onTap() },
+        ))
         Box(Modifier.padding(horizontal = 10.dp, vertical = if (focus) 12.dp else 10.dp)) { if (pause) Dots(line, until, active, position, ink)
         else Text(
             // Lyrics follow their own language: a Hebrew verse starts on the right.

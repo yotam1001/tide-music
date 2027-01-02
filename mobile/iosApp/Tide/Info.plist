@@ -39,6 +39,9 @@
 	<!-- Compose refuses to start without this; it allows 120 Hz on Pro phones. -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<!-- The share sheet's Save Image closes the app without this. Tide itself never touches the photos. -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Saves the lyrics picture you made to your photos.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
