@@ -20,14 +20,15 @@ jobs:
     # doesn't do it. Bare AVPlayers do it too when the second song's player is made just as the first song starts, and
     # neither they nor Tide did it in 14 runs each when it was made later. The system log shows the simulator's own audio
     # device restarting around then, and the second song's sound set to begin up to 0.8 s ahead. An iPhone has no such
-    # device. So iOS 26 reports and doesn't decide.
+    # device. So iOS 26 reports and doesn't decide. It only runs when asked for by hand: when GitHub had no machine for
+    # it, the whole run counted as failed, and phones waited for an update that had passed.
     continue-on-error: ${{ matrix.reports_only }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { ios: iOS 27, machine: xcode-27, reports_only: false }
-          - { ios: iOS 26, machine: macos-26, reports_only: true }
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '[{"ios":"iOS 27","machine":"xcode-27","reports_only":false},{"ios":"iOS 26","machine":"macos-26","reports_only":true}]'
+          || '[{"ios":"iOS 27","machine":"xcode-27","reports_only":false}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
