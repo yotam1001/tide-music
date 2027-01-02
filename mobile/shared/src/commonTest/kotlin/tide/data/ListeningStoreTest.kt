@@ -70,9 +70,38 @@ class ListeningStoreTest {
     @Test fun facesAreKeptApartAndGoWithTheRest() = runTest {
         val store = store()
         store.keep("7", heard(now))
-        for (i in 0..ListeningStore.FACES) store.keepFace("7", "UC$i", "art://$i")
+        for (i in 0..ListeningStore.FACES) store.keepFace("7", "UC$i", "art://$i", now)
         assertEquals(ListeningStore.FACES, store.faces("7").size); assertNull(store.faces("7")["UC0"]); assertEquals("art://9", store.faces("7")["UC9"])
         assertEquals(1, store.plays("7").size); store.clear("7"); assertTrue(store.faces("7").isEmpty())
+    }
+
+    @Test fun anArtistWithoutAPhotoIsAskedForAgainAfterAMonth() = runTest {
+        val store = store()
+        store.keepFace("7", "UC1", null, now)
+        assertTrue(store.faces("7").isEmpty()); assertEquals(setOf("UC1"), store.faceless("7", now + DAY)); assertTrue(store.faceless("7", now + 31 * DAY).isEmpty())
+        store.keepFace("7", "UC1", "art://1", now)
+        assertEquals(mapOf("UC1" to "art://1"), store.faces("7")); assertTrue(store.faceless("7", now).isEmpty())
+    }
+
+    @Test fun whatWasOnItsWayDuringADeletionStaysOut() = runTest {
+        val store = store(); val since = store.cleared.value
+        store.clear("7"); store.keep("7", heard(now), since); store.fill("7", listOf("Today" to listOf(heard(now).track)), now, { 0 }, since)
+        assertTrue(store.plays("7").isEmpty()); assertEquals(Filling.Deleted, store.filling("7"))
+        store.keep("7", heard(now)); assertEquals(1, store.plays("7").size)
+    }
+
+    @Test fun daysWithoutCountingAreNotQuietDays() = runTest {
+        val store = store(); val zone = { _: Long -> 0L }
+        for (ago in 0..20) if (ago !in 2..4) store.keep("7", heard(now - ago * DAY))
+        store.counts(true, now - 20 * DAY); store.counts(false, now - 5 * DAY + 3_600_000); store.counts(false, now - 4 * DAY); store.counts(true, now - DAY - 3_600_000)
+        val week = store.tide("7", Span.Week, now, zone)
+        assertEquals(listOf(Known.Yes, Known.Partly, Known.No, Known.No, Known.No, Known.Partly, Known.Yes), week.bars.map { it.known })
+        assertTrue(week.gaps); assertNull(week.before); assertNull(week.best); assertNull(week.fresh)
+        assertFalse(store.tide("7", Span.Week, now + 9 * DAY, zone).gaps)
+        // Off and on again within minutes.
+        val other = ListeningStore(files, "/other".toPath(), Dispatchers.Unconfined)
+        other.keep("7", heard(now - DAY)); other.counts(false, now - 60_000); other.counts(true, now)
+        assertFalse(other.tide("7", Span.Week, now, zone).gaps)
     }
 
     @Test fun recapsKeepTheirOrderAndGoWithTheRest() = runTest {

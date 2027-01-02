@@ -57,11 +57,11 @@ class PageStore(
     }
 
     /** The recaps YouTube has shown so far. It puts them on Home some days and not on others. */
-    suspend fun recaps(who: String): List<Card> = page(who, "recaps", "seen", ListSerializer(Card.serializer())).orEmpty()
-    suspend fun sawRecaps(who: String, cards: List<Card>) {
-        val before = recaps(who)
+    suspend fun recaps(who: String): List<Card> = withContext(disk) { recapFile(who).read().orEmpty() }
+    suspend fun sawRecaps(who: String, cards: List<Card>) = withContext(disk) {
+        val before = recapFile(who).read().orEmpty()
         val all = (cards + before).distinctBy { it.id }.take(12)
-        if (all != before) keep(who, "recaps", "seen", ListSerializer(Card.serializer()), all)
+        if (all != before) recapFile(who).write(all)
     }
 
     /** Only ids made of plain letters become file names. */
@@ -69,6 +69,8 @@ class PageStore(
 
     suspend fun clear() = withContext(disk) { try { files.deleteRecursively(directory, mustExist = false) } catch (_: okio.IOException) { } }
 
+    // Not one of the pages, which make room for each other.
+    private fun recapFile(who: String) = JsonFile(files, directory / "recaps-$who.json", ListSerializer(Card.serializer()))
     private fun file(who: String) = JsonFile(files, directory / "home-$who.json", SavedHome.serializer())
 
     private companion object {

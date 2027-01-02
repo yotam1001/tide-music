@@ -202,10 +202,13 @@ class FlowTest {
 
     @Test fun aRecapIsRememberedOnDaysYouTubeDoesNotShowIt() = kotlinx.coroutines.test.runTest {
         val store = tide.data.PageStore(okio.fakefilesystem.FakeFileSystem(), "/pages".toPath(), Dispatchers.Unconfined)
-        val autumn = Songs.playlists[0].copy(id = "PLautumn", title = "September-November Recap '26"); val year = autumn.copy(id = "PLyear", title = "2026 Recap")
+        val autumn = Songs.playlists[0].copy(id = "PLautumn", title = "September-November Recap '26", subtitle = "YouTube Music"); val year = autumn.copy(id = "PLyear", title = "2026 Recap")
         assertEquals(emptyList(), store.recaps("7"))
         store.sawRecaps("7", listOf(autumn)); store.sawRecaps("7", listOf(year)); store.sawRecaps("7", emptyList())
         assertEquals(listOf("PLyear", "PLautumn"), store.recaps("7").map { it.id }); assertEquals(emptyList(), store.recaps("8"))
+        // Opening many pages since makes no difference.
+        for (i in 0..90) store.keep("7", "list", "PL$i", kotlinx.serialization.serializer<String>(), "x")
+        assertEquals(2, store.recaps("7").size)
     }
 
     @Test fun aPlaylistIsThereAtOnceTheSecondTime() {

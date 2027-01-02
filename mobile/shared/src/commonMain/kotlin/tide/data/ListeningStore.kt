@@ -57,12 +57,31 @@ class ListeningStore(
     @Serializable
     private data class KeptRecap(val id: String, val title: String, val songs: List<Song>)
 
+    /** A time without counting; still going on while there is no [to]. */
+    @Serializable
+    private data class Pause(val from: Long, val to: Long? = null)
+
+    private val wiped = MutableStateFlow(0)
+    /** Goes up at every deletion, so that whoever was still adding something knows that it belongs to what was deleted. */
+    val cleared: StateFlow<Int> = wiped.asStateFlow()
+
     private val changed = MutableStateFlow(0)
     /** Goes up whenever something was added or removed. */
     val changes: StateFlow<Int> = changed.asStateFlow()
 
-    /** Adds a play, or brings up to date the one that began at the same moment. */
-    suspend fun keep(who: String, play: Heard) = withContext(disk) { add(who, listOf(play)) }
+    /** Adds a play, or brings up to date the one that began at the same moment. Not if something was deleted after [since], a value of [cleared]. */
+    suspend fun keep(who: String, play: Heard, since: Int = cleared.value) = withContext(disk) { if (since == wiped.value) add(who, listOf(play)) }
+
+    /** Remembers from when to when nothing was counted. */
+    suspend fun counts(on: Boolean, now: Long): Unit = withContext(disk) {
+        val all = pauseFile().read().orEmpty()
+        val open = all.lastOrNull()?.takeIf { it.to == null }
+        if (on == (open == null)) return@withContext
+        // A switch that was only tried out left nothing out worth speaking of.
+        val next = if (open == null) all + Pause(now) else if (now - open.from < SHORT_MS) all - open else all - open + open.copy(to = now)
+        pauseFile().write(next.filter { it.to == null || it.to > now - 400 * DAY_MS }.takeLast(PAUSES))
+        changed.update { it + 1 }
+    }
 
     private fun add(who: String, plays: List<Heard>) {
         plays.groupBy { path(who, it.at) }.forEach { (path, news) ->
@@ -76,7 +95,8 @@ class ListeningStore(
     suspend fun filling(who: String): Filling = withContext(disk) { fillFile(who).read() ?: Filling.Open }
 
     /** Adds the plays of YouTube Music's [history] that Tide didn't hear itself. */
-    suspend fun fill(who: String, history: List<Pair<String, List<Track>>>, now: Long, zone: (Long) -> Long) = withContext(disk) {
+    suspend fun fill(who: String, history: List<Pair<String, List<Track>>>, now: Long, zone: (Long) -> Long, since: Int = cleared.value): Unit = withContext(disk) {
+        if (since != wiped.value) return@withContext
         val own = paths(who).flatMap(::read).filter { it.days == null }
         // An earlier filling goes: this one holds the same plays.
         paths(who).forEach { path -> read(path).let { all -> if (all.any { it.days != null }) file(path).write(packed(all.filter { it.days == null })) } }
@@ -88,12 +108,15 @@ class ListeningStore(
     suspend fun plays(who: String): List<Heard> = withContext(disk) { paths(who).flatMap(::read).sortedBy { it.at } }
 
     /** What the page says about [span], worked out away from the screen: a year can be thousands of plays. */
-    suspend fun tide(who: String, span: Span, now: Long, zone: (Long) -> Long): YourTide = plays(who).let { withContext(disk) { yourTide(it, span, now, zone) } }
+    suspend fun tide(who: String, span: Span, now: Long, zone: (Long) -> Long): YourTide = plays(who).let { withContext(disk) { yourTide(it, span, now, zone, pauseFile().read().orEmpty().filter { pause -> pause.to != null || now - pause.from >= SHORT_MS }.map { pause -> localDay(pause.from, zone)..localDay(pause.to ?: now, zone) }) } }
 
     /** Where the photos of the listener's top artists are, by artist, so that each is asked for once. */
-    suspend fun faces(who: String): Map<String, String> = withContext(disk) { faceFile(who).read().orEmpty() }
-    suspend fun keepFace(who: String, artist: String, url: String) = withContext(disk) {
-        faceFile(who).write((faceFile(who).read().orEmpty() - artist + (artist to url)).entries.toList().takeLast(FACES).associate { it.toPair() })
+    suspend fun faces(who: String): Map<String, String> = withContext(disk) { faceFile(who).read().orEmpty().filterValues { !it.startsWith(NO_FACE) } }
+    /** The artists that had no photo when they were asked for less than a month before [now]. */
+    suspend fun faceless(who: String, now: Long): Set<String> = withContext(disk) { faceFile(who).read().orEmpty().filterValues { it.startsWith(NO_FACE) && (it.removePrefix(NO_FACE).toLongOrNull() ?: 0) > now - 30 * DAY_MS }.keys }
+    /** Without a [url] the artist has no photo [now]. */
+    suspend fun keepFace(who: String, artist: String, url: String?, now: Long) = withContext(disk) {
+        faceFile(who).write((faceFile(who).read().orEmpty() - artist + (artist to (url ?: "$NO_FACE$now"))).entries.toList().takeLast(FACES).associate { it.toPair() })
     }
 
     /** The recaps YouTube made for this listener, as far as the page has needed them. */
@@ -106,6 +129,7 @@ class ListeningStore(
 
     /** Forgets one listener, or everyone. */
     suspend fun clear(who: String? = null) = withContext(disk) {
+        wiped.update { it + 1 }
         if (who != null) { paths(who).forEach(::delete); delete(directory / "$who$FACE_FILE"); delete(directory / "$who$RECAP_FILE"); fillFile(who).write(Filling.Deleted) }
         else try { files.deleteRecursively(directory, mustExist = false) } catch (_: okio.IOException) { }
         changed.update { it + 1 }
@@ -121,6 +145,8 @@ class ListeningStore(
     private fun faceFile(who: String) = JsonFile(files, directory / "$who$FACE_FILE", MapSerializer(String.serializer(), String.serializer()))
     private fun recapFile(who: String) = JsonFile(files, directory / "$who$RECAP_FILE", ListSerializer(KeptRecap.serializer()))
     private fun fillFile(who: String) = JsonFile(files, directory / "$who$FILL_FILE", Filling.serializer())
+    /** For everyone on this phone, as the setting is. */
+    private fun pauseFile() = JsonFile(files, directory / "pauses.json", ListSerializer(Pause.serializer()))
     private fun file(path: Path) = JsonFile(files, path, Month.serializer())
 
     private fun read(path: Path): List<Heard> {
@@ -150,6 +176,10 @@ class ListeningStore(
         const val MONTHS = 13
         const val FACES = 60
         private const val FACE_FILE = "-faces.json"
+        private const val NO_FACE = "none "
+        private const val DAY_MS = 86_400_000L
+        private const val SHORT_MS = 10 * 60_000L
+        private const val PAUSES = 100
         const val RECAPS = 12
         private const val RECAP_FILE = "-recaps.json"
         private const val FILL_FILE = "-filling.json"

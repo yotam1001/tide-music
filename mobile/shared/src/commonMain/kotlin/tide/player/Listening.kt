@@ -37,7 +37,8 @@ internal class Listening {
     /** True once per play, when it has just become a listen. */
     fun observe(videoId: String?, index: Int, playing: Boolean, positionMs: Long, durationMs: Long, now: Long): Boolean {
         // From near the end back to the start: the same song plays again.
-        val again = durationMs > 0 && furthest > durationMs * 8 / 10 && positionMs < 3_000
+        // The player is looked at every five seconds, so the start may be well behind by then.
+        val again = durationMs > 0 && furthest > durationMs * 8 / 10 && positionMs < minOf(12_000, durationMs / 2)
         if (videoId != song || index != place || again) {
             song = videoId; place = index; heardMs = 0; told = false; furthest = positionMs; at = now; wasPlaying = playing
             return false
@@ -90,7 +91,9 @@ fun reportListening(player: PlayerController, music: MusicService, settings: Set
  */
 fun keepListening(player: PlayerController, store: ListeningStore, settings: SettingsStore, session: SessionStore, scope: CoroutineScope, clock: () -> Long) {
     scope.launch {
-        combine(settings.settings.map { it.keepListening }, session.account.map(::listenerKey), ::Pair).distinctUntilChanged().collectLatest { (on, who) ->
+        combine(settings.settings.map { it.keepListening }, session.account.map(::listenerKey), store.cleared, ::Triple).distinctUntilChanged().collectLatest { (on, who, since) ->
+            // So that the page doesn't take the time without counting for time without music.
+            store.counts(on, clock())
             if (!on) return@collectLatest
             val listening = Listening()
             var play: Heard? = null
@@ -100,7 +103,7 @@ fun keepListening(player: PlayerController, store: ListeningStore, settings: Set
                 // Between signing out and this hearing of it, the last song must not come back.
                 if (now.seconds <= saved || listenerKey(session.account.value) != who) return
                 saved = now.seconds
-                scope.launch { store.keep(who, now) }
+                scope.launch { store.keep(who, now, since) }
             }
             player.watch(listening, clock) { song, playing, counts ->
                 if (!listening.counted) { save(); play = null; return@watch }

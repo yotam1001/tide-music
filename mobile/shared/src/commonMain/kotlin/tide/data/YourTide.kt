@@ -44,8 +44,9 @@ enum class Known {
     Yes,
     /** Its plays are only known to lie somewhere within some days, and are spread evenly over them. */
     About,
-    /** A month that began before the record did. */
+    /** A month that began before the record did, or a time in which counting was off for a while. */
     Partly,
+    /** Before the record began, or while counting was off. */
     No,
 }
 
@@ -97,6 +98,8 @@ data class YourTide(
     val begun: Long,
     /** Artists never heard before this span; null unless the record goes back a month before it. */
     val fresh: List<RankedArtist>?,
+    /** Whether counting was off for some of it. */
+    val gaps: Boolean = false,
 ) {
     /** How many of the days or months are really known, which is what a chart can be drawn of. */
     val sure: Int get() = bars.count { it.known == Known.Yes }
@@ -108,7 +111,8 @@ data class YourTide(
     val peak: Int? get() = hours.indices.maxByOrNull { hours[it] }?.takeIf { hours[it] > 0 }
 }
 
-internal fun yourTide(plays: List<Heard>, span: Span, now: Long, zone: (Long) -> Long): YourTide {
+/** [off] are the days on which counting was off, at least for a while. */
+internal fun yourTide(plays: List<Heard>, span: Span, now: Long, zone: (Long) -> Long, off: List<LongRange> = emptyList()): YourTide {
     val year = span == Span.Year
     fun key(day: Long) = if (year) monthOf(day) else day
     fun keyAt(at: Long) = key(localDay(at, zone))
@@ -121,11 +125,14 @@ internal fun yourTide(plays: List<Heard>, span: Span, now: Long, zone: (Long) ->
     val begun = plays.minOfOrNull { it.days?.first ?: localDay(it.at, zone) } ?: today
     val opening = if (year) firstDayOf(first) else first
     val listening = plays.filter { it.days == null }.minOfOrNull { localDay(it.at, zone) }
-    val spread = Spread(shown, first..last, begun, listening?.let(::key), zone, ::key)
+    val spread = Spread(shown, first..last, begun, listening?.let(::key), off, zone, ::key)
+    fun pausedFrom(day: Long) = off.any { it.last >= maxOf(day, begun) && it.first <= today }
+    val gaps = pausedFrom(opening)
+    val openingBefore = if (year) firstDayOf(first - span.bars) else first - span.bars
 
     val then = plays.filter { keyAt(it.at) in first - span.bars until first }
     // YouTube Music lists a song once where it may have played often, so its lists are no measure for a comparison.
-    val earlier = if (older || then.any { it.days != null } || key(begun) > first - span.bars) null else then
+    val earlier = if (older || then.any { it.days != null } || key(begun) > first - span.bars || pausedFrom(openingBefore)) null else then
     val songsThen = earlier?.let(::rankedSongs).orEmpty().withIndex().associate { (i, it) -> it.track.videoId to i }
     val artistsThen = earlier?.let { rankedArtists(it, true) }.orEmpty().withIndex().associate { (i, it) -> it.artist.key to i }
 
@@ -139,15 +146,16 @@ internal fun yourTide(plays: List<Heard>, span: Span, now: Long, zone: (Long) ->
         artists = artists, albums = rankedAlbums(shown), hours = hoursOf(own, zone),
         before = earlier?.total(),
         // The busiest day of a week of which only four days are known may have been one of the others.
-        best = spread.best()?.takeIf { begun <= opening }?.let { bar -> Best(bar, partOf(own.filter { keyAt(it.at) == bar.at }, bar.seconds, zone)) },
+        best = spread.best()?.takeIf { begun <= opening && !gaps }?.let { bar -> Best(bar, partOf(own.filter { keyAt(it.at) == bar.at }, bar.seconds, zone)) },
         streak = streak(plays.filter { it.days.let { days -> days == null || days.first == days.last } }.mapTo(HashSet()) { it.days?.first ?: localDay(it.at, zone) }, today),
         any = plays.isNotEmpty(), older = older, from = maxOf(begun, opening), partial = begun > opening, begun = begun,
-        fresh = if (begun > opening - 28) null else artists.filter { it.artist.key !in met },
+        fresh = if (begun > opening - 28 || pausedFrom(opening - 28)) null else artists.filter { it.artist.key !in met },
+        gaps = gaps,
     )
 }
 
 /** The plays over the bars. One that is only known to lie within some days gives each of them an equal part. */
-private class Spread(plays: List<Heard>, range: LongRange, begun: Long, /** When Tide itself began to listen. */ listening: Long?, zone: (Long) -> Long, key: (Long) -> Long) {
+private class Spread(plays: List<Heard>, range: LongRange, begun: Long, /** When Tide itself began to listen. */ listening: Long?, off: List<LongRange>, zone: (Long) -> Long, key: (Long) -> Long) {
     private val sure = LongArray(range.count())
     private val about = DoubleArray(sure.size)
     /** What a bar could be at most, if everything vague around it fell there. */
@@ -171,7 +179,7 @@ private class Spread(plays: List<Heard>, range: LongRange, begun: Long, /** When
             exact += sure[i] + about[i]
             val now = (exact - given).roundToInt(); given += now
             val at = range.first + i
-            val known = when { at < key(begun) -> Known.No; about[i] > 0 -> Known.About; at == key(begun) && key(begun - 1) == at -> Known.Partly
+            val known = when { at < key(begun) -> Known.No; about[i] > 0 -> Known.About; off.any { at in key(it.first)..key(it.last) } -> if (sure[i] == 0L) Known.No else Known.Partly; at == key(begun) && key(begun - 1) == at -> Known.Partly
                 // A day that no heading of an old history names is no day without music.
                 sure[i] == 0L && (listening == null || at < listening) -> Known.About; else -> Known.Yes }
             Bar(at, now, known, groups[i])

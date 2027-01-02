@@ -36,4 +36,11 @@ class ListeningTest {
         assertEquals(0, play(150, from = 40, song = "b", index = 1))
         assertEquals(1, play(40, song = "b", index = 1))
     }
+
+    @Test fun aRepeatSeenSomeSecondsLateIsStillANewPlay() {
+        assertEquals(1, play(195)); now += 5_000
+        assertEquals(1, play(40, from = 4)); assertEquals(0, play(100, from = 45))
+        // And a very short song doesn't start again at every look.
+        assertEquals(1, (0..12).count { now += 1_000; listening.observe("short", 1, true, it * 1000L, 12_000, now) })
+    }
 }

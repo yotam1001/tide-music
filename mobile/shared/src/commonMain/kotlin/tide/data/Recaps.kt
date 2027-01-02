@@ -55,5 +55,5 @@ internal fun <T> recapFor(span: Span, all: List<T>, today: Long, title: (T) -> S
     }
 }
 
-/** Playlists that call themselves recaps, among cards that are there already. */
-internal fun recapCards(cards: List<Card>) = cards.filter { it.kind == CardKind.Playlist && recapMonths(it.title) != null }.distinctBy { it.id }
+/** YouTube's recaps among cards that are there already. Anyone can call a playlist "2026 Recap"; only YouTube's own say who they were made by or for. */
+internal fun recapCards(cards: List<Card>) = cards.filter { card -> card.kind == CardKind.Playlist && recapMonths(card.title) != null && card.subtitle.split(" • ").any { it == "YouTube Music" || it.startsWith("Made for ") } }.distinctBy { it.id }

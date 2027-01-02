@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import tide.data.MusicError
 import tide.data.RankedArtist
 import tide.data.Recap
 import tide.data.cleanTitle
@@ -96,11 +97,11 @@ private fun rememberFaces(artists: List<RankedArtist>): Map<String, String> {
     return produceState(emptyMap<String, String>(), account, ids) {
         val who = listenerKey(account)
         value = store.faces(who)
-        if (account != null) for (id in ids - value.keys) {
+        if (account != null) for (id in ids - value.keys - store.faceless(who, ui.clock.now())) {
             // A photo is a nicety: without one the cover stays.
-            val url = try { ui.music.artist(id).card.artworkUrl } catch (error: CancellationException) { throw error } catch (_: Throwable) { null } ?: continue
-            store.keepFace(who, id, url)
-            value = value + (id to url)
+            val url = try { ui.music.artist(id).card.artworkUrl } catch (error: CancellationException) { throw error } catch (_: MusicError.Unavailable) { null } catch (_: Throwable) { continue }
+            store.keepFace(who, id, url, ui.clock.now())
+            if (url != null) value = value + (id to url)
         }
     }.value
 }
@@ -214,7 +215,7 @@ fun YourTideScreen() {
                         artists(if (book != null) "By songs in your recap" else if (tide.counted) null else "By songs played", artists, tide, faces, front?.artists ?: 0, ui)
                         if (recap != null && period == Period.Month) recapList(recap, "Last season", 5, false, 0, ui) {}
                         if (book == null && tide.peak != null) item(key = "hours") { HighTide(tide) }
-                        item(key = "foot") { Centred { Foot(settings.keepListening, book == null && tide.older, recap) } }
+                        item(key = "foot") { Centred { Foot(settings.keepListening, book == null && tide.older, book == null && tide.gaps, recap) } }
                     }
                 }
             }
@@ -250,7 +251,7 @@ internal fun front(ui: TideUi, tide: YourTide, faces: Map<String, String>, today
         else -> tide.lately.first().let { song -> Leader(null, "Last played", song.cleanTitle, song.artist, song.artworkUrl, Cover.Song, "Play", { ui.sheet = Sheet.Song(song) }) { ui.play(tide.lately.take(MANY), 0, "Lately") } }
     }
     val other = when {
-        tide.counted -> Leader("1", "Top artist", lead.artist.name, heardLength(lead.seconds), face(lead), Cover.Artist) { ui.openArtist(lead.artist) }
+        tide.counted -> Leader("1", "Top artist", lead.artist.name, roughLength(tide, lead.seconds), face(lead), Cover.Artist) { ui.openArtist(lead.artist) }
         lead.songs > 1 -> songsBy(lead)
         else -> Leader(null, "Artist", lead.artist.name, "", face(lead), Cover.Artist) { ui.openArtist(lead.artist) }
     }
@@ -258,7 +259,7 @@ internal fun front(ui: TideUi, tide: YourTide, faces: Map<String, String>, today
     val (first, second) = if (one.cover == Cover.Artist) other to one else one to other
     val days = (today - tide.from + 1).toInt()
     // Hours are only a headline when they were counted; a list of songs is a number of songs.
-    val timed = tide.counted || !tide.older
+    val timed = !tide.older
     val number = if (timed) heardLength(tide.seconds) else "${grouped(different)} ${if (different == 1) "song" else "songs"}"
     val story: Telling.() -> Unit = {
         if (timed) { strong(count(different, "song")); say(" by "); strong(count(tide.artists.size, "artist")) } else { say("By "); strong(count(tide.artists.size, "artist")); say(", about "); strong(heardLength(tide.seconds)); say(" of music") }
@@ -269,8 +270,8 @@ internal fun front(ui: TideUi, tide: YourTide, faces: Map<String, String>, today
         say(". ")
         val best = tide.best
         when {
-            best != null && tide.bars.count { it.seconds > 0 } > 1 -> { say(if (tide.span == Span.Year) "Your fullest month was " else "Your longest day was "); strong(bestTime(tide)!!.substringAfter(" ").substringBefore(" evening").substringBefore(" morning").substringBefore(" afternoon").substringBefore(" night")); say(", with ${heardLength(best.bar.seconds)}.") }
-            timed && days > 1 -> { say("About "); strong(heardLength(tide.seconds / days)); say(" a day.") }
+            best != null && tide.bars.count { it.seconds > 0 } > 1 -> { say(if (tide.span == Span.Year) "Your fullest month was " else "Your longest day was "); strong(bestTime(tide)!!.substringAfter(" ").substringBefore(" evening").substringBefore(" morning").substringBefore(" afternoon").substringBefore(" night")); say(", with ${roughLength(tide, best.bar.seconds)}.") }
+            timed && days > 1 && !tide.gaps -> { say("About "); strong(heardLength(tide.seconds / days)); say(" a day.") }
             !timed && tide.lately.size > 2 -> { say("Last came "); song(tide.lately[0]); say(" and "); song(tide.lately[1]); say(".") }
         }
         // The song that came up the most since the time before, or else the ones right behind the first.
@@ -279,7 +280,7 @@ internal fun front(ui: TideUi, tide: YourTide, faces: Map<String, String>, today
         else if (tide.songs.size > 2) { say(" "); song(tide.songs[1].track); say(" and "); song(tide.songs[2].track); say(" came next.") }
     }
     val shown = if (tide.counted || first.cover != Cover.Artist) 1 else 2
-    val water = if (tide.partial || tide.older || !tide.hasShape) null else swellOf(tide.bars)
+    val water = if (tide.partial || tide.older || tide.gaps || !tide.hasShape) null else swellOf(tide.bars)
     val name = when (tide.span) { Span.Week -> "My week in music"; Span.Month -> "My month in music"; Span.Year -> "My year in music" }
     // Five of the same kind: songs where they were counted, and otherwise the artists with the most different songs.
     val five = if (tide.songs.size > 2) tide.songs.take(5).mapIndexed { i, it -> PosterRow("${i + 1}", it.track.cleanTitle, it.track.artist, it.track.artworkUrl, false) }
@@ -425,7 +426,7 @@ private fun LazyListScope.artists(by: String?, artists: List<RankedArtist>, tide
     if (rest.isEmpty()) return
     item(key = "artists") { Centred { SectionTitle(if (by == null) "Top artists" else "Artists", Modifier.padding(top = 30.dp, bottom = if (by == null) 4.dp else 0.dp)); if (by != null) Words(by, Tide.type.meta, Modifier.padding(horizontal = LocalEdges.current.side).padding(bottom = 4.dp), Tide.colors.muted) } }
     itemsIndexed(rest, key = { i, _ -> "artist $i" }) { i, it ->
-        Centred { ArtistLine(it, faces[it.artist.id], if (by == null) heardLength(it.seconds) else count(it.songs, "song"), { ui.openArtist(it.artist) }, if (by == null) ({ Place(i + 1 + above, it.was, tide.compared) }) else null) }
+        Centred { ArtistLine(it, faces[it.artist.id], if (by == null) roughLength(tide, it.seconds) else count(it.songs, "song"), { ui.openArtist(it.artist) }, if (by == null) ({ Place(i + 1 + above, it.was, tide.compared) }) else null) }
     }
 }
 
@@ -492,7 +493,7 @@ private fun level(hours: List<Int>, hour: Float): Float {
 }
 
 @Composable
-private fun Foot(counting: Boolean, older: Boolean, recap: Recap?) {
+private fun Foot(counting: Boolean, older: Boolean, gaps: Boolean, recap: Recap?) {
     val ui = LocalUi.current
     val side = LocalEdges.current.side
     Hairline(Modifier.padding(horizontal = side).padding(top = 34.dp, bottom = 14.dp))
@@ -501,6 +502,7 @@ private fun Foot(counting: Boolean, older: Boolean, recap: Recap?) {
         TextAction("Turn on") { ui.graph.settings.update { it.copy(keepListening = true) } }
     }
     Words("Counted on this phone and never sent anywhere. A song counts after 30 seconds, or half of a short one. Tide remembers a year.", Tide.type.meta, Modifier.padding(horizontal = side), Tide.colors.muted, lines = 6)
+    if (gaps) Words("Counting was off for some of this time, and what you played then is missing here.", Tide.type.meta, Modifier.padding(horizontal = side).padding(top = 8.dp), Tide.colors.muted, lines = 4)
     if (older) Words("Older plays come from your YouTube Music history. It lists a song once, however often you played it, and not when in the day or for how long, so the hours are about right at best.", Tide.type.meta, Modifier.padding(horizontal = side).padding(top = 8.dp), Tide.colors.muted, lines = 6)
     if (recap != null) Words("The order of the songs in ${recap.title} is YouTube Music's own.", Tide.type.meta, Modifier.padding(horizontal = side).padding(top = 8.dp), Tide.colors.muted, lines = 4)
     TextAction("Delete your listening", Modifier.padding(start = side - 12.dp), Tide.colors.muted) { ui.sheet = Sheet.ForgetListening }
@@ -540,7 +542,7 @@ internal fun TideCard() {
             Row(Modifier.padding(start = 16.dp, end = 14.dp, top = 18.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Words("Your tide", Tide.type.section, color = ink)
-                    Words(if (week == null || week.plays == 0) "What you play, week by week" else if (week.older && !week.counted) "${count(week.lately.size, "song")} lately" else "${heardLength(week.seconds)} in the last 7 days", Tide.type.meta, Modifier.padding(top = 1.dp), ink.copy(alpha = .86f), lines = 2)
+                    Words(if (week == null || week.plays == 0) "What you play, week by week" else if (week.older) "${count(week.lately.size, "song")} lately" else "${heardLength(week.seconds)} in the last 7 days", Tide.type.meta, Modifier.padding(top = 1.dp), ink.copy(alpha = .86f), lines = 2)
                 }
                 Icon(Icons.Chevron, null, Modifier.size(20.dp), ink)
             }

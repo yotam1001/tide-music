@@ -94,7 +94,9 @@ internal fun TideChart(tide: YourTide, today: Long, modifier: Modifier = Modifie
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             val edge = with(LocalDensity.current) { (side + 4.dp).toPx() }
             val swell by rememberSwell(bars)
-            val calm = bars.any { it.known == Known.About }
+            // A gap in the middle is drawn as quietly as days that are only known together.
+            fun vague(bar: Bar) = bar.known == Known.About || bar.known == Known.No
+            val calm = bars.any(::vague)
             BoxWithConstraints(
                 Modifier.fillMaxWidth().height(184.dp).padding(top = 14.dp)
                     .pointerInput(bars.size) { detectTapGestures { picked = ((it.x - edge) / (size.width - 2 * edge) * last).roundToInt().coerceIn(bars.indices) } }
@@ -106,7 +108,7 @@ internal fun TideChart(tide: YourTide, today: Long, modifier: Modifier = Modifie
                     fun x(at: Float) = edge + (size.width - 2 * edge) * at
                     val top = 9.dp.toPx(); val floor = size.height - 1.dp.toPx()
                     water(swell, ::x, top, floor, c.accentInk, c.accent.copy(alpha = .42f), lines = 8, line = 2.5.dp.toPx(), hair = 1.dp.toPx())
-                    if (calm) drawRect(Brush.horizontalGradient(*Array(bars.size) { i -> x(part(i)) / size.width to if (bars[i].known == Known.About) Color.Transparent else Color.Black }), blendMode = BlendMode.DstIn)
+                    if (calm) drawRect(Brush.horizontalGradient(*Array(bars.size) { i -> x(part(i)) / size.width to if (vague(bars[i])) Color.Transparent else Color.Black }), blendMode = BlendMode.DstIn)
                     fun point(i: Int) = Offset(x(part(i)), floor - (floor - top) * swell.at(part(i)))
                     if (bars.size <= 12) bars.indices.forEach { i -> if (i != named && bars[i].known == Known.Yes) { drawCircle(c.window, 5.dp.toPx(), point(i)); drawCircle(c.accentInk, 3.dp.toPx(), point(i)) } }
                 })

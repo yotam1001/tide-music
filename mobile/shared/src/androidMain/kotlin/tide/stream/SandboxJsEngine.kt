@@ -1,7 +1,6 @@
 package tide.stream
 
 import android.content.Context
-import android.os.DeadObjectException
 import androidx.javascriptengine.EvaluationFailedException
 import androidx.javascriptengine.IsolateStartupParameters
 import androidx.javascriptengine.JavaScriptIsolate
@@ -21,7 +20,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import tide.player.JsEngine
 
 /**
@@ -45,35 +44,46 @@ class SandboxJsEngine(context: Context, private val fallback: JsEngine, private 
         val answer = turn.withLock {
             idle?.cancel()
             if (useless) null else withContext(Dispatchers.IO) {
-                try {
-                    withTimeout(TIMEOUT_MS) { inSandbox(scripts) }.also { idle = scope.launch { prepare(scripts.dropLast(1)); delay(idleMs); turn.withLock { free() } } }
-                } catch (error: EvaluationFailedException) {
-                    // The script's own fault; it would fail anywhere.
-                    throw error
-                } catch (error: CancellationException) {
-                    free()
-                    throw error
-                } catch (_: Exception) {
-                    free()
-                    useless = true
-                    null
+                // Android may end the sandbox at any time to get its memory back. That says nothing about the next one.
+                (attempt(scripts) ?: if (useless) null else attempt(scripts)).also { said ->
+                    if (said == null) useless = true
+                    else idle = scope.launch { prepare(scripts.dropLast(1)); delay(idleMs); turn.withLock { free() } }
                 }
             }
         }
         return answer ?: fallback.evaluate(scripts)
     }
 
+    /** Null when the sandbox failed, and not the script. */
+    private suspend fun attempt(scripts: List<String>): String? = try {
+        withTimeoutOrNull(TIMEOUT_MS) { inSandbox(scripts) }.also { if (it == null) { free(); useless = true } }
+    } catch (error: EvaluationFailedException) {
+        // It would fail anywhere.
+        throw error
+    } catch (error: CancellationException) {
+        free()
+        throw error
+    } catch (_: UnsupportedOperationException) {
+        free()
+        useless = true
+        null
+    } catch (_: Exception) {
+        free()
+        null
+    }
+
     private suspend fun inSandbox(scripts: List<String>): String {
         val first = scripts.dropLast(1)
-        val isolate = ready?.takeIf { it.first == first }?.second ?: context(first)
+        val kept = ready
         ready = null
+        val isolate = if (kept?.first == first) kept.second else { kept?.second?.close(); context(first) }
         return isolate.use { it.evaluateJavaScriptAsync(scripts.last()).await() }
     }
 
     private suspend fun context(first: List<String>): JavaScriptIsolate {
         val box = sandbox ?: JavaScriptSandbox.createConnectedInstanceAsync(context).await().also { sandbox = it }
         // A player script is far larger than what fits into one ordinary message between processes.
-        if (!box.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT)) throw DeadObjectException()
+        if (!box.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT)) throw UnsupportedOperationException()
         val isolate = box.createIsolate(IsolateStartupParameters())
         try {
             for (script in first) isolate.evaluateJavaScriptAsync(script).await()

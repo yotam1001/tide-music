@@ -59,7 +59,13 @@ internal fun swellOf(bars: List<Bar>): Swell {
     val first = bars.indexOfFirst { it.known != Known.No }.coerceAtLeast(0)
     val highest = bars.maxOf { it.seconds }.coerceAtLeast(1).toFloat()
     // What isn't known takes the first known height, so the line starts level instead of climbing out of nothing.
-    val levels = bars.mapIndexed { i, bar -> (if (i < first) bars[first] else bar).seconds / highest }
+    // And what isn't known in the middle lies between its neighbours: it was no silence.
+    val levels = bars.indices.map { i ->
+        val left = (i downTo first).firstOrNull { bars[it].known != Known.No }
+        val right = (i..bars.lastIndex).firstOrNull { bars[it].known != Known.No }
+        val a = bars[left ?: right ?: i].seconds; val b = bars[right ?: left ?: i].seconds
+        (if (left == null || right == null || left == right) a.toFloat() else a + (b - a) * (i - left) / (right - left).toFloat()) / highest
+    }
     val slopes = slopes(levels)
     return Swell(FloatArray(POINTS + 1) { heightAt(levels, slopes, it / POINTS.toFloat() * (bars.size - 1)) }, first / (bars.size - 1).coerceAtLeast(1).toFloat())
 }

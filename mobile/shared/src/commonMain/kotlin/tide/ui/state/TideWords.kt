@@ -42,6 +42,9 @@ fun heardLength(seconds: Int): String = when {
     else -> length(seconds)
 }
 
+/** A length of [tide], with "about" before it when some of it is only worked out from YouTube's history. */
+fun roughLength(tide: YourTide, seconds: Int): String = (if (tide.older) "about " else "") + heardLength(seconds)
+
 fun spokenLength(seconds: Int): String = heardLength(seconds).split(" ").chunked(2).joinToString(" ") { (n, unit) -> count(n.toInt(), if (unit == "hr") "hour" else "minute") }
 
 /** 1,727 */
