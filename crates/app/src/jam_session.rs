@@ -112,21 +112,21 @@ struct Patience {
     failing: bool,
 }
 impl Patience {
-    fn new(limit: Duration) -> Self {
+    fn new(limit: Duration, now: Instant) -> Self {
         Self {
             limit,
-            good: Instant::now(),
+            good: now,
             failing: false,
         }
     }
-    fn succeeded(&mut self) {
-        self.good = Instant::now();
+    fn succeeded(&mut self, now: Instant) {
+        self.good = now;
         self.failing = false;
     }
     /// How long to wait before the next attempt, or `None` to give up.
     /// `took` is how long the failed attempt lasted.
-    fn failed(&mut self, error: Error, took: Duration) -> Option<Duration> {
-        if self.good.elapsed() >= self.limit {
+    fn failed(&mut self, error: Error, took: Duration, now: Instant) -> Option<Duration> {
+        if now.saturating_duration_since(self.good) >= self.limit {
             return None;
         }
         // One refused or reset connection needs no pause. A busy relay does,
@@ -498,7 +498,7 @@ impl Publisher<'_> {
         }
         match result {
             Ok(()) => {
-                self.patience.succeeded();
+                self.patience.succeeded(now);
                 Ok(true)
             }
             Err(Error::Unavailable | Error::Invalid) => Err("Jam room closed or expired"),
@@ -506,7 +506,7 @@ impl Publisher<'_> {
                 self.retry = now
                     + self
                         .patience
-                        .failed(error, now - began)
+                        .failed(error, now - began, now)
                         .ok_or("Jam relay unavailable after bounded retries")?;
                 self.shared.event(Event::Problem {
                     message: "Jam connection interrupted; retrying",
@@ -601,7 +601,7 @@ fn host(
         clear: now,
         urgent_from: now,
         retry: now,
-        patience: Patience::new(HOST_PATIENCE),
+        patience: Patience::new(HOST_PATIENCE, now),
     };
     let mut read_at = now;
     let mut pending_admin: Option<(Admin, u8)> = None;
@@ -783,7 +783,7 @@ fn follow(shared: &Shared, invite: Invite) -> Result<(), &'static str> {
 fn follow_membership(shared: &Shared, membership: Membership<'_>) -> Result<(), &'static str> {
     let client = membership.client;
     let listener = client.listener_id(&membership.room, &membership.token).ok();
-    let mut patience = Patience::new(GUEST_PATIENCE);
+    let mut patience = Patience::new(GUEST_PATIENCE, Instant::now());
     while !shared.stopped() {
         let skip = shared
             .skip
@@ -818,7 +818,7 @@ fn follow_membership(shared: &Shared, membership: Membership<'_>) -> Result<(), 
         let began = Instant::now();
         match client.poll(&membership.room, &membership.token) {
             Ok(view) => {
-                patience.succeeded();
+                patience.succeeded(Instant::now());
                 shared.event(Event::View {
                     view,
                     rtt_ms: began.elapsed().as_millis() as u64,
@@ -831,7 +831,7 @@ fn follow_membership(shared: &Shared, membership: Membership<'_>) -> Result<(), 
             }
             Err(error) => {
                 let pause = patience
-                    .failed(error, began.elapsed())
+                    .failed(error, began.elapsed(), Instant::now())
                     .ok_or("Jam disconnected after bounded retries")?;
                 shared.event(Event::Problem {
                     message: "Jam connection interrupted; playback will pause",
@@ -1491,25 +1491,33 @@ mod tests {
     }
     #[test]
     fn patience_retries_once_at_once_then_gives_up_when_the_relay_forgets_us() {
-        let mut patience = Patience::new(Duration::from_millis(80));
+        let start = Instant::now();
+        let limit = Duration::from_secs(30);
+        let mut patience = Patience::new(limit, start);
         assert_eq!(
-            patience.failed(Error::Transport, Duration::ZERO),
+            patience.failed(Error::Transport, Duration::ZERO, start),
             Some(Duration::ZERO)
         );
         for _ in 0..20 {
             assert_eq!(
-                patience.failed(Error::Transport, Duration::ZERO),
+                patience.failed(Error::Transport, Duration::ZERO, start),
                 Some(CYCLE)
             );
         }
-        patience.succeeded();
+        patience.succeeded(start);
         // A busy relay is never hurried.
-        assert_eq!(patience.failed(Error::Limited, Duration::ZERO), Some(CYCLE));
-        patience.succeeded();
+        assert_eq!(
+            patience.failed(Error::Limited, Duration::ZERO, start),
+            Some(CYCLE)
+        );
+        patience.succeeded(start);
         // Neither is one that let the attempt time out.
-        assert_eq!(patience.failed(Error::Transport, CYCLE), Some(CYCLE));
-        thread::sleep(Duration::from_millis(100));
-        assert_eq!(patience.failed(Error::Transport, Duration::ZERO), None);
+        assert_eq!(patience.failed(Error::Transport, CYCLE, start), Some(CYCLE));
+        let late = start + limit;
+        assert_eq!(
+            patience.failed(Error::Transport, Duration::ZERO, late),
+            None
+        );
     }
     #[test]
     fn only_host_actions_count_as_changes() {

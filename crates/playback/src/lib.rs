@@ -292,8 +292,9 @@ impl PlaybackHandle {
         start_runtime(runtimes)
     }
 
-    /// Take a fresh prefetched stream for `source` (e.g. to hand directly to a
-    /// crossfade standby engine without re-running yt-dlp).
+    /// A fresh prefetched stream for `source` (e.g. to hand directly to a
+    /// crossfade standby engine without re-running yt-dlp). It stays prepared
+    /// here too, in case the crossfade is cancelled.
     pub fn take_prepared(&self, source: &str) -> Option<PreparedStream> {
         let validated = validate_source(source).ok()?;
         self.preparation.take_cached(&validated.source)
@@ -1292,6 +1293,8 @@ async fn run_worker(
                                             next_load.prepared = stream;
                                             fault = begin_load_at(running, &mut state, &mut next_load, current.position).await.is_err();
                                         } else {
+                                            // The previous song is still playing in this mpv.
+                                            fault = send_ipc_command(&mut running.writer, json!(["set_property", "pause", true]), None).await.is_err();
                                             pending_promise = Some((token, Instant::now()));
                                         }
                                     } else {
@@ -2440,6 +2443,8 @@ async fn send_ipc_command(
     if let Some(request_id) = request_id {
         message["request_id"] = json!(request_id);
     }
+    #[cfg(test)]
+    tests::record_command(&message["command"]);
     let mut encoded = serde_json::to_vec(&message)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     encoded.push(b'\n');
@@ -2789,6 +2794,18 @@ async fn connect_ipc(path: &str) -> io::Result<IpcStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// When mpv was first told to pause, and then to load, since the last reset.
+    static PAUSED_THEN_LOADED: Mutex<(Option<Instant>, Option<Instant>)> = Mutex::new((None, None));
+
+    pub(super) fn record_command(command: &Value) {
+        let mut seen = PAUSED_THEN_LOADED.lock().unwrap();
+        if *command == json!(["set_property", "pause", true]) {
+            seen.0.get_or_insert_with(Instant::now);
+        } else if command[0] == "loadfile" {
+            seen.1.get_or_insert_with(Instant::now);
+        }
+    }
 
     #[test]
     fn observed_quality_is_bounded_and_cleared_on_stop() {
@@ -3633,6 +3650,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(100));
             }
             let started = Instant::now();
+            *PAUSED_THEN_LOADED.lock().unwrap() = (None, None);
             handle.load_at(page.clone(), generation, 0.0).unwrap();
             let mut retries = 0;
             loop {
@@ -3649,6 +3667,15 @@ mod tests {
                 thread::sleep(Duration::from_millis(2));
             }
             let elapsed = started.elapsed();
+            if step.starts_with("clicked while") {
+                // The old song goes quiet at the click, not when the new one is ready.
+                let (paused, loaded) = *PAUSED_THEN_LOADED.lock().unwrap();
+                let quiet = loaded.unwrap() - paused.unwrap();
+                println!("{step}: old song paused {quiet:?} before the load");
+                if quiet < Duration::from_millis(50) {
+                    failures.push(format!("{step}: the old song kept playing"));
+                }
+            }
             // mpv's answers about a song follow its first sound.
             thread::sleep(Duration::from_millis(200));
             let calls = read("calls.txt");

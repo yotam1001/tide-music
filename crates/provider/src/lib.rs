@@ -21,7 +21,8 @@ mod feedback;
 #[cfg(feature = "native-login")]
 pub mod native_login;
 pub use feedback::{
-    custom_playlist_id, FeedbackOperation, FeedbackRequest, FeedbackResult, PlaylistDetails, Rating,
+    custom_playlist_id, valid_identifier, FeedbackOperation, FeedbackRequest, FeedbackResult,
+    PlaylistDetails, Rating,
 };
 
 const MAX_SESSION: usize = 65536;
@@ -313,6 +314,9 @@ pub enum Request {
     Search {
         query: String,
         kind: SearchKind,
+        /// From the previous page's reply, to fetch the results after it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        continuation: Option<String>,
     },
     Album {
         id: String,
@@ -390,6 +394,7 @@ pub enum SearchKind {
     Albums,
     Artists,
     Playlists,
+    Videos,
     /// YouTube Music's unfiltered mix: top result plus each kind, by section.
     All,
 }
@@ -481,6 +486,9 @@ pub enum Response {
     Search {
         kind: SearchKind,
         cards: Vec<Card>,
+        /// Where the next page starts, when YouTube Music has more results.
+        #[serde(default)]
+        continuation: Option<String>,
     },
     Explore {
         cards: Vec<Card>,
@@ -4233,10 +4241,20 @@ for line in sys.stdin:
         let request = Request::Search {
             query: "Band".into(),
             kind: SearchKind::Albums,
+            continuation: None,
         };
         assert_eq!(
             serde_json::to_value(request).unwrap(),
             serde_json::json!({"action":"search","query":"Band","kind":"albums"})
+        );
+        let next = Request::Search {
+            query: "Band".into(),
+            kind: SearchKind::Videos,
+            continuation: Some("page2".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(next).unwrap(),
+            serde_json::json!({"action":"search","query":"Band","kind":"videos","continuation":"page2"})
         );
         let reply = decode_helper_reply(
             br#"{
@@ -4246,7 +4264,7 @@ for line in sys.stdin:
         )
         .unwrap();
         assert!(
-            matches!(reply.response, Response::Search {kind: SearchKind::Albums, cards} if cards.is_empty())
+            matches!(reply.response, Response::Search {kind: SearchKind::Albums, cards, continuation: None} if cards.is_empty())
         );
         assert!(reply.refreshed.0.is_some());
         assert!(decode_helper_reply(br#"{"type":"search","kind":"unknown","cards":[]}"#).is_err());
