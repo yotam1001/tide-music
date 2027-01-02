@@ -46,8 +46,8 @@ import tide.ui.state.spokenTime
 import tide.ui.state.time
 import tide.ui.theme.Tide
 
-/** The beat of everything that moves slowly: about 24 times a second. */
-internal const val BEAT = 42L
+/** The beat of everything that moves slowly: 20 times a second. */
+internal const val BEAT = 50L
 
 /** How long to wait after a frame at [at] so that whatever waits [wait] or so moves in the same frame: two things that each redraw the screen on their own make it redraw twice as often. */
 internal fun toBeat(at: Long, wait: Long = BEAT): Long = ((wait + BEAT / 2) / BEAT).coerceAtLeast(1) * BEAT - at.mod(BEAT)
