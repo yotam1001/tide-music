@@ -62,7 +62,7 @@ class OlderPlaysTest {
     @Test fun noDayIsNamedThatIsNotKnown() {
         val week = olderPlays(listOf("This week" to List(20) { song("s$it") }), emptyList(), now, utc)
         val tide = yourTide(week, Span.Week, now, utc)
-        assertEquals(4_000, tide.seconds); assertEquals(listOf(800, 800, 800, 800, 800, 0, 0), tide.bars.map { it.seconds }); assertEquals(Known.About, tide.bars[0].known); assertEquals(Known.Yes, tide.bars[5].known)
+        assertEquals(4_000, tide.seconds); assertEquals(listOf(800, 800, 800, 800, 800, 0, 0), tide.bars.map { it.seconds }); assertEquals(Known.About, tide.bars[0].known); assertEquals(Known.About, tide.bars[5].known, "no heading says that nothing was played"); assertEquals(0, tide.sure)
         assertNull(tide.best); assertNull(bestTime(tide)); assertNull(tide.peak); assertNull(tide.before); assertTrue(tide.older); assertEquals("about 13 min", barLength(tide.bars[0]))
         assertEquals("Earlier this week", stretchName(tide.bars[0].group!!, today)); assertFalse(tide.counted); assertEquals(20, tide.artists.single().songs)
         // One long evening that Tide heard is the busiest day only when nothing vague could beat it.

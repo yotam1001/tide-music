@@ -87,7 +87,7 @@ fun chartBegins(tide: YourTide, today: Long): String? {
     val missing = DAYS_FOR_A_CHART - tide.sure
     if (missing <= 0 || tide.span == Span.Year || tide.plays == 0) return null
     val day = today + missing
-    return "From ${if (missing == 1) "tomorrow" else DAYS[weekdayOf(day)]} you'll see your days here, drawn as water."
+    return "Your days begin here ${if (missing == 1) "tomorrow" else "on ${DAYS[weekdayOf(day)]}"}, drawn as water."
 }
 
 /** What stands under a bar; null where there is no room. Few days go by their names, and many are counted back from today in weeks. */

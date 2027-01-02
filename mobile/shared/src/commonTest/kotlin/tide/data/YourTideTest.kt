@@ -93,7 +93,7 @@ class YourTideTest {
     @Test fun aChartWaitsForThreeKnownDays() {
         val today = now / DAY
         fun begins(vararg daysAgo: Int) = chartBegins(daysAgo.map { heard(it) }.over(Span.Week), today)
-        assertEquals("From Sunday you'll see your days here, drawn as water.", begins(0)); assertEquals("From tomorrow you'll see your days here, drawn as water.", begins(0, 1)); assertNull(begins(0, 1, 2)); assertNull(begins(0, 9))
+        assertEquals("Your days begin here on Sunday, drawn as water.", begins(0)); assertEquals("Your days begin here tomorrow, drawn as water.", begins(0, 1)); assertNull(begins(0, 1, 2)); assertNull(begins(0, 9))
         assertNull(chartBegins(listOf(heard(0)).over(Span.Year), today)); assertNull(chartBegins(emptyList<Heard>().over(Span.Week), today))
         // Days that are only known together are not three known days.
         val loose = listOf(heard(0), heard(1)) + List(5) { Heard(now - 4 * DAY + it, song("o$it", "Mira Vale"), 200, today - 6..today - 2) }

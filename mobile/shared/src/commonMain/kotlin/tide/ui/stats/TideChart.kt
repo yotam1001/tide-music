@@ -122,7 +122,7 @@ internal fun TideChart(tide: YourTide, today: Long, modifier: Modifier = Modifie
                     val room = wide * (part(to) - part(from))
                     if (room >= 96.dp) Words(text, Tide.type.tiny, Modifier.align(Alignment.BottomStart).padding(start = side + 4.dp + wide * part(from), bottom = 12.dp).width(room).clearAndSetSemantics { }, c.muted, lines = 2, align = TextAlign.Center)
                 }
-                bars.indices.filter { bars[it].group != null }.groupBy { bars[it].group!! }.forEach { (days, at) -> over(at.first(), at.last(), stretchName(days, today)) }
+                bars.indices.filter { bars[it].group != null }.groupBy { bars[it].group!! }.forEach { (days, at) -> over(at.first(), at.last(), stretchName(maxOf(days.first, bars.first().at)..days.last, today)) }
                 Row(Modifier.fillMaxSize().padding(horizontal = side)) {
                     bars.forEachIndexed { i, bar ->
                         // Only for a screen reader; fingers are heard by the chart as a whole.

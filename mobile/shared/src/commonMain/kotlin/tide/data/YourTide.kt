@@ -120,7 +120,8 @@ internal fun yourTide(plays: List<Heard>, span: Span, now: Long, zone: (Long) ->
     val older = own.size < shown.size
     val begun = plays.minOfOrNull { it.days?.first ?: localDay(it.at, zone) } ?: today
     val opening = if (year) firstDayOf(first) else first
-    val spread = Spread(shown, first..last, begun, zone, ::key)
+    val listening = plays.filter { it.days == null }.minOfOrNull { localDay(it.at, zone) }
+    val spread = Spread(shown, first..last, begun, listening?.let(::key), zone, ::key)
 
     val then = plays.filter { keyAt(it.at) in first - span.bars until first }
     // YouTube Music lists a song once where it may have played often, so its lists are no measure for a comparison.
@@ -146,7 +147,7 @@ internal fun yourTide(plays: List<Heard>, span: Span, now: Long, zone: (Long) ->
 }
 
 /** The plays over the bars. One that is only known to lie within some days gives each of them an equal part. */
-private class Spread(plays: List<Heard>, range: LongRange, begun: Long, zone: (Long) -> Long, key: (Long) -> Long) {
+private class Spread(plays: List<Heard>, range: LongRange, begun: Long, /** When Tide itself began to listen. */ listening: Long?, zone: (Long) -> Long, key: (Long) -> Long) {
     private val sure = LongArray(range.count())
     private val about = DoubleArray(sure.size)
     /** What a bar could be at most, if everything vague around it fell there. */
@@ -170,7 +171,9 @@ private class Spread(plays: List<Heard>, range: LongRange, begun: Long, zone: (L
             exact += sure[i] + about[i]
             val now = (exact - given).roundToInt(); given += now
             val at = range.first + i
-            val known = when { at < key(begun) -> Known.No; about[i] > 0 -> Known.About; at == key(begun) && key(begun - 1) == at -> Known.Partly; else -> Known.Yes }
+            val known = when { at < key(begun) -> Known.No; about[i] > 0 -> Known.About; at == key(begun) && key(begun - 1) == at -> Known.Partly
+                // A day that no heading of an old history names is no day without music.
+                sure[i] == 0L && (listening == null || at < listening) -> Known.About; else -> Known.Yes }
             Bar(at, now, known, groups[i])
         }
     }

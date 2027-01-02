@@ -50,7 +50,7 @@ import tide.ui.state.TideUi
 import tide.ui.stats.*
 import tide.ui.theme.*
 
-/** One of the five on a poster: a place, or how many songs, and whose. [round] for a face. */
+/** One of the five on a poster: a song with its place, or an artist with the number of their songs, whose picture is [round]. */
 internal class PosterRow(val number: String, val name: String, val quiet: String, val url: String?, val round: Boolean)
 
 /** What a shared picture of "Your tide" says. Only what is certain gets here: [swell] is null unless every day was heard by Tide. */
@@ -58,8 +58,8 @@ internal class Poster(val title: String, val number: String, val first: Leader, 
     /** The whole picture in words, for someone who can't see it. */
     val spoken: String get() {
         fun side(it: Leader) = listOf(it.spoken, it.name, it.detail).filter(String::isNotEmpty).joinToString(", ")
-        val five = rows.joinToString("; ") { if (it.round) "${it.name}, ${it.number} ${it.quiet}" else "number ${it.number}, ${it.name} by ${it.quiet}" }
-        return "Picture: $title, $number. ${side(first)}. ${side(second)}." + if (rows.isEmpty()) "" else " Below them: $five."
+        val five = rows.joinToString("; ") { if (it.round) "${it.name}, ${it.quiet}" else "number ${it.number}, ${it.name} by ${it.quiet}" }
+        return "Picture: ${listOf(title, number).filter(String::isNotEmpty).joinToString(", ")}. ${side(first)}. ${side(second)}." + if (rows.isEmpty()) "" else " Below them: $five."
     }
 }
 
@@ -133,7 +133,8 @@ internal fun TidePoster(poster: Poster, shape: CardShape, first: CardLight, seco
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { Named(poster.first, story); Named(poster.second, story) }
                 Row(Modifier.fillMaxWidth().padding(top = if (story) 12.dp else 8.dp), verticalAlignment = Alignment.Bottom) {
                     Number(poster.number, if (story) 46.dp else 34.dp, Modifier.weight(1f))
-                    if (story) Words(poster.title, Tide.type.strong, Modifier.padding(bottom = 7.dp), White.copy(alpha = .84f)) else Mark()
+                    // A season's own name fills the line.
+                    if (story) if (poster.title.isNotEmpty()) Words(poster.title, Tide.type.strong, Modifier.padding(bottom = 7.dp), White.copy(alpha = .84f)) else Unit else Mark()
                 }
                 Column(Modifier.padding(top = if (story) 10.dp else 6.dp), Arrangement.spacedBy(if (story) 5.dp else 3.dp)) {
                     poster.rows.zip(covers).take(if (story) 5 else 3).forEach { (row, cover) -> RowOf(row, cover, if (story) 26.dp else 22.dp) }
@@ -153,10 +154,10 @@ private fun Mark() = Row(verticalAlignment = Alignment.CenterVertically) {
 
 @Composable
 private fun RowOf(row: PosterRow, cover: Painter?, high: Dp) = Row(Modifier.fillMaxWidth().height(high), verticalAlignment = Alignment.CenterVertically) {
-    Words(row.number, Tide.type.card, Modifier.width(if (row.round) 30.dp else 22.dp), White.copy(alpha = .84f))
+    if (row.number.isNotEmpty()) Words(row.number, Tide.type.card, Modifier.width(22.dp), White.copy(alpha = .84f))
     Box(Modifier.size(high).clip(if (row.round) CircleShape else RoundedCornerShape(4.dp))) { if (cover != null) Image(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else ArtFill(null, row.name, if (row.round) Cover.Artist else Cover.Song, high) }
     // The name has the room it needs, and whoever it is by what that leaves.
-    Words("\u2068${shortName(row.name)}\u2069", Tide.type.strong, Modifier.padding(start = 10.dp), White)
+    Words("\u2068${shortName(row.name)}\u2069", Tide.type.strong, Modifier.padding(start = 10.dp).widthIn(max = 178.dp), White)
     Words("\u2068${row.quiet}\u2069", Tide.type.meta, Modifier.weight(1f).padding(start = 8.dp), White.copy(alpha = .70f))
 }
 

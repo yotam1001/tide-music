@@ -12,7 +12,7 @@ private val BESIDE = setOf("with", "music", "the", "in", "עם")
 
 private val Bracket = Regex("\\s*[(\\[【][^()\\[\\]【】]*[)\\]】]")
 private val Divider = Regex("\\s+[-–—|｜•·]\\s+")
-private val OpenTail = Regex("\\s+official\\s+(?:(?:music|lyrics?|hd)\\s+)?(?:video|audio|visuali[sz]er)\\s*$", RegexOption.IGNORE_CASE)
+private val OpenTail = Regex("(?:\\s+[-–—|｜•·])?\\s+official\\s+(?:(?:music|lyrics?|hd)\\s+)?(?:video|audio|visuali[sz]er)\\s*$", RegexOption.IGNORE_CASE)
 private val Between = Regex("\\s*[,&+/]\\s*|\\s+(?:x|and|feat\\.?|ft\\.?|with)\\s+", RegexOption.IGNORE_CASE)
 
 private fun words(text: String) = text.lowercase().replace("m/v", "mv").split(Regex("[^\\p{L}\\p{N}]+")).filter(String::isNotEmpty)

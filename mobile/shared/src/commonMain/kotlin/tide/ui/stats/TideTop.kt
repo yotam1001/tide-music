@@ -169,7 +169,7 @@ private fun DrawScope.shore(): Path = Path().apply {
 internal fun Diptych(first: Leader, second: Leader, art: Color?, high: Dp, modifier: Modifier = Modifier) {
     val look = onPictures(first, second, art)
     val ground = look.ground
-    Box(modifier.fillMaxWidth().height(high)) {
+    Box(modifier.fillMaxWidth().height(if (look.island) high + 26.dp else high)) {
         Box(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
             fun shade() {
                 drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .50f), .18f to Color.Black.copy(alpha = .28f), .34f to Color.Transparent))

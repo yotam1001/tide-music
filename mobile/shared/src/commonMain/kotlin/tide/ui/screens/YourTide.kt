@@ -144,9 +144,11 @@ private fun rememberRecaps(period: Period): Recaps {
 fun YourTideScreen() {
     val ui = LocalUi.current
     val today = localDay(ui.clock.now(), ui.clock.zone)
-    val recaps = rememberRecaps(ui.tidePeriod)
     val week = rememberTide(Span.Week)
-    val offered = periods(if (week == null || !week.any) 1 else (today - week.begun + 1).toInt(), recaps.season, recaps.year)
+    val days = if (week == null || !week.any) 1 else (today - week.begun + 1).toInt()
+    // Nothing is opened for a period that isn't offered.
+    val recaps = rememberRecaps(ui.tidePeriod.takeIf { it != Period.Month || it in periods(days, season = false, year = false) } ?: Period.Week)
+    val offered = periods(days, recaps.season, recaps.year)
     // While the recaps are still being read, whatever was open stays open.
     val period = ui.tidePeriod.takeIf { it in offered || !recaps.ready || week == null } ?: Period.Week
     val tide = rememberTide(period.span)
@@ -280,7 +282,7 @@ internal fun front(ui: TideUi, tide: YourTide, faces: Map<String, String>, today
     val name = when (tide.span) { Span.Week -> "My week in music"; Span.Month -> "My month in music"; Span.Year -> "My year in music" }
     // Five of the same kind: songs where they were counted, and otherwise the artists with the most different songs.
     val five = if (tide.songs.size > 2) tide.songs.take(5).mapIndexed { i, it -> PosterRow("${i + 1}", it.track.cleanTitle, it.track.artist, it.track.artworkUrl, false) }
-    else tide.artists.drop(shown).filter { it.songs > 1 }.take(5).map { PosterRow("${it.songs}", it.artist.name, "songs", face(it), true) }
+    else tide.artists.drop(shown).filter { it.songs > 1 }.take(5).map { PosterRow("", it.artist.name, count(it.songs, "song"), face(it), true) }
     val poster = Poster(if (tide.partial) "My music lately" else name, number, first, second, five, water)
     return Front(first, second, shown, spanDates(tide, today), number, if (timed) "${spokenLength(tide.seconds)} of listening" else count(different, "song"), knownSince(tide, today), true, story, poster)
 }
@@ -298,7 +300,7 @@ internal fun front(ui: TideUi, recap: Recap, faces: Map<String, String>): Front 
     return Front(
         first, second, 1, recap.title, name, if (year) "The year $name" else seasonName(months, short = false), null, false,
         { say("After it came "); song(recap.tracks[1]); say(" and "); song(recap.tracks[2]); say(". "); strong(count(artists.size, "artist")); say(" are in your "); strong("${recap.tracks.size} songs"); say(if (year) " of the year." else " of the season.") },
-        Poster(if (year) "My year in music" else "My season in music", name, first, second, recap.tracks.take(5).mapIndexed { i, it -> PosterRow("${i + 1}", it.cleanTitle, it.artist, it.artworkUrl, false) }, null),
+        Poster(if (year) "My year in music" else "", name, first, second, recap.tracks.take(5).mapIndexed { i, it -> PosterRow("${i + 1}", it.cleanTitle, it.artist, it.artworkUrl, false) }, null),
     )
 }
 
