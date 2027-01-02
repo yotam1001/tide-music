@@ -122,6 +122,10 @@ private fun Shell(ui: TideUi, playing: Boolean) {
     LaunchedEffect(ui.place) { ui.savedPlace().let { (tab, stack) -> saved = Json.encodeToString(Place(tab, stack)) } }
     BackHandler(ui.canGoBack) { ui.back() }
 
+    // What opens over a page takes the keyboard's place. A sheet with a field of its own asks for it again, after this.
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(ui.sheet != null, ui.lyricDraft != null, ui.playerOpen) { if (ui.sheet != null || ui.lyricDraft != null || ui.playerOpen) focus.clearFocus() }
+
     // Made once here rather than inside the first frame that needs it, but only when Compose can draw.
     LaunchedEffect(Unit) { withContext(artWork) { Grain } }
     val expansion = remember { Animatable(if (ui.playerOpen) 1f else 0f) }
