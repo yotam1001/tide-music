@@ -130,7 +130,7 @@ private fun DrawScope.drawWater(water: ImageBitmap?, ground: Color) {
 private fun PaperCard(track: Track, lines: List<String>, shape: CardShape, light: CardLight) {
     val story = shape == CardShape.Story
     val (paper, ink) = paperAndInk(light.colour)
-    Column(Modifier.fillMaxSize().drawBehind { drawRect(paper); drawRect(Grain) }.padding(if (story) Story else Square), if (story) Arrangement.Center else Arrangement.SpaceBetween) {
+    Column(Modifier.fillMaxSize().drawBehind { drawRect(paper) }.padding(if (story) Story else Square), if (story) Arrangement.Center else Arrangement.SpaceBetween) {
         if (story) {
             val measurer = rememberTextMeasurer(0)
             val style = Tide.type.lyric
@@ -146,8 +146,8 @@ private fun PaperCard(track: Track, lines: List<String>, shape: CardShape, light
 }
 
 private val Covers = listOf(Measure, 244.dp, 188.dp, 136.dp)
-/** What a story's cover and words share. */
-private val PaperRoom = 376.dp
+/** What a story's cover and words share, once a title over two rows has had its room. */
+private val PaperRoom = 360.dp
 
 internal fun paperAndInk(art: Color?): Pair<Color, Color> {
     val hue = art ?: Color(0xFFB0506F)

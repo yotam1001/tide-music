@@ -114,5 +114,5 @@ private fun DrawScope.turned(picture: ImageBitmap, side: Float, x: Float, y: Flo
 
 /** One moment of the same water, for a picture that stays still. Small, to be stretched as [Drift] is. */
 internal fun stillWater(pool: Pool, ground: Color, colour: Color?, wide: Int, tall: Int): ImageBitmap = ImageBitmap(wide, tall).also { sheet ->
-    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(sheet), Size(wide.toFloat(), tall.toFloat())) { drawRect(ground); paint(pool, 1f, clock = 0f, (colour ?: ground).copy(alpha = .38f), shadow = .86f) }
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(sheet), Size(wide.toFloat(), tall.toFloat())) { drawRect(ground); paint(pool, 1f, clock = 0f, (colour ?: ground).copy(alpha = .38f), shadow = .70f) }
 }
