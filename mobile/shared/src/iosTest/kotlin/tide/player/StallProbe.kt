@@ -78,7 +78,7 @@ class StallProbe {
     private fun fades(name: String, list: Boolean) {
         val session = AVAudioSession.sharedInstance()
         val head = FileSystem.SYSTEM.read(file.toPath()) { readByteArray() }.let { it.copyOf(minOf(it.size, 16_384)) }
-        repeat(6) { round ->
+        repeat((platform.Foundation.NSProcessInfo.processInfo.environment["ROUNDS"] as? String)?.toInt() ?: 6) { round ->
             val server = ToneServer(file); val kept = mutableListOf<Any>()
             fun streamed(id: Int): AVQueuePlayer {
                 val url = server.url("song?$id"); val options = mapOf<Any?, Any?>("AVURLAssetHTTPHeaderFieldsKey" to mapOf("X-Tide-Test" to "yes"))

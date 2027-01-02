@@ -10,12 +10,16 @@ permissions:
 jobs:
   probe:
     name: ${{ matrix.variant }}
-    runs-on: macos-26
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        variant: [one, two, three, four]
+        include:
+          - { variant: new-a, machine: xcode-27 }
+          - { variant: new-b, machine: xcode-27 }
+          - { variant: fresh-a, machine: macos-26 }
+          - { variant: fresh-b, machine: macos-26 }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,6 +33,7 @@ jobs:
         working-directory: mobile
         run: |
           phone=$(xcrun simctl list devices available | sed -nE 's/^ +iPhone.*\(([0-9A-F-]{36})\).*/\1/p' | tail -1)
+          xcrun simctl list runtimes; xcrun simctl list devices available | grep -B30 "$phone" | grep -E "^--|$phone" | tail -2
           xcrun simctl bootstatus "$phone" -b
           scripts/gradle.sh :shared:linkDebugTestIosSimulatorArm64
           T=tide.player.IosPlaybackTest
@@ -39,14 +44,11 @@ jobs:
             xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe" "--ktest_filter=$3" > "$RUNNER_TEMP/logs/$2-$1.txt" 2>&1 && echo "RESULT $2 good" || echo "RESULT $2 BAD"
             grep -E "STALL|AssertionError|IllegalState" "$RUNNER_TEMP/logs/$2-$1.txt" || true
           }
-          case ${{ matrix.variant }} in
-            one) V="HURRY BUFFER" ;;
-            two) V="PITCH TRIM" ;;
-            three) V="NOWPLAYING QUEUE" ;;
-            four) V="HURRY+BUFFER+PITCH+TRIM+NOWPLAYING+QUEUE HURRY+BUFFER" ;;
-          esac
-          for k in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            for v in NONE $V; do SIMCTL_CHILD_OFF=$v play $k $v "$X:$D"; done
+          for k in $(seq 1 14); do
+            case ${{ matrix.variant }} in
+              new-*) play $k tide "$X:$D"; play $k gap "$T.next_song*:$X:$D" ;;
+              fresh-*) play $k tide "$X:$D"; SIMCTL_CHILD_ROUNDS=1 play $k bare_list tide.player.StallProbe.bare_list; SIMCTL_CHILD_ROUNDS=1 play $k bare_file tide.player.StallProbe.bare_file ;;
+            esac
           done
       - uses: actions/upload-artifact@v4
         if: always()
