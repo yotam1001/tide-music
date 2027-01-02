@@ -14,7 +14,8 @@ enum class CardLook(val label: String) { Cover("Cover"), Paper("Paper"), Blur("B
 /** 9:16 for stories, 1:1 for posts and chats. */
 enum class CardShape(val label: String, val high: Int) { Story("Story", 640), Square("Square", 360) }
 
-internal const val MOST_LINES = 4
+/** A glimpse of a song and no more: the words belong to whoever wrote them. */
+internal const val MOST_LINES = 2
 
 /** Lines of a song on their way to becoming a picture. [line] counts as [spoken] does; null means wherever the song is. */
 @Stable

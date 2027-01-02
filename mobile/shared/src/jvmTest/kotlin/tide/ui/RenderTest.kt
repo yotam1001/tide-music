@@ -223,7 +223,7 @@ class RenderTest {
 
     @Test fun sharingLyrics() {
         fun draft(track: tide.model.Track, lines: IntRange): TideUi.() -> Unit = { panel = PlayerPanel.Lyrics; playerOpen = true; lyricDraft = LyricDraft(track).apply { chosen = lines } }
-        for (look in all) render("lyrics-share", look, place = draft(Songs.track(0), 1..3))
+        for (look in all) render("lyrics-share", look, place = draft(Songs.track(0), 1..2))
         render("lyrics-share-square", dark) { draft(Songs.track(0), 1..2)(); cardLook = CardLook.Cover; cardShape = CardShape.Square }
         render("lyrics-share-paper", dark) { draft(Songs.track(0), 3..3)(); cardLook = CardLook.Paper }
         render("lyrics-share", rtl, Fake(player = FakePlayer((0..5).map { Songs.hebrew(it) })), draft(Songs.hebrew(0), 1..2))
