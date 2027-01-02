@@ -461,8 +461,8 @@ class FlowTest {
     }
 
     @Test fun wordsWithoutTimesCanStillBeOpenedFromThePlayer() {
-        flow(Fake(FakeMusic(timed = "none")), { playerOpen = true }) { wordsArrive(); onNodeWithText("Show lyrics", useUnmergedTree = true).assertExists(); press("Lyrics"); assertEquals(PlayerPanel.Lyrics, ui.panel) }
-        flow(Fake(FakeMusic(empty = true)), { playerOpen = true }) { wordsArrive(); onNodeWithText("Show lyrics", useUnmergedTree = true).assertDoesNotExist() }
+        flow(Fake(FakeMusic(timed = "none")), { playerOpen = true }) { wordsArrive(); press("Lyrics"); assertEquals(PlayerPanel.Lyrics, ui.panel) }
+        flow(Fake(FakeMusic(empty = true)), { playerOpen = true }) { wordsArrive(); onNodeWithContentDescription("Lyrics").assertDoesNotExist() }
     }
 
     @Test fun myTideBecomesAPicture() = flow(Fake(listening = listened(40)), { open(Route.YourTide) }) { fake ->
