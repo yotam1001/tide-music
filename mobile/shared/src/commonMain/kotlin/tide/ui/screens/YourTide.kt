@@ -1,22 +1,15 @@
 package tide.ui.screens
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -24,56 +17,44 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.min
 import tide.data.RankedArtist
 import tide.data.RankedSong
 import tide.data.Span
 import tide.data.YourTide
 import tide.data.listenerKey
 import tide.model.Track
-import tide.ui.DarkSystemBars
+import kotlinx.coroutines.CancellationException
 import tide.ui.parts.*
+import tide.ui.stats.*
 import tide.ui.state.*
 import tide.ui.theme.Icons
 import tide.ui.theme.LocalPalette
 import tide.ui.theme.Palette
 import tide.ui.theme.Tide
 import tide.ui.theme.dressed
-import tide.ui.theme.lyricsPalette
-import tide.ui.theme.mix
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
 /** As wide as a column of words and bars should get on a tablet. */
 private val Widest = 640.dp
-private const val FEW = 5
+private const val FEW = 10
+private const val FEW_ARTISTS = 5
 private const val MANY = 25
 
 /** The listener's own record over [span]; null until it is read. The last answer stays until the next is ready. */
@@ -86,208 +67,160 @@ private fun rememberTide(span: Span): YourTide? {
     return produceState<YourTide?>(null, account, span, changes) { value = store.tide(listenerKey(account), span, ui.clock.now(), ui.clock.zone) }.value
 }
 
+/** Photos of the top three artists, by artist id. Each is asked for once, when this page is open, and then remembered. */
+@Composable
+private fun rememberFaces(tide: YourTide?): Map<String, String> {
+    val ui = LocalUi.current
+    val store = ui.graph.listening ?: return emptyMap()
+    val account by ui.graph.session.account.collectAsState()
+    val ids = tide?.artists.orEmpty().take(3).map { it.artist.id }.filter { it.isNotEmpty() }
+    return produceState(emptyMap<String, String>(), account, ids) {
+        val who = listenerKey(account)
+        value = store.faces(who)
+        if (account != null) for (id in ids - value.keys) {
+            // A photo is a nicety: without one the cover stays.
+            val url = try { ui.music.artist(id).card.artworkUrl } catch (error: CancellationException) { throw error } catch (_: Throwable) { null } ?: continue
+            store.keepFace(who, id, url)
+            value = value + (id to url)
+        }
+    }.value
+}
+
+/** Which first screen and which chart to draw. Only until one of each is chosen. */
+internal enum class TideFace { Number, Pictures }
+internal val LocalTideFace = staticCompositionLocalOf { TideFace.Number }
+internal val LocalChartLook = staticCompositionLocalOf { ChartLook.Swell }
+
 /** What was listened to lately, counted on this phone. The page wears the colours of the song played most. */
 @Composable
 fun YourTideScreen() {
     val ui = LocalUi.current
     val tide = rememberTide(Span.entries[ui.tideSpan])
+    val faces = rememberFaces(tide)
     val settings by ui.graph.settings.settings.collectAsState()
     val edges = LocalEdges.current
     val list = rememberLazyListState()
     var all by rememberSaveable { mutableStateOf(false) }
-    val art = rememberArtColor(tide?.songs?.firstOrNull()?.track?.artworkUrl)
+    val lead = tide?.songs?.firstOrNull()?.track?.artworkUrl
+    val art = rememberArtColor(lead)
     val page = Tide.colors
-    val deep = remember(art) { lyricsPalette(art).let { it.copy(window = it.window.mix(Color.Black, .80f)) } }
-    val past = list.scrolledPast(420)
-    Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalPalette provides remember(page, art) { page.dressed(art) }) {
+    val pictures = LocalTideFace.current == TideFace.Pictures && tide != null && tide.plays > 0
+    val past = list.scrolledPast(if (pictures) 620 else 300)
+    CompositionLocalProvider(LocalPalette provides remember(page, art) { page.dressed(art) }) {
+        val c = Tide.colors
+        Box(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 28.dp)) {
-                item(key = "top") { CompositionLocalProvider(LocalPalette provides deep) { Top(tide, ui.tideSpan) { ui.tideSpan = it } } }
+                item(key = "top") {
+                    Column(Modifier.fillMaxWidth().softTop(lead, c.window, if (pictures) 760.dp else 620.dp)) {
+                        if (pictures) Diptych(leaders(ui, tide, faces), edges.top + 350.dp)
+                        Centred {
+                            if (!pictures) Spacer(Modifier.height(edges.top + 54.dp))
+                            Opening(tide, pictures)
+                            if (tide != null && tide.plays > 0) {
+                                Story(tide, faces[tide.artists.first().artist.id], Modifier.padding(horizontal = edges.side).padding(top = 10.dp))
+                                if (!pictures) PicturePair(leaders(ui, tide, faces), Modifier.padding(horizontal = edges.side).padding(top = 14.dp))
+                            }
+                        }
+                    }
+                }
                 when {
                     tide == null -> {}
                     !tide.any -> item(key = "empty") { Empty(settings.keepListening) }
                     else -> {
-                        if (tide.plays == 0) item(key = "quiet") { Centred { Words("Nothing played in this time. Try a longer one.", Tide.type.body, Modifier.padding(horizontal = edges.side, vertical = 20.dp), Tide.colors.muted, lines = 3) } }
+                        item(key = "chart") { Centred { TideChart(tide, LocalChartLook.current, Modifier.padding(top = 32.dp)) } }
+                        if (tide.plays == 0) item(key = "quiet") { Centred { Words("Nothing played in this time. Try a longer one.", Tide.type.body, Modifier.padding(horizontal = edges.side, vertical = 20.dp), c.muted, lines = 3) } }
                         else {
-                            item(key = "facts") { Centred { Facts(tide) } }
                             songs(tide, all, ui) { all = !all }
-                            artists(tide, ui)
+                            artists(tide, faces, ui)
                             item(key = "hours") { Centred { HighTide(tide) } }
                         }
                         item(key = "foot") { Centred { Foot(settings.keepListening) } }
                     }
                 }
             }
+            OverPhoto(pictures && !past) { PageBar("Your tide", past) { if (pictures && !past) CompositionLocalProvider(LocalPalette provides Tide.colors.copy(accent = Color.White, onAccent = Color(0xFF151214), accentInk = Color.White)) { Periods(ui) } } }
         }
-        DarkSystemBars(!past)
-        CompositionLocalProvider(LocalPalette provides if (past) page else deep) { PageBar("Your tide", past) }
     }
+}
+
+private fun leaders(ui: TideUi, tide: YourTide, faces: Map<String, String>): Leaders {
+    val artist = tide.artists.first()
+    return Leaders(tide, faces[artist.artist.id], { ui.play(tide.songs.take(MANY).map { it.track }, 0, "Your top songs") }, { ui.openArtist(artist.artist) }, { ui.sheet = Sheet.Song(tide.songs.first().track) })
+}
+
+private fun TideUi.openArtist(artist: tide.model.ArtistRef) = openArtist(Track("", "", artist.name, listOf(artist)))
+
+@Composable
+private fun Periods(ui: TideUi) = Row(Modifier.padding(end = 8.dp), Arrangement.spacedBy(6.dp)) { Span.entries.forEachIndexed { i, span -> Chip(span.label, i == ui.tideSpan) { ui.tideSpan = i } } }
+
+/** The page's name, its time and the number. */
+@Composable
+private fun Opening(tide: YourTide?, pictures: Boolean) {
+    val ui = LocalUi.current
+    val side = LocalEdges.current.side
+    val c = Tide.colors
+    if (pictures && tide != null) {
+        Words("Your tide, ${spanDates(tide)}", Tide.type.label, Modifier.padding(horizontal = side).padding(top = 18.dp).semantics { heading() }, c.muted, lines = 2)
+        Total(tide.seconds, Modifier.padding(horizontal = side).padding(top = 4.dp))
+        return
+    }
+    Words("Your tide", Tide.type.hero, Modifier.padding(horizontal = side).semantics { heading() })
+    if (tide == null || !tide.any) { Spacer(Modifier.height(if (tide == null) 420.dp else 90.dp)); return }
+    Row(Modifier.padding(start = side).padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Periods(ui)
+        Words(spanDates(tide), Tide.type.meta, Modifier.weight(1f).padding(start = 4.dp, end = side), c.muted, lines = 2, align = TextAlign.End)
+    }
+    Total(tide.seconds, Modifier.padding(horizontal = side).padding(top = 10.dp))
 }
 
 @Composable
 private fun Centred(content: @Composable ColumnScope.() -> Unit) =
     Box(Modifier.fillMaxWidth(), Alignment.TopCenter) { Column(Modifier.widthIn(max = Widest).fillMaxWidth(), content = content) }
 
-// The top.
-
-@Composable
-private fun Top(tide: YourTide?, chosen: Int, onChoose: (Int) -> Unit) {
-    val c = Tide.colors
-    val edges = LocalEdges.current
-    Box(Modifier.fillMaxWidth().drawBehind { water(c) }, Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = Widest).fillMaxWidth().padding(top = edges.top + 54.dp, bottom = 104.dp)) {
-            Words("Your tide", Tide.type.hero, Modifier.padding(horizontal = edges.side).semantics { heading() })
-            if (tide == null || !tide.any) { Spacer(Modifier.height(if (tide == null) 420.dp else 180.dp)); return@Column }
-            Words(spanDates(tide), Tide.type.meta, Modifier.padding(horizontal = edges.side).padding(top = 2.dp, bottom = 8.dp), c.muted)
-            ChipRow(Span.entries.map { it.label }, chosen, onChoose = onChoose)
-            Total(tide.seconds, Modifier.padding(horizontal = edges.side).padding(top = 18.dp, bottom = 6.dp))
-            comparison(tide)?.let { Words(it, Tide.type.body, Modifier.padding(horizontal = edges.side), lines = 3) }
-            Bars(tide, Modifier.padding(horizontal = edges.side).padding(top = 24.dp))
-        }
-    }
-}
-
-/** Deep colour with the page's first contour lines in it. Its lower edge is a swell. */
-private fun DrawScope.water(c: Palette) {
-    val low = 46.dp.toPx()
-    fun edge(path: Path, up: Float) = path.apply {
-        val y = size.height - up
-        lineTo(size.width, y - low)
-        cubicTo(size.width * .70f, y - low * 1.5f, size.width * .46f, y + low * .30f, 0f, y - low * .22f)
-    }
-    // On into what shows while an iPhone lets the page bounce.
-    val whole = edge(Path().apply { moveTo(0f, -size.width); lineTo(size.width, -size.width) }, 0f).apply { close() }
-    drawPath(whole, Brush.verticalGradient(0f to c.window.mix(Color.White, .90f), 1f to c.window.mix(Color.Black, .80f), endY = size.height))
-    for (i in 1..6) drawPath(edge(Path().apply { moveTo(size.width, size.height - i * 7.dp.toPx() * (1 + i * .12f) - low) }, i * 7.dp.toPx() * (1 + i * .12f)), Color.White.copy(alpha = .34f - i * .045f), style = Stroke(1.dp.toPx()))
-}
-
-/** The one large number. It fills the same part of the page at any text size: it is as large as it can be already. */
-@Composable
-private fun Total(seconds: Int, modifier: Modifier) = BoxWithConstraints(modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "${spokenLength(seconds)} of listening" }) {
-    val size = with(LocalDensity.current) { min(maxWidth * .225f, 96.dp).toSp() }
-    Text(
-        buildAnnotatedString {
-            heardLength(seconds).split(" ").chunked(2).forEachIndexed { i, (number, unit) ->
-                if (i > 0) append(" ")
-                append(number)
-                withStyle(SpanStyle(fontSize = size * .36f, letterSpacing = 0.em)) { append(" $unit") }
-            }
-        },
-        Modifier.clearAndSetSemantics { }, Tide.colors.text, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * .92f, letterSpacing = (-.005f).em), maxLines = 1, softWrap = false,
-    )
-}
-
-/** A bar for each day or month. One is always named; a tap or a finger drawn across names another. */
-@Composable
-private fun Bars(tide: YourTide, modifier: Modifier) {
-    val c = Tide.colors
-    val bars = tide.bars
-    val highest = bars.maxOf { it.seconds }.coerceAtLeast(1)
-    var picked by remember(tide.span) { mutableStateOf<Int?>(null) }
-    val named = picked ?: bars.indices.maxBy { bars[it].seconds }
-    val narrow = LocalDensity.current.fontScale > 1.2f
-    Column(modifier) {
-        if (tide.seconds > 0) Row(Modifier.padding(bottom = 12.dp).clearAndSetSemantics { }, verticalAlignment = Alignment.Bottom) {
-            Words((if (picked != null) "" else if (tide.span == Span.Year) "Most in " else "Most on ") + barName(tide.span, bars[named]), Tide.type.label, Modifier.weight(1f), c.muted, lines = 2)
-            Words(heardLength(bars[named].seconds), Tide.type.strong, Modifier.padding(start = 12.dp))
-        }
-        // Time runs from left to right in every language's charts.
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Row(
-                Modifier.fillMaxWidth().height(132.dp).drawBehind { drawLine(c.text.copy(alpha = .30f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
-                    .pointerInput(bars.size) { detectHorizontalDragGestures { change, _ -> picked = (change.position.x / size.width * bars.size).toInt().coerceIn(bars.indices) } },
-            ) {
-                bars.forEachIndexed { i, bar ->
-                    val part by animateFloatAsState(bar.seconds / highest.toFloat(), if (Tide.motion) tween(420) else snap())
-                    Box(
-                        Modifier.weight(1f).fillMaxHeight().selectable(i == named, remember { MutableInteractionSource() }, null, role = Role.RadioButton) { picked = i }
-                            .semantics { contentDescription = "${barName(tide.span, bar)}, ${if (bar.seconds == 0) "nothing" else spokenLength(bar.seconds)}" }
-                            .drawBehind { pillar(part, if (i == named) c.text else c.text.copy(alpha = .46f)) },
-                    )
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 7.dp).clearAndSetSemantics { }) {
-                bars.indices.forEach { i ->
-                    Box(Modifier.weight(1f), Alignment.Center) { barLabel(tide, i, narrow)?.let { Words(it, Tide.type.tiny, Modifier.wrapContentWidth(if (tide.span == Span.Month && i == bars.lastIndex) Alignment.End else Alignment.CenterHorizontally, unbounded = true), if (i == named) c.text else c.muted) } }
-                }
-            }
-        }
-    }
-}
-
-/** Round at the top, square where it stands. A day without music keeps a mark of its own. */
-private fun DrawScope.pillar(part: Float, ink: Color) {
-    val wide = minOf(size.width * .68f, 24.dp.toPx())
-    val tall = (size.height * part).coerceAtLeast(2.dp.toPx())
-    val round = CornerRadius(minOf(4.dp.toPx(), wide / 2, tall / 2))
-    val at = Rect(Offset((size.width - wide) / 2, size.height - tall), Size(wide, tall))
-    drawPath(Path().apply { addRoundRect(RoundRect(at, topLeft = round, topRight = round)) }, ink)
-}
-
 // The page under it.
-
-@Composable
-private fun Facts(tide: YourTide) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = LocalEdges.current.side).padding(top = 6.dp), Arrangement.spacedBy(12.dp)) {
-        Fact(tide.plays, if (tide.plays == 1) "play" else "plays", Modifier.weight(1f))
-        Fact(tide.songs.size, if (tide.songs.size == 1) "song" else "songs", Modifier.weight(1f))
-        if (tide.streak > 1) Fact(tide.streak, "days in a row", Modifier.weight(1f)) else Fact(tide.artists.size, if (tide.artists.size == 1) "artist" else "artists", Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun Fact(number: Int, what: String, modifier: Modifier) = Column(modifier.semantics(mergeDescendants = true) { }) {
-    Words(grouped(number), Tide.type.hero.copy(fontSize = Tide.type.hero.fontSize * 1.15f, lineHeight = Tide.type.hero.lineHeight * 1.15f))
-    Words(what, Tide.type.meta, color = Tide.colors.muted, lines = 2)
-}
 
 private fun LazyListScope.songs(tide: YourTide, all: Boolean, ui: TideUi, onAll: () -> Unit) {
     val queue = tide.songs.take(MANY).map { it.track }
     fun play(i: Int) = ui.play(queue, i, "Your top songs")
     item(key = "songs") {
         Centred {
-            SectionTitle("Top songs", Modifier.padding(top = 34.dp, bottom = 12.dp))
-            First(tide.songs.first()) { play(0) }
+            Row(Modifier.padding(top = 30.dp, bottom = 4.dp, end = LocalEdges.current.side), verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle("Top songs", Modifier.weight(1f))
+                PlayCircle(false, side = 46.dp, label = "Play my top songs") { play(0) }
+            }
         }
     }
-    itemsIndexed(tide.songs.take(if (all) MANY else FEW).drop(1), key = { _, it -> "song ${it.track.videoId}" }) { i, song -> Centred { SongLine(i + 2, song) { play(i + 1) } } }
-    item(key = "play") {
-        Centred {
-            FlowRow(Modifier.padding(horizontal = LocalEdges.current.side).padding(top = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(4.dp)) {
-                MainButton("Play my top songs", icon = Icons.Play) { play(0) }
-                if (tide.songs.size > FEW) TextAction(if (all) "Show fewer" else "Show more", onClick = onAll)
+    itemsIndexed(tide.songs.take(if (all) MANY else FEW).drop(1), key = { _, it -> "song ${it.track.videoId}" }) { i, song -> Centred { SongLine(i + 2, song, tide.compared) { play(i + 1) } } }
+    if (tide.songs.size > FEW) item(key = "more") { Centred { TextAction(if (all) "Show fewer" else "Show more", Modifier.padding(start = LocalEdges.current.side - 12.dp), onClick = onAll) } }
+}
+
+/** A place, and under it how it changed since the time before. */
+@Composable
+private fun Place(place: Int, was: Int?, compared: Boolean) {
+    val c = Tide.colors
+    val up = if (was == null) 0 else was + 1 - place
+    Column(Modifier.width(40.dp).semantics(mergeDescendants = true) { }, horizontalAlignment = Alignment.Start) {
+        Words("$place", Tide.type.card, color = c.muted)
+        if (compared && (was == null || up != 0)) Row(Modifier.clearAndSetSemantics { contentDescription = if (was == null) "new" else if (up > 0) "up $up" else "down ${-up}" }, verticalAlignment = Alignment.CenterVertically) {
+            if (was == null) Words("New", Tide.type.tiny, color = c.accentInk)
+            else {
+                val ink = if (up > 0) c.accentInk else c.muted
+                Canvas(Modifier.size(7.dp, 6.dp)) { drawPath(Path().apply { val tip = if (up > 0) 0f else size.height; moveTo(size.width / 2, tip); lineTo(size.width, size.height - tip); lineTo(0f, size.height - tip); close() }, ink) }
+                Words("${if (up > 0) up else -up}", Tide.type.tiny, Modifier.padding(start = 3.dp), ink)
             }
         }
     }
 }
 
-/** The song played most, large enough to be the picture of the page. */
 @Composable
-private fun First(song: RankedSong, onClick: () -> Unit) {
+private fun SongLine(place: Int, song: RankedSong, compared: Boolean, onClick: () -> Unit) {
     val ui = LocalUi.current
     val c = Tide.colors
-    val side = LocalEdges.current.side
-    val cover = if (LocalDensity.current.fontScale > 1.25f) 112.dp else 148.dp
-    Row(Modifier.fillMaxWidth().tap(onClick, { ui.sheet = Sheet.Song(song.track) }, "Play").padding(horizontal = side, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TrackArt(song.track, cover, corner = 14.dp)
-        Column(Modifier.weight(1f).padding(start = 18.dp)) {
-            Words(song.track.title, Tide.type.page, lines = 3)
-            Words(song.track.artist, Tide.type.body, Modifier.padding(top = 3.dp), c.muted, lines = 2)
-            Words(count(song.plays, "play"), Tide.type.strong, Modifier.padding(top = 10.dp), c.accentInk)
-        }
-    }
-}
-
-@Composable
-private fun SongLine(place: Int, song: RankedSong, onClick: () -> Unit) {
-    val ui = LocalUi.current
-    val c = Tide.colors
-    val side = LocalEdges.current.side
     val current by ui.currentId.collectAsState()
-    Row(Modifier.fillMaxWidth().tap(onClick, { ui.sheet = Sheet.Song(song.track) }, "Play").heightIn(min = 68.dp).padding(horizontal = side, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Words("$place", Tide.type.page, Modifier.widthIn(min = 38.dp), c.muted)
-        TrackArt(song.track, 52.dp, corner = 8.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+    Row(Modifier.fillMaxWidth().tap(onClick, { ui.sheet = Sheet.Song(song.track) }, "Play").heightIn(min = 62.dp).padding(horizontal = LocalEdges.current.side, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Place(place, song.was, compared)
+        TrackArt(song.track, 48.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
             Words(song.track.title, Tide.type.row, color = if (song.track.videoId == current) c.accentInk else c.text)
             Words(song.track.artist, Tide.type.meta, Modifier.padding(top = 1.dp), c.muted)
         }
@@ -295,25 +228,20 @@ private fun SongLine(place: Int, song: RankedSong, onClick: () -> Unit) {
     }
 }
 
-private fun LazyListScope.artists(tide: YourTide, ui: TideUi) {
-    item(key = "artists") { Centred { SectionTitle("Top artists", Modifier.padding(top = 38.dp, bottom = 8.dp)) } }
-    val most = tide.artists.first().seconds.coerceAtLeast(1)
-    itemsIndexed(tide.artists.take(FEW), key = { i, _ -> "artist $i" }) { _, it -> Centred { ArtistLine(it, it.seconds / most.toFloat()) { ui.openArtist(Track("", "", it.artist.name, listOf(it.artist))) } } }
+private fun LazyListScope.artists(tide: YourTide, faces: Map<String, String>, ui: TideUi) {
+    val rest = tide.artists.take(FEW_ARTISTS).drop(1)
+    if (rest.isEmpty()) return
+    item(key = "artists") { Centred { SectionTitle("Top artists", Modifier.padding(top = 30.dp, bottom = 4.dp)) } }
+    itemsIndexed(rest, key = { i, _ -> "artist $i" }) { i, it -> Centred { ArtistLine(i + 2, it, faces[it.artist.id], tide.compared) { ui.openArtist(it.artist) } } }
 }
 
-/** A name in the page's large type over a line as long as the time spent with it. */
 @Composable
-private fun ArtistLine(artist: RankedArtist, part: Float, onClick: () -> Unit) {
-    val c = Tide.colors
-    Row(Modifier.fillMaxWidth().tap(onClick, null, "Open").heightIn(min = 72.dp).padding(horizontal = LocalEdges.current.side, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Art(artist.track.artworkUrl, artist.artist.name, Cover.Artist, 52.dp, shape = CircleShape)
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Words(artist.artist.name, Tide.type.section, Modifier.weight(1f))
-                Words(heardLength(artist.seconds), Tide.type.meta, Modifier.padding(start = 10.dp), c.muted)
-            }
-            Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(c.text.copy(alpha = .08f))) { Box(Modifier.fillMaxWidth(part).fillMaxHeight().clip(CircleShape).background(c.accent)) }
-        }
+private fun ArtistLine(place: Int, artist: RankedArtist, face: String?, compared: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().tap(onClick, null, "Open").heightIn(min = 68.dp).padding(horizontal = LocalEdges.current.side, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Place(place, artist.was, compared)
+        Art(face ?: artist.track.artworkUrl, artist.artist.name, Cover.Artist, 54.dp, shape = CircleShape)
+        Words(artist.artist.name, Tide.type.card, Modifier.weight(1f).padding(horizontal = 13.dp))
+        Words(heardLength(artist.seconds), Tide.type.meta, color = Tide.colors.muted)
     }
 }
 

@@ -237,14 +237,19 @@ class FlowTest {
         onNodeWithContentDescription("${spokenLength(week.seconds)} of listening").assertExists()
         onNodeWithContentDescription("Friday 15 January", substring = true).performClick(); waitForIdle()
         onNodeWithText("Friday 15 January", useUnmergedTree = true).assertExists()
-        scrollTo("Play my top songs"); tap("Play my top songs")
+        // A few rows further than what is pressed: the tabs hover over the foot of the page.
+        scrollTo(week.songs[6].track.title); press("Play my top songs")
         assertEquals("play ${week.songs.size.coerceAtMost(25)} 0 Your top songs null false", fake.player.calls.last())
         assertEquals(week.songs.first().track.videoId, ui.currentId.value)
-        scrollTo(week.songs[2].track.title); onAllNodesWithText(week.songs[2].track.title).onFirst().performClick(); waitForIdle()
+        onAllNodesWithText(week.songs[2].track.title).onFirst().performClick(); waitForIdle()
         assertTrue(" 2 Your top songs" in fake.player.calls.last(), fake.player.calls.last())
-        scrollTo("Top artists"); scrollTo(week.artists[1].artist.name); onAllNodesWithText(week.artists[1].artist.name).onLast().performClick(); waitForIdle()
+        scrollTo("High tide"); onAllNodesWithText(week.artists[1].artist.name).onLast().performClick(); waitForIdle()
         assertEquals("artist ${week.artists[1].artist.id}", ui.route.key)
-        ui.back(); ui.tideSpan = 1; waitForIdle()
+        // The photos of the first three were asked for once each, and are remembered.
+        val asked = week.artists.take(3).map { "artist ${it.artist.id}" }
+        assertEquals(asked.toSet(), fake.music.calls.filter { it in asked }.toSet()); assertEquals(3, kotlinx.coroutines.runBlocking { store.faces(ui.who!!) }.size)
+        ui.back(); waitForIdle(); assertEquals(1, fake.music.calls.count { it == asked[0] })
+        ui.tideSpan = 1; waitForIdle()
         onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(0); waitForIdle()
         onNodeWithContentDescription("${spokenLength(top(tide.data.Span.Month).seconds)} of listening").assertExists()
     }

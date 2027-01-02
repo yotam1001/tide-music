@@ -67,6 +67,14 @@ class ListeningStoreTest {
         assertFalse(files.exists(folder)); assertTrue(store.plays("guest").isEmpty())
     }
 
+    @Test fun facesAreKeptApartAndGoWithTheRest() = runTest {
+        val store = store()
+        store.keep("7", heard(now))
+        for (i in 0..ListeningStore.FACES) store.keepFace("7", "UC$i", "art://$i")
+        assertEquals(ListeningStore.FACES, store.faces("7").size); assertNull(store.faces("7")["UC0"]); assertEquals("art://9", store.faces("7")["UC9"])
+        assertEquals(1, store.plays("7").size); store.clear("7"); assertTrue(store.faces("7").isEmpty())
+    }
+
     @Test fun theFilesNameNobody() {
         val key = listenerKey(Account("Noa Example", "@noa-example"))
         assertTrue(key.all { it.isDigit() }); assertNotEquals(key, listenerKey(Account("Band", "@noa-example", pageId = "12")))

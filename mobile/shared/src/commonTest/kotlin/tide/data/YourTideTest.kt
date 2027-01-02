@@ -62,8 +62,27 @@ class YourTideTest {
         val tide = plays.over(Span.Week)
         assertEquals(listOf("a" to 3, "b" to 2, "c" to 1), tide.songs.map { it.track.videoId to it.plays })
         assertEquals(listOf("Vera Moss" to 800, "Mira Vale" to 210), tide.artists.map { it.artist.name to it.seconds })
-        assertEquals("a", tide.artists[1].track.videoId)
+        assertEquals("c", tide.artists[1].track.videoId, "the top song has its own picture")
         assertEquals(tide.seconds, tide.artists.sumOf { it.seconds })
+    }
+
+    @Test fun placesAreComparedWithTheTimeBefore() {
+        val then = listOf(heard(8, "a"), heard(9, "a"), heard(10, "b"), heard(20, "z"))
+        val tide = (then + heard(0, "b") + heard(1, "b") + heard(2, "a") + heard(1, "c", 50, "Vera Moss")).over(Span.Week)
+        assertEquals(listOf("b" to 1, "a" to 0, "c" to null), tide.songs.map { it.track.videoId to it.was })
+        assertEquals(listOf(0, null), tide.artists.map { it.was }); assertTrue(tide.compared)
+        assertFalse(listOf(heard(0)).over(Span.Week).compared)
+    }
+
+    @Test fun theBestTimeIsNamed() {
+        val evening = listOf(heard(4, seconds = 900, hours = 9), heard(0, seconds = 200))
+        assertEquals("on Monday evening", bestTime(evening.over(Span.Week))); assertEquals("on 11 January", bestTime(evening.over(Span.Month))); assertEquals("in January", bestTime(evening.over(Span.Year)))
+        assertEquals("today", bestTime(listOf(heard(0)).over(Span.Week))); assertNull(bestTime(emptyList<Heard>().over(Span.Week)))
+    }
+
+    @Test fun theTopSongsCoverIsNotShownTwice() {
+        val tide = listOf(heard(0, "a"), heard(0, "a"), heard(1, "b")).over(Span.Week)
+        assertEquals("b", tide.artists.single().track.videoId); assertEquals("a", listOf(heard(0, "a")).over(Span.Week).artists.single().track.videoId)
     }
 
     @Test fun theStreakLastsUntilTheDayIsOver() {
@@ -96,7 +115,7 @@ class YourTideTest {
         assertEquals("1 hr 5 min", heardLength(3_900)); assertEquals("1 hour 5 minutes", spokenLength(3_900))
         assertEquals(listOf("7", "365", "1,727", "1,000,000"), listOf(7, 365, 1_727, 1_000_000).map(::grouped))
         assertEquals("1 min", heardLength(4)); assertEquals("0 minutes", spokenLength(0)); assertEquals("123 hr", heardLength(123 * 3600 + 900))
-        assertEquals("1 hr 2 min more than the 7 days before", comparison(tide))
+        assertEquals("1 hr 2 min more than the week before", comparison(tide))
         assertEquals(listOf("Sat", "Today"), listOf(barLabel(tide, 0, false), barLabel(tide, 6, false)))
     }
 }

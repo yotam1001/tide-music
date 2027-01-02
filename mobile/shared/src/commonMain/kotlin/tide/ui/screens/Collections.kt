@@ -94,7 +94,7 @@ private fun CollectionFrame(title: String, artUrl: String?, list: androidx.compo
 
 /** While [on], what [content] draws and the phone's own clock are white, because a cover lies behind them. */
 @Composable
-private fun OverPhoto(on: Boolean, content: @Composable () -> Unit) {
+internal fun OverPhoto(on: Boolean, content: @Composable () -> Unit) {
     val c = Tide.colors
     DarkSystemBars(on)
     CompositionLocalProvider(LocalPalette provides if (on) c.copy(text = c.onPhoto) else c, LocalOverPhoto provides on, content = content)

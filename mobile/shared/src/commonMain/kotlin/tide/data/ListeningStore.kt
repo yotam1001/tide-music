@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import okio.FileSystem
 import okio.Path
 import tide.model.Account
@@ -60,9 +62,15 @@ class ListeningStore(
     /** What the page says about [span], worked out away from the screen: a year can be thousands of plays. */
     suspend fun tide(who: String, span: Span, now: Long, zone: (Long) -> Long): YourTide = plays(who).let { withContext(disk) { yourTide(it, span, now, zone) } }
 
+    /** Where the photos of the listener's top artists are, by artist, so that each is asked for once. */
+    suspend fun faces(who: String): Map<String, String> = withContext(disk) { faceFile(who).read().orEmpty() }
+    suspend fun keepFace(who: String, artist: String, url: String) = withContext(disk) {
+        faceFile(who).write((faceFile(who).read().orEmpty() - artist + (artist to url)).entries.toList().takeLast(FACES).associate { it.toPair() })
+    }
+
     /** Forgets one listener, or everyone. */
     suspend fun clear(who: String? = null) = withContext(disk) {
-        if (who != null) paths(who).forEach(::delete)
+        if (who != null) { paths(who).forEach(::delete); delete(directory / "$who$FACE_FILE") }
         else try { files.deleteRecursively(directory, mustExist = false) } catch (_: okio.IOException) { }
         changed.update { it + 1 }
     }
@@ -72,8 +80,9 @@ class ListeningStore(
         val month = monthOf(localDay(at) { 0 })
         return directory / "$who-${month.floorDiv(12L).toString().padStart(4, '0')}-${(month.mod(12L) + 1).toString().padStart(2, '0')}.json"
     }
-    private fun paths(who: String) = files.listOrNull(directory).orEmpty().filter { it.name.startsWith("$who-") && it.name.endsWith(".json") }.sortedBy { it.name }
+    private fun paths(who: String) = files.listOrNull(directory).orEmpty().filter { it.name.startsWith("$who-") && it.name.endsWith(".json") && !it.name.endsWith(FACE_FILE) }.sortedBy { it.name }
     private fun delete(path: Path) { try { files.delete(path, mustExist = false) } catch (_: okio.IOException) { } }
+    private fun faceFile(who: String) = JsonFile(files, directory / "$who$FACE_FILE", MapSerializer(String.serializer(), String.serializer()))
     private fun file(path: Path) = JsonFile(files, path, Month.serializer())
 
     private fun read(path: Path): List<Heard> {
@@ -93,6 +102,8 @@ class ListeningStore(
     internal companion object {
         /** This month and the twelve before it: a whole year, whatever the day. */
         const val MONTHS = 13
+        const val FACES = 60
+        private const val FACE_FILE = "-faces.json"
         /** More than a hundred songs a day, every day. */
         const val MONTH_LIMIT = 4_000
     }

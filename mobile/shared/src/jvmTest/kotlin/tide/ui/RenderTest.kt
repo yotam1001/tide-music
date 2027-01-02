@@ -59,7 +59,7 @@ class RenderTest {
     @BeforeTest fun art() { FakeArt.install(); tide.ui.theme.artWork = kotlinx.coroutines.Dispatchers.Unconfined }
 
     /** On the AWT thread: Compose posts some layout bookkeeping there, which races a scene drawn anywhere else (CMP-10678). */
-    private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, span: Int = 0, then: (TideUi.() -> Unit)? = null) = show(screen, look, fake, { place(); tideSpan = span }, then) { TideApp(it) }
+    private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, then: (TideUi.() -> Unit)? = null) = show(screen, look, fake, place, then) { TideApp(it) }
 
     private fun show(screen: String, look: Look, fake: Fake, place: TideUi.() -> Unit, then: (TideUi.() -> Unit)?, content: @Composable (TideUi) -> Unit) =
         try { javax.swing.SwingUtilities.invokeAndWait { draw(screen, look, fake, place, then, content) } } catch (error: java.lang.reflect.InvocationTargetException) { throw error.targetException }
@@ -204,17 +204,25 @@ class RenderTest {
     }
 
     @Test fun yourTide() {
-        val tall = Look("tall", 1080, 6180, 2.75f); val tallLight = Look("tall-light", 1080, 6180, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 7600, 2.75f, font = 1.5f)
+        val tall = Look("tall", 1080, 5400, 2.75f); val tallLight = Look("tall-light", 1080, 5400, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 7000, 2.75f, font = 1.5f)
         val year = listened(365)
-        val here: TideUi.() -> Unit = { open(Route.YourTide) }
-        fun rich() = Fake(listening = year)
-        for (look in listOf(dark, light, large, small, side, tablet, rtl)) render("your-tide-week", look, rich(), here)
-        for (look in listOf(tall, tallLight, tallLarge)) render("your-tide-week", look, Fake(listening = year, player = FakePlayer()), here)
-        for (look in listOf(dark, light)) { render("your-tide-month", look, rich(), here, span = 1); render("your-tide-year", look, rich(), here, span = 2) }
-        for (look in listOf(dark, light, large)) render("your-tide-empty", look, Fake(listening = listened(0)), here)
-        render("your-tide-off", dark, Fake(listening = listened(0), settings = Settings(animations = false, keepListening = false)), here)
-        render("your-tide-first-day", tall, Fake(listening = listened(1)), here)
-        for (look in listOf(dark, light)) render("your-tide-in-history", look, rich()) { select(Tab.Library); library.section = LibrarySection.History }
+        fun page(name: String, look: Look, fake: Fake, span: Int = 0, face: tide.ui.screens.TideFace = tide.ui.screens.TideFace.Number, chart: tide.ui.stats.ChartLook = tide.ui.stats.ChartLook.Swell) =
+            show("your-tide-$name", look, fake, { tideSpan = span; open(Route.YourTide) }, null) { CompositionLocalProvider(tide.ui.screens.LocalTideFace provides face, tide.ui.screens.LocalChartLook provides chart) { TideApp(it) } }
+        fun rich(player: Boolean = true) = if (player) Fake(listening = year) else Fake(listening = year, player = FakePlayer())
+        val pictures = tide.ui.screens.TideFace.Pictures; val bars = tide.ui.stats.ChartLook.Bars
+        for (look in listOf(dark, light)) { page("a", look, rich()); page("b", look, rich(), face = pictures) }
+        // The lightest, darkest, loudest and a grey cover as the one that colours the page.
+        for ((name, lead) in listOf("white" to 11, "black" to 3, "loud" to 7, "grey" to 6, "hebrew" to 2)) { val store = listened(30, lead = lead); page("a-$name", dark, Fake(listening = store)); page("b-$name", light, Fake(listening = store), face = pictures) }
+        for ((name, chart) in listOf("swell" to tide.ui.stats.ChartLook.Swell, "bars" to bars)) {
+            page("$name-week", dark, rich(false), chart = chart); page("$name-month", dark, rich(false), 1, chart = chart); page("$name-year", light, rich(false), 2, chart = chart)
+            page("$name-quiet", dark, Fake(listening = listened(30, perDay = 2), player = FakePlayer()), chart = chart); page("$name-one-day", dark, Fake(listening = listened(1), player = FakePlayer()), chart = chart)
+            page("$name-none", dark, Fake(listening = listened(40, quiet = 9), player = FakePlayer()), chart = chart)
+        }
+        for (look in listOf(small, large, tablet, rtl)) { page("a", look, rich()); page("b", look, rich(), face = pictures) }
+        for (look in listOf(tall, tallLight, tallLarge)) page("a", look, rich(false))
+        for (look in listOf(dark, light)) page("empty", look, Fake(listening = listened(0)))
+        page("off", dark, Fake(listening = listened(0), settings = Settings(animations = false, keepListening = false)))
+        render("your-tide-in-history", dark, rich()) { select(Tab.Library); library.section = LibrarySection.History }
         render("your-tide-in-history-signed-out", dark, Fake(session = FakeSession(false), player = FakePlayer(), listening = listened(7, null))) { select(Tab.Library); library.section = LibrarySection.History }
         render("your-tide-in-accounts", dark, rich()) { sheet = Sheet.Accounts }
     }

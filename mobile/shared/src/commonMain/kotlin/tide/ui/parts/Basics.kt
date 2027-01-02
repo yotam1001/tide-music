@@ -122,12 +122,12 @@ fun MainButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? =
 
 /** The one large button on a page about music. It squares off while its music plays, as the player's does. */
 @Composable
-fun PlayCircle(playing: Boolean, modifier: Modifier = Modifier, side: Dp = 60.dp, enabled: Boolean = true, onClick: () -> Unit) {
+fun PlayCircle(playing: Boolean, modifier: Modifier = Modifier, side: Dp = 60.dp, enabled: Boolean = true, label: String = "Play", onClick: () -> Unit) {
     val c = Tide.colors
     val corner by animateDpAsState(if (playing) side * .32f else side / 2, if (Tide.motion) tween(220) else snap())
     Box(
         modifier.size(side).alpha(if (enabled) 1f else .45f).clip(RoundedCornerShape(corner)).background(c.accent).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = if (playing) "Pause" else "Play" },
+            .semantics { contentDescription = if (playing) "Pause" else label },
         Alignment.Center,
     ) { Icon(if (playing) Icons.Pause else Icons.Play, null, Modifier.size(side * .46f), c.onAccent) }
 }

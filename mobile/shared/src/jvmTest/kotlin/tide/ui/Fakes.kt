@@ -63,21 +63,41 @@ object Songs {
     }, true, "LRCLIB")
 }
 
-/** An invented listener who plays most in the evening and keeps coming back to a few songs. [days] of it, up to [NOW]. */
-fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int = 15): tide.data.ListeningStore {
+/** What the invented listener plays: long and short titles, a Hebrew artist, and covers that are light, dark, grey and loud. */
+object Tunes {
+    val people = (listOf("Mira Vale", "Kilo & June", "North Arcade", "Hollow Coast", "Ada Lisle", "Vera Moss", "Echo Frame", "True North").mapIndexed { i, n -> ArtistRef("UC$i", n) } + ArtistRef("UC8", "תחנת לילה"))
+    private val all = listOf(
+        Triple("Understory", 4, 4), Triple("Paper Lanterns", 1, 204), Triple("לילה לבן", 8, 202), Triple("Night Bus", 1, 201), Triple("The Long Way Round Before the Morning", 3, 11), Triple("A Quiet Sun", 6, 6),
+        Triple("Glasshouse", 4, 203), Triple("Salt and Static", 2, 202), Triple("Kitchen Radio", 0, 8), Triple("Small Hours", 5, 5), Triple("Amber Room", 0, 0), Triple("Second Floor (Live at the Harbour Hall)", 7, 200),
+        Triple("Overpass", 3, 3), Triple("מכתב מהים", 8, 7), Triple("Northbound", 7, 15), Triple("Low Season", 0, 12), Triple("Signals", 2, 2), Triple("Tide Lines", 5, 13),
+    )
+    val size = all.size
+    fun track(i: Int) = all[i].let { (title, who, art) -> Track("t$i", title, people[who].name, listOf(people[who]), artworkUrl = "art://$art") }
+}
+
+/**
+ * An invented listener who plays most in the evening and keeps coming back to a few songs, [lead] above all.
+ * [days] of it up to [NOW], without the last [quiet] ones.
+ */
+fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int = 15, lead: Int = 0, quiet: Int = 0): tide.data.ListeningStore {
     val store = tide.data.ListeningStore(okio.fakefilesystem.FakeFileSystem(), "/listening".toPath(), Dispatchers.Unconfined)
     val random = kotlin.random.Random(11)
     val hours = listOf(7, 8, 8, 9, 13, 17, 18, 18, 19, 20, 20, 21, 21, 21, 22, 22, 23)
     val today = NOW + 12 * 3_600_000L - 20 * 3_600_000L - 12 * 3_600_000L
+    // What someone likes drifts from week to week, so places change.
+    fun pick(ago: Int): Int {
+        val weights = List(Tunes.size) { i -> (if (i == lead) 9f else 6f / (1 + i * .55f)) * (1.1f + kotlin.math.sin(i * 1.7f + ago / 6f)) }
+        var left = random.nextFloat() * weights.sum()
+        return weights.indexOfFirst { left -= it; left <= 0 }.coerceAtLeast(0)
+    }
     kotlinx.coroutines.runBlocking {
-        for (ago in days - 1 downTo 0) {
+        for (ago in days - 1 downTo quiet) {
             // A quiet spring, a busy autumn, and now and then a day without any.
             val season = .75f + .45f * kotlin.math.sin(ago / 48f + 1.4f)
             if (ago == 12 || ago > 12 && random.nextFloat() < .07f) continue
             repeat((perDay * season * (.35f + random.nextFloat() * 1.1f)).toInt().coerceAtLeast(1)) { n ->
-            val at = today - ago * 86_400_000L + hours.filter { ago > 0 || it < 20 }.random(random) * 3_600_000L + n * 240_000L
-            val song = (random.nextFloat() * random.nextFloat() * 18).toInt()
-            store.keep(tide.data.listenerKey(who), tide.data.Heard(at, Songs.track((song * 5 + 4) % 18), 190 + random.nextInt(110)))
+                val at = today - ago * 86_400_000L + hours.filter { ago > 0 || it < 20 }.random(random) * 3_600_000L + n * 240_000L
+                store.keep(tide.data.listenerKey(who), tide.data.Heard(at, Tunes.track(pick(ago)), 190 + random.nextInt(110)))
             }
         }
     }
@@ -121,7 +141,7 @@ class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val heb
     override suspend fun playlistMore(continuation: String) = answer("playlistMore") { Page<Track>(emptyList()) }
     override suspend fun artist(id: String) = answer("artist $id") {
         val n = id.removePrefix("UC").toIntOrNull() ?: 0
-        ArtistPage(Songs.card(CardKind.Artist, n), "A songwriter from a harbour town who records at night and plays most of the instruments alone. The songs are quiet until they are not. This text is long enough to need a second look, and it keeps going for a while so that the page has something to fold away.", false, (0..4).map { Songs.track(it * 8 + n) }, "PLsongs", listOf(Shelf("Albums", cards(CardKind.Album, 5)), Shelf("Fans might also like", cards(CardKind.Artist, 6, n + 1))))
+        ArtistPage(Songs.card(CardKind.Artist, n).copy(artworkUrl = "art://${100 + n}"), "A songwriter from a harbour town who records at night and plays most of the instruments alone. The songs are quiet until they are not. This text is long enough to need a second look, and it keeps going for a while so that the page has something to fold away.", false, (0..4).map { Songs.track(it * 8 + n) }, "PLsongs", listOf(Shelf("Albums", cards(CardKind.Album, 5)), Shelf("Fans might also like", cards(CardKind.Artist, 6, n + 1))))
     }
     override suspend fun libraryPlaylists(continuation: String?) = answer("libraryPlaylists") { Page(if (empty) emptyList() else Songs.playlists) }
     override suspend fun libraryAlbums(continuation: String?) = answer("libraryAlbums") { Page(cards(CardKind.Album, 6)) }

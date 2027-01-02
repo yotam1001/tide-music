@@ -50,7 +50,7 @@ fun spanDates(tide: YourTide): String {
 /** This span beside the one before it. Only says which is more: neither is better. */
 fun comparison(tide: YourTide): String? {
     val before = tide.before ?: return null
-    val than = if (tide.span == Span.Week) "the 7 days before" else "the 30 days before"
+    val than = if (tide.span == Span.Week) "the week before" else "the month before"
     val more = tide.seconds - before
     return if (abs(more) < maxOf(300, before / 20)) "About as much as $than" else "${heardLength(abs(more))} ${if (more > 0) "more" else "less"} than $than"
 }
@@ -59,6 +59,16 @@ fun comparison(tide: YourTide): String? {
 fun hourName(hour: Int): String = when (hour) {
     0 -> "Midnight"; 12 -> "Noon"
     in 1..4 -> "$hour at night"; in 5..11 -> "$hour in the morning"; in 13..17 -> "${hour - 12} in the afternoon"; else -> "${hour - 12} in the evening"
+}
+
+/** When most of the listening was: "on Monday evening", "on 19 December", "in March". */
+fun bestTime(tide: YourTide): String? {
+    val best = tide.best ?: return null
+    return when (tide.span) {
+        Span.Week -> if (best.bar == tide.bars.last() && tide.bars.count { it.seconds > 0 } == 1) "today" else "on ${DAYS[weekdayOf(best.bar.at)]} ${best.part.label}"
+        Span.Month -> dateOf(best.bar.at).let { "on ${it.day} ${MONTHS[it.month - 1]}" }
+        Span.Year -> "in ${monthName(best.bar.at)}"
+    }
 }
 
 /** The picture of the day for someone who can't see it. */
