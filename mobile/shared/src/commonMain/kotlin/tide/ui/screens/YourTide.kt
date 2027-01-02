@@ -201,17 +201,19 @@ internal fun front(ui: TideUi, tide: YourTide, faces: Map<String, String>, today
     // Another artist's, or both pictures would say the same.
     val album = tide.albums.firstOrNull { it.track.lead().key != lead.artist.key }
     val runner = tide.artists.getOrNull(1)?.takeIf { it.songs > 1 }
-    val first = when {
+    val one = when {
         tide.counted -> tide.songs.first().let { song -> Leader("1", "Top song", song.track.title, plays(song.plays), song.track.artworkUrl, Cover.Song, "Play", { ui.sheet = Sheet.Song(song.track) }) { ui.play(tide.songs.take(MANY).map { it.track }, 0, "Your top songs") } }
         album != null && album.songs >= (runner?.songs ?: 0) -> Leader("${album.songs}", "songs from", album.title, "", album.track.artworkUrl, Cover.Album) { ui.open(Route.Album(Card(CardKind.Album, album.id, album.title, album.track.artist, album.track.artworkUrl))) }
         runner != null -> songsBy(runner)
         else -> tide.lately.first().let { song -> Leader(null, "Last played", song.title, song.artist, song.artworkUrl, Cover.Song, "Play", { ui.sheet = Sheet.Song(song) }) { ui.play(tide.lately.take(MANY), 0, "Lately") } }
     }
-    val second = when {
+    val other = when {
         tide.counted -> Leader("1", "Top artist", lead.artist.name, heardLength(lead.seconds), face(lead), Cover.Artist) { ui.openArtist(lead.artist) }
         lead.songs > 1 -> songsBy(lead)
         else -> Leader(null, "Artist", lead.artist.name, "", face(lead), Cover.Artist) { ui.openArtist(lead.artist) }
     }
+    // Two artists stand in their order; anything else stands before the artist.
+    val (first, second) = if (one.cover == Cover.Artist) other to one else one to other
     val days = (today - tide.from + 1).toInt()
     // Hours are only a headline when they were counted; a list of songs is a number of songs.
     val timed = tide.counted || !tide.older
