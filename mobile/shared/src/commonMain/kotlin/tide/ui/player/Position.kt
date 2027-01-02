@@ -72,8 +72,8 @@ fun rememberPosition(every: Long, shift: Long = 0, rest: (Long) -> Long = { 0 })
         if (now.playing && !now.buffering) while (true) {
             val wait = maxOf(every, rest(position.longValue))
             delay(if (wait < BEAT) maxOf(wait, 8) else toBeat(at, wait))
-            at = withFrameMillis { it }
-            position.longValue = ui.position() + shift
+            // Inside the frame: a change just after it would draw the whole screen once more, in the next one.
+            withFrameMillis { at = it; position.longValue = ui.position() + shift }
         }
     }
     return position
