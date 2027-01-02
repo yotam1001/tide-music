@@ -42,14 +42,14 @@ class PathFinderTest {
         repeat(30) { seed ->
             val finder = PathFinder(song(100), song(136), Random(seed), radio(12))
             finder.find()?.let { found++; it.sane(song(100), song(136)) }
-            assertTrue(finder.asked in 3..14, "${finder.asked} radios")
+            assertTrue(finder.asked in 3..18, "${finder.asked} radios")
         }
         assertTrue(found >= 24, "$found of 30")
     }
 
     @Test fun twoWorldsNeverMeetAndItSaysSo() = runTest {
         val finder = PathFinder(song(100), song(9_000), Random(1), radio(12))
-        assertNull(finder.find()); assertEquals(14, finder.asked, "Twice, and then it stops")
+        assertNull(finder.find()); assertEquals(18, finder.asked, "Three times, and then it stops")
     }
 
     @Test fun anArtistInCommonIsABridge() = runTest {
@@ -65,7 +65,7 @@ class PathFinderTest {
         val finder = PathFinder(song(100), song(112), Random(1), radio(12) { it })
         val first = assertNotNull(finder.find()); val second = finder.find(another = true)
         if (second != null) { second.sane(song(100), song(112)); assertEquals(emptySet(), first.drop(1).dropLast(1).map { it.track.videoId }.toSet() intersect second.map { it.track.videoId }.toSet()) }
-        assertTrue(finder.asked <= 16)
+        assertTrue(finder.asked <= 20)
     }
 
     @Test fun oneArtistAloneIsNoPath() = runTest {
@@ -122,5 +122,18 @@ class PathFinderTest {
         fun version(at: Int, clip: Boolean) = song(at, at).let { if (clip) it.copy(videoId = "c$at", title = it.title + " (Official Video)") else it }.let { Nearby(it, if (clip) Recording.Clip else Recording.Song) }
         val way = assertNotNull(PathFinder(song(100, 100), song(112, 112), Random(4)) { id -> val clip = id == "s100"; (100..112).map { version(it, clip) }.filter { it.track.videoId.drop(1) != id.drop(1) } }.find())
         assertTrue(way.none { it.track.videoId.startsWith("c") }, "${way.map { it.track.videoId }}")
+    }
+
+    @Test fun itCanBeAsLongAsADrive() = runTest {
+        val near = radio(24) { it }
+        repeat(20) { seed ->
+            fun lasting(one: Nearby) = one.copy(track = one.track.copy(durationSeconds = 150 + one.track.at * 37 % 130))
+            for (minutes in listOf(28, 42, 55)) {
+                val way = assertNotNull(PathFinder(song(100), song(118), Random(seed)) { id -> near(id).map(::lasting) }.find(seconds = minutes * 60))
+                val took = way.sumOf { it.track.durationSeconds ?: 210 }
+                assertTrue(abs(took - minutes * 60) <= 110, "$took seconds for $minutes minutes")
+                assertEquals("s100", way.first().track.videoId); assertEquals("s118", way.last().track.videoId); assertEquals(way.size, way.map { it.track.videoId }.toSet().size)
+            }
+        }
     }
 }

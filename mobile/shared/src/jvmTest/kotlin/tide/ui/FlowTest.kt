@@ -373,17 +373,62 @@ class FlowTest {
         pressOnPage(hasText("Play the story")); press("Close the story"); assertNull(ui.tale)
     }
 
-    @Test fun aPathLeadsFromASongsMenuToAnother() = flow(Fake(FakeMusic(near = neighbours { if (it == "v0") 30 else 44 }), player = FakePlayer((0..8).map { Songs.track(it) }, playing = false))) { fake ->
+    private fun aPath() = Fake(FakeMusic(near = neighbours { if (it == "v0") 30 else 44 }), player = FakePlayer((0..8).map { Songs.track(it) }, playing = false))
+
+    @Test fun aPathLeadsFromASongsMenuToAnother() = flow(aPath()) { fake ->
         ui.sheet = Sheet.Song(Songs.track(0)); waitForIdle(); onNodeWithText("Path to another song").performScrollTo(); tap("Path to another song")
         assertNull(ui.sheet); onNodeWithText("Where to?").assertExists()
         onNodeWithContentDescription("Any song").performTextInput("harbour"); onNodeWithContentDescription("Any song").performImeAction(); waitForIdle()
-        onNodeWithText("Still Here").performScrollTo(); tap("Still Here")
-        val path = ui.path(Songs.track(0), Songs.track(7))
-        val songs = path.songs
+        onNodeWithContentDescription("Still Here, True North").performScrollTo().performClick(); waitForIdle()
+        val songs = ui.path(Songs.track(0), Songs.track(7)).songs
         assertTrue(songs.size in 6..14); assertEquals("v0", songs.first().videoId); assertEquals("v7", songs.last().videoId)
+        press("More for this path"); tap("Save as playlist"); assertTrue("create Slow Harbour to Still Here ${songs.map { it.videoId }}" in fake.music.calls)
         tap("Play"); assertEquals("play ${songs.size} 0 Slow Harbour to Still Here null false", fake.player.calls.last())
-        press("Save as a playlist"); assertTrue("create Slow Harbour to Still Here ${songs.map { it.videoId }}" in fake.music.calls)
-        ui.back(); waitForIdle(); onNodeWithText("Where to?").assertExists()
+        assertNull(ui.path); assertTrue(ui.playerOpen, "The normal player")
+    }
+
+    /** Opens the path between two songs without the question. */
+    private fun ComposeUiTest.path(): List<tide.model.Track> { ui.path = tide.ui.path.PathStage(Songs.track(0), Songs.track(7)); waitForIdle(); return ui.path(Songs.track(0), Songs.track(7)).songs }
+    private fun folded(songs: List<tide.model.Track>) = "Show the ${songs.size - 2} songs between"
+
+    @Test fun theStripesUnfoldWithATapAndWithTheFinger() = flow(aPath()) { fake ->
+        val songs = path()
+        fun third() = onNodeWithContentDescription("Song 3 of ${songs.size}", substring = true)
+        third().assertDoesNotExist(); press(folded(songs)); assertTrue(ui.path!!.open); third().assertIsDisplayed()
+        // Back folds them, and only then leaves.
+        ui.back(); waitForIdle(); assertFalse(ui.path!!.open); third().assertDoesNotExist()
+        onNodeWithContentDescription(folded(songs)).performTouchInput { swipe(center, center.copy(y = center.y + 500f), 250) }; waitForIdle(); assertTrue(ui.path!!.open, "A pull opens them")
+        third().performTouchInput { swipe(center, center.copy(y = center.y + 500f), 250) }; waitForIdle(); assertFalse(ui.path!!.open, "And the same pull folds them")
+        onNodeWithContentDescription(folded(songs)).performTouchInput { swipe(center, center.copy(y = center.y - 500f), 250) }; waitForIdle(); assertTrue(ui.path!!.open, "Either way")
+        ui.back(); waitForIdle()
+        onNodeWithContentDescription(folded(songs)).performTouchInput { swipe(center, center.copy(y = center.y + 30f), 400) }; waitForIdle(); assertFalse(ui.path!!.open, "A nudge springs back")
+        onRoot().performTouchInput { swipe(topCenter.copy(y = 200f), topCenter.copy(y = 1200f), 200) }; waitForIdle(); assertNull(ui.path, "A swipe down elsewhere closes it")
+        assertTrue(fake.player.calls.none { it.startsWith("play") })
+    }
+
+    @Test fun aBandPlaysFromThereAndThePlayerKnowsTheWay() = flow(aPath()) { fake ->
+        val songs = path(); press(folded(songs))
+        onNodeWithContentDescription("Song 3 of ${songs.size}", substring = true).performTouchInput { longClick() }; waitForIdle(); assertEquals(Sheet.Song(songs[2]), ui.sheet); ui.back(); waitForIdle()
+        onNodeWithContentDescription("Song 3 of ${songs.size}", substring = true).performClick(); waitForIdle()
+        assertEquals("play ${songs.size} 2 Slow Harbour to Still Here null false", fake.player.calls.last()); assertNull(ui.path); assertTrue(ui.playerOpen)
+        fun strip(words: String) = onNodeWithContentDescription("Your path. $words", substring = true)
+        strip("${songs.size - 3} songs until Still Here").assertExists()
+        // From the strip to its songs, and to another of them without starting over.
+        strip("").performClick(); waitForIdle(); assertTrue(ui.path!!.open)
+        onNodeWithContentDescription("Song 4 of ${songs.size}", substring = true).performClick(); waitForIdle(); assertEquals("jumpTo 3", fake.player.calls.last()); assertTrue(ui.playerOpen)
+        fake.player.jumpTo(songs.lastIndex); waitForIdle(); strip("You've arrived").assertExists()
+        // Autoplay's own songs don't end it, until one of them plays.
+        fake.player.state.value = fake.player.state.value.let { it.copy(queue = it.queue + Songs.track(20, recommended = true)) }; waitForIdle(); strip("You've arrived").assertExists()
+        fake.player.jumpTo(songs.size); waitForIdle(); strip("").assertDoesNotExist()
+        fake.player.jumpTo(2); waitForIdle(); strip("").assertExists()
+        ui.addToQueue(listOf(Songs.track(5))); waitForIdle(); strip("").assertDoesNotExist()
+        onNodeWithContentDescription("Queue").assertExists()
+    }
+
+    @Test fun twoSongsThatDontMeet() = flow(Fake(FakeMusic(near = { id -> listOf(Songs.track(id.hashCode().mod(1000) + 50).copy(videoId = "x$id", title = "Alone $id", artist = id, artists = emptyList())) }), player = FakePlayer((0..8).map { Songs.track(it) }, playing = false))) {
+        ui.path = tide.ui.path.PathStage(Songs.track(0), Songs.track(7)); waitForIdle()
+        onNodeWithText("These two don't meet").assertExists(); tap("Pick another song"); onNodeWithText("Where to?").assertExists()
+        press("Close"); assertNull(ui.path)
     }
 
     @Test fun homeSaysWhereItEnds() = flow {

@@ -33,6 +33,9 @@ internal class PathModel(private val ui: TideUi, val from: Track, val to: Track)
     val songs get() = stops.orEmpty().map { it.track }
     val missing get() = stops == null && !looking && error == null && job != null
 
+    /** A path that is playing already, after a restart: its songs are in the queue. */
+    fun adopt(songs: List<Track>) { if (this.songs.map { it.videoId } != songs.map { it.videoId } && songs.size >= 2) { stops = songs.map { Stop(it) }; turn++ }; if (job == null) job = Job().apply { complete() } }
+
     fun ensure() { if (job == null) look(false) }
 
     /** With [another] the way that is there stays until a different one was found. */

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.use
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import tide.Settings
 import tide.ThemeMode
@@ -296,34 +297,38 @@ class RenderTest {
         for (look in listOf(dark, small)) render("tide-poster-maker", look, Fake(listening = year), { open(Route.YourTide); poster = posterOf(this, Period.Week, false) })
     }
 
-    /** Radios with nothing in common: every song leads to others of its own. */
-    private suspend fun foreign(id: String) = neighbours { if (it == "v0") 30 else 44 }(id.substringBefore(' ')).take(6).map { it.copy(videoId = "${it.videoId} $id", title = "${it.title} $id", artists = emptyList(), artist = "${it.artist} $id") }
-
-    /** Three ways to show a path on one screen, to choose from. */
-    @Test fun pathTakes() {
+    /** Thirteen made-up songs from one to another. */
+    private val way = run {
         fun song(title: String, artist: String, art: Int, seconds: Int) = tide.model.Track("p$art", title, artist, listOf(tide.model.ArtistRef("UCp$artist", artist)), artworkUrl = "art://$art", durationSeconds = seconds)
-        val way = listOf(song("Slow Harbour", "Mira Vale", 0, 214), song("These Quiet Rooms", "Ida Fenn", 101, 187), song("Hold On to Me", "Marlow", 204, 243), song("Winter Signal", "Ada Lisle", 4, 172), song("Lanterns", "Kilo & June", 200, 205),
-            song("Only in the Evening", "Lena Roe", 106, 231), song("Salt and Static", "North Arcade", 202, 198), song("לילה לבן", "תחנת לילה", 3, 226), song("Coming Down Slowly", "Teo Lark", 103, 190), song("מכתב מהים", "הגל החמישי", 12, 217), song("רחוב שקט, חלון פתוח", "אור ים", 201, 208), song("Before the Morning", "Nils Amber", 110, 179), song("עוד סיבוב אחד", "בית ישן", 7, 236))
-        val takes = listOf<@Composable (tide.ui.path.Journey) -> Unit>({ tide.ui.path.TakeShores(it) }, { tide.ui.path.TakeSwell(it) }, { tide.ui.path.TakeDrive(it) })
-        takes.forEachIndexed { i, take -> for ((name, look, focus) in listOf(Triple("", dark, 5), Triple("-hebrew", dark, 10), Triple("", small, 5), Triple("-pale", dark, 7))) show("path-take-${i + 1}$name", look, Fake(), {}, null) { ui ->
-            val way = if (name == "-pale") listOf(way[4]) + way.subList(1, 4) + way[0] + way.subList(5, 12) + way[1].copy(artworkUrl = "art://5", videoId = "pale") else way
-            CompositionLocalProvider(LocalUi provides ui) { TideTheme(false, null, false) { take(tide.ui.path.Journey(way, focus, 7, way.sumOf { it.durationSeconds!! } / 60, "Home to the coast")) } }
-        } }
+        listOf(song("Slow Harbour", "Mira Vale", 0, 214), song("These Quiet Rooms", "Ida Fenn", 101, 187), song("Hold On to Me", "Marlow", 204, 243), song("Winter Signal", "Ada Lisle", 4, 172), song("Lanterns", "Kilo & June", 200, 205),
+            song("Only in the Evening", "Lena Roe", 106, 231), song("Salt and Static", "North Arcade", 202, 198), song("לילה לבן", "תחנת לילה", 3, 226), song("Coming Down Slowly", "Teo Lark", 103, 190), song("מכתב מהים", "הגל החמישי", 12, 217), song("רחוב שקט, חלון פתוח", "אור ים", 201, 208), song("Before the Morning", "Nils Amber", 110, 179), song("Understory", "True North", 7, 236), song("Second Floor", "Cass & Co", 102, 201))
     }
 
-    /** From one song to another, from the question to the last stop. */
+    /** From one song to another: where to, looking, folded, on its way open, unfolded, and in the player. */
     @Test fun path() {
-        val from = Songs.track(0); val to = Songs.track(7); val years = listened(30)
-        val near = neighbours { if (it == "v0") 30 else if (it == "v7") 44 else 90 }
-        fun fake(near: suspend (String) -> List<tide.model.Track>, fail: MusicError? = null, player: FakePlayer = FakePlayer((3..8).map { Songs.track(it) })) = Fake(FakeMusic(fail, near = near), listening = years, player = player)
-        for (look in all + rtl) { render("path-pick", look, fake(near)) { open(Route.Path(from)) }; render("path-found", look, fake(near)) { open(Route.Path(from, to)) } }
-        val long = Look("whole", 590, 2700, 1.5f); val longLight = Look("whole-light", 590, 2700, 1.5f, theme = ThemeMode.Light); val longLarge = Look("whole-large-text", 590, 3300, 1.5f, font = 1.5f)
-        for (look in listOf(long, longLight, longLarge)) render("path-found", look, fake(near)) { open(Route.Path(from, to)) }
-        for (look in listOf(dark, light, long)) render("path-playing", look, fake(near), { open(Route.Path(from, to)); path(from, to).ensure() }) { path(from, to).let { player.play(it.songs, 2, it.title) } }
-        for (look in listOf(dark, light, small, side)) { var asked = 0; render("path-looking", look, fake({ id -> if (id.startsWith("v")) foreign(id) else if (asked++ < 2) foreign(id) else { kotlinx.coroutines.CompletableDeferred<Unit>().await(); emptyList() } })) { open(Route.Path(from, to)) } }
-        for (look in listOf(dark, light, small, large, side)) render("path-apart", look, fake(::foreign)) { open(Route.Path(from, to)) }
-        render("path-offline", dark, fake(near, MusicError.Offline())) { open(Route.Path(from, to)) }
-        for (steps in listOf(6, 12, 20)) moving("path-moving-$steps", steps, fake(near), 2340) { open(Route.Path(from, to)) }
+        val known = listened(30)
+        fun fake(near: suspend (String) -> List<tide.model.Track> = { emptyList() }, fail: MusicError? = null, player: FakePlayer = FakePlayer((3..8).map { Songs.track(it) }), motion: Boolean = false) = Fake(FakeMusic(fail, near = near), listening = known, player = player, settings = Settings(animations = motion))
+        fun TideUi.show(songs: List<tide.model.Track>, open: Boolean) { path(songs.first(), songs.last()).adopt(songs); path = tide.ui.path.PathStage(songs.first(), songs.last(), unfolded = open) }
+        val thirteen = way.take(13); val eleven = way.take(6) + way.subList(7, 11) + way[12]
+        val hebrew = listOf(way[10]) + way.subList(1, 9) + way[9].copy(title = "עוד סיבוב אחד לפני הבוקר שמגיע תמיד מאוחר", artworkUrl = "art://5", videoId = "long")
+        for (open in listOf(false, true)) { val name = if (open) "path-unfolded" else "path-folded"
+            for (look in all + rtl) render(name, look, fake()) { show(thirteen, open) }
+            render("$name-eleven", dark, fake()) { show(eleven, open) }; render("$name-fourteen", dark, fake()) { show(way, open) }
+            for (look in listOf(dark, rtl)) render("$name-hebrew", look, fake()) { show(hebrew, open) }
+            render("$name-pale", dark, fake()) { show(listOf(way[4]) + way.subList(1, 4) + way.subList(5, 11) + way[10].copy(artworkUrl = "art://203", title = "Kitchen Radio", videoId = "pale"), open) }
+        }
+        // While it opens, a frame at a time.
+        for (steps in listOf(4, 7, 10, 14, 20)) moving("path-moving-$steps", 20 + steps, fake(motion = true), 2340, 16) { show(thirteen, false); scope.launch { kotlinx.coroutines.delay(320); path!!.open = true } }
+        for (look in all + rtl) render("path-where", look, fake()) { path = tide.ui.path.PathStage(Songs.track(0)) }
+        suspend fun foreign(id: String) = neighbours { if (it == "v0") 30 else 44 }(id.substringBefore(' ')).take(6).map { it.copy(videoId = "${it.videoId} $id", title = "${it.title} $id", artists = emptyList(), artist = "${it.artist} $id") }
+        for ((name, rounds) in listOf("begun" to 0, "further" to 4)) for (look in if (rounds == 0) listOf(dark) else listOf(dark, small, side)) { var asked = 0
+            render("path-looking-$name", look, fake({ id -> if (asked++ < 2 + rounds && rounds > 0) foreign(id) else { kotlinx.coroutines.CompletableDeferred<Unit>().await(); emptyList() } })) { path = tide.ui.path.PathStage(Songs.track(0), Songs.track(7)) } }
+        for (look in all) render("path-apart", look, fake(::foreign)) { path = tide.ui.path.PathStage(Songs.track(0), Songs.track(7)) }
+        render("path-offline", dark, fake(fail = MusicError.Offline())) { path = tide.ui.path.PathStage(Songs.track(0), Songs.track(7)) }
+        render("path-menu", dark, fake()) { show(thirteen, false); sheet = Sheet.OfPath(thirteen.first(), thirteen.last()) }
+        // In the player, and its songs from there.
+        for ((name, at) in listOf("start" to 0, "way" to 6, "end" to 12)) for (look in if (at == 6) all + rtl else listOf(dark)) render("path-player-$name", look, fake(player = FakePlayer(thirteen))) { graph.settings.update { it.copy(path = thirteen.map { s -> s.videoId }) }; player.jumpTo(at); playerOpen = true }
+        render("path-unfolded-playing", dark, fake(player = FakePlayer(thirteen))) { graph.settings.update { it.copy(path = thirteen.map { s -> s.videoId }) }; player.jumpTo(6); playerOpen = true; show(thirteen, true) }
     }
 
     @Test fun settings() {

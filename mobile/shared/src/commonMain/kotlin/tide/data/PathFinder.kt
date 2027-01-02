@@ -16,8 +16,8 @@ data class Stop(val track: Track, val meets: Boolean = false, val through: Strin
  * radios are asked for from both ends, each time a little further out, until two of them hold the same song or the same
  * artist. Only then is there a path, and every stop on it comes from the radio of something before or after it.
  *
- * When the two don't meet it sets out a second time by itself, from other songs close to both ends, and what it learned
- * the first time still counts. Nothing is asked for twice: [find] can be called again for [another] way, and then goes
+ * When the two don't meet it sets out again by itself, up to twice, from other songs close to both ends, and what it learned
+ * before still counts. Nothing is asked for twice: [find] can be called again for [another] way, and then goes
  * round what it used before.
  */
 internal class PathFinder(private val from: Track, private val to: Track, private val random: Random = Random.Default, private val radio: suspend (videoId: String) -> List<Nearby>) {
@@ -31,8 +31,11 @@ internal class PathFinder(private val from: Track, private val to: Track, privat
     /** How many radios were asked for so far. */
     var asked = 0; private set
 
-    /** [onReach] hears how far it has come from either end. Null when the two never meet. */
-    suspend fun find(another: Boolean = false, onReach: (near: List<Track>, far: List<Track>) -> Unit = { _, _ -> }): List<Stop>? {
+    /**
+     * [onReach] hears how far it has come from either end. Null when the two never meet. With [seconds] the whole way takes
+     * about that long, within half a song, as far as there are songs for it.
+     */
+    suspend fun find(another: Boolean = false, seconds: Int? = null, onReach: (near: List<Track>, far: List<Track>) -> Unit = { _, _ -> }): List<Stop>? {
         var left = MOST
         suspend fun ask(tracks: List<Track>) = coroutineScope {
             val news = tracks.filter { name(it) !in radios }.distinctBy(::name)
@@ -42,12 +45,12 @@ internal class PathFinder(private val from: Track, private val to: Track, privat
                 radios[song] = found.map { it.track }.filter { fits(it) && name(it) != song }.distinctBy(::name)
             }
         }
-        fun way(uploads: Boolean) = chain(uploads)?.let { filled(it, uploads) }?.also { way -> used += way.drop(1).dropLast(1).map { name(it.track) } }
+        fun way(uploads: Boolean) = chain(uploads)?.let { filled(it, uploads, seconds) }?.also { way -> used += way.drop(1).dropLast(1).map { name(it.track) } }
         ask(listOf(from, to)); onReach(listOf(from), listOf(to))
-        for (attempt in 0..1) {
+        for (attempt in 0..2) {
             // Each time from the ends again: first ever further out, then around what lies closest to them.
             val wide = attempt > 0
-            if (wide) left = MORE
+            if (wide) left = if (attempt == 1) MORE else LAST
             val out = mutableListOf(from); val back = mutableListOf(to)
             // Another way begins with news, or it would only be the same songs in a different order.
             var fresh = another && !wide
@@ -59,7 +62,7 @@ internal class PathFinder(private val from: Track, private val to: Track, privat
                 if (nearer == null && further == null) break
                 ask(listOfNotNull(nearer, further))
                 nearer?.let { out += it; near += it }; further?.let { back += it; far += it }
-                onReach(out.toList(), back.toList())
+                onReach(near.toList(), far.toList())
             }
         }
         // Rather a way over someone's upload than none.
@@ -122,7 +125,7 @@ internal class PathFinder(private val from: Track, private val to: Track, privat
     /** A song that could stand at [place] on the way, counted in hubs: 0 is the beginning. */
     private class Spot(val track: Track, val place: Float, val meets: Boolean = false, val through: String? = null)
 
-    private fun filled(hubs: List<Track>, uploads: Boolean): List<Stop>? {
+    private fun filled(hubs: List<Track>, uploads: Boolean, seconds: Int?): List<Stop>? {
         val way = hubs.mapIndexedTo(mutableListOf()) { i, song -> Spot(song, i.toFloat()) }
         val spare = mutableListOf<Spot>()
         // One place where the ends meet: the middle one, however many links the way has.
@@ -146,11 +149,11 @@ internal class PathFinder(private val from: Track, private val to: Track, privat
             around(a).filter { name(it) !in common }.forEach { spare += Spot(it, i + if (people(it).any(shared::contains)) .36f + .08f * rank(it) else .07f + .28f * rank(it)) }
             around(b).filter { name(it) !in common }.forEach { spare += Spot(it, i + 1 - if (people(it).any(shared::contains)) .36f + .08f * back(it) else .07f + .28f * back(it)) }
         }
-        val wanted = (7 + hubs.size * 2).coerceIn(FEWEST, LONGEST)
+        val wanted = if (seconds != null) MAX_STOPS else (7 + hubs.size * 2).coerceIn(FEWEST, LONGEST)
         val there = way.mapTo(HashSet()) { name(it.track) }
         spare.removeAll { name(it.track) in used || name(it.track) in there }
         // The artists' own recordings fill the way. Clips help when those are few, and uploads only where there would be no way.
-        for ((kind, enough) in listOf(Recording.Song to wanted, Recording.Clip to FAIR, Recording.Upload to LEAST)) while (way.size < enough) {
+        for ((kind, enough) in listOf(Recording.Song to wanted, Recording.Clip to FAIR, Recording.Upload to LEAST)) while (way.size < enough && (seconds == null || way.sumOf { long(it.track) } + long(null) / 2 < seconds)) {
             way.sortBy { it.place }
             // Always into the widest gap that something fits, so that the steps stay even.
             val fit = way.indices.drop(1).sortedByDescending { way[it].place - way[it - 1].place }.firstNotNullOfOrNull { i ->
@@ -160,6 +163,7 @@ internal class PathFinder(private val from: Track, private val to: Track, privat
             way += fit
             spare.removeAll { name(it.track) == name(fit.track) }
         }
+        if (seconds != null) fit(way, spare, seconds)
         way.sortBy { it.place }
         // The ends are the listener's own choice; whoever else makes three in a row gives way.
         var i = 2
@@ -169,6 +173,24 @@ internal class PathFinder(private val from: Track, private val to: Track, privat
         return way.takeIf { it.size >= LEAST }?.mapIndexed { n, it -> Stop(if (n == 0 || n == way.lastIndex) it.track else best[name(it.track)]?.track ?: it.track, it.meets, it.through) }
     }
 
+    private fun long(track: Track?) = track?.durationSeconds ?: 210
+
+    /** Exchanges songs for longer or shorter ones in the same place, until the whole is as close to [seconds] as it gets. */
+    private fun fit(way: MutableList<Spot>, spare: MutableList<Spot>, seconds: Int) {
+        repeat(12) {
+            way.sortBy { it.place }
+            val off = seconds - way.sumOf { long(it.track) }
+            if (abs(off) < 20) return
+            val change = way.indices.drop(1).dropLast(1).filter { !way[it].meets && way[it].through == null && way[it].place % 1f != 0f }.flatMap { i ->
+                val rest = way.filterIndexed { k, _ -> k != i }
+                spare.filter { recording(it.track) != Recording.Upload && it.place > way[i - 1].place && it.place < way[i + 1].place && welcome(rest, way[i - 1], it, way[i + 1]) }.map { i to it }
+            }.minByOrNull { (i, one) -> abs(off - (long(one.track) - long(way[i].track))) } ?: return
+            val (i, one) = change
+            if (abs(off - (long(one.track) - long(way[i].track))) >= abs(off)) return
+            spare.remove(one); way[i] = one
+        }
+    }
+
     private fun same(a: Track, b: Track) = people(a).any(people(b)::contains)
     private fun welcome(way: List<Spot>, a: Spot, new: Spot, b: Spot) = !same(a.track, new.track) && !same(new.track, b.track) && way.count { same(it.track, new.track) } < 2
 
@@ -176,6 +198,9 @@ internal class PathFinder(private val from: Track, private val to: Track, privat
         /** Radios asked for at first, and when that led nowhere. */
         const val MOST = 8
         const val MORE = 6
+        const val LAST = 4
+        /** A day's drive is a playlist and no path. */
+        private const val MAX_STOPS = 60
         private const val FEWEST = 11
         private const val LONGEST = 14
         private const val FAIR = 9

@@ -58,6 +58,8 @@ data class Settings(
     val firstOpenedMs: Long = 0,
     /** Tide asks for a star on GitHub once. Any answer, closing it too, is the last. */
     val starAnswered: Boolean = false,
+    /** The songs of the path that was played last, so that the player still knows it after a restart. */
+    val path: List<String> = emptyList(),
 )
 
 interface SettingsStore {
