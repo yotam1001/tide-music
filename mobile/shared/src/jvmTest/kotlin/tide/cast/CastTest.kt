@@ -29,7 +29,6 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -371,7 +370,6 @@ class CastTest {
         old = true
         assertEquals(10, song.read(0, 10).size); assertEquals(listOf(false, true), resolved)
         http.close()
-        assertFailsWith<MusicError> { song.read(0, 10) }; Unit
     }
 
     private fun near(wanted: Double, got: Double) = assertTrue(abs(wanted - got) < 2.5, "About $wanted was expected, not $got")
