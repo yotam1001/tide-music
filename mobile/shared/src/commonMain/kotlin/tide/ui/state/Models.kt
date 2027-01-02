@@ -34,7 +34,9 @@ class HomeModel(private val ui: TideUi) {
         keeping = ui.scope.launch {
             store.home(who)?.let { old -> shelves.show(old.shelves); old.explore?.let(explore::show); ui.library.playlists.show(old.playlists) }
             // A moment after the real page, so that its covers and the playlists are there too; without a connection that can take long.
-            do delay(4_000) while (!shelves.started || shelves.stale || shelves.kept > 0 && shelves.error == null)
+            var looks = 0
+            // All of it, or the next start would again run into the end of a short page.
+            do delay(4_000) while (!shelves.started || shelves.stale || (shelves.loading || shelves.canLoadMore) && looks++ < 8)
             store.keepHome(who, SavedHome(shelves.items.dropLast(shelves.kept).take(24), explore.value, ui.library.playlists.items.take(12)))
         }
     }
