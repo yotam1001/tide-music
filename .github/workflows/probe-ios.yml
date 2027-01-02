@@ -1,0 +1,47 @@
+name: Probe iOS 26 on its own branch
+on:
+  push:
+    branches: [mobile/probe-ios-26]
+concurrency:
+  group: probe-ios-26
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.konan
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mobile-ios-simulator-${{ hashFiles('mobile/gradle/**', 'mobile/**/*.gradle.kts') }}
+      - run: cd mobile && scripts/gradle.sh :shared:linkDebugTestIosSimulatorArm64
+      - uses: actions/upload-artifact@v4
+        with: { name: kexe, path: mobile/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe }
+  play:
+    needs: build
+    name: ${{ matrix.set }}
+    runs-on: macos-26
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        set: [one, two, three]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kexe, path: k }
+      - run: bash mobile/probe/play.sh ${{ matrix.set }} "$RUNNER_TEMP/logs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.set }}
+          path: ${{ runner.temp }}/logs

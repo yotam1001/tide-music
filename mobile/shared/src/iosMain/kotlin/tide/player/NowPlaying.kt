@@ -47,7 +47,7 @@ internal class NowPlaying(
     private var artwork: MPMediaItemArtwork? = null
     private var loading: NSURLSessionDataTask? = null
 
-    init {
+    init { if (on("REMOTE")) {
         val center = MPRemoteCommandCenter.sharedCommandCenter()
         fun on(command: MPRemoteCommand, action: (MPRemoteCommandEvent?) -> Unit) {
             command.enabled = true
@@ -61,9 +61,10 @@ internal class NowPlaying(
         on(center.changePlaybackPositionCommand) { event ->
             (event as? MPChangePlaybackPositionCommandEvent)?.let { onSeek((it.positionTime * 1000).toLong()) }
         }
-    }
+    } }
 
     fun show(next: Track) {
+        if (!on("SHOWN")) return
         if (next.artworkUrl != track?.artworkUrl || artwork == null) {
             artwork = null
             loading?.cancel()
@@ -83,7 +84,7 @@ internal class NowPlaying(
 
     fun update(state: EngineState, speed: Float) {
         val shown = track ?: return
-        info.nowPlayingInfo = buildMap<Any?, Any?> {
+        timed("shown") { info.nowPlayingInfo = buildMap<Any?, Any?> {
             put(MPMediaItemPropertyTitle, shown.title)
             put(MPMediaItemPropertyArtist, shown.artist)
             if (shown.album.isNotEmpty()) put(MPMediaItemPropertyAlbumTitle, shown.album)
@@ -93,14 +94,14 @@ internal class NowPlaying(
             put(MPNowPlayingInfoPropertyDefaultPlaybackRate, speed.toDouble())
             put(MPNowPlayingInfoPropertyMediaType, MPNowPlayingInfoMediaTypeAudio)
             artwork?.let { put(MPMediaItemPropertyArtwork, it) }
-        }
+        } }
     }
 
     fun clear() {
         loading?.cancel()
         track = null
         artwork = null
-        info.nowPlayingInfo = null
+        if (on("SHOWN")) info.nowPlayingInfo = null
     }
 
     fun close() {

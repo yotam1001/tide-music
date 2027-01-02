@@ -141,6 +141,7 @@ class IosAudioEngine(
         val remainingMs get() = durationMs - positionMs
         /** How much sound has arrived past the position. */
         val aheadMs: Long get() {
+            if (!on("RANGES")) return if (ready) 60_000 else 0
             val item = item ?: return 0
             val at = item.currentTime().ms() ?: return 0
             return item.loadedTimeRanges.maxOfOrNull { range ->
@@ -300,7 +301,7 @@ class IosAudioEngine(
         ticker?.cancel()
         mutableState.value = EngineState()
         awake.hold(false)
-        AVAudioSession.sharedInstance()
+        if (on("SESSION")) AVAudioSession.sharedInstance()
             .setActive(false, AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation, null)
     }
 
@@ -345,6 +346,8 @@ class IosAudioEngine(
     /** Volumes of the players in use, current song first. For tests. */
     internal fun volumes(): List<Float> = listOfNotNull(current?.player?.volume, leaving?.player?.volume)
 
+    internal fun clocks() = listOfNotNull(current, leaving).filter { it.item != null }.map { Triple(it.track.videoId, it.player?.timeControlStatus == AVPlayerTimeControlStatusPlaying, it.item?.currentTime()?.ms() ?: 0) }
+
     /** How often the current song's player was asked to seek. For tests. */
     internal val seeks get() = current?.seeks ?: 0
 
@@ -382,7 +385,7 @@ class IosAudioEngine(
         val info = resolver.resolve(id, quality, setOf("audio/mp4"), fresh)
         val url = NSURL.URLWithString(info.url) ?: throw MusicError.Unexpected("Unusable stream address")
         // Without a playlist the file is played as it is, only later. That also answers a refused address.
-        val playlist = fileHead(url, info.headers)?.let { songPlaylist(it, info.url) }
+        val playlist = (if (on("HEAD")) fileHead(url, info.headers) else probeHead)?.let { songPlaylist(it, info.url) }
         return Source(url, info.headers, info.loudnessGainDb, info.expiresAtEpochMs, info.durationMs, playlist)
     }
 
@@ -393,8 +396,8 @@ class IosAudioEngine(
         val options = source.headers.takeIf { it.isNotEmpty() }?.let { mapOf<Any?, Any?>("AVURLAssetHTTPHeaderFieldsKey" to it) }
         song.playlist = source.playlist?.let(::PlaylistInMemory)
         val item = AVPlayerItem(asset = song.playlist?.asset(options) ?: AVURLAsset(uRL = source.url, options = options))
-        item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
-        item.preferredForwardBufferDuration = if (early) EARLY_SECONDS else AHEAD_SECONDS
+        if (on("PITCH")) item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
+        if (on("BUFFER")) item.preferredForwardBufferDuration = if (early) EARLY_SECONDS else AHEAD_SECONDS
         observe(AVPlayerItemDidPlayToEndTimeNotification, item, song.observers) { onEnd(song) }
         observe(AVPlayerItemFailedToPlayToEndTimeNotification, item, song.observers) { note ->
             val error = note.userInfo?.get(AVPlayerItemFailedToPlayToEndTimeErrorKey) as? NSError
@@ -410,7 +413,7 @@ class IosAudioEngine(
     }
 
     /** Over AirPlay the phone sends sound. A receiver that fetched the song itself could not: it has neither the playlist nor the headers. */
-    private fun newPlayer() = AVQueuePlayer().apply { allowsExternalPlayback = false }
+    private fun newPlayer() = AVQueuePlayer().apply { if (on("AIRPLAY")) allowsExternalPlayback = false }
 
     /** Takes the song out of its player and forgets that player. Keeps the source. */
     private fun detach(song: Song) {
@@ -527,8 +530,8 @@ class IosAudioEngine(
         } else {
             old?.let(::release)
         }
-        new.player?.actionAtItemEnd = AVPlayerActionAtItemEndPause
-        new.item?.preferredForwardBufferDuration = AHEAD_SECONDS
+        timed("atEnd") { new.player?.actionAtItemEnd = AVPlayerActionAtItemEndPause }
+        if (on("BUFFER")) timed("buffer") { new.item?.preferredForwardBufferDuration = AHEAD_SECONDS }
         applyVolume()
         applyRate()
         nowPlaying.show(new.track)
@@ -566,7 +569,7 @@ class IosAudioEngine(
         val song = current ?: return 200
         val crossfade = settings.crossfadeSeconds * 1000L
         // One rest lasts up to two seconds of a song at double speed.
-        if (leaving != null || crossfade > 0 && song.remainingMs < crossfade + 2 * REST_MS + 500) return 40
+        if (leaving != null || crossfade > 0 && song.remainingMs < crossfade + 2 * REST_MS + 500) return if (on("OFTEN")) 40 else 250
         val steady = song.ready && song.seekTarget == null && song.player?.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
             next?.resolving?.isActive != true
         // Sound may start as soon as a little of it is there.
@@ -631,7 +634,7 @@ class IosAudioEngine(
         if (song.hurried || !wanted || song.item == null || song.seekTarget != null || song.ended) return
         val player = song.player ?: return
         if (player.timeControlStatus == AVPlayerTimeControlStatusPlaying) song.hurried = true
-        else if (song.aheadMs >= START_MS) { song.hurried = true; player.playImmediatelyAtRate(settings.speed.coerceIn(0.5f, 2f)) }
+        else if (song.aheadMs >= START_MS) { song.hurried = true; if (on("HURRY")) timed("immediately") { player.playImmediatelyAtRate(settings.speed.coerceIn(0.5f, 2f)) } }
     }
 
     private fun watchForStall(song: Song) {
@@ -658,8 +661,8 @@ class IosAudioEngine(
         // A song that resumes part-way stays silent until it gets there.
         val starting = song.seekTarget != null && song.player?.rate == 0f
         val rate = if (wanted && !starting && !song.ended) settings.speed.coerceIn(0.5f, 2f) else 0f
-        song.player?.let { if (it.rate != rate) it.rate = rate }
-        leaving?.player?.rate = if (wanted) rate else 0f
+        timed("rate") { song.player?.let { if (it.rate != rate) it.rate = rate } }
+        if (on("LEAVING")) timed("old rate") { leaving?.player?.rate = if (wanted) rate else 0f }
         keepTicking()
     }
 
@@ -667,8 +670,9 @@ class IosAudioEngine(
         val song = current ?: return
         val along = if (leaving == null) 1.0 else (song.positionMs.toDouble() / fadeMs).coerceIn(0.0, 1.0)
         // Equal power: the pair sounds equally loud all the way through.
-        song.player?.volume = master * gain(song) * sin(along * PI / 2).toFloat()
-        leaving?.let { it.player?.volume = master * gain(it) * cos(along * PI / 2).toFloat() }
+        if (!on("VOLUME")) return
+        timed("volume") { song.player?.volume = master * gain(song) * sin(along * PI / 2).toFloat() }
+        timed("old volume") { leaving?.let { it.player?.volume = master * gain(it) * cos(along * PI / 2).toFloat() } }
     }
 
     /** AVPlayer only turns down, so quiet songs stay as they are. */
@@ -733,6 +737,8 @@ class IosAudioEngine(
     // The audio session
 
     private fun activateSession(): Boolean {
+        if (!on("SESSION") && probeActive) return true
+        probeActive = true
         val session = AVAudioSession.sharedInstance()
         session.setCategory(AVAudioSessionCategoryPlayback, null)
         // Refused during a phone call; playing would only be silence.
@@ -795,3 +801,10 @@ internal fun nowMs(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()
 private fun CValue<CMTime>.ms(): Long? = CMTimeGetSeconds(this).takeIf { it.isFinite() }?.let { (it * 1000).toLong() }
 
 private fun NSNotification.number(key: String?): Long? = (userInfo?.get(key) as? NSNumber)?.longLongValue
+
+/** Probe only: what is left out, by name, and how long one call held the main thread. */
+internal val probeOff: Set<String> by lazy { (platform.Foundation.NSProcessInfo.processInfo.environment["OFF"] as? String ?: "").split(",").toSet() }
+internal fun on(name: String) = name !in probeOff && "ALL" !in probeOff
+internal var probeHead: ByteArray? = null
+internal inline fun <T> timed(name: String, act: () -> T): T { val from = nowMs(); val out = act(); val took = nowMs() - from; if (took > 40) println("HELD $name $took ms"); return out }
+private var probeActive = false

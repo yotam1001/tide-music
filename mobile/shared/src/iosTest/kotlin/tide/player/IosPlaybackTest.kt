@@ -249,6 +249,7 @@ class IosPlaybackTest {
     private fun withDoubledFile(file: String = twice, test: () -> Unit) {
         val other = ToneServer(file)
         resolver.server = other
+        probeHead = FileSystem.SYSTEM.read(file.toPath()) { readByteArray() }.let { it.copyOf(minOf(it.size, 16_384)) }
         resolver.durationMs = TONE_SECONDS * 1000L
         try { test() } finally { engine.stop(); other.stop() }
     }
@@ -277,6 +278,7 @@ class IosPlaybackTest {
     @Test fun crossfade_overlaps_both_songs_at_equal_power() = crossfades()
 
     private fun crossfades() {
+        still = 0; hole = 0; moved.clear()
         engine.apply(AudioSettings(crossfadeSeconds = 2))
         engine.load(track("a"), startAtMs = (TONE_SECONDS - 5) * 1000L)
         engine.setNext(track("b"))
@@ -295,6 +297,7 @@ class IosPlaybackTest {
         }
         // The state is a snapshot; carry it forward as the interface does.
         val position = state.positionMs + nowMs() - state.positionAtEpochMs
+        println("STALL clock still $still ms, main thread held $hole ms")
         println("MEASURED crossfade: $both samples, power $lowest to $highest, over at $position ms")
         assertTrue(both > 20 && lowest > 0.95f && highest < 1.05f)
         assertTrue(position in 1_700..2_600, "faded until $position")
@@ -530,7 +533,18 @@ class IosPlaybackTest {
         val end = nowMs() + seconds * 1000
         while (!done()) {
             check(nowMs() < end) { "Timed out waiting for $what. State: ${engine.state.value}. Events: $events" }
-            pump(0.02)
+            val from = nowMs(); pump(0.02); look(nowMs() - from)
+        }
+    }
+
+    private val moved = mutableMapOf<String, Pair<Long, Long>>()
+    private var still = 0L; private var hole = 0L; private var marked = false
+    private fun look(took: Long) {
+        hole = maxOf(hole, took)
+        engine.clocks().forEach { (id, playing, at) ->
+            val last = moved[id]
+            if (!playing || last == null || last.second != at) moved[id] = nowMs() to at else still = maxOf(still, nowMs() - last.first)
+            if (id == "a" && at > 6_000 && !marked) { marked = true; (platform.Foundation.NSProcessInfo.processInfo.environment["MARK"] as? String)?.let { platform.posix.fclose(platform.posix.fopen(it, "w")) } }
         }
     }
 
