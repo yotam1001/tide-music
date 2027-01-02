@@ -86,10 +86,8 @@ internal fun TidePosterMaker(ui: TideUi, modifier: Modifier = Modifier) {
 @Composable
 private fun Maker(ui: TideUi, poster: Poster) {
     val first = rememberCardLight(poster.first.url)
-    val second = rememberCardLight(poster.second.url?.let { if (poster.second.cover == Cover.Artist) facing(it) else it })
     val palette = remember(first) { lyricsPalette(first?.colour).let { it.copy(window = it.window.mix(Color(0xFF0C0C0E), .22f)) } }
-    val covers = rememberRowPictures(poster.rows)
-    val ready = first != null && second != null && covers != null
+    var ready by remember { mutableStateOf(false) }
     val layer = rememberGraphicsLayer()
     var sending by remember { mutableStateOf(false) }
     DarkSystemBars(true)
@@ -101,7 +99,7 @@ private fun Maker(ui: TideUi, poster: Poster) {
                 Words("Share my tide", Tide.type.card, Modifier.weight(1f).padding(start = 4.dp).semantics { heading() })
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), Alignment.Center) {
-                if (first != null && second != null && covers != null) CardPreview(layer, ui.cardShape, poster.spoken) { TidePoster(poster, ui.cardShape, first, second, covers) }
+                PosterPicture(ui, poster, layer) { ready = it }
             }
             Box(Modifier.padding(vertical = 8.dp)) { Shapes(ui) }
             MainButton("Share picture", Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), Icons.Share, enabled = ready && !sending) {
@@ -110,6 +108,17 @@ private fun Maker(ui: TideUi, poster: Poster) {
             }
         }
     }
+}
+
+/** The picture itself at the size there is room for, drawn into [layer] at the size it is shared in. Nothing until all of its covers are there. */
+@Composable
+internal fun PosterPicture(ui: TideUi, poster: Poster, layer: androidx.compose.ui.graphics.layer.GraphicsLayer, onReady: (Boolean) -> Unit) {
+    val first = rememberCardLight(poster.first.url)
+    val second = rememberCardLight(poster.second.url?.let { if (poster.second.cover == Cover.Artist) facing(it) else it })
+    val covers = rememberRowPictures(poster.rows)
+    val ready = first != null && second != null && covers != null
+    LaunchedEffect(ready) { onReady(ready) }
+    if (first != null && second != null && covers != null) CardPreview(layer, ui.cardShape, poster.spoken) { TidePoster(poster, ui.cardShape, first, second, covers) }
 }
 
 private val White = Color(0xFFFDFBF9)
@@ -150,7 +159,7 @@ internal fun TidePoster(poster: Poster, shape: CardShape, first: CardLight, seco
 
 /** The app's own icon in its own colours: who sees the picture should know it again in a store. */
 @Composable
-private fun Mark() = Row(verticalAlignment = Alignment.CenterVertically) {
+internal fun Mark() = Row(verticalAlignment = Alignment.CenterVertically) {
     Image(rememberVectorPainter(Icons.Logo), null, Modifier.size(26.dp))
     Words("Tide", Tide.type.card, Modifier.padding(start = 8.dp), White)
 }

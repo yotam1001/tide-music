@@ -227,7 +227,7 @@ private fun AccountsSheet() {
         }
     }
     CompositionLocalProvider(LocalEdges provides Edges(side = 20.dp)) { loader.error?.let { FailedRow(it) { loader.reload() } } }
-    if (ui.graph.listening != null) MenuRow(Icons.Waves, "Your tide", "What you've been listening to") { ui.open(Route.YourTide) }
+    if (ui.graph.listening != null) MenuRow(Icons.Waves, "Your tide", "What you've been listening to") { ui.tellTide() }
     MenuRow(Icons.Plus, "Use a different account") { ui.sheet = null; ui.signIn() }
     MenuRow(Icons.Settings, "Settings") { ui.open(Route.Settings) }
     MenuRow(Icons.Close, "Sign out") { ui.sheet = Sheet.SignOut }

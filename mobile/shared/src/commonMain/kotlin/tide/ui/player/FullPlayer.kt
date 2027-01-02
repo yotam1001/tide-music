@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tide.model.Track
@@ -190,13 +191,18 @@ private fun Upright(
         val inner = Modifier.widthIn(max = 600.dp)
         val onCover = bleed && panel == PlayerPanel.Art
         if (onCover) CloseOverCover(fade.align(Alignment.Start)) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
-        Box(Modifier.weight(1f).fillMaxWidth()) { if (!bleed || panel != PlayerPanel.Art) Region(track, panel, progress, root, margin, fade) }
+        // On a tall phone the line being sung stands large where the cover has sunk into its colours.
+        val stage = onCover && height >= 740.dp
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (!bleed || panel != PlayerPanel.Art) Region(track, panel, progress, root, margin, fade)
+            if (stage) Stage(track, fade.then(inner).align(Alignment.BottomCenter).padding(bottom = 14.dp))
+        }
         Column(inner.padding(horizontal = 24.dp)) {
             Title(track, now, panel != PlayerPanel.Art, fade, small = height < 700.dp, menu = onCover)
             WaveSeek(fade) { if (onCover) Unusual() }
             val air = ((height - 640.dp) / 14).coerceIn(4.dp, 16.dp)
             Transport(now, fade.padding(top = air / 2, bottom = air + 4.dp), if (height < 700.dp) 62.dp else 72.dp)
-            Dock(track, fade)
+            Dock(track, fade, upNext = stage)
             Spacer(Modifier.height(10.dp))
         }
     }
@@ -442,9 +448,12 @@ private fun Transport(now: NowPlaying, modifier: Modifier, side: Dp) {
     }
 }
 
-/** One quiet strip instead of a row of buttons: the line being sung, and what comes next. */
+/**
+ * One quiet strip instead of a row of buttons: the line being sung, and what comes next. With [upNext] the line stands
+ * large above it already, so the strip names the next song instead of saying the words twice.
+ */
 @Composable
-private fun Dock(track: Track, modifier: Modifier) {
+private fun Dock(track: Track, modifier: Modifier, upNext: Boolean = false) {
     val ui = LocalUi.current
     val c = Tide.colors
     val state by ui.queue.collectAsState()
@@ -455,20 +464,26 @@ private fun Dock(track: Track, modifier: Modifier) {
     val shape = RoundedCornerShape(27.dp)
     Row(modifier.fillMaxWidth().height(54.dp).clip(shape).background(c.text.copy(alpha = .10f)).border(1.dp, c.text.copy(alpha = .07f), shape), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).fillMaxHeight().background(if (words) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Lyrics) }
-                .semantics { contentDescription = "Lyrics"; if (words) stateDescription = "On" }.padding(start = 18.dp, end = 12.dp),
+            (if (upNext) Modifier else Modifier.weight(1f)).fillMaxHeight().background(if (words) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Lyrics) }
+                .semantics { contentDescription = "Lyrics"; if (words) stateDescription = "On" }.padding(start = 18.dp, end = if (upNext) 16.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Lyrics, null, Modifier.size(20.dp), if (words) c.accentInk else c.text)
-            SungLine(track, Modifier.weight(1f).padding(start = 12.dp), quiet = words)
+            if (!upNext) SungLine(track, Modifier.weight(1f).padding(start = 12.dp), quiet = words)
         }
         Box(Modifier.width(1.dp).height(24.dp).background(c.text.copy(alpha = .14f)))
         Row(
-            Modifier.fillMaxHeight().background(if (queue) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Queue) }
+            (if (upNext) Modifier.weight(1f) else Modifier).fillMaxHeight().background(if (queue) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Queue) }
                 .semantics { contentDescription = "Queue"; if (queue) stateDescription = "On" else if (next != null) stateDescription = "Next is ${next.title}" }.padding(start = 14.dp, end = 16.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
         ) {
             if (next != null) TrackArt(next, 32.dp, corner = 7.dp)
+            if (upNext) Column(Modifier.weight(1f).clearAndSetSemantics { }) {
+                if (next == null) Words("Queue", Tide.type.label) else {
+                    Words("Up next", Tide.type.label.copy(fontSize = 11.sp, lineHeight = 14.sp), color = c.text.copy(alpha = .7f))
+                    Words(next.title, Tide.type.strong)
+                }
+            }
             Icon(Icons.Queue, null, Modifier.size(22.dp), if (queue) c.accentInk else c.text)
         }
     }

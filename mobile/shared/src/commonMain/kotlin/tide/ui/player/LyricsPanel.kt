@@ -255,7 +255,7 @@ private const val LEAD_MS = 280L
 
 /** [away] is how many lines lie between this one and the one being sung. */
 @Composable
-private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, synced: Boolean, focus: Boolean, style: TextStyle, position: LongState, side: Dp, shift: () -> Float, seen: () -> Float, onHold: () -> Unit, onTap: () -> Unit) {
+internal fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, synced: Boolean, focus: Boolean, style: TextStyle, position: LongState, side: Dp, shift: () -> Float, seen: () -> Float, onHold: () -> Unit, onTap: () -> Unit) {
     val motion = Tide.motion
     val c = Tide.colors
     val ink = c.text

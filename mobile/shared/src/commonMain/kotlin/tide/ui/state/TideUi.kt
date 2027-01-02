@@ -79,12 +79,21 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     var lyricDraft by mutableStateOf<LyricDraft?>(null)
     /** What a picture of "Your tide" would say, while one is being made. */
     internal var poster by mutableStateOf<tide.ui.card.Poster?>(null)
+    /** "Your tide" while it is told as a story, over everything else. */
+    internal var tale by mutableStateOf<tide.ui.tale.Tale?>(null)
+    /** Whether the story should begin by itself as soon as there is something to tell. */
+    internal var taleDue by mutableStateOf(false)
     /** How the last picture looked, so the next one starts the same way. */
     var cardLook by mutableStateOf(CardLook.Cover)
     var cardShape by mutableStateOf(CardShape.Story)
     var panel by mutableStateOf(PlayerPanel.Art)
     /** What "Your tide" is about, where there is enough to say about it. */
     var tidePeriod by mutableStateOf(Period.Week)
+    /** Whether the listener has chosen [tidePeriod]. Until then Tide picks the year around New Year. */
+    internal var tidePicked = false; private set
+    internal fun pickTide(period: Period) { tidePicked = true; tidePeriod = period }
+    /** Opens "Your tide" and tells it. */
+    fun tellTide() { open(Route.YourTide); taleDue = true }
     /** Asks the screen in front to scroll to its top; the tab bar does this on a second tap. */
     var topRequests by mutableStateOf(0); private set
 
@@ -95,7 +104,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     }
 
     fun open(route: Route) {
-        sheet = null; lyricDraft = null; poster = null; playerOpen = false; chosen = null
+        sheet = null; lyricDraft = null; poster = null; tale = null; taleDue = false; playerOpen = false; chosen = null
         if (this.route.key != route.key) stacks.getValue(tab).add(route)
     }
 
@@ -113,13 +122,14 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     /** Takes the chosen songs and ends the choosing. */
     fun withChosen(then: (List<Track>) -> Unit) { val songs = chosen ?: return; chosen = null; then(songs) }
 
-    val canGoBack get() = chosen != null || sheet != null || lyricDraft != null || poster != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
+    val canGoBack get() = chosen != null || sheet != null || lyricDraft != null || poster != null || tale != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
 
     fun back(): Boolean {
         when {
             sheet != null -> sheet = null
             lyricDraft != null -> lyricDraft = null
             poster != null -> poster = null
+            tale != null -> tale = null
             chosen != null && !playerOpen -> chosen = null
             playerOpen && panel != PlayerPanel.Art -> panel = PlayerPanel.Art
             playerOpen -> playerOpen = false
@@ -391,7 +401,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     /** Shows what a link from another app leads to. A song plays at once: that is what sharing one is for. */
     fun follow(target: LinkTarget) {
-        sheet = null; lyricDraft = null; poster = null
+        sheet = null; lyricDraft = null; poster = null; tale = null; taleDue = false
         when (target) {
             is LinkTarget.Song -> act("Couldn't play the song") {
                 val track = music.trackOf(target.videoId) ?: throw MusicError.Unavailable("This song isn't available")

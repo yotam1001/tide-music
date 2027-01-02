@@ -278,6 +278,9 @@ class FlowTest {
     @Test fun yourTideOpensFromTheAccountAndPlaysWhatItLists() = flow(Fake(listening = listened(40))) { fake ->
         ui.sheet = Sheet.Accounts; waitForIdle(); tap("Your tide")
         assertEquals(Route.YourTide, ui.route); assertNull(ui.sheet)
+        // It is told first, and the page with the numbers lies under it. The clock of these tests stands in January.
+        assertEquals(Period.Year, ui.tale?.period); ui.back(); waitForIdle(); assertNull(ui.tale)
+        ui.pickTide(Period.Week); waitForIdle(); assertNull(ui.tale, "It begins by itself only once")
         val store = ui.graph.listening!!
         fun top(span: tide.data.Span) = kotlinx.coroutines.runBlocking { store.tide(ui.who!!, span, NOW, FixedClock.zone) }
         val week = top(tide.data.Span.Week)
@@ -301,7 +304,7 @@ class FlowTest {
     }
 
     @Test fun yourTideWorksWithoutAnAccountAndCanBeDeleted() = flow(Fake(session = FakeSession(false), player = FakePlayer(), listening = listened(5, null)), { select(Tab.Library); library.section = LibrarySection.History }) {
-        tap("Your tide"); assertEquals(Route.YourTide, ui.route)
+        tap("Your tide"); assertEquals(Route.YourTide, ui.route); if (ui.tale != null) ui.back(); waitForIdle()
         scrollTo("Delete your listening"); tap("Delete your listening")
         assertEquals(Sheet.ForgetListening, ui.sheet); tap("Delete")
         onNodeWithText("It starts with a song").assertExists()
@@ -351,6 +354,29 @@ class FlowTest {
         assertEquals(listOf("playlist RC", "playlist RCx"), fake.music.calls.filter { it.startsWith("playlist RC") })
         ui.tidePeriod = Period.Year; waitForIdle(); ui.back(); waitForIdle(); ui.open(Route.YourTide); waitForIdle()
         assertEquals(2, fake.music.calls.count { it.startsWith("playlist RC") }, "Both are kept")
+    }
+
+    @Test fun theStoryGoesForwardAndBackAndEndsInAPicture() = flow(Fake(listening = listened(40)), { open(Route.YourTide); pickTide(Period.Week) }) { fake ->
+        pressOnPage(hasText("Play the story"))
+        val scenes = ui.tale!!.scenes
+        onNodeWithText("You listened for", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        fun side(part: Float) { onAllNodes(isRoot()).onFirst().performTouchInput { click(androidx.compose.ui.geometry.Offset(width * part, height * .22f)) }; waitForIdle() }
+        side(.8f); onNodeWithContentDescription("You listened for", substring = true).assertExists()
+        side(.1f); onNodeWithContentDescription("You listened for", substring = true).assertDoesNotExist()
+        side(.1f); assertNotNull(ui.tale, "Before the first there is nothing")
+        repeat(scenes.size + 2) { side(.8f) }
+        tap("Share picture"); waitUntil(timeoutMillis = 5_000) { fake.platform.pictures.isNotEmpty() }
+        tap("See all the numbers"); assertNull(ui.tale); assertEquals(Route.YourTide, ui.route)
+        pressOnPage(hasText("Play the story")); press("Close the story"); assertNull(ui.tale)
+    }
+
+    @Test fun homeSaysWhereItEnds() = flow {
+        scrollTo("You're all caught up"); tap("Back to top"); onNodeWithText("You're all caught up").assertDoesNotExist()
+    }
+
+    @Test fun theLineBeingSungIsShownOnceAndTheBarNamesTheNextSong() = flow(start = { playerOpen = true }) {
+        onNodeWithText("Up next", useUnmergedTree = true).assertExists()
+        press("Queue"); assertEquals(PlayerPanel.Queue, ui.panel)
     }
 
     @Test fun myTideBecomesAPicture() = flow(Fake(listening = listened(40)), { open(Route.YourTide) }) { fake ->

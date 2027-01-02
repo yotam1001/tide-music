@@ -231,29 +231,46 @@ class RenderTest {
     }
 
     /** A page [steps] frames of 100 ms after it opened, with motion on. */
-    private fun moving(name: String, steps: Int, fake: Fake, place: TideUi.() -> Unit) {
+    private fun moving(name: String, steps: Int, fake: Fake, high: Int = 3000, each: Int = 100, place: TideUi.() -> Unit) {
         fake.settings.update { it.copy(animations = true) }
         javax.swing.SwingUtilities.invokeAndWait {
             if (System.getenv("TIDE_RENDER")?.let { Regex(it).containsMatchIn(name) } == false) return@invokeAndWait
             val time = StandardTestDispatcher()
             val ui = TideUi(fake.graph, FixedClock, time); time.scheduler.runCurrent(); ui.place()
-            ImageComposeScene(1080, 3000, Density(2.75f), coroutineContext = time) { CompositionLocalProvider(LocalBars provides dark.bars) { TideApp(ui) } }.use { scene ->
+            ImageComposeScene(1080, high, Density(2.75f), coroutineContext = time) { CompositionLocalProvider(LocalBars provides dark.bars) { TideApp(ui) } }.use { scene ->
                 var t = 0L
-                repeat(steps) { scene.render(t); t += 100_000_000; time.scheduler.advanceTimeBy(100) }
+                repeat(steps) { scene.render(t); t += each * 1_000_000L; time.scheduler.advanceTimeBy(each.toLong()) }
                 File("build/renders").apply { mkdirs() }.resolve("$name.png").writeBytes(scene.render(t).encodeToData()!!.bytes)
             }
         }
     }
 
     /** What the page would offer to share, worked out without drawing the page. */
-    private fun posterOf(ui: TideUi, period: Period, real: Boolean): Poster = kotlinx.coroutines.runBlocking {
+    private fun posterOf(ui: TideUi, period: Period, real: Boolean): Poster = tellingOf(ui, period, real).first
+
+    private fun tellingOf(ui: TideUi, period: Period, real: Boolean): Pair<Poster, List<tide.ui.tale.Scene>> = kotlinx.coroutines.runBlocking {
         val store = ui.graph.listening!!
         if (real) store.fill(ui.who!!, RealPast, NOW, FixedClock.zone)
         val known = store.tide(ui.who!!, period.span, NOW, FixedClock.zone)
         val card = if (!real || period == Period.Week) null else if (period == Period.Season) Recaps[1] else Recaps[0]
         val recap = card?.let { tide.data.Recap(it.id, it.title, ui.music.playlist(it.id).tracks.items) }
         val faces = (recap?.artists ?: known.artists).take(3).associate { it.artist.id to ui.music.artist(it.artist.id).card.artworkUrl!! }
-        (if (recap != null) tide.ui.screens.front(ui, recap, faces) else tide.ui.screens.front(ui, known, faces, tide.data.localDay(NOW, FixedClock.zone))).poster
+        val today = tide.data.localDay(NOW, FixedClock.zone)
+        val poster = (if (recap != null) tide.ui.screens.front(ui, recap, faces) else tide.ui.screens.front(ui, known, faces, today)).poster
+        poster to if (recap != null) tide.ui.tale.scenes(recap, faces, poster) else tide.ui.tale.scenes(known, faces, today, poster)
+    }
+
+    /** Every scene at rest, and some on their way. */
+    @Test fun tale() {
+        val year = listened(400)
+        fun real() = Fake(FakeMusic(past = RealPast, recaps = Recaps), listening = listened(0))
+        for ((name, fake, period) in listOf<Triple<String, () -> Fake, Period>>(Triple("week", { Fake(listening = year) }, Period.Week), Triple("real-week", ::real, Period.Week), Triple("real-year", ::real, Period.Year))) {
+            val scenes = tellingOf(TideUi(fake().graph, FixedClock, kotlinx.coroutines.Dispatchers.Unconfined), period, name.startsWith("real")).second
+            val offered = listOf(Period.Week, Period.Year)
+            scenes.indices.forEach { i -> render("tale-$name-$i", dark, fake(), { tale = tide.ui.tale.Tale(period, offered, scenes, i) }) }
+            if (name == "week") for (look in listOf(small, large, side, tablet, rtl)) scenes.indices.forEach { i -> render("tale-$name-$i", look, fake(), { tale = tide.ui.tale.Tale(period, offered, scenes, i) }) }
+            if (name == "real-year") for ((i, steps) in listOf(0 to 12, 1 to 30, 2 to 20, 2 to 32, 3 to 30, 0 to 98)) moving("tale-moving-$i-$steps", steps, fake(), 2400, 50) { tale = tide.ui.tale.Tale(period, offered, scenes, i) }
+        }
     }
 
     /** The pictures that are shared, at their own size, and the page that makes them. */

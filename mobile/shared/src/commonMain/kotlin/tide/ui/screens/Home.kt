@@ -99,6 +99,8 @@ fun HomeScreen() {
                         error != null -> item(key = " more") { FailedRow(error, itself = !shelves.stale) { home.again() } }
                         shelves.hasMore -> item(key = " more") { ShelfBones(2, tile) }
                         shelves.items.isEmpty() -> item(key = " empty") { Notice(Icons.Home, "Nothing here yet", "Play a few songs and your mixes will show up here.") { MainButton("Find music", icon = Icons.Search) { ui.select(Tab.Search) } } }
+                        // Last time's page may still grow.
+                        !shelves.stale -> item(key = " end") { HomeEnd() }
                     }
                 }
             }
@@ -107,6 +109,25 @@ fun HomeScreen() {
         val ground = Tide.colors.window
         Spacer(Modifier.fillMaxWidth().height(edges.top + 12.dp).graphicsLayer { alpha = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / (48 * density)).coerceIn(0f, 1f) }
             .drawBehind { drawRect(Brush.verticalGradient(0f to ground.copy(alpha = .94f), .7f to ground.copy(alpha = .80f), 1f to ground.copy(alpha = 0f))) })
+    }
+}
+
+/** Where Home stops, so that it doesn't look cut off or still loading: it says so, and offers somewhere to go on. */
+@Composable
+private fun HomeEnd() {
+    val ui = LocalUi.current
+    val c = Tide.colors
+    Box(Modifier.fillMaxWidth().padding(top = 34.dp)) {
+        Spacer(Modifier.matchParentSize().drawBehind { tideLines(c.accentInk, lines = 11, turn = .9f, strength = .34f) })
+        Column(Modifier.fillMaxWidth().padding(horizontal = LocalEdges.current.side).padding(top = 30.dp, bottom = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            androidx.compose.foundation.Image(rememberVectorPainter(Icons.Logo), null, Modifier.size(34.dp))
+            Words("You're all caught up", Tide.type.section, Modifier.padding(top = 12.dp).semantics { heading() }, align = androidx.compose.ui.text.style.TextAlign.Center, lines = 2)
+            Words("That's everything on Home for now.", Tide.type.meta, Modifier.padding(top = 3.dp, bottom = 16.dp), c.muted, lines = 2, align = androidx.compose.ui.text.style.TextAlign.Center)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuietButton("Moods and genres", icon = Icons.Search) { ui.select(Tab.Search) }
+                QuietButton("Back to top") { ui.select(Tab.Home) }
+            }
+        }
     }
 }
 

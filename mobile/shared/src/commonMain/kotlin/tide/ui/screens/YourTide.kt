@@ -42,6 +42,7 @@ import tide.data.MusicError
 import tide.data.RankedArtist
 import tide.data.Recap
 import tide.data.cleanTitle
+import tide.data.dateOf
 import tide.data.Filling
 import tide.data.key
 import tide.data.lead
@@ -61,6 +62,8 @@ import tide.model.Track
 import kotlinx.coroutines.CancellationException
 import tide.ui.parts.*
 import tide.ui.stats.*
+import tide.ui.tale.Tale
+import tide.ui.tale.scenes
 import tide.ui.state.*
 import tide.ui.theme.Icons
 import tide.ui.theme.LocalPalette
@@ -173,6 +176,17 @@ fun YourTideScreen() {
         tide != null && tide.plays > 0 -> front(ui, tide, faces, today)
         else -> null
     }
+    val scenes = remember(front != null, tide, book, faces) { if (front == null) emptyList() else if (book != null) scenes(book, faces, front.poster) else if (tide != null) scenes(tide, faces, today, front.poster) else emptyList() }
+    // Around New Year everyone looks back at the year.
+    val newYear = dateOf(today).month.let { it == 12 || it == 1 }
+    LaunchedEffect(ui.taleDue, recaps.ready, recaps.failed, scenes, period, offered) {
+        if (!ui.taleDue || !recaps.ready || tide == null) return@LaunchedEffect
+        if (newYear && !ui.tidePicked && Period.Year in offered && period != Period.Year) { ui.tidePeriod = Period.Year; return@LaunchedEffect }
+        if (scenes.isNotEmpty()) { ui.tale = Tale(period, offered, scenes); ui.taleDue = false } else if (recaps.failed) ui.taleDue = false
+    }
+    LaunchedEffect(recaps.failed) { if (recaps.failed && ui.tale != null) ui.say("That recap didn't open") }
+    // A photo that arrives late, or another time the listener chose, goes on in the story that is open.
+    LaunchedEffect(scenes, period) { if (ui.tale != null && scenes.isNotEmpty()) ui.tale = Tale(period, offered, scenes) }
     // A black or grey cover has no colour to give; then the other picture's is the page's.
     val own = rememberArtColor(front?.first?.url)
     val others = rememberArtColor(front?.second?.url)
@@ -189,7 +203,7 @@ fun YourTideScreen() {
                     Column(Modifier.fillMaxWidth().softTop(if (lent) front?.second?.url else front?.first?.url, c.window, if (front != null) 760.dp else 620.dp)) {
                         if (front != null) {
                             Diptych(front.first, front.second, art, edges.top + if (low) 262.dp else 352.dp)
-                            Centred { Opening(front) { ui.poster = front.poster } }
+                            Centred { Opening(front, if (scenes.isEmpty()) null else ({ ui.tale = Tale(period, offered, scenes) })) { ui.poster = front.poster } }
                         } else Centred { Plain(tide, today, offered, period, quiet = !waiting && period != Period.Season) }
                     }
                 }
@@ -312,7 +326,7 @@ private fun TideUi.openArtist(artist: ArtistRef) = openArtist(Track("", "", arti
 @Composable
 private fun Periods(offered: List<Period>, chosen: Period, modifier: Modifier = Modifier) {
     val ui = LocalUi.current
-    if (offered.size > 1) Row(modifier.padding(end = 8.dp), Arrangement.spacedBy(6.dp)) { offered.forEach { Chip(it.label, it == chosen) { ui.tidePeriod = it } } }
+    if (offered.size > 1) Row(modifier.padding(end = 8.dp), Arrangement.spacedBy(6.dp)) { offered.forEach { Chip(it.label, it == chosen) { ui.pickTide(it) } } }
 }
 
 /** The page's name with the button that shares it, and the days it is about. */
@@ -328,11 +342,12 @@ private fun Name(dates: String, modifier: Modifier = Modifier, onShare: (() -> U
 
 /** Under the two pictures: the page's name, its number, and what there is to tell about it. */
 @Composable
-private fun Opening(front: Front, onShare: () -> Unit) {
+private fun Opening(front: Front, onTell: (() -> Unit)?, onShare: () -> Unit) {
     val side = LocalEdges.current.side
     val rise by rememberRise()
     Name(front.dates, Modifier.padding(horizontal = side).padding(top = 6.dp), onShare)
     Total(front.number, front.spoken, Modifier.padding(horizontal = side)) { if (front.counts) rise else 1f }
+    if (onTell != null) MainButton("Play the story", Modifier.padding(horizontal = side).padding(top = 8.dp, bottom = 6.dp), Icons.Play, onClick = onTell)
     Story(Modifier.padding(horizontal = side).padding(top = 8.dp), front.story)
     if (front.note != null) Words(front.note, Tide.type.meta, Modifier.padding(horizontal = side).padding(top = 8.dp), Tide.colors.muted, lines = 3)
 }
@@ -464,7 +479,7 @@ private fun HighTide(tide: YourTide) {
     }
 }
 
-private fun DrawScope.day(hours: List<Int>, peak: Int, c: Palette, ground: Color, side: Dp, rise: Float) {
+internal fun DrawScope.day(hours: List<Int>, peak: Int, c: Palette, ground: Color, side: Dp, rise: Float) {
     val edge = side.toPx()
     val spread = 62.dp.toPx()
     val top = 16.dp.toPx()
@@ -537,7 +552,7 @@ internal fun TideCard() {
     val week = rememberTide(Span.Week)
     val ink = Color(0xFFFFF8F6)
     Centred {
-        Box(Modifier.padding(horizontal = LocalEdges.current.side, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF8C2C4B), Color(0xFF35152A)))).tap({ ui.open(Route.YourTide) }, null, "Open")) {
+        Box(Modifier.padding(horizontal = LocalEdges.current.side, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF8C2C4B), Color(0xFF35152A)))).tap({ ui.tellTide() }, null, "Open")) {
             Box(Modifier.matchParentSize().drawBehind { tideLines(ink, lines = 10, turn = .9f, strength = .26f) })
             Row(Modifier.padding(start = 16.dp, end = 14.dp, top = 18.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
