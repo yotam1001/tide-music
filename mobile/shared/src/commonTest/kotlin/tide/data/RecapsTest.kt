@@ -12,12 +12,12 @@ class RecapsTest {
     @Test fun titlesBecomeMonths() {
         assertEquals("2026-1 2026-12", months("2026 Recap")); assertEquals("2026-1 2026-12", months("Your 2026 Recap")); assertEquals("2026-1 2026-12", months("Recap ’26"))
         assertEquals("2026-9 2026-11", months("September-November Recap '26")); assertEquals("2026-6 2026-8", months("June–August Recap ’26")); assertEquals("2026-3 2026-5", months("Mar - May Recap 2026"))
-        assertEquals("2026-12 2027-2", months("December-February Recap '27")); assertEquals("2026-6 2026-8", months("Summer Recap 2026")); assertEquals("2026-12 2027-2", months("Winter Recap '26"))
+        assertEquals("2026-12 2027-2", months("December-February Recap '27")); assertEquals("2026-6 2026-8", months("Summer Recap 2026"))
         assertEquals("2026-10 2026-10", months("Your October Recap '26"))
     }
 
     @Test fun whatIsNotUnderstoodIsLeftAlone() {
-        for (title in listOf("Recap", "My 2026", "Football Recap 2026", "2025-2026 Recap", "Summer Party 2026", "September Recap", "Spring and Summer Recap '26", "Jan Feb Mar Recap '26", "סיכום 2026", "")) assertNull(recapMonths(title), title)
+        for (title in listOf("Recap", "My 2026", "Football Recap 2026", "2025-2026 Recap", "Summer Party 2026", "September Recap", "Spring and Summer Recap '26", "Winter Recap '26", "Jan Feb Mar Recap '26", "סיכום 2026", "")) assertNull(recapMonths(title), title)
     }
 
     @Test fun aSpanOpensTheOneThatFits() {

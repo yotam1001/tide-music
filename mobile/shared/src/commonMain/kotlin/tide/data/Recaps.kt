@@ -14,7 +14,8 @@ data class Recap(val id: String, val title: String, val tracks: List<Track>) {
 }
 
 private val MONTH_WORDS = listOf("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
-private val SEASONS = mapOf("spring" to (2..4), "summer" to (5..7), "autumn" to (8..10), "fall" to (8..10), "winter" to (11..13))
+/** Winter isn't here: "Winter Recap '26" may be the one that began or the one that ended in 2026. */
+private val SEASONS = mapOf("spring" to (2..4), "summer" to (5..7), "autumn" to (8..10), "fall" to (8..10))
 private val PLAIN = setOf("recap", "your", "my", "music", "youtube", "in", "of", "the", "to", "season", "songs", "top", "listening")
 
 /**

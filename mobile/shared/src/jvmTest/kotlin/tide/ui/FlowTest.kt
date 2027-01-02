@@ -343,7 +343,7 @@ class FlowTest {
     @Test fun myTideBecomesAPicture() = flow(Fake(listening = listened(40)), { open(Route.YourTide) }) { fake ->
         pressOnPage(hasText("Share my tide")); assertNotNull(ui.poster)
         onAllNodesWithText("Square").onLast().performClick(); waitForIdle()
-        tap("Share picture"); waitUntil(5_000) { fake.platform.pictures.isNotEmpty() }
+        tap("Share picture"); waitUntil(timeoutMillis = 5_000) { fake.platform.pictures.isNotEmpty() }
         assertEquals(1080 to 1080, fake.platform.pictures.single().let { it.width to it.height })
         assertTrue(ui.back()); assertNull(ui.poster); assertEquals(Route.YourTide, ui.route)
     }
