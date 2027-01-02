@@ -48,7 +48,6 @@ import kotlinx.coroutines.launch
 import tide.model.Track
 import tide.ui.parts.LocalUi
 import tide.ui.parts.rememberSoftArt
-import tide.ui.state.PlayerPanel
 import tide.ui.state.TideUi
 import tide.ui.theme.Icons
 import tide.ui.theme.Tide
@@ -97,10 +96,10 @@ private class Spin {
 /**
  * A cover that can turn into a record: it gathers into the middle of a disc pressed in its own colours, which turns while
  * the song plays. [wide] and [tall] are its parent's size, [across] the record's and [middle] how far down it lies.
- * [front] is the song that plays; [away] is how many widths the page lies aside, to the right when positive.
+ * [front] is the song that plays, and [shown] whether nothing covers it; [away] is how many widths the page lies aside, to the right when positive.
  */
 @Composable
-internal fun BoxScope.RecordCover(track: Track, look: RecordLook, front: Boolean, wide: Dp, tall: Dp, across: Dp, middle: Dp, corner: Dp = 0.dp, away: () -> Float, art: @Composable () -> Unit) {
+internal fun BoxScope.RecordCover(track: Track, look: RecordLook, front: Boolean, wide: Dp, tall: Dp, across: Dp, middle: Dp, corner: Dp = 0.dp, shown: Boolean = true, away: () -> Float, art: @Composable () -> Unit) {
     val ui = LocalUi.current
     val now by ui.now.collectAsState()
     val haptics = LocalHapticFeedback.current
@@ -114,7 +113,7 @@ internal fun BoxScope.RecordCover(track: Track, look: RecordLook, front: Boolean
     // The player can be closed while a flick still carries on; the song goes to where it had got.
     DisposableEffect(hand) { onDispose { hand.finish() } }
 
-    val seen = on && whole && Tide.motion && ui.playerOpen && ui.panel == PlayerPanel.Art
+    val seen = on && whole && Tide.motion && ui.playerOpen && shown
     val playing = front && now.playing && !now.buffering
     LaunchedEffect(spin, seen, playing, hand.held) {
         if (!seen || hand.held) { spin.speed = 0f; return@LaunchedEffect }
@@ -174,15 +173,17 @@ private fun Vinyl(track: Track, look: RecordLook, spin: Spin, rolled: () -> Floa
     val position = rememberPosition(1000)
     val disc = remember { Path() }
     val wave = remember { Path() }
-    Spacer(modifier.graphicsLayer {
-        val round = look.round
-        alpha = (round * 1.6f - .6f).coerceIn(0f, 1f)
-        scaleX = lerp(.72f, 1f, round); scaleY = scaleX
+    fun there() = (look.round * 1.6f - .6f).coerceIn(0f, 1f)
+    Spacer(modifier.drawBehind {
+        // It lies on the page, lit from above. Not in the layer, which would cut it off while it fades in.
+        val r = size.width / 2 * lerp(.72f, 1f, look.round)
+        val low = center + Offset(0f, r * .07f)
+        drawCircle(Brush.radialGradient(.80f to Color.Black.copy(alpha = .50f * there()), .90f to Color.Black.copy(alpha = .20f * there()), 1f to Color.Transparent, center = low, radius = r * 1.12f), r * 1.12f, low)
+    }.graphicsLayer {
+        alpha = there()
+        scaleX = lerp(.72f, 1f, look.round); scaleY = scaleX
+        rotationZ = (spin.angle + rolled()) * look.round
     }.drawBehind {
-        val r = size.width / 2
-        // It lies on the page, lit from above.
-        drawCircle(Brush.radialGradient(.80f to Color.Black.copy(alpha = .50f), .90f to Color.Black.copy(alpha = .20f), 1f to Color.Transparent, center = center + Offset(0f, r * .07f), radius = r * 1.12f), r * 1.12f, center + Offset(0f, r * .07f))
-    }.graphicsLayer { rotationZ = (spin.angle + rolled()) * look.round }.drawBehind {
         val r = size.width / 2
         disc.rewind(); disc.addOval(Rect(center, r))
         clipPath(disc) {
@@ -194,11 +195,11 @@ private fun Vinyl(track: Track, look: RecordLook, spin: Spin, rolled: () -> Floa
             val outer = r * .955f; val inner = r * (LABEL + .045f)
             val at = lerp(outer, inner, (position.longValue / now.durationMs.toFloat()).coerceIn(0f, 1f))
             if (outer - at > 1f) drawCircle(c.accent.copy(alpha = .13f), (outer + at) / 2, style = Stroke(outer - at))
-            val swell = (spin.speed / PACE).coerceIn(0f, 1f) * 1.7.dp.toPx()
+            val swell = (spin.speed / PACE).coerceIn(0f, 1f) * 1.5.dp.toPx()
             wave.rewind()
             for (i in 0..WAVE_STEPS) {
                 val turn = i * 2 * PI.toFloat() / WAVE_STEPS
-                val d = at + sin(turn * 22) * swell * (.62f + .38f * sin(turn * 3))
+                val d = at + sin(turn * 30) * swell * (.82f + .18f * sin(turn * 4))
                 val x = center.x + cos(turn) * d; val y = center.y + sin(turn) * d
                 if (i == 0) wave.moveTo(x, y) else wave.lineTo(x, y)
             }
@@ -214,7 +215,8 @@ private const val WAVE_STEPS = 264
 @Composable
 private fun Shine(look: RecordLook, modifier: Modifier) {
     Spacer(modifier.graphicsLayer {
-        alpha = ((look.round - .55f) / .45f).coerceIn(0f, 1f)
+        // The label has to have its size before there is an edge round it.
+        alpha = ((look.round - .86f) / .14f).coerceIn(0f, 1f)
         // Kept as a picture, so that what turns below it doesn't have it drawn again.
         compositingStrategy = CompositingStrategy.Offscreen
     }.drawWithCache {

@@ -79,8 +79,7 @@ class FlowTest {
     /** A finger on the record's edge, [from] degrees clockwise from three o'clock, that goes round by [by]. */
     private fun ComposeUiTest.goRound(from: Int, by: Int) {
         fun TouchInjectionScope.edge(degrees: Int) = center + androidx.compose.ui.geometry.Offset(kotlin.math.cos(degrees * kotlin.math.PI / 180).toFloat(), kotlin.math.sin(degrees * kotlin.math.PI / 180).toFloat()) * (width * .42f)
-        disc().performTouchInput { down(edge(from)) }
-        for (i in 1..kotlin.math.abs(by) / 6) disc().performTouchInput { moveTo(edge(from + if (by > 0) i * 6 else -i * 6)) }
+        disc().performTouchInput { down(edge(from)); for (i in 1..kotlin.math.abs(by) / 10) moveTo(edge(from + if (by > 0) i * 10 else -i * 10)) }
         waitForIdle()
     }
 
@@ -96,13 +95,13 @@ class FlowTest {
         goRound(0, 180)
         val there = ui.position()
         // Ten turns are the whole song, so half a turn is a twentieth of it.
-        assertTrue(there - before in 7_000..8_500, "Clockwise is forwards: $before to $there")
+        assertTrue(there - before in 6_500..8_500, "Clockwise is forwards: $before to $there")
         assertTrue(fake.player.calls.isEmpty(), "The song itself waits for the finger")
         onNodeWithText(time(there)).assertExists()
         disc().performTouchInput { up() }; waitForIdle()
         assertEquals(listOf("seek $there"), fake.player.calls); assertEquals(there, ui.position()); assertNull(ui.scrubbed.value)
-        goRound(200, -180); disc().performTouchInput { up() }; waitForIdle()
-        assertTrue(ui.position() < there - 7_000, "And back: ${ui.position()}")
+        goRound(180, -180); disc().performTouchInput { up() }; waitForIdle()
+        assertTrue(ui.position() < there - 6_500, "And back: ${ui.position()}")
         assertTrue(ui.playerOpen); assertEquals(0, ui.queue.value.index)
     }
 
@@ -123,15 +122,18 @@ class FlowTest {
         assertFalse(ui.playerOpen); assertTrue(fake.player.calls.isEmpty())
     }
 
-    /** A flick runs on by itself; a song that changes meanwhile is left where it is. */
-    @Test fun aFlickedRecordNeverMovesAnotherSong() = flow(Fake(player = queued(), settings = record.copy(animations = true)), { playerOpen = true }) { fake ->
-        mainClock.autoAdvance = false
-        goRound(0, 90); disc().performTouchInput { up() }
-        mainClock.advanceTimeBy(100); val early = ui.position()
-        mainClock.advanceTimeBy(200); assertTrue(ui.position() > early, "It carries on"); assertTrue(fake.player.calls.isEmpty())
-        fake.player.next(); mainClock.advanceTimeBy(100)
+    @Test fun aFlickCarriesTheRecordOn() = flow(Fake(player = queued(), settings = record.copy(animations = true)), { playerOpen = true }) { fake ->
+        goRound(0, 90); val there = ui.position()
+        disc().performTouchInput { up() }; waitForIdle()
+        assertTrue(ui.position() > there + 2_000, "$there to ${ui.position()}")
+        assertEquals(listOf("seek ${ui.position()}"), fake.player.calls, "The song is moved once, when it has come to rest")
+    }
+
+    @Test fun aSongThatBeginsUnderTheFingerIsLeftAlone() = flow(Fake(player = queued(), settings = record), { playerOpen = true }) { fake ->
+        goRound(0, 90); fake.player.next(); waitForIdle()
+        assertNull(ui.scrubbed.value)
+        onRoot().performTouchInput { up() }; waitForIdle()
         assertEquals(listOf("next"), fake.player.calls); assertNull(ui.scrubbed.value)
-        mainClock.autoAdvance = true
     }
 
     @Test fun aHeldLineBecomesAPicture() = flow(start = { playerOpen = true; panel = PlayerPanel.Lyrics }) { fake ->

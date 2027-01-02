@@ -299,8 +299,9 @@ private fun BleedCover(turning: Turning, shown: Boolean, width: Dp, side: Dp, pr
     val pager = rememberCovers(state.queue.size, state.index.coerceAtLeast(0), turning)
     val motion = Tide.motion
     val look = rememberRecordLook(progress)
-    val top = screenInsets().calculateTopPadding() + 12.dp
-    val across = min(width - 28.dp, side - top - 16.dp)
+    // The record lies clear of the buttons in its corners, and of the line being sung under it.
+    val top = screenInsets().calculateTopPadding() + 26.dp
+    val across = min(width - 44.dp, side - top - 16.dp)
     val seen by animateFloatAsState(if (shown) 1f else 0f, if (motion) tween(260) else snap())
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     HorizontalPager(
@@ -345,7 +346,7 @@ private fun BleedCover(turning: Turning, shown: Boolean, width: Dp, side: Dp, pr
                 translationX = past * size.width * .55f * (1f - look.round) * if (rtl) -1 else 1
             }.semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" },
         ) {
-            RecordCover(track, look, page == state.index, width, side, across, top + across / 2, away = { (page - pager.currentPage - pager.currentPageOffsetFraction) * if (rtl) -1 else 1 }) {
+            RecordCover(track, look, page == state.index, width, side, across, top + across / 2, shown = shown, away = { (page - pager.currentPage - pager.currentPageOffsetFraction) * if (rtl) -1 else 1 }) {
                 ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, width * 1.4f)
             }
         }
@@ -401,7 +402,7 @@ private fun CardCover(turning: Turning, progress: () -> Float, root: () -> Layou
                     val card = look.round <= 0f
                     shape = RoundedCornerShape(18.dp); clip = card; shadowElevation = if (card) 28.dp.toPx() else 0f
                 }.semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" }) {
-                    RecordCover(track, look, page == state.index, side, side, side, side / 2, 18.dp, { (page - pager.currentPage - pager.currentPageOffsetFraction) * (width / side) * if (rtl) -1 else 1 }) {
+                    RecordCover(track, look, page == state.index, side, side, side, side / 2, 18.dp, away = { (page - pager.currentPage - pager.currentPageOffsetFraction) * (width / side) * if (rtl) -1 else 1 }) {
                         ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, side)
                     }
                 }
