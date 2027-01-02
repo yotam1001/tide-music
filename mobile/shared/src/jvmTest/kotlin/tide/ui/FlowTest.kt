@@ -75,22 +75,6 @@ class FlowTest {
         assertEquals(PlayerPanel.Art, ui.panel, "From the first line there is nowhere else to go"); assertTrue(ui.playerOpen)
     }
 
-    @Test fun droppedSongsComeBackOnHome() = flow(Fake(listening = dropped(), player = FakePlayer())) { fake ->
-        onNodeWithText("Rediscover").performScrollTo(); waitForIdle()
-        val asked = fake.music.calls.toList()
-        tap("See all"); assertEquals(Route.Rediscover, ui.route)
-        val songs = ui.again!!.second
-        tap("Play all")
-        assertEquals("play ${songs.size} 0 Rediscover null false", fake.player.calls.single())
-        assertEquals(songs.map { it.track.videoId }.toSet(), ui.queue.value.queue.map { it.videoId }.toSet())
-        assertEquals(emptyList(), (fake.music.calls - asked.toSet()).filter { !it.startsWith("rating") }, "It asks YouTube for nothing")
-        // Whom the listener doesn't want to hear is gone at once.
-        val artist = songs[0].track.artists[0]; ui.block(artist, true); waitForIdle()
-        assertTrue(ui.again!!.second.none { artist in it.track.artists }); assertTrue(ui.again!!.second.isNotEmpty())
-    }
-
-    @Test fun homeSaysNothingWhereThereIsTooLittle() = flow(Fake(listening = listened(40))) { onAllNodesWithText("Rediscover").assertCountEquals(0) }
-
     @Test fun aHeldLineBecomesAPicture() = flow(start = { playerOpen = true; panel = PlayerPanel.Lyrics }) { fake ->
         onNodeWithText("All the lights are leaning on the sea").performTouchInput { longClick() }; waitForIdle()
         assertEquals(4..4, ui.lyricDraft?.chosen)
@@ -607,4 +591,20 @@ class FlowTest {
         assertTrue(blue.blue > blue.red && blue.blue > blue.green)
         assertEquals("Good morning", greeting(5)); assertEquals("Good evening", greeting(2))
     }
+
+    @Test fun droppedSongsComeBackOnHome() = flow(Fake(listening = dropped(), player = FakePlayer())) { fake ->
+        onNodeWithText("Rediscover").performScrollTo(); waitForIdle()
+        val asked = fake.music.calls.toList()
+        tap("See all"); assertEquals(Route.Rediscover, ui.route)
+        val songs = ui.again!!.second
+        tap("Play all")
+        assertEquals("play ${songs.size} 0 Rediscover null false", fake.player.calls.single())
+        assertEquals(songs.map { it.track.videoId }.toSet(), ui.queue.value.queue.map { it.videoId }.toSet())
+        assertEquals(emptyList(), (fake.music.calls - asked.toSet()).filter { !it.startsWith("rating") }, "It asks YouTube for nothing")
+        // Whom the listener doesn't want to hear is gone at once.
+        val artist = songs[0].track.artists[0]; ui.block(artist, true); waitForIdle()
+        assertTrue(ui.again!!.second.none { artist in it.track.artists }); assertTrue(ui.again!!.second.isNotEmpty())
+    }
+
+    @Test fun homeSaysNothingWhereThereIsTooLittle() = flow(Fake(listening = listened(40))) { onAllNodesWithText("Rediscover").assertCountEquals(0) }
 }
