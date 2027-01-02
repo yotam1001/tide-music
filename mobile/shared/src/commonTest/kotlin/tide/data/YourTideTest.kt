@@ -27,10 +27,10 @@ class YourTideTest {
 
     @Test fun spansEndToday() {
         val plays = listOf(heard(0), heard(6, "b"), heard(7, "c"), heard(29, "d"), heard(30, "e"), heard(200, "f"), heard(360, "g"))
-        assertEquals(setOf("a", "b"), plays.over(Span.Week).songs.map { it.track.videoId }.toSet())
-        assertEquals(setOf("a", "b", "c", "d"), plays.over(Span.Month).songs.map { it.track.videoId }.toSet())
+        assertEquals(setOf("a", "b"), plays.over(Span.Week).lately.map { it.videoId }.toSet())
+        assertEquals(setOf("a", "b", "c", "d"), plays.over(Span.Month).lately.map { it.videoId }.toSet())
         // January of last year is the thirteenth month back.
-        assertEquals(setOf("a", "b", "c", "d", "e", "f"), plays.over(Span.Year).songs.map { it.track.videoId }.toSet())
+        assertEquals(setOf("a", "b", "c", "d", "e", "f"), plays.over(Span.Year).lately.map { it.videoId }.toSet())
         for (span in Span.entries) plays.over(span).run { assertEquals(span.bars, bars.size); assertEquals(seconds, bars.sumOf { it.seconds }) }
         assertEquals(200, plays.over(Span.Week).bars.last().seconds)
         assertEquals(0, listOf(Heard(now + 3 * DAY, song("a", "x"), 9)).over(Span.Week).plays, "a clock that was wrong once")
@@ -60,7 +60,7 @@ class YourTideTest {
     @Test fun songsRankByPlaysAndArtistsByTime() {
         val plays = listOf(heard(0, "a", 60), heard(1, "a", 60), heard(2, "a", 60), heard(0, "b", 400, "Vera Moss"), heard(1, "b", 400, "Vera Moss"), Heard(now, song("c", "Mira Vale", "Vera Moss"), 30))
         val tide = plays.over(Span.Week)
-        assertEquals(listOf("a" to 3, "b" to 2, "c" to 1), tide.songs.map { it.track.videoId to it.plays })
+        assertEquals(listOf("a" to 3, "b" to 2), tide.songs.map { it.track.videoId to it.plays })
         assertEquals(listOf("Vera Moss" to 800, "Mira Vale" to 210), tide.artists.map { it.artist.name to it.seconds })
         assertEquals("c", tide.artists[1].track.videoId, "the top song has its own picture")
         assertEquals(tide.seconds, tide.artists.sumOf { it.seconds })
@@ -68,16 +68,37 @@ class YourTideTest {
 
     @Test fun placesAreComparedWithTheTimeBefore() {
         val then = listOf(heard(8, "a"), heard(9, "a"), heard(10, "b"), heard(20, "z"))
-        val tide = (then + heard(0, "b") + heard(1, "b") + heard(2, "a") + heard(1, "c", 50, "Vera Moss")).over(Span.Week)
-        assertEquals(listOf("b" to 1, "c" to null, "a" to 0), tide.songs.map { it.track.videoId to it.was })
+        val tide = (then + heard(0, "b") + heard(1, "b") + heard(0, "b") + heard(2, "a") + heard(3, "a") + heard(1, "c", 50, "Vera Moss")).over(Span.Week)
+        assertEquals(listOf("b" to 1, "a" to 0), tide.songs.map { it.track.videoId to it.was })
         assertEquals(listOf(0, null), tide.artists.map { it.was }); assertTrue(tide.compared)
         assertFalse(listOf(heard(0)).over(Span.Week).compared)
     }
 
+    @Test fun nothingIsClaimedForDaysBeforeTheRecord() {
+        val tide = listOf(heard(3, "a"), heard(2, "a"), heard(0, "b", 900)).over(Span.Week)
+        assertTrue(tide.partial); assertEquals(now / DAY - 3, tide.from)
+        assertEquals(listOf(Known.No, Known.No, Known.No, Known.Yes, Known.Yes, Known.Yes, Known.Yes), tide.bars.map { it.known }); assertEquals("not known", barLength(tide.bars[0]))
+        assertNull(tide.best, "the longest day may have been one before"); assertNull(tide.before); assertNull(tide.fresh)
+        assertEquals("12 to 15 January", spanDates(tide, now / DAY)); assertEquals("Tide knows your listening since 12 January.", knownSince(tide, now / DAY))
+        val year = listOf(heard(20), heard(0)).over(Span.Year)
+        assertEquals(listOf(Known.No, Known.Partly, Known.Yes), year.bars.takeLast(3).map { it.known }); assertNull(year.best); assertEquals("26 December to 15 January", spanDates(year, now / DAY))
+        val whole = listOf(heard(7), heard(1)).over(Span.Week); assertFalse(whole.partial); assertNull(knownSince(whole, now / DAY)); assertNotNull(whole.best)
+    }
+
+    @Test fun aSongHeardOnceLeadsNothing() {
+        val tide = listOf(heard(9), heard(0, "a"), heard(1, "b"), heard(2, "c", by = "Vera Moss")).over(Span.Week)
+        assertFalse(tide.counted); assertEquals(listOf("a", "b", "c"), tide.lately.map { it.videoId }); assertEquals(listOf("Mira Vale" to 2, "Vera Moss" to 1), tide.artists.map { it.artist.name to it.songs })
+    }
+
+    @Test fun newArtistsNeedAMonthOfKnowing() {
+        val plays = listOf(heard(40), heard(1), heard(0, "n", by = "Ada Lisle"))
+        assertEquals(listOf("Ada Lisle"), plays.over(Span.Week).fresh?.map { it.artist.name }); assertNull(plays.drop(1).over(Span.Week).fresh)
+    }
+
     @Test fun theBestTimeIsNamed() {
-        val evening = listOf(heard(4, seconds = 900, hours = 9), heard(0, seconds = 200))
+        val evening = listOf(heard(4, seconds = 900, hours = 9), heard(0, seconds = 200), heard(360))
         assertEquals("on Monday evening", bestTime(evening.over(Span.Week))); assertEquals("on 11 January", bestTime(evening.over(Span.Month))); assertEquals("in January", bestTime(evening.over(Span.Year)))
-        assertEquals("today", bestTime(listOf(heard(0)).over(Span.Week))); assertNull(bestTime(emptyList<Heard>().over(Span.Week)))
+        assertEquals("today", bestTime(listOf(heard(0), heard(9)).over(Span.Week))); assertNull(bestTime(emptyList<Heard>().over(Span.Week)))
     }
 
     @Test fun theTopSongsCoverIsNotShownTwice() {
@@ -108,10 +129,10 @@ class YourTideTest {
 
     @Test fun numbersAndDatesBecomeWords() {
         val tide = listOf(heard(0, seconds = 3_900), heard(8), heard(20)).over(Span.Week)
-        assertEquals("9 to 15 January", spanDates(tide)); assertEquals("Friday 15 January", barName(Span.Week, tide.bars.last()))
-        assertEquals("17 December to 15 January", spanDates(listOf(heard(0)).over(Span.Month)))
-        val year = listOf(heard(0)).over(Span.Year)
-        assertEquals("February 2026 to January 2027", spanDates(year)); assertEquals("February 2026", barName(Span.Year, year.bars.first()))
+        assertEquals("9 to 15 January", spanDates(tide, now / DAY)); assertEquals("Friday 15 January", barName(Span.Week, tide.bars.last()))
+        assertEquals("17 December to 15 January", spanDates(listOf(heard(0), heard(40)).over(Span.Month), now / DAY))
+        val year = listOf(heard(0), heard(365)).over(Span.Year)
+        assertEquals("February 2026 to January 2027", spanDates(year, now / DAY)); assertEquals("February 2026", barName(Span.Year, year.bars.first()))
         assertEquals("1 hr 5 min", heardLength(3_900)); assertEquals("1 hour 5 minutes", spokenLength(3_900))
         assertEquals(listOf("7", "365", "1,727", "1,000,000"), listOf(7, 365, 1_727, 1_000_000).map(::grouped))
         assertEquals("1 min", heardLength(4)); assertEquals("0 minutes", spokenLength(0)); assertEquals("123 hr", heardLength(123 * 3600 + 900))

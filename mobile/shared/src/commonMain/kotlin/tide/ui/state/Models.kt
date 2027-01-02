@@ -2,6 +2,7 @@ package tide.ui.state
 
 import tide.player.Download
 import tide.data.SavedHome
+import tide.data.SavedPlaylist
 import tide.data.parseLink
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -15,7 +16,7 @@ import tide.model.*
 
 @Stable
 class HomeModel(private val ui: TideUi) {
-    val shelves = Pager(ui.scope) { ui.music.home(it) }
+    val shelves = Pager(ui.scope, same = { it.title }) { ui.music.home(it) }
     val explore = Loader(ui.scope) { ui.music.explore() }
     var mood by mutableStateOf<MoodCategory?>(null); private set
 
@@ -33,8 +34,10 @@ class HomeModel(private val ui: TideUi) {
         keeping = ui.scope.launch {
             store.home(who)?.let { old -> shelves.show(old.shelves); old.explore?.let(explore::show); ui.library.playlists.show(old.playlists) }
             // A moment after the real page, so that its covers and the playlists are there too; without a connection that can take long.
-            do delay(4_000) while (!shelves.started || shelves.stale)
-            store.keepHome(who, SavedHome(shelves.items.take(10), explore.value, ui.library.playlists.items.take(12)))
+            var looks = 0
+            // All of it, or the next start would again run into the end of a short page.
+            do delay(4_000) while (!shelves.started || shelves.stale || (shelves.loading || shelves.canLoadMore) && looks++ < 8)
+            store.keepHome(who, SavedHome(shelves.items.dropLast(shelves.kept).take(24), explore.value, ui.library.playlists.items.take(12)))
         }
     }
     fun refresh(): Job = ui.scope.launch { explore.reload(); ui.library.playlists.takeIf { ui.graph.session.account.value != null }?.reload(); shelves.reload().join() }
@@ -166,7 +169,7 @@ enum class SortBy(val label: String) { Own("Playlist order"), Title("Title"), Ar
 
 @Stable
 class PlaylistModel(private val ui: TideUi, val card: Card) {
-    val page = Loader(ui.scope) { ui.music.playlist(card.id).also { tracks.start(it.tracks) } }
+    val page: Loader<PlaylistPage> = ui.kept("playlist", card.id, SavedPlaylist.serializer(), { old -> old.page.also { tracks.show(it.tracks.items) } }, ::SavedPlaylist) { ui.music.playlist(card.id).also { tracks.start(it.tracks) } }
     val tracks = Pager(ui.scope) { from -> if (from == null) Page(emptyList<Track>()) else ui.music.playlistMore(from) }
     var find by mutableStateOf<String?>(null)
     var sort by mutableStateOf(SortBy.Own); private set
@@ -198,14 +201,18 @@ class PlaylistModel(private val ui: TideUi, val card: Card) {
     /** Starts at once with what is loaded, then adds the rest of a long list behind it. */
     suspend fun play(list: List<Track>? = null, index: Int = 0, shuffle: Boolean = false) {
         val mine = ++plays
-        if (page.value == null) page.reload().join()
-        page.error?.let { throw it }
+        // Last time's songs start at once; the list as it is today adds the rest.
+        page.peek()
+        if (page.value == null) page.reload().join() else page.ensure()
+        if (page.value == null) page.error?.let { throw it }
         val first = list ?: tracks.items
+        val old = tracks.stale
         if (first.isEmpty()) { ui.say("This playlist is empty"); return }
         ui.play(first, index, title, card.id, shuffle)
         if (list != null && list.size != tracks.items.size) return
-        val loaded = first.size
-        val rest = tracks.all().drop(loaded)
+        val known = first.mapTo(HashSet()) { it.videoId }
+        if (old) page.settle()
+        val rest = if (old) tracks.all().filter { it.videoId !in known } else tracks.all().drop(first.size)
         if (mine == plays && rest.isNotEmpty() && ui.player.state.value.contextPlaylistId == card.id) ui.player.extend(rest)
     }
 

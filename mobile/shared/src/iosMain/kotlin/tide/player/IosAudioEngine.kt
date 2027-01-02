@@ -2,6 +2,8 @@ package tide.player
 
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.readValue
+import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -35,6 +37,7 @@ import platform.AVFoundation.AVAudioTimePitchAlgorithmTimeDomain
 import platform.AVFoundation.AVPlayerActionAtItemEndAdvance
 import platform.AVFoundation.AVPlayerActionAtItemEndPause
 import platform.AVFoundation.AVPlayerItem
+import platform.AVFoundation.CMTimeRangeValue
 import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
 import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeErrorKey
 import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeNotification
@@ -48,7 +51,10 @@ import platform.AVFoundation.audioTimePitchAlgorithm
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
 import platform.AVFoundation.forwardPlaybackEndTime
+import platform.AVFoundation.loadedTimeRanges
 import platform.AVFoundation.pause
+import platform.AVFoundation.playImmediatelyAtRate
+import platform.AVFoundation.preferredForwardBufferDuration
 import platform.AVFoundation.rate
 import platform.AVFoundation.seekToTime
 import platform.AVFoundation.timeControlStatus
@@ -63,6 +69,7 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
+import platform.Foundation.NSValue
 import platform.Foundation.timeIntervalSince1970
 import tide.data.MusicError
 import tide.model.Track
@@ -92,21 +99,28 @@ class IosAudioEngine(
     private val network: NetworkWatch,
     private val localAudio: (videoId: String) -> LocalAudio? = { null },
 ) : AudioEngine {
-    private class Source(val url: NSURL, val headers: Map<String, String>, val gainDb: Float?, val expiresAt: Long, val lengthMs: Long? = null)
+    private class Source(val url: NSURL, val headers: Map<String, String>, val gainDb: Float?, val expiresAt: Long, val lengthMs: Long? = null, val playlist: String? = null)
 
     private class Song(val track: Track) {
         var source: Source? = null
         var resolving: Job? = null
         var player: AVQueuePlayer? = null
         var item: AVPlayerItem? = null
+        /** The item's asset does not keep it. */
+        var playlist: PlaylistInMemory? = null
         val observers = mutableListOf<Any>()
         /** Where to continue once the item can seek. Shown as the position until then. */
         var seekTarget: Long? = null
         var seeking = false
+        var missedSeeks = 0
         /** The one fresh address was used; earned back by playing on past [trustedAt]. */
         var refreshed = false
         var trustedAt = Long.MAX_VALUE
         var ended = false
+        /** Told to start on what had arrived. Once for each start, so that a stall still waits for more. */
+        var hurried = false
+        /** Failed while it was made ready early. It is tried again when it is nearly due. */
+        var later = false
 
         val ready get() = item?.status == AVPlayerItemStatusReadyToPlay
         val positionMs get() = seekTarget ?: item?.currentTime()?.ms() ?: 0
@@ -122,6 +136,15 @@ class IosAudioEngine(
             if (durationMs < told) item.forwardPlaybackEndTime = CMTimeMake(durationMs, 1000)
         }
         val remainingMs get() = durationMs - positionMs
+        /** How much sound has arrived past the position. */
+        val aheadMs: Long get() {
+            val item = item ?: return 0
+            val at = item.currentTime().ms() ?: return 0
+            return item.loadedTimeRanges.maxOfOrNull { range ->
+                val (from, length) = (range as NSValue).CMTimeRangeValue.useContents { CMTimeGetSeconds(start.readValue()) * 1000 to CMTimeGetSeconds(duration.readValue()) * 1000 }
+                if (at + 100 >= from) (from + length - at).toLong() else 0
+            } ?: 0
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -133,6 +156,8 @@ class IosAudioEngine(
     private var settings = AudioSettings()
     private var current: Song? = null
     private var next: Song? = null
+    /** After opening the app: the song play would continue with, silent until then. */
+    private var waiting: Song? = null
     /** The song a crossfade is leaving. */
     private var leaving: Song? = null
     private var fadeMs = 0L
@@ -177,9 +202,18 @@ class IosAudioEngine(
     // Transport
 
     override fun load(track: Track, startAtMs: Long, play: Boolean) = onMain {
-        early?.takeIf { it.first != track.videoId }?.second?.cancel()
-        val prepared = next?.takeIf { it.track.videoId == track.videoId }?.source
+        val same = (next ?: waiting)?.takeIf { it.track.videoId == track.videoId }
         endFade()
+        val usable = same?.item != null && same.item?.status != AVPlayerItemStatusFailed && same.source?.expired == false
+        // One that is still being looked up goes on from there.
+        if (same != null && (usable || same.item == null && same.resolving?.isActive == true)) {
+            resumeAfterInterruption = false
+            wanted = play && activateSession()
+            if (abs(same.positionMs - startAtMs) > 300) { same.seekTarget = startAtMs; same.seeking = false }
+            return@onMain change(same)
+        }
+        val prepared = same?.source
+        clearWaiting()
         clearNext()
         current?.let(::release)
         resumeAfterInterruption = false
@@ -199,15 +233,17 @@ class IosAudioEngine(
         keepTicking()
     }
 
-    /** The song being looked up early. YouTube is asked one thing at a time, so it must not stand in the way of another. */
-    private var early: Pair<String, Job>? = null
-
-    override fun soon(track: Track) = onMain {
-        early?.second?.cancel()
-        if (localAudio(track.videoId) != null) return@onMain
-        val quality = if (network.state.value.cellular) settings.cellularQuality else settings.quality
-        // The resolver keeps the address. A failure explains itself when the song is played.
-        early = track.videoId to scope.launch { try { resolver.resolve(track.videoId, quality, setOf("audio/mp4")) } catch (e: CancellationException) { throw e } catch (_: Exception) { } }
+    override fun soon(track: Track, atMs: Long) = onMain {
+        if (current != null || waiting?.track?.videoId == track.videoId) return@onMain
+        clearWaiting()
+        // A failure explains itself when the song is played.
+        val song = Song(track).apply { if (atMs > 0) seekTarget = atMs }
+        waiting = song
+        open(song)
+        scope.launch {
+            // What comes after the place it was left at has to be fetched, not the beginning.
+            while (song === waiting && song.seekTarget != null && !song.seeking) { if (song.ready) seek(song) else delay(100) }
+        }
     }
 
     override fun play() = onMain {
@@ -249,6 +285,7 @@ class IosAudioEngine(
         resumeAfterInterruption = false
         endFade()
         clearNext()
+        clearWaiting()
         current?.let(::release)
         current = null
         ticker?.cancel()
@@ -308,7 +345,7 @@ class IosAudioEngine(
         launchKept({ song.resolving = it }) {
             try {
                 if (fresh || song.source == null || song.source?.expired == true) song.source = resolve(song, fresh)
-                if (song === current) attach(song, AVQueuePlayer())
+                if (song === current) attach(song, AVQueuePlayer()) else if (song === waiting) attach(song, AVQueuePlayer(), early = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -329,16 +366,20 @@ class IosAudioEngine(
         val quality = if (network.state.value.cellular) settings.cellularQuality else settings.quality
         val info = resolver.resolve(id, quality, setOf("audio/mp4"), fresh)
         val url = NSURL.URLWithString(info.url) ?: throw MusicError.Unexpected("Unusable stream address")
-        return Source(url, info.headers, info.loudnessGainDb, info.expiresAtEpochMs, info.durationMs)
+        // Without a playlist the file is played as it is, only later. That also answers a refused address.
+        val playlist = fileHead(url, info.headers)?.let { songPlaylist(it, info.url) }
+        return Source(url, info.headers, info.loudnessGainDb, info.expiresAtEpochMs, info.durationMs, playlist)
     }
 
-    /** Puts the song's source in [player], after whatever it already plays. */
-    private fun attach(song: Song, player: AVQueuePlayer) {
+    /** Puts the song's source in [player], after whatever it already plays. [early] fetches only its beginning. */
+    private fun attach(song: Song, player: AVQueuePlayer, early: Boolean = false) {
         val source = song.source ?: return
         // Not in Apple's headers, but the only way to send more than cookies and a user agent.
         val options = source.headers.takeIf { it.isNotEmpty() }?.let { mapOf<Any?, Any?>("AVURLAssetHTTPHeaderFieldsKey" to it) }
-        val item = AVPlayerItem(asset = AVURLAsset(uRL = source.url, options = options))
+        song.playlist = source.playlist?.let(::PlaylistInMemory)
+        val item = AVPlayerItem(asset = song.playlist?.asset(options) ?: AVURLAsset(uRL = source.url, options = options))
         item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
+        item.preferredForwardBufferDuration = if (early) EARLY_SECONDS else AHEAD_SECONDS
         observe(AVPlayerItemDidPlayToEndTimeNotification, item, song.observers) { onEnd(song) }
         observe(AVPlayerItemFailedToPlayToEndTimeNotification, item, song.observers) { note ->
             val error = note.userInfo?.get(AVPlayerItemFailedToPlayToEndTimeErrorKey) as? NSError
@@ -367,8 +408,11 @@ class IosAudioEngine(
             player?.removeAllItems()
         }
         song.item = null
+        song.playlist = null
         song.player = null
         song.seeking = false
+        song.missedSeeks = 0
+        song.hurried = false
     }
 
     private fun release(song: Song) {
@@ -381,6 +425,11 @@ class IosAudioEngine(
     private fun clearNext() {
         next?.let(::release)
         next = null
+    }
+
+    private fun clearWaiting() {
+        waiting?.let(::release)
+        waiting = null
     }
 
     private fun reopen(song: Song, fresh: Boolean = false) {
@@ -411,6 +460,7 @@ class IosAudioEngine(
     private fun giveUp(song: Song, error: Throwable) {
         // Not worth a message yet: when its turn comes, the controller loads it normally.
         if (song === next) return clearNext()
+        if (song === waiting) return clearWaiting()
         if (song !== current) return
         song.seekTarget = song.positionMs
         val wasWanted = wanted
@@ -442,22 +492,29 @@ class IosAudioEngine(
 
     /** Makes the prepared song current; [fadeOver] keeps the old one audible that long. */
     private fun advance(fadeOver: Long = 0) {
-        val old = current ?: return
         val new = next ?: return
+        change(new, fadeOver)
+        emit(EngineEvent.AdvancedToNext(new.track.videoId))
+    }
+
+    /** [new] is already in a player; whatever else was ready is let go. */
+    private fun change(new: Song, fadeOver: Long = 0) {
+        val old = current
         current = new
-        next = null
+        if (next === new) next = null else clearNext()
+        if (waiting === new) waiting = null else clearWaiting()
         if (fadeOver > 0) {
             leaving = old
             fadeMs = fadeOver
         } else {
-            release(old)
+            old?.let(::release)
         }
         new.player?.actionAtItemEnd = AVPlayerActionAtItemEndPause
+        new.item?.preferredForwardBufferDuration = AHEAD_SECONDS
         applyVolume()
         applyRate()
         nowPlaying.show(new.track)
         publish()
-        emit(EngineEvent.AdvancedToNext(new.track.videoId))
     }
 
     private fun endFade() {
@@ -494,7 +551,8 @@ class IosAudioEngine(
         if (leaving != null || crossfade > 0 && song.remainingMs < crossfade + 2 * REST_MS + 500) return 40
         val steady = song.ready && song.seekTarget == null && song.player?.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
             next?.resolving?.isActive != true
-        return if (steady) REST_MS else 200
+        // Sound may start as soon as a little of it is there.
+        return if (steady) REST_MS else if (waitingSince != 0L && nowMs() - waitingSince < 10_000) 50 else 200
     }
 
     /** Returns false once nothing can change without another call. */
@@ -513,6 +571,7 @@ class IosAudioEngine(
         }
         watchForStall(song)
         if (current !== song) return true
+        hurry(song)
         if (leaving != null) {
             if (song.positionMs >= fadeMs) endFade() else applyVolume()
         }
@@ -525,20 +584,36 @@ class IosAudioEngine(
     private fun prepareNext(song: Song) {
         val following = next ?: return
         val crossfade = (settings.crossfadeSeconds * 1000L).coerceAtMost(song.durationMs / 2)
+        val due = song.remainingMs < PREPARE_MS + crossfade
         if (following.item?.status == AVPlayerItemStatusFailed) {
-            return retry(following, following.item?.error.toMusicError("Playback failed"))
+            if (due) return retry(following, following.item?.error.toMusicError("Playback failed"))
+            detach(following)
+            following.later = true
         }
         if (following.resolving?.isActive == true) return
         if (following.source == null) return open(following)
-        if (following.item == null && song.remainingMs < PREPARE_MS + crossfade) {
-            // A queue player skips to the next item when one fails, so it joins only near the end.
+        // A queue player skips to the next item when one fails, so it joins that one only near the end. Until then
+        // the beginning waits in a player of its own, for whoever presses Next.
+        val shared = song.player.takeIf { crossfade == 0L && due }
+        if (shared != null && following.item != null && following.player !== shared) detach(following)
+        if (following.item == null && (due || !following.later && song.settled)) {
             if (following.source?.expired == true) return open(following, fresh = true)
-            val shared = song.player.takeIf { crossfade == 0L }
-            attach(following, shared ?: AVQueuePlayer())
+            attach(following, shared ?: AVQueuePlayer(), early = shared == null)
         }
         if (crossfade > 0 && leaving == null && following.ready && song.seekTarget == null &&
             song.durationMs > 0 && song.remainingMs <= crossfade
         ) advance(fadeOver = song.remainingMs.coerceAtLeast(1))
+    }
+
+    /** The song has what it needs for a while, so fetching something else can't make it stall. */
+    private val Song.settled get() = seekTarget == null && (aheadMs >= 30_000 || positionMs + aheadMs >= durationMs - 500)
+
+    /** AVPlayer likes to gather several seconds before it starts. Half a second is enough to begin with. */
+    private fun hurry(song: Song) {
+        if (song.hurried || !wanted || !song.ready || song.seekTarget != null || song.ended) return
+        val player = song.player ?: return
+        if (player.timeControlStatus == AVPlayerTimeControlStatusPlaying) song.hurried = true
+        else if (song.aheadMs >= START_MS) { song.hurried = true; player.playImmediatelyAtRate(settings.speed.coerceIn(0.5f, 2f)) }
     }
 
     private fun watchForStall(song: Song) {
@@ -588,12 +663,17 @@ class IosAudioEngine(
         val item = song.item ?: return
         val target = song.seekTarget ?: return
         song.seeking = true
+        song.hurried = false
         val zero = CMTimeMake(0, 1)
-        item.seekToTime(CMTimeMake(target, 1000), toleranceBefore = zero, toleranceAfter = zero) { _ ->
+        item.seekToTime(CMTimeMake(target, 1000), toleranceBefore = zero, toleranceAfter = zero) { done ->
             onMain {
                 if (song.item !== item) return@onMain
                 // Dragging sends many; an older one finishing must not cancel the latest.
                 if (song.seekTarget == target) {
+                    // The place could not be fetched. The song is about to fail and has to go on from there, so it is
+                    // kept for a moment; the next tick asks again.
+                    if (!done && song.missedSeeks++ < 5) { song.seeking = false; return@onMain }
+                    song.missedSeeks = 0
                     song.seekTarget = null
                     song.seeking = false
                     if (song === current) { applyRate(); publish() }
@@ -676,6 +756,12 @@ class IosAudioEngine(
         /** How long before the end the next song starts loading. */
         const val PREPARE_MS = 45_000L
         const val STALL_MS = 30_000L
+        /** How much of a song that may be played soon is fetched. */
+        const val EARLY_SECONDS = 10.0
+        /** And of the song that plays. Left to itself AVPlayer stops at about forty seconds, too little for a tunnel. */
+        const val AHEAD_SECONDS = 180.0
+        /** This much sound is enough to start on. */
+        const val START_MS = 500L
         /** Between two looks at a song that simply plays. */
         const val REST_MS = 1_000L
         /** AVAudioSessionInterruptionReasonRouteDisconnected, newer than the oldest iOS Tide runs on. */

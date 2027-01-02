@@ -64,14 +64,14 @@ fun LibraryScreen() {
             val tile = (maxWidth - edges.side * 2 - 14.dp * (columns - 1)) / columns
             val padding = PaddingValues(top = 8.dp, bottom = edges.bottom + 24.dp)
             when {
-                section == LibrarySection.Downloads -> LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding) { downloads(ui, downloads, current, now.playing) }
+                section == LibrarySection.Downloads -> LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding, cacheWindow = Ready) { downloads(ui, downloads, current, now.playing) }
                 account == null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                     // Counted on the phone, so it is there without an account.
                     item { TideCard() }
                     item { SignInNotice("Your library lives in your account", "Sign in to see your playlists, songs, albums and artists here. Downloads work without an account.") }
                 }
                 else -> Refreshable({ library.refresh() }) {
-                    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding) {
+                    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding, cacheWindow = Ready) {
                         when (section) {
                             LibrarySection.Playlists -> {
                                 val start: @Composable ColumnScope.() -> Unit = { MainButton("New playlist", icon = Icons.Plus) { ui.sheet = Sheet.NewPlaylist() } }

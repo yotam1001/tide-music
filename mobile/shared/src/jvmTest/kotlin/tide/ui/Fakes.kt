@@ -75,6 +75,24 @@ object Tunes {
     fun track(i: Int) = all[i].let { (title, who, art) -> Track("t$i", title, people[who].name, listOf(people[who]), artworkUrl = "art://$art") }
 }
 
+/** Two hundred different songs, as many as YouTube Music's history holds, by sixty-odd artists, some with many songs. */
+object Many {
+    private val one = listOf("Slow", "Paper", "Second", "Northern", "Small", "Glass", "Amber", "Quiet", "Hollow", "Early", "Salt", "Distant", "Open", "Winter")
+    private val two = listOf("Harbour", "Lanterns", "Floor", "Signal", "Hours", "House", "Room", "Sun", "Coast", "Train", "Static", "Thunder", "Window", "Garden", "Letters")
+    private val more = listOf("Ida Fenn", "The Low Tides", "Marlow", "Juno Park", "Osk", "Pale Harbour", "Lena Roe", "Sunday Engine", "Teo Lark", "Winter Radio", "אור ים", "Cass & Co", "Hana Birk", "Old Ferry", "Nils Amber", "Mother Night Choir", "Velvet Atlas")
+    private val arts = listOf(204, 4, 201, 0, 202, 6, 203, 11, 200, 1, 3, 7, 15, 2, 8, 13)
+    fun track(i: Int): Track {
+        // The first few come back again and again.
+        val who = if (i % 9 == 0) 4 else if (i % 7 == 1) 1 else if (i % 11 == 2) 8 else if (i % 13 == 3) 0 else 9 + i * 5 % 52
+        val name = if (who < 9) Tunes.people[who] else ArtistRef("UC${20 + who}", more[(who - 9) % more.size] + if (who - 9 >= more.size) " ${(who - 9) / more.size + 1}" else "")
+        return Track("m$i", "${one[i % one.size]} ${two[i * 4 % two.size]}" + if (i % 17 == 5) " (Recorded at the Old Lighthouse, Side Two)" else "", name.name, listOf(name), if (who == 1) "Midnight Geometry" else "Album $who ${i % 5}", if (who == 1) "MPREkj" else "MPRE$who${i % 5}", 150 + i * 37 % 140, "art://${if (who < 9) arts[(who + i % 3) % arts.size] else arts[i % arts.size]}")
+    }
+}
+
+/** What a real account's history looks like: every song once, however often it played, and about a week of it. */
+val RealPast = listOf("Today" to 24, "Yesterday" to 31, "This week" to 120, "Last week" to 25).let { groups -> var at = 0; groups.map { (title, n) -> title to List(n) { Many.track(at++) } } }
+val Recaps = listOf("2026 Recap", "September-November Recap '26", "June-August Recap '26", "2025 Recap").mapIndexed { i, name -> Card(CardKind.Playlist, "RC" + "x".repeat(i), name, "YouTube Music", "art://${i + 2}") }
+
 /** The same listener's YouTube Music history, as it comes: names of days, then of weeks and months. */
 val TunesPast = kotlin.random.Random(3).let { random -> listOf("Today" to 5, "Yesterday" to 11, "This week" to 34, "Last week" to 41, "December 2026" to 90, "November 2026" to 19).map { (title, n) -> title to List(n) { Tunes.track((random.nextFloat() * random.nextFloat() * Tunes.size).toInt()).copy(durationSeconds = 170 + random.nextInt(120)) } } }
 
@@ -108,7 +126,7 @@ fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int
 }
 
 /** [timed] is how closely the lyrics are timed: by word, by line or not at all. */
-class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word", val past: List<Pair<String, List<Track>>>? = null) : MusicService {
+class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word", val past: List<Pair<String, List<Track>>>? = null, val recaps: List<Card> = emptyList()) : MusicService {
     val calls = mutableListOf<String>()
     private suspend fun <T> answer(call: String, value: () -> T): T { calls += call; if (hang) CompletableDeferred<Unit>().await(); fail?.let { throw it }; return value() }
     private fun cards(kind: CardKind, n: Int, from: Int = 0) = (from until from + n).map { Songs.card(kind, it) }
@@ -119,7 +137,7 @@ class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val heb
                 Shelf("Listen again", listOf(Songs.card(CardKind.Album, 0), Songs.card(CardKind.Artist, 4), Songs.card(CardKind.Playlist, 0), Songs.card(CardKind.Album, 2), Songs.card(CardKind.Artist, 5), Songs.supermix)),
                 Shelf("Quick picks", if (hebrew) (0..8).map { i -> Songs.hebrew(i).let { Card(CardKind.Song, it.videoId, it.title, it.artist, it.artworkUrl, it.artists) } } else cards(CardKind.Song, 12, 3)),
                 Shelf("Albums for you", cards(CardKind.Album, 6)), Shelf("Artists you might like", cards(CardKind.Artist, 6)),
-            ), "more",
+            ) + if (recaps.isEmpty()) emptyList() else listOf(Shelf("Recaps", recaps)), "more",
         )
     }
     override suspend fun explore() = answer("explore") {
@@ -138,6 +156,7 @@ class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val heb
     override suspend fun searchMore(continuation: String) = answer("searchMore") { Page<Shelf>(emptyList()) }
     override suspend fun album(id: String) = answer("album $id") { val n = id.removePrefix("MPRE").toIntOrNull() ?: 0; val c = Songs.card(CardKind.Album, n); AlbumPage(c, "2026", (0..10).map { Songs.track(it * 8 + n % 8).copy(album = c.title, artist = c.artists[0].name, artists = c.artists, artworkUrl = c.artworkUrl) }, false, "OLAK$n") }
     override suspend fun playlist(id: String) = answer("playlist $id") {
+        recaps.firstOrNull { it.id == id }?.let { card -> PlaylistPage(card, "", false, null, Page(List(if ("Recap" in card.title && '-' in card.title) 30 else 100) { i -> if (i < Tunes.size) Tunes.track((i * 7 + 4 + card.id.length) % Tunes.size) else Many.track(i * 3) })) } ?:
         if (empty) PlaylistPage(Songs.playlists[0].copy(id = id), "", true, null, Page(emptyList())) else
         PlaylistPage(if (id == LIKED_ID) Card(CardKind.Playlist, LIKED_ID, "Liked Music", "", "art://1") else Songs.playlists.firstOrNull { it.id == id } ?: Songs.supermix, if (id == "PL0") "For grey mornings with too many tabs open." else "", id.startsWith("PL"), null, Page((0..13).map { if (it == 2 || it == 5) Songs.hebrew(it) else Songs.track(it) }))
     }

@@ -45,7 +45,8 @@ class OlderPlaysTest {
         assertEquals(got.sortedBy { it.at }, got); assertEquals(got.size, got.map { it.at }.toSet().size)
         assertEquals(5, got.filter { it.track.videoId in "cdefg" }.map { localDay(it.at, utc) }.toSet().size)
         // What the week has named already is no longer the month's.
-        assertEquals(Date(2027, 1, 1) to Date(2027, 1, 8), got.first { it.track.videoId == "h" }.days!!.let { dateOf(it.first) to dateOf(it.last) })
+        // And the last group only goes back as far as its two songs would, at a song a day.
+        assertEquals(Date(2027, 1, 7) to Date(2027, 1, 8), got.first { it.track.videoId == "h" }.days!!.let { dateOf(it.first) to dateOf(it.last) })
         for (play in got) assertTrue(localDay(play.at, utc) in play.days!!)
         assertEquals(listOf(200, 300), olderPlays(listOf("Today" to listOf(song("a", 300), song("b", null))), emptyList(), now, utc).map { it.seconds }.sorted())
     }
@@ -61,20 +62,32 @@ class OlderPlaysTest {
     @Test fun noDayIsNamedThatIsNotKnown() {
         val week = olderPlays(listOf("This week" to List(20) { song("s$it") }), emptyList(), now, utc)
         val tide = yourTide(week, Span.Week, now, utc)
-        assertEquals(4_000, tide.seconds); assertEquals(listOf(800, 800, 800, 800, 800, 0, 0), tide.bars.map { it.seconds }); assertTrue(tide.bars[0].vague); assertFalse(tide.bars[5].vague)
+        assertEquals(4_000, tide.seconds); assertEquals(listOf(800, 800, 800, 800, 800, 0, 0), tide.bars.map { it.seconds }); assertEquals(Known.About, tide.bars[0].known); assertEquals(Known.Yes, tide.bars[5].known)
         assertNull(tide.best); assertNull(bestTime(tide)); assertNull(tide.peak); assertNull(tide.before); assertTrue(tide.older); assertEquals("about 13 min", barLength(tide.bars[0]))
+        assertEquals("Earlier this week", stretchName(tide.bars[0].group!!, today)); assertFalse(tide.counted); assertEquals(20, tide.artists.single().songs)
         // One long evening that Tide heard is the busiest day only when nothing vague could beat it.
         val evening = { seconds: Int -> Heard(now - 3 * DAY + 9 * HOUR, song("own"), seconds) }
         assertNull(yourTide(week + evening(3_000), Span.Week, now, utc).best)
         assertEquals("on Tuesday evening", bestTime(yourTide(week + evening(5_000), Span.Week, now, utc)))
         // A month is one bar of a year, so there it is known.
         val year = yourTide(olderPlays(listOf("December 2026" to songs("a", "b"), "November 2026" to songs("c")), emptyList(), now, utc), Span.Year, now, utc)
-        assertEquals("in December", bestTime(year)); assertEquals(600, year.seconds); assertTrue(year.bars.none { it.vague })
+        assertNull(bestTime(year), "months before the record may have been fuller"); assertEquals(600, year.seconds); assertTrue(year.bars.none { it.known == Known.About })
+    }
+
+    @Test fun twoHundredSongsOverEightDaysClaimNoMoreThanThat() {
+        fun some(n: Int, from: Int) = List(n) { song("s${from + it}").copy(album = "Album ${it % 40}", albumId = "MPRE${it % 40}") }
+        val plays = olderPlays(listOf("Today" to some(24, 0), "Yesterday" to some(31, 24), "This week" to some(120, 55), "Last week" to some(25, 175)), emptyList(), now, utc)
+        assertEquals(200, plays.size); assertEquals(today - 7, plays.minOf { it.days!!.first }, "a day's worth of last week, and not all of it")
+        for (span in listOf(Span.Month, Span.Year)) yourTide(plays, span, now, utc).run {
+            assertTrue(partial); assertEquals(today - 7, from); assertNull(best); assertNull(peak); assertFalse(counted); assertEquals(200, lately.size); assertTrue(albums.first().songs >= 3)
+            assertTrue(bars.filter { it.known == Known.No }.size >= bars.size - 8 || span == Span.Year)
+        }
+        assertEquals("Tide knows your listening since 8 January.", knownSince(yourTide(plays, Span.Month, now, utc), today))
     }
 
     @Test fun aDayWithoutHoursHasNoEvening() {
         val tide = yourTide(olderPlays(listOf("Yesterday" to songs("a", "b", "a")), emptyList(), now, utc), Span.Week, now, utc)
-        assertEquals("on Thursday", bestTime(tide)); assertEquals("a", tide.songs.first().track.videoId); assertTrue(tide.hours.all { it == 0 })
+        assertNull(bestTime(tide)); assertFalse(tide.counted, "listed twice is still not counted"); assertTrue(tide.hours.all { it == 0 })
     }
 
     @Test fun theStoreFillsOnceAndRemembersADeletion() = runTest {
@@ -84,7 +97,7 @@ class OlderPlaysTest {
         assertEquals(Filling.Open, store().filling("7"))
         store().keep("7", Heard(now - HOUR, song("a"), 120))
         store().fill("7", history, now, utc)
-        assertEquals(Filling.Done, store().filling("7")); assertEquals(Filling.Open, store().filling("8"))
+        assertEquals(Filling.Filled, store().filling("7")); assertEquals(Filling.Open, store().filling("8"))
         val kept = store().plays("7")
         assertEquals(listOf("a", "b", "c", "d"), kept.map { it.track.videoId }.sorted()); assertNull(kept.single { it.track.videoId == "a" }.days)
         // Filled again when asked: the same plays, not twice as many.

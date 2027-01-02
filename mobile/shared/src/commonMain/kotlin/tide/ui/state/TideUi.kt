@@ -1,5 +1,8 @@
 package tide.ui.state
 
+import tide.data.SavedArtist
+import tide.data.SavedAlbum
+import kotlinx.serialization.KSerializer
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -74,6 +77,8 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     var playerOpen by mutableStateOf(false)
     /** Lyrics being made into a picture, over the page and the player. */
     var lyricDraft by mutableStateOf<LyricDraft?>(null)
+    /** What a picture of "Your tide" would say, while one is being made. */
+    internal var poster by mutableStateOf<tide.ui.card.Poster?>(null)
     /** How the last picture looked, so the next one starts the same way. */
     var cardLook by mutableStateOf(CardLook.Cover)
     var cardShape by mutableStateOf(CardShape.Story)
@@ -90,7 +95,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     }
 
     fun open(route: Route) {
-        sheet = null; lyricDraft = null; playerOpen = false; chosen = null
+        sheet = null; lyricDraft = null; poster = null; playerOpen = false; chosen = null
         if (this.route.key != route.key) stacks.getValue(tab).add(route)
     }
 
@@ -108,12 +113,13 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     /** Takes the chosen songs and ends the choosing. */
     fun withChosen(then: (List<Track>) -> Unit) { val songs = chosen ?: return; chosen = null; then(songs) }
 
-    val canGoBack get() = chosen != null || sheet != null || lyricDraft != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
+    val canGoBack get() = chosen != null || sheet != null || lyricDraft != null || poster != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
 
     fun back(): Boolean {
         when {
             sheet != null -> sheet = null
             lyricDraft != null -> lyricDraft = null
+            poster != null -> poster = null
             chosen != null && !playerOpen -> chosen = null
             playerOpen && panel != PlayerPanel.Art -> panel = PlayerPanel.Art
             playerOpen -> playerOpen = false
@@ -172,9 +178,17 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         while (details.size > 24) details.remove(details.keys.first())
         return kept
     }
-    fun album(id: String) = detail("album $id") { Loader(scope) { music.album(id) } }
+    fun album(id: String) = detail("album $id") { kept("album", id, SavedAlbum.serializer(), { it.page }, ::SavedAlbum) { music.album(id) } }
     fun playlist(card: Card) = detail("playlist ${card.id}") { PlaylistModel(this, card) }
-    fun artist(id: String) = detail("artist $id") { Loader(scope) { music.artist(id) } }
+    fun artist(id: String) = detail("artist $id") { kept("artist", id, SavedArtist.serializer(), { it.page }, ::SavedArtist) { music.artist(id) } }
+
+    /** A page that is there at once the next time, as it was, until the real one has come. */
+    internal fun <T : Any, S> kept(kind: String, id: String, type: KSerializer<S>, open: (S) -> T, save: (T) -> S, load: suspend () -> T): Loader<T> {
+        val store = graph.pages ?: return Loader(scope, block = load)
+        // Whose page it is was decided when it was asked for.
+        val mine = who ?: "guest"
+        return Loader(scope, { store.page(mine, kind, id, type)?.let(open) }, { if ((who ?: "guest") == mine) store.keep(mine, kind, id, type, save(it)) }, load)
+    }
     fun mood(params: String) = detail("mood $params") { Loader(scope) { music.mood(params) } }
     fun lyrics(track: Track) = detail("lyrics ${track.videoId}") { Loader(scope) { LyricsResult(music.lyrics(track)) } }
 
@@ -376,7 +390,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     /** Shows what a link from another app leads to. A song plays at once: that is what sharing one is for. */
     fun follow(target: LinkTarget) {
-        sheet = null; lyricDraft = null
+        sheet = null; lyricDraft = null; poster = null
         when (target) {
             is LinkTarget.Song -> act("Couldn't play the song") {
                 val track = music.trackOf(target.videoId) ?: throw MusicError.Unavailable("This song isn't available")

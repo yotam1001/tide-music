@@ -75,6 +75,14 @@ class ListeningStoreTest {
         assertEquals(1, store.plays("7").size); store.clear("7"); assertTrue(store.faces("7").isEmpty())
     }
 
+    @Test fun recapsKeepTheirOrderAndGoWithTheRest() = runTest {
+        val store = store()
+        val recap = Recap("PL1", "2026 Recap", (0..120).map { heard(now, "r$it").track.copy(album = "One", albumId = "MPRE1") })
+        store.keepRecap("7", recap); store.keepRecap("7", recap)
+        assertEquals(listOf(recap.copy(tracks = recap.tracks.take(100))), store.recaps("7")); assertTrue(store.plays("7").isEmpty()); assertTrue(store.recaps("8").isEmpty())
+        store.clear("7"); assertTrue(store.recaps("7").isEmpty())
+    }
+
     @Test fun theFilesNameNobody() {
         val key = listenerKey(Account("Noa Example", "@noa-example"))
         assertTrue(key.all { it.isDigit() }); assertNotEquals(key, listenerKey(Account("Band", "@noa-example", pageId = "12")))

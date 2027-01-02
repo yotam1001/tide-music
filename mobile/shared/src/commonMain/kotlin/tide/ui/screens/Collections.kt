@@ -66,7 +66,7 @@ private fun CollectionFrame(title: String, artUrl: String?, list: androidx.compo
         if (wide) Row(Modifier.fillMaxSize().glow(glow, c.window, maxHeight)) {
             Column(Modifier.width(left).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = edges.top + 54.dp, bottom = edges.bottom + 16.dp)) { heading(true) }
             LazyColumn(Modifier.weight(1f).fillMaxHeight(), list, contentPadding = PaddingValues(top = edges.top + 54.dp, bottom = edges.bottom + 24.dp)) { songs(true) }
-        } else LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
+        } else LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp), cacheWindow = Ready) {
             item(key = " heading") {
                 // The cover runs from edge to edge and melts into the page; it lags behind the scroll a little.
                 val pull = rememberStretch()
@@ -230,7 +230,7 @@ fun PlaylistScreen(route: Route.Playlist) {
                 card, "Playlist",
                 { // YouTube's words about Liked Songs speak of its own settings.
                     val about = page?.description.orEmpty().takeIf { card.id != LIKED_ID }.orEmpty(); if (about.isNotBlank()) Words(about, Tide.type.body, Modifier.padding(top = 4.dp), Tide.colors.text.copy(alpha = .8f), lines = 3) },
-                if (page == null) card.subtitle else if (model.tracks.hasMore) card.subtitle.ifEmpty { "Playlist" } else joined(count(all.size, "song"), all.sumOf { it.durationSeconds ?: 0 }.takeIf { it > 0 }?.let(::length)), wide,
+                if (page == null) card.subtitle else if (model.tracks.hasMore || model.tracks.stale) card.subtitle.ifEmpty { "Playlist" } else joined(count(all.size, "song"), all.sumOf { it.durationSeconds ?: 0 }.takeIf { it > 0 }?.let(::length)), wide,
             ) {
                 DownloadAll(all, "playlist")
                 if (all.isNotEmpty() && !wide) Tools(model, owned, editing, sorting) { sorting = it }
@@ -314,7 +314,7 @@ fun ArtistScreen(route: Route.Artist) {
     CompositionLocalProvider(LocalPalette provides remember(c, art) { c.dressed(art) }) { BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= WideAt
         val photo = if (wide) min(maxHeight * .62f, 340.dp) else maxWidth / Banner
-        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp), cacheWindow = Ready) {
             item(key = " top") {
                 val pull = rememberStretch()
                 Box(Modifier.fillMaxWidth().then(pull.watch).then(if (wide) Modifier.glow(glow, c.window, 900.dp) else Modifier.carriedDown(card.artworkUrl, photo, c.window))) {

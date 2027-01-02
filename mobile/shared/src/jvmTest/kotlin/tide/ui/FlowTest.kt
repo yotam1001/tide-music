@@ -188,6 +188,36 @@ class FlowTest {
         for (y in listOf(2, 50, 98)) assertTrue(seen[100, y].red > .5f, "at $y: ${seen[100, y]}")
     }
 
+    @Test fun aKeptPageGivesWayPieceByPiece() = kotlinx.coroutines.test.runTest {
+        val pages = mapOf(null to tide.model.Page(listOf("a", "x"), "2"), "2" to tide.model.Page(listOf("c", "y"), "3"), "3" to tide.model.Page(listOf("z"), null))
+        val pager = Pager<String>(this, same = { it }) { pages.getValue(it) }
+        pager.show(listOf("a", "b", "c", "d", "e"))
+        pager.reload().join()
+        assertEquals(listOf("a", "x", "c", "d", "e"), pager.items); assertEquals(3, pager.kept)
+        pager.more(); testScheduler.advanceUntilIdle()
+        assertEquals(listOf("a", "x", "c", "y", "e"), pager.items)
+        pager.more(); testScheduler.advanceUntilIdle()
+        assertEquals(listOf("a", "x", "c", "y", "z"), pager.items); assertEquals(0, pager.kept)
+    }
+
+    @Test fun aPlaylistIsThereAtOnceTheSecondTime() {
+        val store = tide.data.PageStore(okio.fakefilesystem.FakeFileSystem(), "/pages".toPath(), Dispatchers.Unconfined)
+        val list = Songs.playlists[0]
+        flow(Fake(pages = store)) { ui.open(Route.Playlist(list)); waitForIdle(); assertFalse(ui.playlist(list).page.stale) }
+        val music = FakeMusic(MusicError.Offline())
+        flow(Fake(music, pages = store)) { fake ->
+            ui.open(Route.Playlist(list)); waitForIdle()
+            val model = ui.playlist(list)
+            assertTrue(model.page.stale); assertTrue(model.tracks.items.isNotEmpty())
+            assertEquals(false, model.page.value?.owned, "Nothing can be edited until the real list is there")
+            fake.player.calls.clear()
+            ui.act("") { model.play() }; waitForIdle()
+            assertTrue(fake.player.calls.first().startsWith("play"), fake.player.calls.toString())
+            music.fail = null; model.ensure(); waitForIdle()
+            assertFalse(model.page.stale); assertFalse(model.tracks.stale)
+        }
+    }
+
     @Test fun closingTheStarCardIsForGood() = flow { fake ->
         ui.askStar(); waitForIdle()
         press("Close and never show this again")
@@ -292,6 +322,30 @@ class FlowTest {
         ui.forgetListening(); waitForIdle(); ui.back(); waitForIdle(); ui.open(Route.YourTide); waitForIdle()
         assertTrue(kept().isEmpty()); assertEquals(2, fake.music.calls.count { it == "history" }); assertTrue(kept(first).isNotEmpty())
         tap("Use my YouTube Music history"); assertTrue(kept().isNotEmpty())
+    }
+
+    @Test fun aRealHistoryMakesNoChartsOfSongsHeardOnce() = flow(Fake(FakeMusic(past = RealPast, recaps = Recaps), listening = listened(0)), { open(Route.YourTide) }) { fake ->
+        onNodeWithContentDescription("200 songs").assertExists()
+        onNodeWithText("Top song").assertDoesNotExist(); onNodeWithText("1 play", substring = true).assertDoesNotExist()
+        scrollTo("Lately"); onNodeWithText("Top songs").assertDoesNotExist()
+        assertTrue(fake.music.calls.none { it.startsWith("playlist RC") }, "No recap is about a week")
+        ui.tideSpan = 2; waitForIdle()
+        // The year's own recap, opened once; never the other three.
+        assertEquals(listOf("playlist RC"), fake.music.calls.filter { it.startsWith("playlist RC") })
+        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(0); waitForIdle()
+        onNodeWithContentDescription("The year 2026").assertExists(); onNodeWithText("Top song").assertExists()
+        ui.tideSpan = 1; waitForIdle()
+        assertEquals(listOf("playlist RC", "playlist RCx"), fake.music.calls.filter { it.startsWith("playlist RC") })
+        scrollTo("Last season"); ui.tideSpan = 2; waitForIdle(); ui.back(); waitForIdle(); ui.open(Route.YourTide); waitForIdle()
+        assertEquals(2, fake.music.calls.count { it.startsWith("playlist RC") }, "Both are kept")
+    }
+
+    @Test fun myTideBecomesAPicture() = flow(Fake(listening = listened(40)), { open(Route.YourTide) }) { fake ->
+        pressOnPage(hasText("Share my tide")); assertNotNull(ui.poster)
+        onAllNodesWithText("Square").onLast().performClick(); waitForIdle()
+        tap("Share picture"); waitUntil(5_000) { fake.platform.pictures.isNotEmpty() }
+        assertEquals(1080 to 1080, fake.platform.pictures.single().let { it.width to it.height })
+        assertTrue(ui.back()); assertNull(ui.poster); assertEquals(Route.YourTide, ui.route)
     }
 
     @Test fun yourTideAsksForNoHistoryItMayNotHave() {

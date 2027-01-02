@@ -4,6 +4,8 @@ import tide.ui.theme.TideTheme
 import tide.ui.theme.Tide
 import tide.ui.parts.LocalUi
 import tide.ui.card.LyricCard
+import tide.ui.card.Poster
+import tide.ui.card.TidePoster
 import tide.ui.card.pixels
 import tide.ui.card.rememberCardLight
 import tide.ui.jam.JamScreen
@@ -204,31 +206,76 @@ class RenderTest {
     }
 
     @Test fun yourTide() {
-        val tall = Look("tall", 1080, 5400, 2.75f); val tallLight = Look("tall-light", 1080, 5400, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 7000, 2.75f, font = 1.5f)
-        val year = listened(365)
-        fun page(name: String, look: Look, fake: Fake, span: Int = 0, face: tide.ui.screens.TideFace = tide.ui.screens.TideFace.Number, chart: tide.ui.stats.ChartLook = tide.ui.stats.ChartLook.Swell) =
-            show("your-tide-$name", look, fake, { tideSpan = span; open(Route.YourTide) }, null) { CompositionLocalProvider(tide.ui.screens.LocalTideFace provides face, tide.ui.screens.LocalChartLook provides chart) { TideApp(it) } }
+        val tall = Look("tall", 1080, 6400, 2.75f); val tallLight = Look("tall-light", 1080, 6400, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 8200, 2.75f, font = 1.5f)
+        val long = Look("long", 1080, 3000, 2.75f); val longLight = Look("long-light", 1080, 3000, 2.75f, theme = ThemeMode.Light)
+        val year = listened(400)
+        fun page(name: String, look: Look, fake: Fake, span: Int = 0) = render("your-tide-$name", look, fake, { tideSpan = span; open(Route.YourTide) })
         fun rich(player: Boolean = true) = if (player) Fake(listening = year) else Fake(listening = year, player = FakePlayer())
-        val pictures = tide.ui.screens.TideFace.Pictures; val bars = tide.ui.stats.ChartLook.Bars
-        for (look in listOf(dark, light)) { page("a", look, rich()); page("b", look, rich(), face = pictures) }
-        // The lightest, darkest, loudest and a grey cover as the one that colours the page.
-        for ((name, lead) in listOf("white" to 11, "black" to 3, "loud" to 7, "grey" to 6, "hebrew" to 2)) { val store = listened(30, lead = lead); page("a-$name", dark, Fake(listening = store)); page("b-$name", light, Fake(listening = store), face = pictures) }
-        val charts = Look("chart", 1080, 3000, 2.75f); val chartsLight = Look("chart-light", 1080, 3000, 2.75f, theme = ThemeMode.Light)
-        for ((name, chart) in listOf("swell" to tide.ui.stats.ChartLook.Swell, "bars" to bars)) {
-            page("$name-week", charts, rich(false), chart = chart); page("$name-month", charts, rich(false), 1, chart = chart); page("$name-year", chartsLight, rich(false), 2, chart = chart)
-            page("$name-quiet", charts, Fake(listening = listened(30, perDay = 2), player = FakePlayer()), chart = chart); page("$name-one-day", chartsLight, Fake(listening = listened(1), player = FakePlayer()), chart = chart)
-            page("$name-none", dark, Fake(listening = listened(40, quiet = 9), player = FakePlayer()), chart = chart)
+        // What the owner has: YouTube's history with every song once, with and without YouTube's recaps.
+        fun real(recaps: Boolean, player: Boolean = true) = FakeMusic(past = RealPast, recaps = if (recaps) Recaps else emptyList()).let { if (player) Fake(it, listening = listened(0)) else Fake(it, listening = listened(0), player = FakePlayer()) }
+        for ((i, span) in listOf("week", "month", "year").withIndex()) {
+            for (look in listOf(dark, light)) { page(span, look, rich(), i); page("real-$span", look, real(true), i) }
+            page("real-$span", tall, real(true, false), i); page(span, long, rich(false), i)
+            page("real-plain-$span", long, real(false, false), i)
         }
-        for (look in listOf(small, large, tablet, rtl)) { page("a", look, rich()); page("b", look, rich(), face = pictures) }
-        for (look in listOf(tall, tallLight, tallLarge)) page("a", look, rich(false))
+        for ((name, lead) in listOf("white" to 11, "black" to 3, "loud" to 7, "grey" to 6, "hebrew" to 2)) { val store = listened(40, lead = lead); for (look in listOf(dark, light)) page(name, look, Fake(listening = store)) }
+        page("quiet", long, Fake(listening = listened(30, perDay = 2), player = FakePlayer())); page("first-day", longLight, Fake(listening = listened(1), player = FakePlayer())); page("four-days", long, Fake(listening = listened(4), player = FakePlayer()))
+        page("none", dark, Fake(listening = listened(40, quiet = 9), player = FakePlayer()))
+        for (look in listOf(small, large, tablet, rtl)) { page("week", look, rich()); page("real-week", look, real(true)) }
+        for (look in listOf(tall, tallLight, tallLarge)) page("week", look, rich(false))
         for (look in listOf(dark, light)) page("empty", look, Fake(FakeMusic(empty = true), listening = listened(0)))
         page("off", dark, Fake(listening = listened(0), settings = Settings(animations = false, keepListening = false)))
-        // The first time, with nothing but YouTube Music's own history.
-        for ((name, face) in listOf("a" to tide.ui.screens.TideFace.Number, "b" to pictures)) for (span in 0..2) page("$name-first-time-$span", if (span == 0) dark else charts, Fake(FakeMusic(past = TunesPast), listening = listened(0), player = FakePlayer()), span, face)
         render("your-tide-in-library", dark, rich()) { select(Tab.Library) }
-        render("your-tide-in-history", dark, rich()) { select(Tab.Library); library.section = LibrarySection.History }
-        render("your-tide-in-history-signed-out", dark, Fake(session = FakeSession(false), player = FakePlayer(), listening = listened(7, null))) { select(Tab.Library); library.section = LibrarySection.History }
         render("your-tide-in-accounts", dark, rich()) { sheet = Sheet.Accounts }
+        // On its way: the water rising, and a week turning into a month.
+        for (at in listOf(3, 6)) moving("your-tide-rising-$at", at, rich(false)) { open(Route.YourTide) }
+    }
+
+    /** A page [steps] frames of 100 ms after it opened, with motion on. */
+    private fun moving(name: String, steps: Int, fake: Fake, place: TideUi.() -> Unit) {
+        fake.settings.update { it.copy(animations = true) }
+        javax.swing.SwingUtilities.invokeAndWait {
+            if (System.getenv("TIDE_RENDER")?.let { Regex(it).containsMatchIn(name) } == false) return@invokeAndWait
+            val time = StandardTestDispatcher()
+            val ui = TideUi(fake.graph, FixedClock, time); time.scheduler.runCurrent(); ui.place()
+            ImageComposeScene(1080, 3000, Density(2.75f), coroutineContext = time) { CompositionLocalProvider(LocalBars provides dark.bars) { TideApp(ui) } }.use { scene ->
+                var t = 0L
+                repeat(steps) { scene.render(t); t += 100_000_000; time.scheduler.advanceTimeBy(100) }
+                File("build/renders").apply { mkdirs() }.resolve("$name.png").writeBytes(scene.render(t).encodeToData()!!.bytes)
+            }
+        }
+    }
+
+    /** What the page would offer to share, worked out without drawing the page. */
+    private fun posterOf(ui: TideUi, span: tide.data.Span, real: Boolean): Poster = kotlinx.coroutines.runBlocking {
+        val store = ui.graph.listening!!
+        if (real) store.fill(ui.who!!, RealPast, NOW, FixedClock.zone)
+        val known = store.tide(ui.who!!, span, NOW, FixedClock.zone)
+        val recap = if (real && span == tide.data.Span.Year) tide.data.Recap("RC", "2026 Recap", ui.music.playlist("RC").tracks.items) else null
+        val faces = (recap?.artists ?: known.artists).take(3).associate { it.artist.id to ui.music.artist(it.artist.id).card.artworkUrl!! }
+        (if (recap != null) tide.ui.screens.front(ui, recap, faces) else tide.ui.screens.front(ui, known, faces, tide.data.localDay(NOW, FixedClock.zone))).poster
+    }
+
+    /** The pictures that are shared, at their own size, and the page that makes them. */
+    @Test fun tidePosters() {
+        val year = listened(400)
+        fun real() = Fake(FakeMusic(past = RealPast, recaps = Recaps), listening = listened(0))
+        val kinds = listOf<Triple<String, () -> Fake, tide.data.Span>>(
+            Triple("week", { Fake(listening = year) }, tide.data.Span.Week), Triple("year", { Fake(listening = year) }, tide.data.Span.Year),
+            Triple("real-week", ::real, tide.data.Span.Week), Triple("real-year", ::real, tide.data.Span.Year),
+            Triple("white", { Fake(listening = listened(40, lead = 11)) }, tide.data.Span.Week), Triple("black", { Fake(listening = listened(40, lead = 3)) }, tide.data.Span.Week), Triple("hebrew", { Fake(listening = listened(40, lead = 2)) }, tide.data.Span.Week),
+        )
+        for ((name, fake, span) in kinds) for (shape in CardShape.entries) {
+            val made = fake()
+            val poster = posterOf(TideUi(made.graph, FixedClock, kotlinx.coroutines.Dispatchers.Unconfined), span, name.startsWith("real"))
+            show("tide-poster-$name", Look(shape.label.lowercase(), shape.pixels.width, shape.pixels.height, 3f), made, {}, null) { ui ->
+                CompositionLocalProvider(LocalUi provides ui) { TideTheme(false, null, false) {
+                    val first = rememberCardLight(poster.first.url); val second = rememberCardLight(poster.second.url)
+                    if (first != null && second != null) TidePoster(poster, shape, first, second)
+                } }
+            }
+        }
+        for (look in listOf(dark, small)) render("tide-poster-maker", look, Fake(listening = year), { open(Route.YourTide); poster = posterOf(this, tide.data.Span.Week, false) })
     }
 
     @Test fun settings() {

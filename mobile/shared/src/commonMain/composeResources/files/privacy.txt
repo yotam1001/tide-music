@@ -6,9 +6,13 @@ Your sign-in, as session cookies locked with a key held by the phone's own secur
 
 Your downloads with their lyrics, settings, recent searches, pinned playlists, blocked artists and the queue. Signing out removes the sign-in and leaves your downloads. Removing the app removes the rest.
 
-The songs you listened to in the last year, with the time and how long you heard them, for the page Your tide. The first time you open that page, Tide also asks YouTube Music for your listening history once, and keeps it there. Nothing of it is sent anywhere. Signing out removes it, and you can delete it or turn it off under Sound and lyrics.
+The songs you listened to in the last year, with the time and how long you heard them, for the page Your tide. The first time you open that page, Tide also asks YouTube Music for your listening history once, and keeps it there. It keeps the recap playlists YouTube made for you the same way, once you open a period that has one. Nothing of it is sent anywhere. Signing out removes it, and you can delete it or turn it off under Sound and lyrics.
 
-A picture of lyrics that you share waits in Tide's own temporary folder so that the other app can read it. Tide deletes it once it is a day old, or the next time it opens after that.
+Home as you last saw it, and the albums, playlists and artists you opened last, so that they are there at once the next time. Signing out deletes them.
+
+Songs you just heard, and the beginning of the one that comes next, up to the limit you set under Downloads and storage.
+
+A picture of lyrics or of your tide that you share waits in Tide's own temporary folder so that the other app can read it. Tide deletes it once it is a day old, or the next time it opens after that.
 
 Who Tide talks to
 

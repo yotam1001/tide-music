@@ -50,8 +50,8 @@ interface AudioEngine {
     fun load(track: Track, startAtMs: Long = 0, play: Boolean = true)
     /** Prepare the following song, for gapless or crossfaded playback. Null clears it. */
     fun setNext(track: Track?)
-    /** [track] is likely to be played soon, so whatever takes time may be done now. Only a hint. */
-    fun soon(track: Track) {}
+    /** [track] is likely to be played soon from [atMs], so whatever takes time may be done now. Only a hint. */
+    fun soon(track: Track, atMs: Long = 0) {}
     fun play()
     fun pause()
     fun seekTo(ms: Long)

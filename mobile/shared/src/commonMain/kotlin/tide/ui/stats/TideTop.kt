@@ -75,32 +75,30 @@ internal fun shortName(name: String): String {
 }
 
 /** A sentence with covers and faces in it, built piece by piece. */
-internal class Telling {
-    private val text = AnnotatedString.Builder()
-    private val pictures = mutableListOf<@Composable (Dp) -> Unit>()
-    private var loud = Color.Unspecified
+internal class Telling(private val loud: Color) {
+    val text = AnnotatedString.Builder()
+    val pictures = mutableListOf<@Composable (Dp) -> Unit>()
 
     private fun picture(show: @Composable (Dp) -> Unit) { text.appendInlineContent("${pictures.size}", " "); text.append(" "); pictures += show }
     fun say(words: String) { text.append(words) }
     fun strong(words: String) { text.withStyle(SpanStyle(color = loud)) { append(words) } }
     /** Keeps a Hebrew title in one piece inside an English sentence. */
-    private fun name(words: String) = strong("\u2068${shortName(words)}\u2069")
-    fun song(track: Track) { picture { TrackArt(track, it, corner = 5.dp) }; name(track.title) }
+    private fun title(words: String) = strong("\u2068${shortName(words)}\u2069")
+    fun song(track: Track) { picture { TrackArt(track, it, corner = 5.dp) }; title(track.title) }
     fun face(url: String?, name: String) = picture { Art(url, name, Cover.Artist, it, shape = CircleShape) }
-    fun artist(url: String?, name: String) { face(url, name); name(name) }
+    fun artist(url: String?, name: String) { face(url, name); title(name) }
+}
 
-    @Composable
-    fun Show(modifier: Modifier, tell: Telling.() -> Unit) {
-        val c = Tide.colors
-        loud = c.text
-        tell()
-        val room = Placeholder(1.28.em, 1.18.em, PlaceholderVerticalAlign.TextCenter)
-        val side = with(LocalDensity.current) { (Tide.type.section.fontSize * 1.18f).toDp() }
-        Text(
-            text.toAnnotatedString(), modifier, c.text.copy(alpha = .68f), style = Tide.type.section.copy(lineHeight = Tide.type.section.fontSize * 1.42f),
-            inlineContent = pictures.withIndex().associate { (i, show) -> "$i" to InlineTextContent(room) { show(side) } },
-        )
-    }
+@Composable
+internal fun Story(modifier: Modifier = Modifier, tell: Telling.() -> Unit) {
+    val c = Tide.colors
+    val told = Telling(c.text).apply(tell)
+    val room = Placeholder(1.28.em, 1.18.em, PlaceholderVerticalAlign.TextCenter)
+    val side = with(LocalDensity.current) { (Tide.type.section.fontSize * 1.18f).toDp() }
+    Text(
+        told.text.toAnnotatedString(), modifier, c.text.copy(alpha = .68f), style = Tide.type.section.copy(lineHeight = Tide.type.section.fontSize * 1.42f),
+        inlineContent = told.pictures.withIndex().associate { (i, show) -> "$i" to InlineTextContent(room) { show(side) } },
+    )
 }
 
 // The song and the artist fill the top of the page and melt into it, divided by a swell.
@@ -162,7 +160,8 @@ private fun RowScope.Half(leader: Leader) {
         }, if (leader.big.length > 2) 88.dp else 116.dp)
         // As high with a short name as with a long one, so the two places stand on one line.
         Column(Modifier.padding(top = 2.dp).heightIn(min = with(LocalDensity.current) { 78.sp.toDp() })) {
-            Words(leader.kind, Tide.type.label, color = c.text.copy(alpha = .84f))
+            // A number over it belongs to the words: "14", "songs by".
+            Words(leader.kind, Tide.type.label, if (leader.big == null) Modifier else Modifier.semantics { contentDescription = "${leader.big} ${leader.kind}" }, c.text.copy(alpha = .84f))
             Words(leader.name, Tide.type.card, color = c.text, lines = 2)
             if (leader.detail.isNotEmpty()) Words(leader.detail, Tide.type.meta, color = c.text.copy(alpha = .84f))
         }

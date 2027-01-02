@@ -69,7 +69,7 @@ fun SearchScreen() {
             trailing = if (search.text.isNotEmpty()) ({ IconAction(Icons.Close, "Clear", tint = Tide.colors.muted, glyph = 20.dp) { search.type(""); field.requestFocus() } }) else null,
         )
         if (search.submitted != null) ChipRow(SearchFilter.entries.map { if (it == SearchFilter.All) "Everything" else it.name }, search.filter.ordinal) { search.narrow(SearchFilter.entries[it]) }
-        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp), cacheWindow = Ready) {
             when {
                 results != null -> results(ui, results, search.filter, current, now.playing)
                 search.text.isNotBlank() -> {

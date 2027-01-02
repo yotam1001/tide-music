@@ -1,5 +1,6 @@
 package tide.data
 
+import kotlinx.coroutines.awaitAll
 import io.ktor.client.HttpClient
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -134,13 +135,12 @@ class YouTubeMusicService(
             }
         }
         val cursor = cursor(continuation)
-        if (cursor.listening) {
-            val shelf = listeningShelf()
-            if (shelf != null) return Page(listOf(shelf), cursor.next.cursor())
+        // Tide's own shelf takes several requests, so the rest of the page comes along instead of waiting behind it.
+        return coroutineScope {
+            val own = if (cursor.listening) async { listeningShelf() } else null
+            val rest = cursor.next?.let { next -> browseMore("FEmusic_home", next).let { json -> parse { moreOf(json).let { Page(shelves(it.items), it.next.cursor()) } } } }
+            Page(listOfNotNull(own?.await()) + rest?.items.orEmpty(), rest?.continuation)
         }
-        val next = cursor.next ?: return Page(emptyList())
-        val json = browseMore("FEmusic_home", next)
-        return parse { moreOf(json).let { Page(shelves(it.items), it.next.cursor()) } }
     }
 
     /** Continues three different recent songs, mixed, with at most two songs per artist. Optional: null on any failure. */
@@ -151,7 +151,7 @@ class YouTubeMusicService(
             val shuffled = recent.shuffled()
             val seeds = (shuffled.distinctBy { it.artist } + shuffled).distinctBy { it.videoId }.take(3)
             val played = recent.map { it.videoId }.toSet()
-            val lists = seeds.map { seed -> pickTracks(watch(seed.videoId).items, seed.videoId, played) }
+            val lists = coroutineScope { seeds.map { seed -> async { pickTracks(watch(seed.videoId).items, seed.videoId, played) } }.awaitAll() }
             val perArtist = HashMap<String, Int>()
             val picks = LinkedHashMap<String, Card>()
             for (round in 0 until MAX_RADIO) for (list in lists) {

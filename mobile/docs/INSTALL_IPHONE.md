@@ -60,7 +60,9 @@ does all of the above, and the same job also installs newer versions of Tide. If
   low priority. It waits for the charger and for 8 GB of free space.
 - It installs once the iPhone is reachable and Tide isn't playing. Songs, settings and sign-in stay, and the new version
   is the one that is renewed from then on.
-- If a build or an install fails, the version you have stays and is still renewed. It tries again later, without notifications.
+- If a build or an install fails, the version you have stays and is still renewed. It tries again later, without
+  notifications; `--status` says since when it has been failing.
+- Each update also brings the version of this script that belongs to it.
 - A build you made yourself from a commit that isn't in `feat/mobile` is left alone.
 
 `--status` also shows when it last looked and what an update is waiting for.
