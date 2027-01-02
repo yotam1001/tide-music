@@ -1,0 +1,7 @@
+<resources>
+    <!-- Without its own colour the opening screen followed the phone and flashed white before a dark app. -->
+    <style name="Theme.Tide" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E1014</item>
+        <item name="android:windowSplashScreenBackground">#0E1014</item>
+    </style>
+</resources>

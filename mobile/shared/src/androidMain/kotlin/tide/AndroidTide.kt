@@ -49,7 +49,7 @@ class AndroidTide(context: Context) {
     private val settings = androidSettings(app, scope)
     private val resolver = TideStreamResolver(
         http, session, WebViewJsEngine(app), PlayerScriptCache(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "player-script"),
-        System::currentTimeMillis,
+        clock = System::currentTimeMillis,
         // Silent unless asked for with `setprop log.tag.TideTiming DEBUG`. Says what took how long, never about which song.
         timing = { what, ms -> if (Log.isLoggable("TideTiming", Log.DEBUG)) Log.d("TideTiming", "$what $ms ms") },
     )

@@ -43,8 +43,8 @@ class TideStreamResolver(
     private val session: SessionHeaders,
     js: JsEngine,
     cache: PlayerScriptCache,
-    private val clock: () -> Long,
     private val timing: (what: String, ms: Long) -> Unit = { _, _ -> },
+    private val clock: () -> Long,
 ) : StreamResolver {
     private val solver = ChallengeSolver(js)
     private val scripts = PlayerScripts(::downloadText, solver, cache, clock)

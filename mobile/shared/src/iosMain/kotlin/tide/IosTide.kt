@@ -61,7 +61,7 @@ class IosTide {
     private val session = AccountSession(secretsOf(KeychainSecretStore(), files, support, IosDownloads.defaultDirectory()), http)
     private val settings = SettingsStoreImpl(files, support / "settings.json", scope)
     private val resolver = TideStreamResolver(
-        http, session, JavaScriptCoreEngine(), PlayerScriptCache(files, folder(NSCachesDirectory) / "player-script"), clock,
+        http, session, JavaScriptCoreEngine(), PlayerScriptCache(files, folder(NSCachesDirectory) / "player-script"), clock = clock,
     )
     private val lyrics = LyricsStore(files, IosDownloads.defaultDirectory())
     private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }, lyrics) { settings.settings.value.externalLyrics }
