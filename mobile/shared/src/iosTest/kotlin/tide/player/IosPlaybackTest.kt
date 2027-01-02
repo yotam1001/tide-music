@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -131,8 +132,78 @@ class IosPlaybackTest {
         offline.close()
     }
 
-    private fun withDoubledFile(test: () -> Unit) {
-        val other = ToneServer(twice)
+    /** A four-minute song over a phone's network: 150 ms to an answer, 4 Mbit/s, and half a second to find the address. */
+    @Test fun sound_comes_soon_on_a_phone_network() {
+        val phone = ToneServer(countedTwice(toneFile(240)))
+        phone.delayMs = 150; phone.bytesPerSecond = 500_000
+        resolver.server = phone; resolver.delayMs = 500; resolver.durationMs = 240_000
+        fun heard(what: String, id: String, from: Long = 0, act: () -> Unit): Long {
+            val asked = nowMs()
+            act()
+            until(what) { state.videoId == id && state.playing && !state.buffering && state.positionMs > from + 50 }
+            return (state.positionAtEpochMs - (state.positionMs - from) - asked).also { println("MEASURED $what: $it ms, ${phone.served.value} requests, ${phone.sent.value / 1024} KB so far") }
+        }
+        try {
+            engine.soon(track("a"))
+            pump(4.0)
+            val first = heard("first play after opening", "a") { engine.load(track("a")) }
+            val new = heard("a new song", "b") { engine.load(track("b")) }
+            engine.setNext(track("c"))
+            pump(6.0)
+            val next = heard("Next", "c") { engine.load(track("c")) }
+            engine.setNext(track("d"))
+            heard("seek", "c", 120_000) { engine.seekTo(120_000) }
+            assertTrue(events.isEmpty(), "$events")
+            assertTrue(new < 4_000 && next < 1_000 && first < 1_000, "a new song $new ms, Next $next ms, first play $first ms")
+        } finally { engine.stop(); phone.stop() }
+    }
+
+    @Test fun an_address_that_stops_working_half_way_is_replaced() {
+        val phone = ToneServer(countedTwice(toneFile(240)))
+        phone.bytesPerSecond = 200_000
+        resolver.server = phone; resolver.durationMs = 240_000
+        try {
+            engine.load(track("a"))
+            until("sound") { state.playing && !state.buffering && state.positionMs > 500 }
+            phone.gone = "song?1 "
+            engine.seekTo(200_000)
+            until("sound from the new address", 40) { state.playing && !state.buffering && state.positionMs in 200_500..215_000 }
+            assertEquals(listOf(false, true), resolver.asked)
+            assertTrue(events.isEmpty(), "$events")
+            assertTrue(abs(state.durationMs - 240_000) < 200, "duration ${state.durationMs}")
+        } finally { engine.stop(); phone.stop() }
+    }
+
+    @Test fun a_file_without_a_table_is_played_as_it_is() = withDoubledFile(untold) {
+        nextSongFollows()
+        assertTrue(abs(state.durationMs - TONE_SECONDS * 1000) < 200, "duration ${state.durationMs}")
+    }
+
+    @Test fun a_file_without_a_table_still_crossfades() = withDoubledFile(untold) { crossfades() }
+
+    @Test fun the_table_of_fragments_becomes_a_playlist() {
+        val file = FileSystem.SYSTEM.read(twice.toPath()) { readByteArray() }
+        val head = file.copyOf(minOf(file.size, 16_384))
+        val lines = songPlaylist(head, "https://a/b?c=1")!!.lines()
+        val parts = lines.filter { it.startsWith("#EXT-X-BYTERANGE:") }.map { it.substringAfter(":").split("@").map(String::toInt) }
+        assertEquals(file.size, parts.last().sum(), "the fragments reach the end of the file")
+        parts.zipWithNext { a, b -> assertEquals(a.sum(), b[1]) }
+        parts.forEach { assertEquals("moof", file.decodeToString(it[1] + 4, it[1] + 8)) }
+        val seconds = lines.filter { it.startsWith("#EXTINF:") }.sumOf { it.substringAfter(":").removeSuffix(",").toDouble() }
+        assertTrue(abs(seconds - TONE_SECONDS) < 0.2, "$seconds s")
+
+        assertEquals(null, songPlaylist(head, "https://a/\"b"))
+        val plain = FileSystem.SYSTEM.read(untold.toPath()) { readByteArray() }
+        assertEquals(null, songPlaylist(plain.copyOf(600), "https://a/b"))
+        assertEquals(null, songPlaylist(plain, "https://a/b"))
+        // Cut off or damaged anywhere, it says nothing rather than something wrong, and never throws.
+        val end = parts.first()[1]
+        repeat(end) { assertEquals(null, songPlaylist(head.copyOf(it), "https://a/b"), "cut at $it") }
+        repeat(end) { songPlaylist(head.copyOf().also { bytes -> bytes[it] = -1 }, "https://a/b") }
+    }
+
+    private fun withDoubledFile(file: String = twice, test: () -> Unit) {
+        val other = ToneServer(file)
         resolver.server = other
         resolver.durationMs = TONE_SECONDS * 1000L
         try { test() } finally { engine.stop(); other.stop() }
@@ -422,6 +493,8 @@ class IosPlaybackTest {
         var error: Throwable? = null
         var gainDb: Float? = null
         var durationMs: Long? = null
+        var delayMs = 0L
+        private val known = mutableSetOf<String>()
         var containers: Set<String>? = null
         val asked = mutableListOf<Boolean>()
 
@@ -429,7 +502,9 @@ class IosPlaybackTest {
             asked += fresh
             this.containers = containers
             error?.let { throw it }
-            val path = if (expired > 0) "expired".also { expired-- } else "song"
+            // As the real one, it remembers an address.
+            if (known.add(videoId) || fresh) delay(delayMs)
+            val path = if (expired > 0) "expired".also { expired-- } else "song?${asked.size}"
             return StreamInfo(
                 server.url(path), mapOf("X-Tide-Test" to "yes"), "audio/mp4", 128_000,
                 server.size.toLong(), gainDb, nowMs() + 3_600_000, durationMs,
@@ -446,6 +521,8 @@ class IosPlaybackTest {
         const val TONE_SECONDS = 9
         val tone by lazy { toneFile(TONE_SECONDS) }
         val twice by lazy { countedTwice(tone) }
+        /** The same without the table of its fragments. */
+        val untold by lazy { countedTwice(tone, index = false) }
         fun track(id: String) = Track(id, "Song $id", "Tide")
     }
 }

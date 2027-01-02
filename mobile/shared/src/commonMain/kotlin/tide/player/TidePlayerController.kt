@@ -484,7 +484,7 @@ class TidePlayerController(
     }
 
     /** Lets the engine prepare the song that play would continue with, so that play is heard at once. */
-    fun getReady() { if (parkedAt != null) current?.let { engine.soon(it.track) } }
+    fun getReady() { parkedAt?.let { at -> current?.let { engine.soon(it.track, at) } } }
 
     private fun load(at: Int, fromMs: Long = 0) {
         index = at

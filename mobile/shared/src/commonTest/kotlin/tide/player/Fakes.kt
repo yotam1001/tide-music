@@ -30,7 +30,7 @@ class FakeEngine(private val clock: () -> Long) : AudioEngine {
     }
 
     override fun setNext(track: Track?) { upNext = track }
-    override fun soon(track: Track) { readied += track.videoId }
+    override fun soon(track: Track, atMs: Long) { readied += track.videoId }
     override fun play() { state.value = state.value.copy(playing = true, positionAtEpochMs = clock()) }
     override fun pause() { state.value = state.value.copy(playing = false) }
     override fun seekTo(ms: Long) { state.value = state.value.copy(positionMs = ms, positionAtEpochMs = clock()) }
