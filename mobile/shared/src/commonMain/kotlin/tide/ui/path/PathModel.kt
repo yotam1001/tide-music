@@ -18,7 +18,7 @@ import kotlin.random.Random
 /** The way from one song to another: on its way, found, or not there. */
 @Stable
 internal class PathModel(private val ui: TideUi, val from: Track, val to: Track) {
-    private val finder = PathFinder(from, to, Random(stableSeed(from.videoId + to.videoId))) { ui.music.radio(it) }
+    private val finder = PathFinder(from, to, Random(stableSeed(from.videoId + to.videoId))) { ui.music.nearby(it) }
     var stops by mutableStateOf<List<Stop>?>(null); private set
     /** How far the search has come from either end, its own song first. */
     var near by mutableStateOf(listOf(from)); private set

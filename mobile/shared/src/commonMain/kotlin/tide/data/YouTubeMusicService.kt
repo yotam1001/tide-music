@@ -417,6 +417,13 @@ class YouTubeMusicService(
         return pickTracks(watch(seed, radio = true, atLeast = MAX_RADIO).items, seed).without(blocked())
     }
 
+    override suspend fun nearby(videoId: String): List<Nearby> {
+        val seed = videoId(videoId) ?: return emptyList()
+        val near = picked(watch(seed, radio = true, atLeast = MAX_RADIO).items, seed)
+        val allowed = near.map { it.track }.without(blocked()).mapTo(HashSet()) { it.videoId }
+        return near.filter { it.track.videoId in allowed }
+    }
+
     override suspend fun autoplay(videoId: String, playlistId: String?, exclude: Set<String>): List<Track> {
         val seed = videoId(videoId) ?: return emptyList()
         val skip = exclude.take(400).toSet()
@@ -632,9 +639,14 @@ internal fun List<Track>.without(blocked: List<ArtistRef>): List<Track> {
  * Keeps the service's ranking. Leaves out the seed, what was already played, disliked songs and podcasts,
  * and prefers the album version of a song over its video.
  */
-internal fun pickTracks(items: List<QueueItem>, seed: String, exclude: Set<String> = emptySet()): List<Track> {
+internal fun pickTracks(items: List<QueueItem>, seed: String, exclude: Set<String> = emptySet()): List<Track> = picked(items, seed, exclude).map { it.track }.take(MAX_RADIO)
+
+private fun recording(type: String?) = when (type) { "MUSIC_VIDEO_TYPE_UGC" -> Recording.Upload; null, TYPE_SONG -> Recording.Song; else -> Recording.Clip }
+
+/** All of them, each with what kind of recording it is. */
+internal fun picked(items: List<QueueItem>, seed: String, exclude: Set<String> = emptySet()): List<Nearby> {
     val skip = (exclude + seed).toMutableSet()
-    val candidates = mutableListOf<Pair<String, Track>>()
+    val candidates = mutableListOf<Pair<String, Nearby>>()
     for (item in items) {
         val id = item.track.videoId
         val other = item.counterpart
@@ -644,10 +656,10 @@ internal fun pickTracks(items: List<QueueItem>, seed: String, exclude: Set<Strin
         }
         if (item.videoType == TYPE_EPISODE) continue
         val preferred = if (other?.videoType == TYPE_SONG && item.videoType != TYPE_SONG) {
-            other.track.copy(artworkUrl = other.track.artworkUrl ?: item.track.artworkUrl)
-        } else item.track
+            Nearby(other.track.copy(artworkUrl = other.track.artworkUrl ?: item.track.artworkUrl))
+        } else Nearby(item.track, recording(item.videoType))
         candidates += id to preferred
     }
-    return candidates.filter { (original, track) -> original !in skip && track.videoId !in skip }
-        .map { it.second }.distinctBy { it.videoId }.take(MAX_RADIO)
+    return candidates.filter { (original, near) -> original !in skip && near.track.videoId !in skip }
+        .map { it.second }.distinctBy { it.track.videoId }
 }
