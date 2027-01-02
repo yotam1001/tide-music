@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -177,11 +179,15 @@ class IosDownloads(
         ?.let { LocalAudio(song(videoId).toString(), it.gainDb) }
         ?.takeIf { files.exists(it.path.toPath()) }
 
-    /** For tests: what a relaunch does to the old instance. */
+    /**
+     * For tests: what a relaunch does to the old instance. Ended processes write nothing more, so this waits for
+     * the write under way. Without that it could replace the list while the next instance reads it.
+     */
     internal fun close() {
         NSNotificationCenter.defaultCenter.removeObserver(activeObserver)
         scope.cancel()
         session.invalidateAndCancel()
+        runBlocking { scope.coroutineContext.job.join() }
     }
 
     // The queue
