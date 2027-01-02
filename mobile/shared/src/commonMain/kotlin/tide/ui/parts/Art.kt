@@ -122,8 +122,10 @@ fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifi
             val request = remember(url, still, px, ratio, motion, tries) {
                 ImageRequest.Builder(context).data(still ?: if (tries % 2 == 1) url else sizedArt(url, px, ratio)).size(px, (px / ratio).toInt()).crossfade(if (motion) 140 else 0).build()
             }
-            // Under a large cover lies the small one the lists already have: it is there at once, and stays if the large one fails.
-            if (px > 544 && !shown) AsyncImage(remember(url) { ImageRequest.Builder(context).data(sizedArt(url, 120)).size(120).build() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            // Under a large cover lies the one the page before it showed: it is there at once, and stays if the large one fails.
+            val under = remember(url) { if (px > 544) listOf(544, 240, 120).firstNotNullOfOrNull { keptArt(platform, sizedArt(url, it), 0) } else null }
+            if (under != null && !shown) Image(under, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else if (px > 544 && !shown) AsyncImage(remember(url) { ImageRequest.Builder(context).data(sizedArt(url, 120)).size(120).build() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             key(tries) { AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onSuccess = { loaded = true }, onError = { 
                 val why = it.result.throwable.message.orEmpty()
                 if (tries == 0) println("Tide: a cover of $px px did not load: ${it.result.throwable::class.simpleName} $why")

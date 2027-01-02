@@ -90,7 +90,7 @@ class IosTide {
     private val modes = RemoteModes(jams.player, likes, scope)
 
     init {
-        installCovers()
+        installCovers(folder(NSCachesDirectory) / "covers")
         reportListening(jams.player, music, settings, session, scope, clock)
         scope.launch {
             sessionLoaded.join()
