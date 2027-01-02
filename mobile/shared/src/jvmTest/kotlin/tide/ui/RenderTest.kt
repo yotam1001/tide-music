@@ -213,9 +213,10 @@ class RenderTest {
         for (look in listOf(dark, light)) { page("a", look, rich()); page("b", look, rich(), face = pictures) }
         // The lightest, darkest, loudest and a grey cover as the one that colours the page.
         for ((name, lead) in listOf("white" to 11, "black" to 3, "loud" to 7, "grey" to 6, "hebrew" to 2)) { val store = listened(30, lead = lead); page("a-$name", dark, Fake(listening = store)); page("b-$name", light, Fake(listening = store), face = pictures) }
+        val charts = Look("chart", 1080, 3000, 2.75f); val chartsLight = Look("chart-light", 1080, 3000, 2.75f, theme = ThemeMode.Light)
         for ((name, chart) in listOf("swell" to tide.ui.stats.ChartLook.Swell, "bars" to bars)) {
-            page("$name-week", dark, rich(false), chart = chart); page("$name-month", dark, rich(false), 1, chart = chart); page("$name-year", light, rich(false), 2, chart = chart)
-            page("$name-quiet", dark, Fake(listening = listened(30, perDay = 2), player = FakePlayer()), chart = chart); page("$name-one-day", dark, Fake(listening = listened(1), player = FakePlayer()), chart = chart)
+            page("$name-week", charts, rich(false), chart = chart); page("$name-month", charts, rich(false), 1, chart = chart); page("$name-year", chartsLight, rich(false), 2, chart = chart)
+            page("$name-quiet", charts, Fake(listening = listened(30, perDay = 2), player = FakePlayer()), chart = chart); page("$name-one-day", chartsLight, Fake(listening = listened(1), player = FakePlayer()), chart = chart)
             page("$name-none", dark, Fake(listening = listened(40, quiet = 9), player = FakePlayer()), chart = chart)
         }
         for (look in listOf(small, large, tablet, rtl)) { page("a", look, rich()); page("b", look, rich(), face = pictures) }

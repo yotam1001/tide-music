@@ -17,7 +17,9 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -108,11 +110,12 @@ fun YourTideScreen() {
     val past = list.scrolledPast(if (pictures) 620 else 300)
     CompositionLocalProvider(LocalPalette provides remember(page, art) { page.dressed(art) }) {
         val c = Tide.colors
-        Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val low = maxHeight < 700.dp
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 28.dp)) {
                 item(key = "top") {
                     Column(Modifier.fillMaxWidth().softTop(lead, c.window, if (pictures) 760.dp else 620.dp)) {
-                        if (pictures) Diptych(leaders(ui, tide, faces), edges.top + 350.dp)
+                        if (pictures) Diptych(leaders(ui, tide, faces), edges.top + if (low) 250.dp else 350.dp)
                         Centred {
                             if (!pictures) Spacer(Modifier.height(edges.top + 54.dp))
                             Opening(tide, pictures)
@@ -138,7 +141,7 @@ fun YourTideScreen() {
                     }
                 }
             }
-            OverPhoto(pictures && !past) { PageBar("Your tide", past) { if (pictures && !past) CompositionLocalProvider(LocalPalette provides Tide.colors.copy(accent = Color.White, onAccent = Color(0xFF151214), accentInk = Color.White)) { Periods(ui) } } }
+            OverPhoto(pictures && !past) { PageBar("Your tide", past) { if (pictures && !past) CompositionLocalProvider(LocalPalette provides Tide.colors.copy(accent = Color.White, onAccent = Color(0xFF151214), accentInk = Color.White)) { Periods(ui, Modifier.drawBehind { drawRoundRect(Color.Black.copy(alpha = .46f), Offset(-4.dp.toPx(), 2.dp.toPx()), Size(size.width, size.height - 4.dp.toPx()), CornerRadius(size.height / 2)) }) } } }
         }
     }
 }
@@ -151,7 +154,7 @@ private fun leaders(ui: TideUi, tide: YourTide, faces: Map<String, String>): Lea
 private fun TideUi.openArtist(artist: tide.model.ArtistRef) = openArtist(Track("", "", artist.name, listOf(artist)))
 
 @Composable
-private fun Periods(ui: TideUi) = Row(Modifier.padding(end = 8.dp), Arrangement.spacedBy(6.dp)) { Span.entries.forEachIndexed { i, span -> Chip(span.label, i == ui.tideSpan) { ui.tideSpan = i } } }
+private fun Periods(ui: TideUi, modifier: Modifier = Modifier) = Row(modifier.padding(end = 8.dp), Arrangement.spacedBy(6.dp)) { Span.entries.forEachIndexed { i, span -> Chip(span.label, i == ui.tideSpan) { ui.tideSpan = i } } }
 
 /** The page's name, its time and the number. */
 @Composable
@@ -164,12 +167,12 @@ private fun Opening(tide: YourTide?, pictures: Boolean) {
         Total(tide.seconds, Modifier.padding(horizontal = side).padding(top = 4.dp))
         return
     }
-    Words("Your tide", Tide.type.hero, Modifier.padding(horizontal = side).semantics { heading() })
-    if (tide == null || !tide.any) { Spacer(Modifier.height(if (tide == null) 420.dp else 90.dp)); return }
-    Row(Modifier.padding(start = side).padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Periods(ui)
-        Words(spanDates(tide), Tide.type.meta, Modifier.weight(1f).padding(start = 4.dp, end = side), c.muted, lines = 2, align = TextAlign.End)
+    Row(Modifier.padding(horizontal = side)) {
+        Words("Your tide", Tide.type.hero, Modifier.alignByBaseline().semantics { heading() })
+        if (tide != null && tide.any) Words(spanDates(tide), Tide.type.meta, Modifier.weight(1f).alignByBaseline().padding(start = 12.dp), c.muted, lines = 2, align = TextAlign.End)
     }
+    if (tide == null || !tide.any) { Spacer(Modifier.height(if (tide == null) 420.dp else 90.dp)); return }
+    Periods(ui, Modifier.padding(start = side, top = 4.dp))
     Total(tide.seconds, Modifier.padding(horizontal = side).padding(top = 10.dp))
 }
 

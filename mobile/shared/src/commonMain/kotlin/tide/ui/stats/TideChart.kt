@@ -61,7 +61,7 @@ internal fun TideChart(tide: YourTide, look: ChartLook, modifier: Modifier = Mod
             val edge = with(LocalDensity.current) { side.toPx() }
             val dots = bars.size <= 12
             Box(
-                Modifier.fillMaxWidth().height(if (look == ChartLook.Swell) 196.dp else 150.dp).padding(top = 14.dp)
+                Modifier.fillMaxWidth().height(if (look == ChartLook.Swell) 176.dp else 150.dp).padding(top = 14.dp)
                     .pointerInput(bars.size) { detectHorizontalDragGestures { change, _ -> picked = ((change.position.x - edge) / (size.width - 2 * edge) * bars.size).toInt().coerceIn(bars.indices) } },
             ) {
                 // The water runs on to the edges of the page and fades there, because nothing is known beyond the last day.
@@ -69,11 +69,12 @@ internal fun TideChart(tide: YourTide, look: ChartLook, modifier: Modifier = Mod
                     val slot = (size.width - 2 * edge) / bars.size
                     fun x(i: Float) = edge + slot * (i + .5f)
                     if (look == ChartLook.Swell) {
-                        val top = 8.dp.toPx(); val spread = 50.dp.toPx(); val room = size.height - top - spread - 1.dp.toPx()
-                        water(levels, ::x, top, room, spread, c.accentInk, c.accent.copy(alpha = .30f), lines = 9, line = 2.5.dp.toPx(), hair = 1.dp.toPx())
+                        // The lines all come down to one level, which is nothing at all: twice as high is twice as long.
+                        val top = 9.dp.toPx(); val room = size.height - top - 1.dp.toPx()
+                        water(levels, ::x, top, room, 0f, c.accentInk, c.accent.copy(alpha = .42f), lines = 8, line = 2.5.dp.toPx(), hair = 1.dp.toPx())
                         drawRect(Brush.horizontalGradient(0f to Color.Transparent, (edge / size.width) to Color.Black, 1f - edge / size.width to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                         fun point(i: Int) = Offset(x(i.toFloat()), top + room * (1 - levels[i]))
-                        if (dots) bars.indices.forEach { i -> if (i != named) { drawCircle(c.window, 5.dp.toPx(), point(i)); drawCircle(c.accentInk, 3.dp.toPx(), point(i)) } }
+                        if (dots) bars.indices.forEach { i -> if (i != named || tide.seconds == 0) { drawCircle(c.window, 5.dp.toPx(), point(i)); drawCircle(c.accentInk, 3.dp.toPx(), point(i)) } }
                         if (tide.seconds > 0) {
                             val at = point(named)
                             drawLine(c.accentInk.copy(alpha = .55f), at, Offset(at.x, size.height), 1.5.dp.toPx())
@@ -94,7 +95,7 @@ internal fun TideChart(tide: YourTide, look: ChartLook, modifier: Modifier = Mod
             Row(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 8.dp).clearAndSetSemantics { }) {
                 bars.indices.forEach { i ->
                     val last = tide.span == Span.Month && i == bars.lastIndex
-                    Box(Modifier.weight(1f), Alignment.Center) { barLabel(tide, i, narrow)?.let { Words(it, Tide.type.tiny, Modifier.wrapContentWidth(if (last) Alignment.End else Alignment.CenterHorizontally, unbounded = true), if (i == named) c.text else c.muted) } }
+                    Box(Modifier.weight(1f), Alignment.Center) { barLabel(tide, i, narrow)?.let { Words(it, Tide.type.tiny, Modifier.wrapContentWidth(if (last) Alignment.End else Alignment.CenterHorizontally, unbounded = true), if (i == named && tide.seconds > 0) c.text else c.muted) } }
                 }
             }
         }

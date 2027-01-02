@@ -235,9 +235,9 @@ class FlowTest {
         fun top(span: tide.data.Span) = kotlinx.coroutines.runBlocking { store.tide(ui.who!!, span, NOW, FixedClock.zone) }
         val week = top(tide.data.Span.Week)
         onNodeWithContentDescription("${spokenLength(week.seconds)} of listening").assertExists()
-        onNodeWithContentDescription("Friday 15 January", substring = true).performClick(); waitForIdle()
+        // Further than what is pressed: the tabs hover over the foot of the page.
+        scrollTo(week.songs[2].track.title); onNodeWithContentDescription("Friday 15 January", substring = true).performClick(); waitForIdle()
         onNodeWithText("Friday 15 January", useUnmergedTree = true).assertExists()
-        // A few rows further than what is pressed: the tabs hover over the foot of the page.
         scrollTo(week.songs[6].track.title); press("Play my top songs")
         assertEquals("play ${week.songs.size.coerceAtMost(25)} 0 Your top songs null false", fake.player.calls.last())
         assertEquals(week.songs.first().track.videoId, ui.currentId.value)

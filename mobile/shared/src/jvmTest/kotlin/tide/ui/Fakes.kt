@@ -86,7 +86,7 @@ fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int
     val today = NOW + 12 * 3_600_000L - 20 * 3_600_000L - 12 * 3_600_000L
     // What someone likes drifts from week to week, so places change.
     fun pick(ago: Int): Int {
-        val weights = List(Tunes.size) { i -> (if (i == lead) 9f else 6f / (1 + i * .55f)) * (1.1f + kotlin.math.sin(i * 1.7f + ago / 6f)) }
+        val weights = List(Tunes.size) { i -> (if (i == lead) 9f else 4.2f / (1 + i * .35f)) * (if (i == lead) 1.5f else 1.1f + kotlin.math.sin(i * 1.7f + ago / 6f)) }
         var left = random.nextFloat() * weights.sum()
         return weights.indexOfFirst { left -= it; left <= 0 }.coerceAtLeast(0)
     }

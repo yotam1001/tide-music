@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
 import tide.data.YourTide
 import tide.ui.parts.*
 import tide.ui.state.*
@@ -62,7 +63,11 @@ internal fun Total(seconds: Int, modifier: Modifier = Modifier, part: Float = .2
     )
 }
 
-private fun short(name: String) = if (name.length <= 30) name else name.take(29).trimEnd() + "…"
+/** What follows in brackets goes first, since few people would say it. */
+private fun short(name: String): String {
+    val bare = if (name.length <= 30) name else name.substringBefore(" (")
+    return if (bare.length <= 30) bare else bare.take(29).trimEnd() + "…"
+}
 /** Keeps a Hebrew title in one piece inside an English sentence. */
 private fun whole(name: String) = "\u2068${short(name)}\u2069"
 
@@ -111,16 +116,16 @@ internal fun PicturePair(leaders: Leaders, modifier: Modifier = Modifier) = BoxW
 private fun Picture(url: String?, seed: String, cover: Cover, kind: String, name: String, detail: String, wide: Dp, high: Dp, onMenu: (() -> Unit)?, onClick: () -> Unit) {
     val c = Tide.colors
     val shape = RoundedCornerShape(20.dp)
-    val hang = 26.dp
+    val hang = 30.dp
     Box(Modifier.size(wide, high + hang).tap(onClick, onMenu, if (cover == Cover.Song) "Play" else "Open").semantics(mergeDescendants = true) { }) {
-        Numeral(1, c.text, Modifier.offset(x = 8.dp))
+        Numeral(1, c.text, Modifier.offset(x = 8.dp, y = (-4).dp))
         Box(Modifier.padding(top = hang).fillMaxSize().clip(shape)) {
             ArtFill(url, seed, cover, high)
             Spacer(Modifier.fillMaxSize().drawBehind {
                 drawRect(Brush.radialGradient(listOf(Color.Black.copy(alpha = .46f), Color.Transparent), Offset.Zero, size.width * .9f))
                 drawRect(Brush.verticalGradient(.42f to Color.Transparent, .74f to Color.Black.copy(alpha = .50f), 1f to Color.Black.copy(alpha = .78f)))
             })
-            Numeral(1, c.onPhoto, Modifier.offset(x = 8.dp, y = -hang))
+            Numeral(1, c.onPhoto, Modifier.offset(x = 8.dp, y = -hang - 4.dp))
             Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Words(kind, Tide.type.tiny, color = c.onPhoto.copy(alpha = .80f))
                 Words(name, Tide.type.card, color = c.onPhoto, lines = 2)
@@ -172,8 +177,11 @@ internal fun Diptych(leaders: Leaders, high: Dp, modifier: Modifier = Modifier) 
 private fun RowScope.Half(ink: Color, kind: String, name: String, detail: String, verb: String, onMenu: (() -> Unit)?, onClick: () -> Unit) {
     Column(Modifier.weight(1f).fillMaxHeight().tap(onClick, onMenu, verb), Arrangement.Bottom) {
         Numeral(1, ink, Modifier.offset(x = (-4).dp), 118.dp)
-        Words(kind, Tide.type.tiny, Modifier.padding(top = 2.dp), ink.copy(alpha = .78f))
-        Words(name, Tide.type.card, color = ink, lines = 2)
-        Words(detail, Tide.type.meta, color = ink.copy(alpha = .78f))
+        // As high with a short name as with a long one, so the two places stand on one line.
+        Column(Modifier.padding(top = 2.dp).heightIn(min = with(LocalDensity.current) { 78.sp.toDp() })) {
+            Words(kind, Tide.type.tiny, color = ink.copy(alpha = .78f))
+            Words(name, Tide.type.card, color = ink, lines = 2)
+            Words(detail, Tide.type.meta, color = ink.copy(alpha = .78f))
+        }
     }
 }
