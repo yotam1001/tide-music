@@ -50,9 +50,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.foundation.Image
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.PlatformContext
 import coil3.compose.LocalPlatformContext
+import coil3.compose.asPainter
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import kotlinx.coroutines.delay
@@ -95,6 +100,10 @@ fun Art(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifier =
 /** The same, filling whatever its parent gives it. [side] only chooses how large a copy to ask for. */
 @Composable
 fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifier = Modifier, ratio: Float = 1f) {
+    val platform = LocalPlatformContext.current
+    val wanted = with(LocalDensity.current) { side.roundToPx() }
+    val kept = remember(url, wanted, ratio) { url?.let { keptArt(platform, if (wanted > 544) largestStill(it) ?: sizedArt(it, wanted, ratio) else sizedArt(it, wanted, ratio), wanted) } }
+    if (kept != null) return Image(kept, null, modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     var shown by remember(url) { mutableStateOf(false) }
     var loaded by remember(url) { mutableStateOf(false) }
     val motion = Tide.motion
@@ -122,6 +131,17 @@ fun ArtFill(url: String?, seed: String, cover: Cover, side: Dp, modifier: Modifi
              }) }
         }
     }
+}
+
+/**
+ * A cover still in memory. Drawn as it is, without the machinery that loads one: that has to be started and called off
+ * again for every cover that scrolls past, which costs more than the cover itself.
+ */
+private fun keptArt(context: PlatformContext, address: String, px: Int): Painter? {
+    val kept = SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(address)) ?: return null
+    // Made for a smaller place.
+    if (kept.extras["coil#is_sampled"] == true && kept.image.width < px) return null
+    return kept.image.asPainter(context)
 }
 
 /** Waits between attempts at a cover. Every other attempt asks for the size YouTube itself named. */
