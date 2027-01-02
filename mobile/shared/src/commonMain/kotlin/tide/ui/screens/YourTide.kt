@@ -178,7 +178,8 @@ fun YourTideScreen() {
         tide != null && tide.plays > 0 -> front(ui, tide, faces, today)
         else -> null
     }
-    val scenes = remember(front != null, tide, book, faces) { if (front == null) emptyList() else if (book != null) scenes(book, faces, front.poster) else if (tide != null) scenes(tide, faces, today, front.poster) else emptyList() }
+    // Another time's numbers are still here for a moment after a new one was chosen, and must not be told under its name.
+    val scenes = remember(front != null, tide, book, faces, period) { if (front == null) emptyList() else if (book != null) scenes(book, faces, front.poster) else if (tide?.span == period.span) scenes(tide, faces, today, front.poster) else emptyList() }
     // Around New Year everyone looks back at the year.
     val newYear = dateOf(today).month.let { it == 12 || it == 1 }
     LaunchedEffect(ui.taleDue, recaps.ready, recaps.failed, scenes, period, offered) {
@@ -203,7 +204,7 @@ fun YourTideScreen() {
             // The page waits behind the story that is about to begin, unless that takes too long.
             var late by remember { mutableStateOf(false) }
             LaunchedEffect(ui.taleDue) { if (ui.taleDue) { delay(1500); late = true } }
-            LazyColumn(Modifier.fillMaxSize().graphicsLayer { alpha = if (ui.taleDue && !late) 0f else 1f }, list, contentPadding = PaddingValues(bottom = edges.bottom + 28.dp)) {
+            LazyColumn(Modifier.fillMaxSize().graphicsLayer { alpha = if (ui.tale != null || ui.taleDue && !late) 0f else 1f }, list, contentPadding = PaddingValues(bottom = edges.bottom + 28.dp)) {
                 item(key = "top") {
                     Column(Modifier.fillMaxWidth().softTop(if (lent) front?.second?.url else front?.first?.url, c.window, if (front != null) 760.dp else 620.dp)) {
                         if (front != null) {

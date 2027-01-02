@@ -278,11 +278,11 @@ private fun SceneOf(ui: TideUi, tale: Tale, scene: Scene, room: Room, number: In
 }
 
 /** Cuts off the air a font keeps over its capitals and under its baseline, which at these sizes is as high as a line of words. */
-private fun Modifier.tight(size: androidx.compose.ui.unit.TextUnit) = layout { text, limits ->
+private fun Modifier.tight(size: androidx.compose.ui.unit.TextUnit, under: Float = .26f) = layout { text, limits ->
     val placed = text.measure(limits)
     val em = size.toPx()
     val top = (placed[FirstBaseline] - em * .78f).roundToInt()
-    val high = (placed[LastBaseline] + em * .26f).roundToInt() - top
+    val high = (placed[LastBaseline] + em * under).roundToInt() - top
     layout(placed.width, high) { placed.place(0, -top) }
 }
 
@@ -337,7 +337,7 @@ private fun OpeningScene(ui: TideUi, tale: Tale, scene: Opening, room: Room, gro
 
 @Composable
 private fun AmountScene(scene: Amount, room: Room, ink: Color, time: () -> Float) {
-    Canvas(Modifier.fillMaxSize()) { water(.36f * since(time(), .5f, 2.2f), time(), ink) }
+    Canvas(Modifier.fillMaxSize()) { water(.32f * since(time(), .5f, 2.2f), time(), ink) }
     Column(Modifier.fillMaxSize().wrapContentWidth().width(room.inner).padding(horizontal = room.side).padding(top = room.top + room.high * .07f).semantics(mergeDescendants = true) { contentDescription = "${scene.before} ${scene.number} ${scene.unit}. ${scene.after}" }) {
         val wide = room.inner - room.side * 2
         Words(scene.before, Tide.type.page, Modifier.arrives(time, .1f).clearAndSetSemantics { }, Color.White.copy(alpha = .90f), lines = 3)
@@ -345,7 +345,7 @@ private fun AmountScene(scene: Amount, room: Room, ink: Color, time: () -> Float
         val rising by remember(scene) { derivedStateOf { grouped((scene.number * since(time(), .6f, 1.9f)).roundToInt()) } }
         // As large as the whole number lets it be from the first digit on.
         val size = with(LocalDensity.current) { min(room.unit * .50f, wide / (whole.length * .62f)).toSp() }
-        Text(rising, Modifier.padding(top = 22.dp, bottom = 4.dp).arrives(time, .5f, 50.dp).clearAndSetSemantics { }.tight(size), Color.White, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), maxLines = 1, softWrap = false)
+        Text(rising, Modifier.padding(top = 22.dp, bottom = 4.dp).arrives(time, .5f, 50.dp).clearAndSetSemantics { }.tight(size, .10f), Color.White, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), maxLines = 1, softWrap = false)
         Loud(scene.unit, wide, room.unit * .15f, Modifier.arrives(time, .8f).clearAndSetSemantics { })
         Words(scene.after, Tide.type.section, Modifier.padding(top = 18.dp).arrives(time, 2.1f).clearAndSetSemantics { }, Color.White.copy(alpha = .90f), lines = 4)
     }
