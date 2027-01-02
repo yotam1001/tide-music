@@ -16,8 +16,11 @@ jobs:
     name: Play and open in a simulator, ${{ matrix.ios }}
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 60
-    # On iOS 26 a crossfade between two streamed songs starts 1 to 2 s late in about one run of four. iOS 27 doesn't
-    # do it, nor does a bare AVPlayer on iOS 26. Until that is found, iOS 26 reports and doesn't decide.
+    # On iOS 26 a crossfade between two streamed songs starts 1 to 2 s late in about half of the fresh runs here. iOS 27
+    # doesn't do it. Bare AVPlayers do it too when the second song's player is made just as the first song starts, and
+    # neither they nor Tide did it in 14 runs each when it was made later. The system log shows the simulator's own audio
+    # device restarting around then, and the second song's sound set to begin up to 0.8 s ahead. An iPhone has no such
+    # device. So iOS 26 reports and doesn't decide.
     continue-on-error: ${{ matrix.reports_only }}
     strategy:
       fail-fast: false
