@@ -6,6 +6,8 @@ import tide.ui.theme.Grain
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -104,10 +106,22 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
             // so that costs a twentieth of it on either side; the page carries on below in its colours.
             val side = min(maxWidth * 1.12f, maxHeight * .58f)
             val extended = rememberExtendedArt(track.artworkUrl, if (upright) 0f else .12f, if (upright) side / maxHeight else .6f)
+            // The lyrics lie over the player as a sheet: 0 covers it, 1 is out of sight below.
+            val motion = Tide.motion
+            val words = upright && ui.panel == PlayerPanel.Lyrics
+            val down = remember { Animatable(if (words) 0f else 1f) }
+            // What the lyrics were opened over, until they cover it. Closing them always leads to the cover.
+            var beneath by remember { mutableStateOf(PlayerPanel.Art) }
+            LaunchedEffect(ui.panel, words, motion) {
+                if (!words) beneath = ui.panel
+                val to = if (words) 0f else 1f
+                if (motion) down.animateTo(to, tween(300, easing = FastOutSlowInEasing)) else down.snapTo(to)
+                if (words) beneath = PlayerPanel.Art
+            }
+            val bare by remember { derivedStateOf { down.value > 0f } }
+            val gone by remember { derivedStateOf { down.value >= 1f } }
             // The lyrics page has a ground of its own; drawing this one under it would be wasted.
-            val covered = !landscape && ui.panel == PlayerPanel.Lyrics
-            val under by animateFloatAsState(if (covered) 0f else 1f, if (Tide.motion) tween(if (covered) 360 else 0) else snap())
-            if (under > 0f) Backdrop(
+            if (bare || !words) Backdrop(
                 extended, ui.panel != PlayerPanel.Art || landscape,
                 Modifier.graphicsLayer { alpha = ((progress() - .25f) / .45f).coerceIn(0f, 1f) },
             )
@@ -141,13 +155,24 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                 }
                 else -> {
                     val width = maxWidth; val height = maxHeight
-                    val motion = Tide.motion
-                    AnimatedContent(ui.panel == PlayerPanel.Lyrics, Modifier.fillMaxSize(), transitionSpec = {
-                        if (!motion) EnterTransition.None togetherWith ExitTransition.None
-                        else if (targetState) (fadeIn(tween(220)) + slideInVertically(tween(320)) { it / 5 }) togetherWith fadeOut(tween(220))
-                        else fadeIn(tween(220)) togetherWith (fadeOut(tween(200)) + slideOutVertically(tween(280)) { it / 5 })
-                    }) { words ->
-                        if (words) LyricsPage(track, now, fade) else Box(Modifier.fillMaxSize()) { Upright(track, now, settings.fullScreenCover, width, height, side, progress, root, margin, fade, safe) } // The box lets the cover keep its own height.
+                    // The box lets the cover keep its own height.
+                    if (bare || !words) Box(Modifier.fillMaxSize().then(if (words) Modifier.clearAndSetSemantics { } else Modifier)) {
+                        Upright(track, now, if (words) beneath else ui.panel, settings.fullScreenCover, width, height, side, progress, root, margin, fade, safe)
+                    }
+                    if (words || !gone) {
+                        val scope = rememberCoroutineScope()
+                        val full = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                        val pull = remember(full, motion) {
+                            Pull({ by -> scope.launch { down.snapTo((down.value + by / full).coerceIn(0f, 1f)) } }) { speed ->
+                                if (speed > 900 || speed > -900 && down.value > .18f) ui.panel = PlayerPanel.Art
+                                else scope.launch { if (motion) down.animateTo(0f, spring(stiffness = 500f)) else down.snapTo(0f) }
+                            }
+                        }
+                        LyricsPage(track, now, pull, fade.graphicsLayer {
+                            translationY = down.value * size.height
+                            val round = (down.value * 12f).coerceAtMost(1f) * 28.dp.toPx()
+                            clip = round > 0f; shape = RoundedCornerShape(topStart = round, topEnd = round)
+                        })
                     }
                 }
             }
@@ -157,18 +182,17 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
 
 @Composable
 private fun Upright(
-    track: Track, now: NowPlaying, bleed: Boolean, width: Dp, height: Dp, side: Dp,
+    track: Track, now: NowPlaying, panel: PlayerPanel, bleed: Boolean, width: Dp, height: Dp, side: Dp,
     progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp, fade: Modifier, safe: Modifier,
 ) {
-    val ui = LocalUi.current
-    if (bleed) BleedCover(ui.panel == PlayerPanel.Art, width, side, progress, margin)
+    if (bleed) BleedCover(panel == PlayerPanel.Art, width, side, progress, margin)
     Column(safe.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val inner = Modifier.widthIn(max = 600.dp)
-        val onCover = bleed && ui.panel == PlayerPanel.Art
+        val onCover = bleed && panel == PlayerPanel.Art
         if (onCover) CloseOverCover(fade.align(Alignment.Start)) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
-        Box(Modifier.weight(1f).fillMaxWidth()) { if (!bleed || ui.panel != PlayerPanel.Art) Region(track, ui.panel, progress, root, margin, fade) }
+        Box(Modifier.weight(1f).fillMaxWidth()) { if (!bleed || panel != PlayerPanel.Art) Region(track, panel, progress, root, margin, fade) }
         Column(inner.padding(horizontal = 24.dp)) {
-            Title(track, now, ui.panel != PlayerPanel.Art, fade, small = height < 700.dp, menu = onCover)
+            Title(track, now, panel != PlayerPanel.Art, fade, small = height < 700.dp, menu = onCover)
             WaveSeek(fade) { if (onCover) Unusual() }
             val air = ((height - 640.dp) / 14).coerceIn(4.dp, 16.dp)
             Transport(now, fade.padding(top = air / 2, bottom = air + 4.dp), if (height < 700.dp) 62.dp else 72.dp)

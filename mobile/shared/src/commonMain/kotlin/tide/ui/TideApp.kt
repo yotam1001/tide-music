@@ -127,7 +127,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
     val insets = screenInsets()
     val direction = LocalLayoutDirection.current
     val c = Tide.colors
-    BoxWithConstraints(Modifier.fillMaxSize().background(c.window)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.window).foldsKeyboard()) {
         val rail = maxWidth >= 600.dp
         val pane = maxWidth >= 1000.dp && maxHeight >= 560.dp && playing
         val under = insets.calculateBottomPadding()

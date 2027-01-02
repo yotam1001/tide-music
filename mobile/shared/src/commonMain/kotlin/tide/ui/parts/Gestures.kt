@@ -1,5 +1,9 @@
 package tide.ui.parts
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -201,4 +205,22 @@ fun SwipeAway(onGone: () -> Unit, modifier: Modifier = Modifier, enabled: Boolea
         }
         Box(Modifier.graphicsLayer { translationX = x.value }) { content() }
     }
+}
+
+/** Puts the keyboard away when the page is swiped up or down, or tapped where nothing else answers. */
+@Composable
+internal fun Modifier.foldsKeyboard(): Modifier {
+    val focus = LocalFocusManager.current
+    return pointerInput(focus) {
+        awaitEachGesture {
+            // Only watches, so the swipe still scrolls what it is on.
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            while (true) {
+                val finger = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                val moved = finger.position - down.position
+                if (abs(moved.y) > 24.dp.toPx() && abs(moved.y) > abs(moved.x)) { focus.clearFocus(); break }
+                if (!finger.pressed) break
+            }
+        }
+    }.pointerInput(focus) { detectTapGestures { focus.clearFocus() } }
 }

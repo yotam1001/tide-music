@@ -1,5 +1,13 @@
 package tide.ui.player
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -60,16 +68,16 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
-/** [page] is the words on a page of their own: larger, and out of focus away from the line being sung. */
+/** [page] is the words on a page of their own: larger, and out of focus away from the line being sung. [pull] takes that page down. */
 @Composable
-fun LyricsPanel(track: Track, modifier: Modifier = Modifier, side: Dp = 24.dp, page: Boolean = false) {
+internal fun LyricsPanel(track: Track, modifier: Modifier = Modifier, side: Dp = 24.dp, page: Boolean = false, pull: Pull? = null) {
     val ui = LocalUi.current
     val loader = remember(track.videoId) { ui.lyrics(track) }
     LaunchedEffect(loader) { loader.ensure() }
     val lyrics = loader.value?.lyrics
     Box(modifier.fillMaxSize()) {
         when {
-            lyrics != null && lyrics.lines.isNotEmpty() -> key(track.videoId) { Lines(lyrics, side, page) }
+            lyrics != null && lyrics.lines.isNotEmpty() -> key(track.videoId) { Lines(lyrics, side, page, pull) }
             loader.value != null -> Notice(Icons.Lyrics, "No lyrics for this song", "Nobody has added them yet, or it's an instrumental.", Modifier.align(Alignment.Center))
             loader.error != null -> Failed(loader.error!!, Modifier.align(Alignment.Center)) { loader.reload() }
             else -> Loading(Modifier.padding(horizontal = side, vertical = 28.dp)) { listOf(230, 280, 190, 260, 300, 170).forEach { Bone(it.dp, 24.dp, Modifier.padding(bottom = 26.dp)) } }
@@ -123,8 +131,11 @@ private class Glide(count: Int) {
     }
 }
 
+/** What the finger on the words is doing: nothing, not yet clear, or taking the page down. */
+private enum class Hand { Away, Down, Pulls }
+
 @Composable
-private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
+private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean, pull: Pull?) {
     val ui = LocalUi.current
     val list = rememberLazyListState()
     val motion = Tide.motion
@@ -150,14 +161,38 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean) {
     // The reader has the page until they ask to follow again, or leave it alone for a while.
     var reading by remember { mutableStateOf(false) }
     var touches by remember { mutableIntStateOf(0) }
-    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) { reading = true; touches++ } } }
+    var atRest by remember { mutableStateOf(true) }
+    // While the words follow the song, or are at their top, a swipe down takes the page away. Whoever has begun to read scrolls freely.
+    var hand by remember { mutableStateOf(Hand.Away) }
+    val handing = if (pull == null) Modifier else Modifier.pointerInput(pull) {
+        awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); atRest = !reading; hand = Hand.Down }
+    }.nestedScroll(remember(pull, list) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y == 0f) return Offset.Zero
+                if (hand == Hand.Down) {
+                    hand = if (available.y > 0 && (lyrics.synced && atRest || !list.canScrollBackward)) Hand.Pulls else Hand.Away
+                    if (hand == Hand.Pulls && atRest) reading = false
+                }
+                if (hand != Hand.Pulls) return Offset.Zero
+                pull.by(available.y)
+                return Offset(0f, available.y)
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (hand != Hand.Pulls) return Velocity.Zero
+                hand = Hand.Away; pull.end(available.y)
+                return available
+            }
+        }
+    })
+    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start && hand != Hand.Pulls) { reading = true; touches++ } } }
     // A screen reader scrolls without a finger, and must keep its place as well.
     var following by remember { mutableStateOf(false) }
-    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (it && !following) { reading = true; touches++ } } }
+    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (it && !following && hand != Hand.Pulls) { reading = true; touches++ } } }
     LaunchedEffect(touches, reading, list.isScrollInProgress) { if (reading && !list.isScrollInProgress) { delay(6000); reading = false } }
     val glide = remember(lines) { Glide(lines.size) }
     LaunchedEffect(glide, glide.pushes.intValue) { if (glide.pushes.intValue > 0) glide.run() }
-    BoxWithConstraints(Modifier.fillMaxSize().then(if (page) Modifier else Modifier.softEdges(36.dp)).clipToBounds()) {
+    BoxWithConstraints(Modifier.fillMaxSize().then(handing).then(if (page) Modifier else Modifier.softEdges(36.dp)).clipToBounds()) {
         val tall = maxHeight
         val lead = with(LocalDensity.current) { (tall * .24f).roundToPx() }
         // The list reaches past the page, so a line still gliding out of sight is not dropped halfway.

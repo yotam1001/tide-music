@@ -51,6 +51,27 @@ class FlowTest {
         assertEquals(emptyList(), fake.player.calls)
     }
 
+    @Test fun lyricsSwipeDownToThePlayer() = flow(start = { playerOpen = true; panel = PlayerPanel.Lyrics }) {
+        fun swipeBy(y: Float) { onRoot().performTouchInput { swipe(center, center.copy(y = center.y + y), 300) }; waitForIdle() }
+        onNodeWithContentDescription("Close the lyrics").performTouchInput { swipe(center, center.copy(y = center.y + 900f), 300) }; waitForIdle()
+        assertEquals(PlayerPanel.Art, ui.panel); assertTrue(ui.playerOpen, "Only the lyrics close")
+        ui.panel = PlayerPanel.Lyrics; waitForIdle()
+        swipeBy(700f); assertEquals(PlayerPanel.Art, ui.panel); assertTrue(ui.playerOpen)
+        ui.panel = PlayerPanel.Lyrics; waitForIdle()
+        swipeBy(-700f); assertEquals(PlayerPanel.Lyrics, ui.panel)
+        swipeBy(250f); assertEquals(PlayerPanel.Lyrics, ui.panel, "Someone reading ahead can scroll back")
+    }
+
+    @Test fun aSwipeOrATapPutsTheKeyboardAway() = flow(start = { select(Tab.Search) }) {
+        val field = onNodeWithContentDescription("Songs, artists, albums")
+        field.performClick(); waitForIdle(); field.assertIsFocused()
+        onRoot().performTouchInput { swipe(center, center.copy(y = center.y + 300f), 200) }; waitForIdle()
+        field.assertIsNotFocused()
+        field.performClick(); waitForIdle(); field.assertIsFocused()
+        onNodeWithText("Search").performTouchInput { click(centerRight) }; waitForIdle()
+        field.assertIsNotFocused(); assertEquals(Tab.Search, ui.tab)
+    }
+
     @Test fun closingTheStarCardIsForGood() = flow { fake ->
         ui.askStar(); waitForIdle()
         press("Close and never show this again")
