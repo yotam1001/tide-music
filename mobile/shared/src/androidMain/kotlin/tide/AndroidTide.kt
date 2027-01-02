@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.MainScope
@@ -21,6 +22,7 @@ import tide.data.Updates
 import tide.data.AccountSession
 import tide.data.LinkTarget
 import tide.data.LyricsStore
+import tide.data.PageStore
 import tide.data.Ratings
 import tide.data.YouTubeMusicService
 import tide.data.parseLink
@@ -48,6 +50,8 @@ class AndroidTide(context: Context) {
     private val resolver = TideStreamResolver(
         http, session, WebViewJsEngine(app), PlayerScriptCache(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "player-script"),
         System::currentTimeMillis,
+        // Silent unless asked for with `setprop log.tag.TideTiming DEBUG`. Says what took how long, never about which song.
+        timing = { what, ms -> if (Log.isLoggable("TideTiming", Log.DEBUG)) Log.d("TideTiming", "$what $ms ms") },
     )
     private val lyrics = LyricsStore(FileSystem.SYSTEM, downloadDirectory(app).toOkioPath())
     private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }, lyrics) { settings.settings.value.externalLyrics }
@@ -55,7 +59,8 @@ class AndroidTide(context: Context) {
     // Jams talk to a relay, so they get a client that has never seen an account.
     val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), lyrics, scope, Ratings())
 
-    val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings, Updates(HttpClient(OkHttp)))
+    val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings, Updates(HttpClient(OkHttp)),
+        PageStore(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "pages"))
 
     private val _incoming = MutableStateFlow<LinkTarget?>(null)
     /** What a link from another app leads to, until [opened] says that it is on the screen. */
@@ -75,10 +80,11 @@ class AndroidTide(context: Context) {
         scope.launch {
             session.load()
             // The opening page needs the connection and the processor first.
-            delay(3_000)
+            delay(1_200)
             session.account.map { it.who }.distinctUntilChanged().collect { account ->
                 // The first song would otherwise wait for YouTube's player script.
                 if (account != null) resolver.warmUp()
+                playback.getReady()
             }
         }
         // Another person's queue must not keep playing after sign-out.

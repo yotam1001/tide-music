@@ -3,6 +3,7 @@ package tide
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import tide.data.MusicService
+import tide.data.PageStore
 import tide.data.Ratings
 import tide.data.SessionStore
 import tide.data.Updates
@@ -90,4 +91,6 @@ class AppGraph(
     val ratings: Ratings = Ratings(),
     /** Null where the app is kept up to date some other way. */
     val updates: Updates? = null,
+    /** Null forgets every page when the app closes. */
+    val pages: PageStore? = null,
 )

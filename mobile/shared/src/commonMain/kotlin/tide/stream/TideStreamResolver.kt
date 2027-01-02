@@ -44,6 +44,7 @@ class TideStreamResolver(
     js: JsEngine,
     cache: PlayerScriptCache,
     private val clock: () -> Long,
+    private val timing: (what: String, ms: Long) -> Unit = { _, _ -> },
 ) : StreamResolver {
     private val solver = ChallengeSolver(js)
     private val scripts = PlayerScripts(::downloadText, solver, cache, clock)
@@ -152,7 +153,7 @@ class TideStreamResolver(
             } catch (_: SolverException) {
                 throw MusicError.Unexpected("YouTube's player changed. Tide may need an update")
             }
-            val (response, userAgent, auth) = player(streamClient, key, script?.signatureTimestamp)
+            val (response, userAgent, auth) = timed("answer") { player(streamClient, key, script?.signatureTimestamp) }
             check(streamClient, key, response, auth)
             val format = chooseFormat(response.streamingData?.adaptiveFormats.orEmpty(), key.quality, key.containers)
                 ?: throw MusicError.Unavailable("This song has no audio this phone can play")
@@ -180,6 +181,8 @@ class TideStreamResolver(
         }
     }
 
+    private suspend fun <T> timed(what: String, work: suspend () -> T): T { val from = clock(); return work().also { timing(what, clock() - from) } }
+
     private suspend fun playableUrl(format: Format, script: PlayerScript?): String {
         val cipher = if (format.url == null) parseQueryString(format.signatureCipher.orEmpty()) else null
         val address = format.url ?: cipher?.get("url") ?: throw MusicError.Unexpected("YouTube sent no address")
@@ -188,7 +191,7 @@ class TideStreamResolver(
         if (script == null) return address
         val n = queryValue(address, "n")
         val signature = cipher?.let { it["s"] ?: throw MusicError.Unexpected("YouTube sent no address") }
-        val solution = solver.solve(script.preprocessed, n, signature)
+        val solution = timed("solve") { solver.solve(script.preprocessed, n, signature) }
         var url = address
         solution.n?.let { solved -> url = url.replace(Regex("([?&]n=)[^&]*")) { it.groupValues[1] + solved.encodeURLParameter() } }
         solution.signature?.let { url += "&${cipher?.get("sp") ?: "signature"}=${it.encodeURLParameter()}" }

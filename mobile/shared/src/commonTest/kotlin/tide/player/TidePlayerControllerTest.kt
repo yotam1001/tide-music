@@ -65,6 +65,14 @@ class TidePlayerControllerTest {
         assertEquals("Mix", now.contextTitle)
     }
 
+    @Test fun onlyAWaitingSongIsMadeReady() = world {
+        player.getReady(); assertEquals(emptyList(), engine.readied)
+        player.play(tracks("a", "b"), 0)
+        player.getReady(); assertEquals(emptyList(), engine.readied)
+        player.stop()
+        player.getReady(); assertEquals(listOf("a"), engine.readied)
+    }
+
     @Test fun editsKeepTheNextSongRight() = world {
         player.play(tracks("a", "b", "c", "d"), 1)
         player.playNext(tracks("x", "y")); checkNext(); assertEquals("x", next)

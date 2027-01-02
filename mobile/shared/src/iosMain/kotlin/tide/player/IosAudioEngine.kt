@@ -187,6 +187,13 @@ class IosAudioEngine(
         keepTicking()
     }
 
+    override fun soon(track: Track) = onMain {
+        if (localAudio(track.videoId) != null) return@onMain
+        val quality = if (network.state.value.cellular) settings.cellularQuality else settings.quality
+        // The resolver keeps the address. A failure explains itself when the song is played.
+        scope.launch { try { resolver.resolve(track.videoId, quality, setOf("audio/mp4")) } catch (e: CancellationException) { throw e } catch (_: Exception) { } }
+    }
+
     override fun play() = onMain {
         val song = current ?: return@onMain
         resumeAfterInterruption = false
