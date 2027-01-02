@@ -22,6 +22,9 @@ fun heardLength(seconds: Int): String = when {
 
 fun spokenLength(seconds: Int): String = heardLength(seconds).split(" ").chunked(2).joinToString(" ") { (n, unit) -> count(n.toInt(), if (unit == "hr") "hour" else "minute") }
 
+/** 1,727 */
+fun grouped(n: Int): String = n.toString().reversed().chunked(3).joinToString(",").reversed()
+
 /** "Thursday 14 January", or "October 2026" for a month of the year. */
 fun barName(span: Span, bar: Bar): String =
     if (span == Span.Year) "${monthName(bar.at)} ${bar.at / 12}" else dateOf(bar.at).let { "${DAYS[weekdayOf(bar.at)]} ${it.day} ${MONTHS[it.month - 1]}" }

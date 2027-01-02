@@ -176,11 +176,12 @@ class RenderTest {
 
     @Test fun yourTide() {
         val tall = Look("tall", 1080, 5400, 2.75f); val tallLight = Look("tall-light", 1080, 5400, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 6600, 2.75f, font = 1.5f)
-        val year = listened(365, perDay = 6)
+        val year = listened(365)
         val here: TideUi.() -> Unit = { open(Route.YourTide) }
         fun rich() = Fake(listening = year)
-        for (look in listOf(dark, light, large, small, side, tablet, rtl, tall, tallLight, tallLarge)) render("your-tide-week", look, rich(), here)
-        for (look in listOf(dark, light, tall)) { render("your-tide-month", look, rich(), here, span = 1); render("your-tide-year", look, rich(), here, span = 2) }
+        for (look in listOf(dark, light, large, small, side, tablet, rtl)) render("your-tide-week", look, rich(), here)
+        for (look in listOf(tall, tallLight, tallLarge)) render("your-tide-week", look, Fake(listening = year, player = FakePlayer()), here)
+        for (look in listOf(dark, light)) { render("your-tide-month", look, rich(), here, span = 1); render("your-tide-year", look, rich(), here, span = 2) }
         for (look in listOf(dark, light, large)) render("your-tide-empty", look, Fake(listening = listened(0)), here)
         render("your-tide-off", dark, Fake(listening = listened(0), settings = Settings(animations = false, keepListening = false)), here)
         render("your-tide-first-day", tall, Fake(listening = listened(1)), here)

@@ -94,6 +94,7 @@ class YourTideTest {
         val year = listOf(heard(0)).over(Span.Year)
         assertEquals("February 2026 to January 2027", spanDates(year)); assertEquals("February 2026", barName(Span.Year, year.bars.first()))
         assertEquals("1 hr 5 min", heardLength(3_900)); assertEquals("1 hour 5 minutes", spokenLength(3_900))
+        assertEquals(listOf("7", "365", "1,727", "1,000,000"), listOf(7, 365, 1_727, 1_000_000).map(::grouped))
         assertEquals("1 min", heardLength(4)); assertEquals("0 minutes", spokenLength(0)); assertEquals("123 hr", heardLength(123 * 3600 + 900))
         assertEquals("1 hr 2 min more than the 7 days before", comparison(tide))
         assertEquals(listOf("Sat", "Today"), listOf(barLabel(tide, 0, false), barLabel(tide, 6, false)))

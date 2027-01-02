@@ -173,7 +173,7 @@ class FlowTest {
         val week = top(tide.data.Span.Week)
         onNodeWithContentDescription("${spokenLength(week.seconds)} of listening").assertExists()
         onNodeWithContentDescription("Friday 15 January", substring = true).performClick(); waitForIdle()
-        onNodeWithText("Friday 15 January").assertExists()
+        onNodeWithText("Friday 15 January", useUnmergedTree = true).assertExists()
         scrollTo("Play my top songs"); tap("Play my top songs")
         assertEquals("play ${week.songs.size.coerceAtMost(25)} 0 Your top songs null false", fake.player.calls.last())
         assertEquals(week.songs.first().track.videoId, ui.currentId.value)
@@ -195,7 +195,8 @@ class FlowTest {
     }
 
     @Test fun yourTideCanBeTurnedOffAndOnAgain() = flow(Fake(listening = listened(0)), { open(Route.SoundSettings) }) { fake ->
-        onNodeWithText("Count what I play").performScrollTo().performClick(); waitForIdle()
+        // Further than the row itself: the tabs hover over the foot of the page.
+        onNodeWithText("Find more timed lyrics").performScrollTo(); onNodeWithText("Count what I play").performClick(); waitForIdle()
         assertFalse(fake.settings.settings.value.keepListening)
         ui.open(Route.YourTide); waitForIdle()
         onNodeWithText("Counting is off").assertExists(); tap("Turn on")

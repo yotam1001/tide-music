@@ -64,16 +64,21 @@ object Songs {
 }
 
 /** An invented listener who plays most in the evening and keeps coming back to a few songs. [days] of it, up to [NOW]. */
-fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int = 9): tide.data.ListeningStore {
+fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int = 15): tide.data.ListeningStore {
     val store = tide.data.ListeningStore(okio.fakefilesystem.FakeFileSystem(), "/listening".toPath(), Dispatchers.Unconfined)
     val random = kotlin.random.Random(11)
     val hours = listOf(7, 8, 8, 9, 13, 17, 18, 18, 19, 20, 20, 21, 21, 21, 22, 22, 23)
     val today = NOW + 12 * 3_600_000L - 20 * 3_600_000L - 12 * 3_600_000L
     kotlinx.coroutines.runBlocking {
-        for (ago in days - 1 downTo 0) repeat((perDay * (.35f + random.nextFloat() * 1.1f)).toInt()) { n ->
+        for (ago in days - 1 downTo 0) {
+            // A quiet spring, a busy autumn, and now and then a day without any.
+            val season = .75f + .45f * kotlin.math.sin(ago / 48f + 1.4f)
+            if (ago == 12 || ago > 12 && random.nextFloat() < .07f) continue
+            repeat((perDay * season * (.35f + random.nextFloat() * 1.1f)).toInt().coerceAtLeast(1)) { n ->
             val at = today - ago * 86_400_000L + hours.filter { ago > 0 || it < 20 }.random(random) * 3_600_000L + n * 240_000L
             val song = (random.nextFloat() * random.nextFloat() * 18).toInt()
-            store.keep(tide.data.listenerKey(who), tide.data.Heard(at, Songs.track((song * 5 + 1) % 18), 150 + random.nextInt(110)))
+            store.keep(tide.data.listenerKey(who), tide.data.Heard(at, Songs.track((song * 5 + 4) % 18), 190 + random.nextInt(110)))
+            }
         }
     }
     return store

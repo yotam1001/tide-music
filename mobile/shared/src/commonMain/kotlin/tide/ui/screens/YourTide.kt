@@ -23,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -32,6 +31,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -67,6 +67,8 @@ import tide.ui.theme.Tide
 import tide.ui.theme.dressed
 import tide.ui.theme.lyricsPalette
 import tide.ui.theme.mix
+import kotlin.math.exp
+import kotlin.math.roundToInt
 
 /** As wide as a column of words and bars should get on a tablet. */
 private val Widest = 640.dp
@@ -134,10 +136,10 @@ private fun Top(tide: YourTide?, chosen: Int, onChoose: (Int) -> Unit) {
     Box(Modifier.fillMaxWidth().drawBehind { water(c) }, Alignment.TopCenter) {
         Column(Modifier.widthIn(max = Widest).fillMaxWidth().padding(top = edges.top + 54.dp, bottom = 104.dp)) {
             Words("Your tide", Tide.type.hero, Modifier.padding(horizontal = edges.side).semantics { heading() })
-            if (tide == null || !tide.any) { Spacer(Modifier.height(if (tide == null) 420.dp else 90.dp)); return@Column }
+            if (tide == null || !tide.any) { Spacer(Modifier.height(if (tide == null) 420.dp else 180.dp)); return@Column }
             Words(spanDates(tide), Tide.type.meta, Modifier.padding(horizontal = edges.side).padding(top = 2.dp, bottom = 8.dp), c.muted)
             ChipRow(Span.entries.map { it.label }, chosen, onChoose = onChoose)
-            Total(tide.seconds, Modifier.padding(horizontal = edges.side).padding(top = 14.dp))
+            Total(tide.seconds, Modifier.padding(horizontal = edges.side).padding(top = 18.dp, bottom = 6.dp))
             comparison(tide)?.let { Words(it, Tide.type.body, Modifier.padding(horizontal = edges.side), lines = 3) }
             Bars(tide, Modifier.padding(horizontal = edges.side).padding(top = 24.dp))
         }
@@ -170,7 +172,7 @@ private fun Total(seconds: Int, modifier: Modifier) = BoxWithConstraints(modifie
                 withStyle(SpanStyle(fontSize = size * .36f, letterSpacing = 0.em)) { append(" $unit") }
             }
         },
-        Modifier.clearAndSetSemantics { }, Tide.colors.text, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.06f, letterSpacing = (-.045f).em), maxLines = 1, softWrap = false,
+        Modifier.clearAndSetSemantics { }, Tide.colors.text, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * .92f, letterSpacing = (-.025f).em), maxLines = 1, softWrap = false,
     )
 }
 
@@ -185,7 +187,7 @@ private fun Bars(tide: YourTide, modifier: Modifier) {
     val narrow = LocalDensity.current.fontScale > 1.2f
     Column(modifier) {
         if (tide.seconds > 0) Row(Modifier.padding(bottom = 12.dp).clearAndSetSemantics { }, verticalAlignment = Alignment.Bottom) {
-            Words((if (picked == null) "Most on " else "").takeIf { tide.span != Span.Year }.orEmpty() + barName(tide.span, bars[named]), Tide.type.label, Modifier.weight(1f), c.muted, lines = 2)
+            Words((if (picked != null) "" else if (tide.span == Span.Year) "Most in " else "Most on ") + barName(tide.span, bars[named]), Tide.type.label, Modifier.weight(1f), c.muted, lines = 2)
             Words(heardLength(bars[named].seconds), Tide.type.strong, Modifier.padding(start = 12.dp))
         }
         // Time runs from left to right in every language's charts.
@@ -226,15 +228,15 @@ private fun DrawScope.pillar(part: Float, ink: Color) {
 @Composable
 private fun Facts(tide: YourTide) {
     Row(Modifier.fillMaxWidth().padding(horizontal = LocalEdges.current.side).padding(top = 6.dp), Arrangement.spacedBy(12.dp)) {
-        Fact(tide.plays, if (tide.plays == 1) "song played" else "songs played", Modifier.weight(1f))
-        Fact(tide.songs.size, "different", Modifier.weight(1f))
+        Fact(tide.plays, if (tide.plays == 1) "play" else "plays", Modifier.weight(1f))
+        Fact(tide.songs.size, if (tide.songs.size == 1) "song" else "songs", Modifier.weight(1f))
         if (tide.streak > 1) Fact(tide.streak, "days in a row", Modifier.weight(1f)) else Fact(tide.artists.size, if (tide.artists.size == 1) "artist" else "artists", Modifier.weight(1f))
     }
 }
 
 @Composable
 private fun Fact(number: Int, what: String, modifier: Modifier) = Column(modifier.semantics(mergeDescendants = true) { }) {
-    Words("$number", Tide.type.hero.copy(fontSize = Tide.type.hero.fontSize * 1.15f, lineHeight = Tide.type.hero.lineHeight * 1.15f))
+    Words(grouped(number), Tide.type.hero.copy(fontSize = Tide.type.hero.fontSize * 1.15f, lineHeight = Tide.type.hero.lineHeight * 1.15f))
     Words(what, Tide.type.meta, color = Tide.colors.muted, lines = 2)
 }
 
@@ -266,7 +268,7 @@ private fun First(song: RankedSong, onClick: () -> Unit) {
     val side = LocalEdges.current.side
     val cover = if (LocalDensity.current.fontScale > 1.25f) 112.dp else 148.dp
     Row(Modifier.fillMaxWidth().tap(onClick, { ui.sheet = Sheet.Song(song.track) }, "Play").padding(horizontal = side, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.shadow(16.dp, RoundedCornerShape(14.dp))) { TrackArt(song.track, cover, corner = 14.dp) }
+        TrackArt(song.track, cover, corner = 14.dp)
         Column(Modifier.weight(1f).padding(start = 18.dp)) {
             Words(song.track.title, Tide.type.page, lines = 3)
             Words(song.track.artist, Tide.type.body, Modifier.padding(top = 3.dp), c.muted, lines = 2)
@@ -332,23 +334,30 @@ private fun HighTide(tide: YourTide) {
 
 private fun DrawScope.day(hours: List<Int>, peak: Int, c: Palette, side: Dp) {
     val edge = side.toPx()
-    val spread = 44.dp.toPx()
-    val top = 18.dp.toPx()
+    val spread = 46.dp.toPx()
+    val top = 16.dp.toPx()
     val room = size.height - spread - top - 2.dp.toPx()
-    val highest = hours.max().coerceAtLeast(1).toFloat()
-    fun x(hour: Int) = edge + (size.width - 2 * edge) * hour / 24f
-    fun y(hour: Int, t: Float) = top + room - room * hours[hour.mod(24)] / highest * (1 - t) + spread * t
-    // Midnight is at both ends, and the lines run on to the edges of the page.
-    fun swell(t: Float) = Path().apply {
-        moveTo(x(-2), y(-2, t))
-        for (hour in -1..26) { val mid = (x(hour - 1) + x(hour)) / 2; cubicTo(mid, y(hour - 1, t), mid, y(hour, t), x(hour), y(hour, t)) }
-    }
-    val under = swell(0f).apply { lineTo(x(26), size.height); lineTo(x(-2), size.height); close() }
-    drawPath(under, Brush.verticalGradient(listOf(c.accent.copy(alpha = .30f), c.accent.copy(alpha = 0f)), startY = top))
-    for (i in 9 downTo 0) { val t = i / 9f; drawPath(swell(t), c.accentInk.copy(alpha = 1f - t * .86f), style = Stroke((if (i == 0) 2.5f else 1f).dp.toPx())) }
-    val crest = Offset(x(peak), y(peak, 0f))
-    drawCircle(c.window, 8.dp.toPx(), crest)
-    drawCircle(c.accentInk, 5.5.dp.toPx(), crest)
+    // From two hours before midnight to two after the next, so the lines run on to the edges of the page.
+    val levels = FloatArray((24 + 4) * STEPS + 1) { level(hours, it / STEPS.toFloat() - 2) }
+    val highest = levels.max().coerceAtLeast(1f)
+    fun x(i: Int) = edge + (size.width - 2 * edge) * (i / STEPS.toFloat() - 2) / 24f
+    fun y(i: Int, t: Float) = top + room - room * levels[i] / highest * (1 - t) + spread * t
+    fun swell(t: Float) = Path().apply { moveTo(x(0), y(0, t)); for (i in 1..levels.lastIndex) lineTo(x(i), y(i, t)) }
+    val under = swell(0f).apply { lineTo(x(levels.lastIndex), size.height); lineTo(x(0), size.height); close() }
+    drawPath(under, Brush.verticalGradient(listOf(c.accent.copy(alpha = .34f), c.accent.copy(alpha = 0f)), startY = top))
+    for (i in 11 downTo 0) { val t = i / 11f; drawPath(swell(t), c.accentInk.copy(alpha = 1f - t * .88f), style = Stroke((if (i == 0) 2.5f else 1f).dp.toPx(), join = StrokeJoin.Round)) }
+    // The crest of the drawn water, which can lie a few minutes from the full hour.
+    val at = ((peak + 1) * STEPS..(peak + 3) * STEPS).maxBy { levels[it] }
+    drawCircle(c.window, 7.5.dp.toPx(), Offset(x(at), y(at, 0f)))
+    drawCircle(c.accentInk, 5.dp.toPx(), Offset(x(at), y(at, 0f)))
+}
+
+private const val STEPS = 6
+
+/** How high the water stands at [hour], which may lie between two: each hour's listening is a soft mound around it. */
+private fun level(hours: List<Int>, hour: Float): Float {
+    val near = hour.roundToInt()
+    return (near - 3..near + 3).sumOf { h -> val d = h - hour; (hours[h.mod(24)] * exp(-d * d / 1.9f)).toDouble() }.toFloat()
 }
 
 @Composable
