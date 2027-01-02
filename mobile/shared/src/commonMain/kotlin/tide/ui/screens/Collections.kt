@@ -230,7 +230,7 @@ fun PlaylistScreen(route: Route.Playlist) {
                 card, "Playlist",
                 { // YouTube's words about Liked Songs speak of its own settings.
                     val about = page?.description.orEmpty().takeIf { card.id != LIKED_ID }.orEmpty(); if (about.isNotBlank()) Words(about, Tide.type.body, Modifier.padding(top = 4.dp), Tide.colors.text.copy(alpha = .8f), lines = 3) },
-                if (page == null) card.subtitle else if (model.tracks.hasMore) card.subtitle.ifEmpty { "Playlist" } else joined(count(all.size, "song"), all.sumOf { it.durationSeconds ?: 0 }.takeIf { it > 0 }?.let(::length)), wide,
+                if (page == null) card.subtitle else if (model.tracks.hasMore || model.tracks.stale) card.subtitle.ifEmpty { "Playlist" } else joined(count(all.size, "song"), all.sumOf { it.durationSeconds ?: 0 }.takeIf { it > 0 }?.let(::length)), wide,
             ) {
                 DownloadAll(all, "playlist")
                 if (all.isNotEmpty() && !wide) Tools(model, owned, editing, sorting) { sorting = it }

@@ -1,5 +1,8 @@
 package tide.ui.state
 
+import tide.data.SavedArtist
+import tide.data.SavedAlbum
+import kotlinx.serialization.KSerializer
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -167,9 +170,17 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         while (details.size > 24) details.remove(details.keys.first())
         return kept
     }
-    fun album(id: String) = detail("album $id") { Loader(scope) { music.album(id) } }
+    fun album(id: String) = detail("album $id") { kept("album", id, SavedAlbum.serializer(), { it.page }, ::SavedAlbum) { music.album(id) } }
     fun playlist(card: Card) = detail("playlist ${card.id}") { PlaylistModel(this, card) }
-    fun artist(id: String) = detail("artist $id") { Loader(scope) { music.artist(id) } }
+    fun artist(id: String) = detail("artist $id") { kept("artist", id, SavedArtist.serializer(), { it.page }, ::SavedArtist) { music.artist(id) } }
+
+    /** A page that is there at once the next time, as it was, until the real one has come. */
+    internal fun <T : Any, S> kept(kind: String, id: String, type: KSerializer<S>, open: (S) -> T, save: (T) -> S, load: suspend () -> T): Loader<T> {
+        val store = graph.pages ?: return Loader(scope, block = load)
+        // Whose page it is was decided when it was asked for.
+        val mine = who ?: "guest"
+        return Loader(scope, { store.page(mine, kind, id, type)?.let(open) }, { if ((who ?: "guest") == mine) store.keep(mine, kind, id, type, save(it)) }, load)
+    }
     fun mood(params: String) = detail("mood $params") { Loader(scope) { music.mood(params) } }
     fun lyrics(track: Track) = detail("lyrics ${track.videoId}") { Loader(scope) { LyricsResult(music.lyrics(track)) } }
 

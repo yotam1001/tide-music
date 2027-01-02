@@ -188,6 +188,24 @@ class FlowTest {
         for (y in listOf(2, 50, 98)) assertTrue(seen[100, y].red > .5f, "at $y: ${seen[100, y]}")
     }
 
+    @Test fun aPlaylistIsThereAtOnceTheSecondTime() {
+        val store = tide.data.PageStore(okio.fakefilesystem.FakeFileSystem(), "/pages".toPath(), Dispatchers.Unconfined)
+        val list = Songs.playlists[0]
+        flow(Fake(pages = store)) { ui.open(Route.Playlist(list)); waitForIdle(); assertFalse(ui.playlist(list).page.stale) }
+        val music = FakeMusic(MusicError.Offline())
+        flow(Fake(music, pages = store)) { fake ->
+            ui.open(Route.Playlist(list)); waitForIdle()
+            val model = ui.playlist(list)
+            assertTrue(model.page.stale); assertTrue(model.tracks.items.isNotEmpty())
+            assertEquals(false, model.page.value?.owned, "Nothing can be edited until the real list is there")
+            fake.player.calls.clear()
+            ui.act("") { model.play() }; waitForIdle()
+            assertTrue(fake.player.calls.first().startsWith("play"), fake.player.calls.toString())
+            music.fail = null; model.ensure(); waitForIdle()
+            assertFalse(model.page.stale); assertFalse(model.tracks.stale)
+        }
+    }
+
     @Test fun closingTheStarCardIsForGood() = flow { fake ->
         ui.askStar(); waitForIdle()
         press("Close and never show this again")

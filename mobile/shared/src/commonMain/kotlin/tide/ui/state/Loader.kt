@@ -12,16 +12,33 @@ import tide.model.Page
 
 /** One thing a screen shows: loading, ready or failed, with quiet refreshes over what is already there. */
 @Stable
-open class Loader<T : Any>(protected val scope: CoroutineScope, private val block: suspend () -> T) {
+open class Loader<T : Any>(
+    protected val scope: CoroutineScope,
+    /** What was there the last time, to look at while [block] is on its way, and where to [keep] what it brings. */
+    private val last: (suspend () -> T?)? = null, private val keep: (suspend (T) -> Unit)? = null,
+    private val block: suspend () -> T,
+) {
     var value by mutableStateOf<T?>(null)
     var error by mutableStateOf<Throwable?>(null)
         protected set
     var loading by mutableStateOf(false)
         protected set
+    /** [value] is from another day; the real one is on its way, or couldn't come. */
+    var stale by mutableStateOf(false); private set
     private var job: Job? = null
 
     /** Loads once. Safe to call every time a screen appears. */
-    fun ensure() { if (value == null && !loading && error == null) reload() }
+    fun ensure() {
+        if (loading || !stale && (value != null || error != null)) return
+        if (value == null && last != null) scope.launch { peek() }
+        reload()
+    }
+
+    /** Shows what was there the last time, if nothing newer is. */
+    suspend fun peek() { if (value == null) last?.invoke()?.let { if (value == null) { value = it; stale = true } } }
+
+    /** Waits for what is on its way. */
+    suspend fun settle() { job?.join() }
 
     /** Something older to look at while the real one is on its way. */
     fun show(old: T) { if (value == null) value = old }
@@ -31,8 +48,9 @@ open class Loader<T : Any>(protected val scope: CoroutineScope, private val bloc
         loading = true; error = null
         return scope.launch {
             try {
-                value = block()
-                loading = false
+                val fresh = block()
+                value = fresh; stale = false; loading = false
+                keep?.invoke(fresh)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -42,7 +60,7 @@ open class Loader<T : Any>(protected val scope: CoroutineScope, private val bloc
     }
 
     /** As if never asked. An answer still on its way belongs to the last listener and must not arrive. */
-    fun reset() { job?.cancel(); value = null; error = null; loading = false }
+    fun reset() { job?.cancel(); value = null; error = null; loading = false; stale = false }
 }
 
 /**

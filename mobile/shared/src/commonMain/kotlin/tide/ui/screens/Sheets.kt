@@ -94,7 +94,7 @@ private fun CollectionMenu(card: Card) {
     fun run(action: () -> Unit) { ui.sheet = null; action() }
     fun withTracks(then: (List<Track>) -> Unit) = run {
         ui.act("Couldn't open ${card.title}") {
-            then(if (album) ui.music.album(card.id).tracks else ui.playlist(card).let { model -> if (model.page.value == null) model.page.reload().join(); model.page.error?.let { throw it }; model.tracks.all() })
+            then(if (album) ui.music.album(card.id).tracks else ui.playlist(card).let { model -> if (model.page.value == null || model.page.stale) model.page.reload().join(); model.page.error?.let { throw it }; model.tracks.all() })
         }
     }
     Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
