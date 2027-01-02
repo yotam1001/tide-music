@@ -280,6 +280,36 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         }
     }
 
+    /** Off, shuffled, and shuffled with new songs, in turn. */
+    fun nextShuffle() {
+        val now = player.state.value
+        when {
+            now.smart || now.shuffle && now.index < 0 -> player.setShuffle(false)
+            now.shuffle -> { player.setSmartShuffle(true); if (player.state.value.smart) say("Smart shuffle mixes in new songs that fit, marked “New for you”") }
+            else -> player.setShuffle(true)
+        }
+    }
+
+    /** The playlist that plays, if the listener may add to it. Liked Songs take a like instead. */
+    fun home(queue: PlayerState): Card? = queue.contextPlaylistId?.let { id ->
+        if (id == LIKED_ID) LikedSongs else (details["playlist $id"] as? PlaylistModel)?.page?.value?.takeIf { it.owned }?.card
+    }
+
+    /** Adds a song that Smart shuffle found to the playlist it was mixed into, or asks for one. */
+    fun adopt(track: Track) {
+        val card = home(player.state.value)
+        fun keep() { player.state.value.queue.indexOfFirst { it.suggested && it.videoId == track.videoId }.let { if (it >= 0) player.keepSuggestion(it) } }
+        when {
+            card == null -> sheet = Sheet.AddToPlaylist(listOf(track))
+            card.id == LIKED_ID -> { if (graph.session.account.value != null) keep(); if (ratings[track.videoId] != Rating.Liked) rate(track, Rating.Liked) }
+            else -> act("Couldn't add to ${card.title}", "Added to ${card.title}") {
+                music.addToPlaylist(card.id, listOf(track.videoId))
+                (details["playlist ${card.id}"] as? PlaylistModel)?.stale()
+                keep()
+            }
+        }
+    }
+
     fun playNext(tracks: List<Track>) { player.playNext(tracks); say(if (tracks.size == 1) "Plays next" else "${count(tracks.size, "song")} play next") }
     fun addToQueue(tracks: List<Track>) { player.addToQueue(tracks); say(if (tracks.size == 1) "Added to queue" else "${count(tracks.size, "song")} added to queue") }
     fun download(tracks: List<Track>) { graph.downloads.add(tracks); say(if (tracks.size == 1) "Downloading" else "Downloading ${count(tracks.size, "song")}") }
@@ -390,7 +420,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         if (!on) { say("${artist.name} can be recommended again"); return }
         // What was already offered goes too; what the listener chose stays.
         val state = player.state.value
-        val gone = state.queue.withIndex().filter { (i, t) -> i > state.index && t.recommended && listOf(t).without(listOf(artist)).isEmpty() }.map { it.index }
+        val gone = state.queue.withIndex().filter { (i, t) -> i > state.index && (t.recommended || t.suggested) && listOf(t).without(listOf(artist)).isEmpty() }.map { it.index }
         gone.asReversed().forEach(player::removeAt)
         say("You won't be offered ${artist.name}", "Undo") { block(artist, false) }
     }

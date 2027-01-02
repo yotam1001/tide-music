@@ -107,6 +107,8 @@ data class PlayerState(
     val index: Int = -1,
     val engine: EngineState = EngineState(),
     val shuffle: Boolean = false,
+    /** Smart shuffle: [shuffle] is on as well, and now and then a song comes along that isn't the listener's. */
+    val smart: Boolean = false,
     val repeat: RepeatMode = RepeatMode.Off,
     val autoplay: Boolean = true,
     /** Where the queue came from, for "Playing from". */
@@ -136,7 +138,12 @@ interface PlayerController {
     fun next()
     fun previous()
     fun seekTo(ms: Long)
+    /** Off ends Smart shuffle too. On leaves it as it is, so places with two states can show and change all three. */
     fun setShuffle(on: Boolean)
+    /** Shuffles and mixes in new songs that fit. Off takes them out again and leaves the shuffle on. */
+    fun setSmartShuffle(on: Boolean) {}
+    /** Makes a song that Smart shuffle mixed in one of the listener's own. */
+    fun keepSuggestion(index: Int) {}
     fun setRepeat(mode: RepeatMode)
     fun setAutoplay(on: Boolean)
     fun sleepIn(minutes: Int?)

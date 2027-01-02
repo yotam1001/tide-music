@@ -3,6 +3,9 @@ package tide.player
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -68,6 +71,21 @@ private suspend fun PlayerController.watch(listening: Listening, clock: () -> Lo
     }
     state.map { Triple(it.current?.videoId, it.index, it.engine.playing && !it.engine.buffering) }.distinctUntilChanged()
         .collectLatest { (_, _, playing) -> look(); while (playing) { delay(5_000); look() } }
+}
+
+/**
+ * When each song was last heard, by video id and by [songKey], for a shuffle that leaves it for later. In memory, so
+ * that a shuffle doesn't wait for the disk. Empty where the listener doesn't want it counted.
+ */
+fun heardLately(store: ListeningStore, settings: SettingsStore, session: SessionStore, scope: CoroutineScope, clock: () -> Long): StateFlow<Map<String, Long>> {
+    val known = MutableStateFlow(emptyMap<String, Long>())
+    scope.launch {
+        // The opening page needs the disk first.
+        delay(2_000)
+        combine(settings.settings.map { it.keepListening }, session.account.map(::listenerKey), store.changes, ::Triple).distinctUntilChanged()
+            .collectLatest { (on, who, _) -> known.value = if (on) store.lately(who, clock()) else emptyMap() }
+    }
+    return known.asStateFlow()
 }
 
 /** Adds what is played to the account's listening history, unless the listener turned that off. Sent once; never repeated. */

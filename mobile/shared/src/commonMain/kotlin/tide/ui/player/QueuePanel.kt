@@ -19,6 +19,7 @@ import tide.ui.parts.*
 import tide.ui.state.Sheet
 import tide.ui.state.SongOrigin
 import tide.ui.state.uniqueKeys
+import tide.ui.state.newWords
 import tide.ui.theme.Icons
 import tide.ui.theme.Tide
 
@@ -36,6 +37,7 @@ fun QueuePanel(modifier: Modifier = Modifier, side: Dp = 20.dp, heading: Boolean
     val reorder = rememberReorder(list, keys) { from, to -> ui.player.move(first + from, first + to) }
     val order = reorder.order?.takeIf { it.size == coming.size } ?: coming.indices.toList()
     val auto = order.indexOfFirst { coming[it].recommended }.let { if (it < 0) order.size else it }
+    val home = if (state.smart) ui.home(state) else null
     val c = Tide.colors
     CompositionLocalProvider(LocalEdges provides LocalEdges.current.copy(side = side)) {
         LazyColumn(modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -51,7 +53,7 @@ fun QueuePanel(modifier: Modifier = Modifier, side: Dp = 20.dp, heading: Boolean
             }
             if (song != null) item(key = " now") {
                 SongRow(
-                    song, choosable = false, active = true, playing = now.playing, modifier = Modifier.padding(horizontal = side - 12.dp, vertical = 6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(c.selected), side = 12.dp, showTime = true,
+                    song, choosable = false, active = true, playing = now.playing, modifier = Modifier.padding(horizontal = side - 12.dp, vertical = 6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(c.selected), side = 12.dp, showTime = true, mark = song.newWords,
                     onMenu = { ui.sheet = Sheet.Song(song, SongOrigin.Player) },
                 ) { ui.player.togglePlay() }
             }
@@ -71,10 +73,14 @@ fun QueuePanel(modifier: Modifier = Modifier, side: Dp = 20.dp, heading: Boolean
                             )
                         },
                         onMenu = { ui.sheet = Sheet.Song(track, SongOrigin.Queue(first + source)) },
-                        trailing = {
+                        mark = track.newWords,
+                        trailing = if (track.suggested) ({
+                            IconAction(Icons.Plus, if (home == null) "Add ${track.title} to a playlist" else "Add ${track.title} to ${home.title}", tint = c.accentInk) { ui.adopt(track) }
+                            IconAction(Icons.Close, "Leave out ${track.title}", tint = c.muted, glyph = 20.dp) { ui.player.removeAt(first + source) }
+                        }) else ({
                             IconAction(Icons.More, "Options for ${track.title}", tint = c.muted) { ui.sheet = Sheet.Song(track, SongOrigin.Queue(first + source)) }
                             DragHandle(reorder, key, track.title)
-                        },
+                        }),
                     ) { ui.player.jumpTo(first + source) }
                 }
             }

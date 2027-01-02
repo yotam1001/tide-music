@@ -447,7 +447,7 @@ class JamController internal constructor(
         val now = shared.value
         if (now.index == timeline.index && now.queue.size == timeline.queue.size && now.queue.indices.all { now.queue[it].videoId == timeline.queue[it] }) return
         val here = HashMap<String, Track>()
-        inner.state.value.queue.forEach { here[it.videoId] = it.copy(setVideoId = null, recommended = false) }
+        inner.state.value.queue.forEach { here[it.videoId] = it.copy(setVideoId = null, recommended = false, suggested = false) }
         here += known
         now.queue.forEach { here[it.videoId] = it }
         shared.value = now.copy(queue = timeline.queue.map { here[it] ?: unnamed(it, "Jam") }, index = timeline.index)
@@ -516,6 +516,8 @@ class JamController internal constructor(
         override fun previous() = own { previous() }
         override fun seekTo(ms: Long) = own { seekTo(ms) }
         override fun setShuffle(on: Boolean) = own { setShuffle(on) }
+        override fun setSmartShuffle(on: Boolean) = own { setSmartShuffle(on) }
+        override fun keepSuggestion(index: Int) = own { keepSuggestion(index) }
         override fun setRepeat(mode: RepeatMode) = own { setRepeat(mode) }
         override fun setAutoplay(on: Boolean) = own { setAutoplay(on) }
         override fun sleepAfterTrack(on: Boolean) = own { sleepAfterTrack(on) }

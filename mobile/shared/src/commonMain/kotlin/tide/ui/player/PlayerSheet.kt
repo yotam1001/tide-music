@@ -8,6 +8,9 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect
@@ -218,7 +221,7 @@ private fun Mini(track: Track, now: NowPlaying, artHidden: Boolean) {
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp).graphicsLayer { translationX = slide.value; alpha = (1f - abs(slide.value) / 150.dp.toPx()).coerceIn(0f, 1f) }) {
                 Words(track.title, Tide.type.strong)
                 // Two lines of very large text don't fit the bar; the title is the one that is missed.
-                if (LocalDensity.current.fontScale < 1.5f) Words(track.artist, Tide.type.meta, color = Tide.colors.muted)
+                if (LocalDensity.current.fontScale < 1.5f) Words(track.byline, Tide.type.meta, color = Tide.colors.muted)
             }
             PlayGlyph(now, 26.dp)
             IconAction(Icons.Next, "Next song", glyph = 24.dp) { ui.player.next() }
@@ -275,12 +278,17 @@ private fun PlayButton(now: NowPlaying, side: Dp, glyph: Dp) {
     }
 }
 
+/** A dot says that it is on, and a [wave] that it does more than that. */
 @Composable
-private fun ToggleGlyph(icon: ImageVector, label: String, on: Boolean, state: String, onClick: () -> Unit) {
+private fun ToggleGlyph(icon: ImageVector, label: String, on: Boolean, state: String, wave: Boolean = false, onClick: () -> Unit) {
     val c = Tide.colors
     Box(Modifier.semantics { stateDescription = state }, Alignment.Center) {
         IconAction(icon, label, tint = if (on) c.accentInk else c.text.copy(alpha = .8f), onClick = onClick)
-        if (on) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(4.dp).clip(CircleShape).background(c.accentInk))
+        if (wave) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(16.dp, 5.dp).drawWithCache {
+            val w = size.width; val middle = size.height / 2; val high = size.height * .8f
+            val line = Path().apply { moveTo(0f, middle); quadraticTo(w * .125f, middle - high, w * .25f, middle); for (i in 1..3) quadraticTo(w * (.125f + i * .25f), middle + if (i % 2 == 1) high else -high, w * (i + 1) / 4, middle) }
+            onDrawBehind { drawPath(line, c.accentInk, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)) }
+        }) else if (on) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(4.dp).clip(CircleShape).background(c.accentInk))
     }
 }
 
@@ -288,7 +296,7 @@ private fun ToggleGlyph(icon: ImageVector, label: String, on: Boolean, state: St
 internal fun ShuffleButton() {
     val ui = LocalUi.current
     val state by ui.queue.collectAsState()
-    ToggleGlyph(Icons.Shuffle, "Shuffle", state.shuffle, if (state.shuffle) "On" else "Off") { ui.player.setShuffle(!state.shuffle) }
+    ToggleGlyph(if (state.smart) Icons.SmartShuffle else Icons.Shuffle, "Shuffle", state.shuffle, if (state.smart) "Smart, with new songs mixed in" else if (state.shuffle) "On" else "Off", wave = state.smart) { ui.nextShuffle() }
 }
 
 @Composable

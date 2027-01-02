@@ -213,7 +213,9 @@ class FakePlayer(tracks: List<Track> = emptyList(), playing: Boolean = true) : P
     override fun next() { calls += "next"; state.update { it.copy(index = (it.index + 1).coerceAtMost(it.queue.lastIndex)) } }
     override fun previous() { calls += "previous" }
     override fun seekTo(ms: Long) { calls += "seek $ms"; state.update { it.copy(engine = it.engine.copy(positionMs = ms)) } }
-    override fun setShuffle(on: Boolean) { calls += "shuffle $on"; state.update { it.copy(shuffle = on) } }
+    override fun setShuffle(on: Boolean) { calls += "shuffle $on"; state.update { it.copy(shuffle = on, smart = on && it.smart) } }
+    override fun setSmartShuffle(on: Boolean) { calls += "smart $on"; state.update { it.copy(shuffle = true, smart = on) } }
+    override fun keepSuggestion(index: Int) { calls += "keep $index"; state.update { it.copy(queue = it.queue.mapIndexed { i, t -> if (i == index) t.copy(suggested = false) else t }) } }
     override fun setRepeat(mode: RepeatMode) { calls += "repeat $mode"; state.update { it.copy(repeat = mode) } }
     override fun setAutoplay(on: Boolean) { calls += "autoplay $on"; state.update { it.copy(autoplay = on) } }
     override fun sleepIn(minutes: Int?) { calls += "sleep $minutes"; state.update { it.copy(sleepAtEpochMs = minutes?.let { m -> NOW + m * 60_000L }) } }

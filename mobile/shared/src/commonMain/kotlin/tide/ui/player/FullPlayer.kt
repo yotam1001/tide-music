@@ -453,7 +453,7 @@ private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Mod
             Row(Modifier.clickable(onClickLabel = "Go to artist") { ui.openArtist(track) }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (track.explicit) { Explicit(); Spacer(Modifier.width(7.dp)) }
                 Words(when (now.error) {
-                    null -> track.artist
+                    null -> track.byline
                     // It is the connection and not the song, and it mends itself.
                     OFFLINE -> "No connection. Plays on when it's back."
                     else -> now.error

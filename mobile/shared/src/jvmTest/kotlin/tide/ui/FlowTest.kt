@@ -446,6 +446,25 @@ class FlowTest {
         ui.choose(first); assertTrue(ui.back()); assertNull(ui.chosen)
     }
 
+    @Test fun shuffleHasThreeStates() = flow(start = { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        fun state() = ui.player.state.value.run { shuffle to smart }
+        press("Shuffle"); assertEquals(true to false, state())
+        press("Shuffle"); assertEquals(true to true, state())
+        assertTrue("New for you" in ui.message!!.text, "It says what it does")
+        onAllNodes(hasStateDescription("Smart, with new songs mixed in")).onFirst().assertExists()
+        press("Shuffle"); assertEquals(false to false, state())
+        assertEquals(listOf("shuffle true", "smart true", "shuffle false"), fake.player.calls)
+    }
+
+    @Test fun aNewSongIsMarkedAndCanBeKeptOrLeftOut() = flow(Fake(player = FakePlayer((0..8).map { Songs.track(it).copy(suggested = it == 2 || it == 3) }, playing = false)), { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        fake.player.state.value = fake.player.state.value.copy(shuffle = true, smart = true, contextPlaylistId = LIKED_ID); waitForIdle()
+        assertEquals(2, onAllNodesWithText("New for you").fetchSemanticsNodes().size)
+        press("Add Overpass to Liked Songs")
+        assertTrue("keep 3" in fake.player.calls); assertTrue("rate v3 Liked" in fake.music.calls)
+        press("Leave out Signals"); assertEquals("removeAt 2", fake.player.calls.last())
+        onAllNodesWithText("New for you").assertCountEquals(0)
+    }
+
     @Test fun onlyTheListOfDownloadsFollowsTheirProgress() = flow(start = { select(Tab.Library) }) { fake ->
         // One follower is TideUi itself, which passes on only what is finished.
         assertEquals(1, fake.downloads.items.subscriptionCount.value)

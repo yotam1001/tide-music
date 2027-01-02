@@ -71,7 +71,9 @@ fun LevelBars(moving: Boolean, side: Dp, ink: Color, modifier: Modifier = Modifi
 @Composable
 fun SongRow(
     track: Track, active: Boolean, playing: Boolean, modifier: Modifier = Modifier, number: Int? = null, showTime: Boolean = false, downloaded: Boolean = false,
-    side: Dp = LocalEdges.current.side, detail: String = track.artist, trailing: (@Composable RowScope.() -> Unit)? = null,
+    side: Dp = LocalEdges.current.side, detail: String = track.artist,
+    /** Something about the song that stands in the accent before [detail]. */
+    mark: String? = null, trailing: (@Composable RowScope.() -> Unit)? = null,
     /** False where a row is not one of many to choose from, such as the queue. */
     choosable: Boolean = true,
     /** False inside something that is itself swiped sideways. */
@@ -111,6 +113,7 @@ fun SongRow(
             }
             if (detail.isNotEmpty()) Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (badges) { Badges(track, downloaded); Spacer(Modifier.width(6.dp)) }
+                if (mark != null) { Words(mark, Tide.type.meta, color = c.accentInk); Words("  ·  ", Tide.type.meta, Modifier.clearAndSetSemantics { }, c.muted) }
                 Words(detail, Tide.type.meta, color = c.muted)
             }
         }

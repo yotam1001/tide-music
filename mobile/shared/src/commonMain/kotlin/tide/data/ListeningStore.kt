@@ -17,6 +17,8 @@ import tide.model.Account
 import tide.model.ArtistRef
 import tide.model.Track
 import tide.player.JsonFile
+import tide.player.LATELY_MS
+import tide.player.songKey
 import tide.ui.theme.stableSeed
 
 /**
@@ -61,6 +63,9 @@ class ListeningStore(
     @Serializable
     private data class Pause(val from: Long, val to: Long? = null)
 
+    /** What [lately] has read, for one listener. Kept up to date by every play, so the files are read once. */
+    private var late: Pair<String, HashMap<String, Long>>? = null
+
     private val wiped = MutableStateFlow(0)
     /** Goes up at every deletion, so that whoever was still adding something knows that it belongs to what was deleted. */
     val cleared: StateFlow<Int> = wiped.asStateFlow()
@@ -89,7 +94,24 @@ class ListeningStore(
             file(path).write(packed((read(path).filter { (it.at to it.track.videoId) !in same } + news).takeLast(MONTH_LIMIT)))
         }
         paths(who).dropLast(MONTHS).forEach(::delete)
+        late?.takeIf { it.first == who }?.second?.let { known -> plays.forEach { known.note(it) } }
         changed.update { it + 1 }
+    }
+
+    /** When the songs of the last week were last heard, by video id and by [songKey]. */
+    suspend fun lately(who: String, now: Long): Map<String, Long> = withContext(disk) {
+        val known = late?.takeIf { it.first == who }?.second ?: HashMap<String, Long>().also { all ->
+            // A week reaches into the month before at most.
+            paths(who).takeLast(2).flatMap(::read).forEach { if (now - it.at < LATELY_MS) all.note(it) }
+            late = who to all
+        }
+        known.filterValues { now - it < LATELY_MS }
+    }
+
+    private fun HashMap<String, Long>.note(play: Heard) {
+        // "Sometime last week" is no moment to count from.
+        if (play.days != null && play.days.first != play.days.last) return
+        for (key in listOf(play.track.videoId, play.track.songKey)) this[key] = maxOf(this[key] ?: 0, play.at)
     }
 
     suspend fun filling(who: String): Filling = withContext(disk) { fillFile(who).read() ?: Filling.Open }
@@ -98,6 +120,7 @@ class ListeningStore(
     suspend fun fill(who: String, history: List<Pair<String, List<Track>>>, now: Long, zone: (Long) -> Long, since: Int = cleared.value): Unit = withContext(disk) {
         if (since != wiped.value) return@withContext
         val own = paths(who).flatMap(::read).filter { it.days == null }
+        late = null
         // An earlier filling goes: this one holds the same plays.
         paths(who).forEach { path -> read(path).let { all -> if (all.any { it.days != null }) file(path).write(packed(all.filter { it.days == null })) } }
         add(who, olderPlays(history, own, now, zone))
@@ -130,6 +153,7 @@ class ListeningStore(
     /** Forgets one listener, or everyone. */
     suspend fun clear(who: String? = null) = withContext(disk) {
         wiped.update { it + 1 }
+        late = null
         if (who != null) { paths(who).forEach(::delete); delete(directory / "$who$FACE_FILE"); delete(directory / "$who$RECAP_FILE"); fillFile(who).write(Filling.Deleted) }
         else try { files.deleteRecursively(directory, mustExist = false) } catch (_: okio.IOException) { }
         changed.update { it + 1 }

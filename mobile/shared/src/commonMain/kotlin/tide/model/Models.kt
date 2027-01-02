@@ -21,6 +21,8 @@ data class Track(
     val setVideoId: String? = null,
     /** Added by Autoplay rather than by the listener. */
     val recommended: Boolean = false,
+    /** Mixed in by Smart shuffle. Not one of the listener's songs until they keep it. */
+    val suggested: Boolean = false,
 )
 
 enum class CardKind { Song, Album, Playlist, Artist }

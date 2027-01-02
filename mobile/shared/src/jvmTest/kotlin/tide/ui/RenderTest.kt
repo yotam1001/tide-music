@@ -151,6 +151,14 @@ class RenderTest {
         render("mood", dark) { open(Route.Mood("Focus", "mFocus")) }
     }
 
+    /** The three states of the button, and new songs among one's own. */
+    @Test fun smartShuffle() {
+        fun queue(shuffle: Boolean, smart: Boolean) = Fake(player = FakePlayer((0..12).map { Songs.track(it).copy(suggested = smart && it % 5 == 2) })).also { it.player.state.value = it.player.state.value.copy(shuffle = shuffle, smart = smart, contextTitle = "Grey mornings") }
+        for (look in listOf(dark, light)) { render("queue-off", look, queue(false, false), open(PlayerPanel.Queue)); render("queue-shuffled", look, queue(true, false), open(PlayerPanel.Queue)) }
+        for (look in listOf(dark, light, small, large, rtl, side, tablet)) render("queue-smart", look, queue(true, true), open(PlayerPanel.Queue))
+        render("player-new-song", dark, Fake(settings = Settings(), player = FakePlayer((0..5).map { Songs.track(it).copy(suggested = it == 0) })), open(PlayerPanel.Art))
+    }
+
     @Test fun player() {
         all.forEach { render("player", it, Fake(settings = Settings()), open(PlayerPanel.Art)) }
         for ((name, title) in listOf("two-rows" to "The Less We Know About The Harbour", "three-rows" to "Flowers in a Hurricane (feat. The Lizard Wizards of the North) [Extended Mix]")) {
