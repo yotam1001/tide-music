@@ -60,13 +60,15 @@ internal class Listening {
 private suspend fun PlayerController.watch(listening: Listening, clock: () -> Long, seen: (song: Track?, playing: Boolean, counts: Boolean) -> Unit) {
     fun look() {
         val shown = state.value
+        // A taste of a song is not a listen, and the song it interrupted goes on afterwards.
+        if (shown.sampling) return
         val engine = shown.engine
         val playing = engine.playing && !engine.buffering
         val now = clock()
         val position = engine.positionMs + if (playing) (now - engine.positionAtEpochMs).coerceAtLeast(0) else 0
         seen(shown.current, playing, listening.observe(shown.current?.videoId, shown.index, playing, position, engine.durationMs, now))
     }
-    state.map { Triple(it.current?.videoId, it.index, it.engine.playing && !it.engine.buffering) }.distinctUntilChanged()
+    state.map { Triple(it.current?.videoId, if (it.sampling) -2 else it.index, it.engine.playing && !it.engine.buffering) }.distinctUntilChanged()
         .collectLatest { (_, _, playing) -> look(); while (playing) { delay(5_000); look() } }
 }
 

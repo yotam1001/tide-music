@@ -77,6 +77,13 @@ class TidePlayerController(
     /** Songs played or offered since the app started, so Autoplay does not circle back. */
     private val heard = LinkedHashSet<String>()
 
+    /** The listener's own queue while something is only sampled; see [sample]. */
+    private class Kept(
+        val queue: List<Entry>, val unshuffled: List<Entry>?, val index: Int, val repeat: RepeatMode, val contextTitle: String, val contextPlaylistId: String?,
+        val radioSeed: Track?, val positionMs: Long, val playing: Boolean,
+    )
+    private var kept: Kept? = null
+
     private var sleepJob: Job? = null
     private var sleepAt: Long? = null
     private var sleepAfterTrack = false
@@ -153,7 +160,14 @@ class TidePlayerController(
 
     private fun insert(tracks: List<Track>, at: (List<Entry>) -> Int) {
         if (tracks.isEmpty()) return
+        kept?.let { own -> return insertInto(own, tracks, at) }
         if (queue.isEmpty()) return play(tracks)
+        place(tracks, at)
+        if (waiting) advance(index + 1)
+        commit()
+    }
+
+    private fun place(tracks: List<Track>, at: (List<Entry>) -> Int) {
         val added = tracks.map { entry(it.copy(recommended = false)) }
         val spot = at(queue)
         unshuffled = unshuffled?.let { list ->
@@ -161,8 +175,6 @@ class TidePlayerController(
             list.inserted(home, added)
         }
         queue = queue.inserted(spot, added)
-        if (waiting) advance(index + 1)
-        commit()
     }
 
     override fun jumpTo(index: Int) {
@@ -265,6 +277,70 @@ class TidePlayerController(
         commit()
     }
 
+    // Sampling
+
+    override fun sample(tracks: List<Track>, fromMs: Long) {
+        if (tracks.isEmpty()) return
+        if (kept == null) {
+            save()
+            kept = taken(position(), view().playing)
+        }
+        generation++
+        cancelMore()
+        clearTrouble()
+        queue = tracks.map { entry(it.copy(recommended = false)) }
+        unshuffled = null
+        repeat = RepeatMode.Off
+        contextTitle = ""
+        contextPlaylistId = null
+        load(0, fromMs)
+        commit()
+    }
+
+    override fun endSample(resume: Boolean) {
+        val own = kept ?: return
+        kept = null
+        generation++
+        cancelMore()
+        clearTrouble()
+        putBack(own)
+        when {
+            queue.isEmpty() -> {
+                waiting = false
+                parkedAt = null
+                prepared = null
+                engine.stop()
+            }
+            resume && own.playing -> load(index, own.positionMs)
+            else -> park(own.positionMs)
+        }
+        commit()
+    }
+
+    private fun taken(positionMs: Long, playing: Boolean) =
+        Kept(queue, unshuffled, index, repeat, contextTitle, contextPlaylistId, radioSeed, positionMs, playing)
+
+    private fun putBack(own: Kept) {
+        queue = own.queue
+        unshuffled = own.unshuffled
+        index = own.index
+        repeat = own.repeat
+        contextTitle = own.contextTitle
+        contextPlaylistId = own.contextPlaylistId
+        radioSeed = own.radioSeed
+    }
+
+    private fun insertInto(own: Kept, tracks: List<Track>, at: (List<Entry>) -> Int) {
+        val shown = taken(0, false)
+        putBack(own)
+        if (queue.isEmpty()) {
+            queue = tracks.map { entry(it.copy(recommended = false)) }
+            index = 0
+        } else place(tracks, at)
+        kept = taken(own.positionMs, own.playing)
+        putBack(shown)
+    }
+
     // Transport
 
     override fun togglePlay() {
@@ -325,6 +401,7 @@ class TidePlayerController(
 
     /** Silence, keeping the queue for later. */
     override fun stop() {
+        endSample(resume = false)
         cancelMore()
         sleepIn(null)
         sleepAfterTrack = false
@@ -503,7 +580,8 @@ class TidePlayerController(
         parkedAt = null
         stayStopped()
         startedAt = fromMs
-        current?.let { remember(it.track.videoId) }
+        // Autoplay may still offer what was only sampled.
+        if (kept == null) current?.let { remember(it.track.videoId) }
     }
 
     private fun park(atMs: Long) {
@@ -534,7 +612,7 @@ class TidePlayerController(
 
     // Radio and Autoplay
 
-    private fun mayRefill() = autoplay && repeat == RepeatMode.Off
+    private fun mayRefill() = kept == null && autoplay && repeat == RepeatMode.Off
 
     private fun moreNeeded() = radioSeed != null ||
         (mayRefill() && index >= 0 && parkedAt == null && queue.lastIndex - index <= REFILL_AT)
@@ -613,6 +691,7 @@ class TidePlayerController(
 
     private fun newQueue(title: String, playlistId: String?) {
         generation++
+        kept = null
         waiting = false
         cancelMore()
         clearTrouble()
@@ -680,10 +759,13 @@ class TidePlayerController(
             sleepAtEpochMs = sleepAt,
             sleepAfterTrack = sleepAfterTrack,
             error = error,
+            sampling = kept != null,
         )
     }
 
     private fun save() {
+        // Should Tide be closed now, the listener's own queue is what it comes back to.
+        if (kept != null) return
         savedAt = clock()
         val shape = listOf(queue, unshuffled, repeat, contextTitle, contextPlaylistId)
         if (shape != savedQueue) {

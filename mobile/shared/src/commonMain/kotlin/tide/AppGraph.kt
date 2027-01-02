@@ -58,6 +58,8 @@ data class Settings(
     val firstOpenedMs: Long = 0,
     /** Tide asks for a star on GitHub once. Any answer, closing it too, is the last. */
     val starAnswered: Boolean = false,
+    /** The names of the experiments that are switched on. None is, until the listener asks. */
+    val experiments: Set<String> = emptySet(),
 )
 
 interface SettingsStore {

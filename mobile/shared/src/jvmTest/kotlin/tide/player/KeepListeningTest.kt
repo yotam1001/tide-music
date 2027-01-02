@@ -46,6 +46,12 @@ class KeepListeningTest {
         assertEquals(listOf("v1"), kept(session).map { it.first }); assertTrue(kept(session)[0].second >= 45)
     }
 
+    @Test fun aTasteIsNotAListen() = listen { session ->
+        pass(20); player.sample(listOf(Songs.track(3))); pass(200)
+        assertEquals(emptyList(), kept(session))
+        player.endSample(); pass(1); assertEquals(emptyList(), kept(session))
+    }
+
     @Test fun turnedOffNothingIsKept() = listen { session ->
         settings.update { it.copy(keepListening = false) }
         pass(120); assertEquals(emptyList(), kept(session))

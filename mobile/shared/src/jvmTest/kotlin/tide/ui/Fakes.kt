@@ -219,6 +219,13 @@ class FakePlayer(tracks: List<Track> = emptyList(), playing: Boolean = true) : P
     override fun sleepIn(minutes: Int?) { calls += "sleep $minutes"; state.update { it.copy(sleepAtEpochMs = minutes?.let { m -> NOW + m * 60_000L }) } }
     override fun sleepAfterTrack(on: Boolean) { calls += "sleepAfter $on"; state.update { it.copy(sleepAfterTrack = on) } }
     override fun stop() {}
+    private var own: PlayerState? = null
+    override fun sample(tracks: List<Track>, fromMs: Long) {
+        calls += "sample ${tracks.map { it.videoId }} $fromMs"
+        if (own == null) own = state.value
+        state.value = PlayerState(tracks, 0, EngineState(tracks[0].videoId, true, false, fromMs, NOW, (tracks[0].durationSeconds ?: 200) * 1000L), sampling = true)
+    }
+    override fun endSample(resume: Boolean) { calls += "endSample"; own?.takeIf { state.value.sampling }?.let { state.value = it }; own = null }
 }
 
 class FakeDownloads(items: List<Download> = emptyList()) : Downloads {

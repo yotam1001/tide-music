@@ -83,6 +83,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     internal var tale by mutableStateOf<tide.ui.tale.Tale?>(null)
     /** Whether the story should begin by itself as soon as there is something to tell. */
     internal var taleDue by mutableStateOf(false)
+    internal val experiments = tide.ui.experiments.Experiments(this)
     /** How the last picture looked, so the next one starts the same way. */
     var cardLook by mutableStateOf(CardLook.Cover)
     var cardShape by mutableStateOf(CardShape.Story)

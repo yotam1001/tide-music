@@ -50,6 +50,7 @@ import tide.ThemeMode
 import tide.player.AudioQuality
 import tide.player.AudioSettings
 import tide.resources.Res
+import tide.ui.experiments.Features
 import tide.ui.parts.*
 import tide.ui.state.*
 import tide.ui.theme.Icons
@@ -172,6 +173,10 @@ fun SettingsScreen() {
             Subject(Icons.Download, Color(0xFF2F7F8D), "Downloads and storage", if (items.isEmpty()) "Nothing downloaded" else "${count(items.size, "song")} on this phone") { ui.open(Route.StorageSettings) }
             Line()
             Subject(Icons.Info, Color(0xFF8A6A3C), "About Tide", "Version ${ui.graph.platform.versionName}") { ui.open(Route.About) }
+        }
+        if (Features.isNotEmpty()) Group("Experiments") {
+            Words("New ideas we're trying out. They may change or go away. What you switch on shows up in your Library.", Tide.type.meta, Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp), Tide.colors.muted, lines = 4)
+            Features.forEach { one -> SwitchRow(one.title, one.about, one.name in s.experiments) { on -> ui.graph.settings.update { it.copy(experiments = if (on) it.experiments + one.name else it.experiments - one.name) } } }
         }
         if (account != null) TextAction("Sign out", Modifier.padding(start = 12.dp, top = 14.dp), Tide.colors.muted) { ui.sheet = Sheet.SignOut }
     }

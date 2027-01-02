@@ -115,6 +115,8 @@ data class PlayerState(
     val sleepAtEpochMs: Long? = null,
     val sleepAfterTrack: Boolean = false,
     val error: String? = null,
+    /** What plays is only a taste, see [PlayerController.sample]; the listener's own queue waits. */
+    val sampling: Boolean = false,
 ) {
     val current: Track? get() = queue.getOrNull(index)
 }
@@ -142,6 +144,14 @@ interface PlayerController {
     fun sleepIn(minutes: Int?)
     fun sleepAfterTrack(on: Boolean)
     fun stop()
+    /**
+     * Plays the first of [tracks] from [fromMs], with the rest behind it, while the listener's own queue waits untouched.
+     * Nothing heard this way counts as listened to. Songs that are queued meanwhile join the waiting queue, and any
+     * other music that is started takes its place.
+     */
+    fun sample(tracks: List<Track>, fromMs: Long = 0) {}
+    /** Back to the queue as it was. With [resume] it also plays on, if it did before. */
+    fun endSample(resume: Boolean = true) {}
 }
 
 enum class DownloadStatus { Queued, Downloading, Done, Failed }

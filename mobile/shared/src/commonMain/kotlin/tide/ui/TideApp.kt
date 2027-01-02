@@ -74,6 +74,7 @@ import tide.ui.jam.JamBar
 import tide.ui.parts.*
 import tide.ui.card.LyricCardMaker
 import tide.ui.card.TidePosterMaker
+import tide.ui.experiments.ExperimentLayer
 import tide.ui.tale.TaleStory
 import tide.ui.player.LyricsPanel
 import tide.ui.player.MiniHeight
@@ -147,7 +148,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         val jam = jamShown(ui)
         val edges = Edges(insets.calculateTopPadding(), below + mini + if (jam) JamBarHeight else 0.dp, if (rail) 24.dp else 16.dp)
         // A screen reader should only meet what is in front.
-        val making = ui.lyricDraft != null || ui.poster != null || ui.tale != null
+        val making = ui.experiments.open != null || ui.lyricDraft != null || ui.poster != null || ui.tale != null
         val covered = ui.sheet != null || making
         // Nothing of the page shows under an open player, so it is not drawn.
         Row(Modifier.fillMaxSize().drawWithContent { if (expansion.value < 1f) drawContent() }.hushed(covered || ui.playerOpen)) {
@@ -172,6 +173,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         TaleStory(ui, Modifier.hushed(ui.sheet != null || ui.poster != null))
         TidePosterMaker(ui, Modifier.hushed(ui.sheet != null))
         StarCard(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
+        ExperimentLayer(ui, Modifier.hushed(ui.sheet != null))
         Toast(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
         SheetHost(ui.sheet, ::sheetTitle, { ui.sheet = null }) { SheetContent(it) }
     }

@@ -535,6 +535,8 @@ class JamController internal constructor(
         }
 
         override fun stop() = if (engine.following.value) leave() else inner.stop()
+        override fun sample(tracks: List<Track>, fromMs: Long) = own { sample(tracks, fromMs) }
+        override fun endSample(resume: Boolean) = inner.endSample(resume)
     }
 
     private companion object {
