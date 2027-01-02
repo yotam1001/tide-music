@@ -166,20 +166,18 @@ private fun Lines(track: Track, lyrics: Lyrics, side: Dp, page: Boolean, pull: P
     // The reader has the page until they ask to follow again, or leave it alone for a while.
     var reading by remember { mutableStateOf(false) }
     var touches by remember { mutableIntStateOf(0) }
-    var atRest by remember { mutableStateOf(true) }
-    // While the words follow the song, or are at their top, a swipe down takes the page away. Whoever has begun to read scrolls freely.
+    // A finger on the words scrolls them, back as well as on. Only from their very top does a swipe down take the page away; its head does so always.
     var hand by remember { mutableStateOf(Hand.Away) }
     // The next song can begin under the finger; its words take the place of these, and nobody would let go of the page.
     DisposableEffect(pull) { onDispose { if (hand == Hand.Pulls) pull?.end(0f) } }
     val handing = if (pull == null) Modifier else Modifier.pointerInput(pull) {
-        awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); atRest = !reading; hand = Hand.Down }
+        awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); hand = Hand.Down }
     }.nestedScroll(remember(pull, list) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput || available.y == 0f) return Offset.Zero
                 if (hand == Hand.Down) {
-                    hand = if (available.y > 0 && (lyrics.synced && atRest || !list.canScrollBackward)) Hand.Pulls else Hand.Away
-                    if (hand == Hand.Pulls && atRest) reading = false
+                    hand = if (available.y > 0 && !list.canScrollBackward) Hand.Pulls else Hand.Away
                 }
                 if (hand != Hand.Pulls) return Offset.Zero
                 pull.by(available.y)

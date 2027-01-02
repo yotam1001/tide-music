@@ -66,10 +66,11 @@ class FlowTest {
         onNodeWithContentDescription("Close the lyrics").performTouchInput { swipe(center, center.copy(y = center.y + 900f), 300) }; waitForIdle()
         assertEquals(PlayerPanel.Art, ui.panel); assertTrue(ui.playerOpen, "Only the lyrics close")
         ui.panel = PlayerPanel.Lyrics; waitForIdle()
-        swipeBy(700f); assertEquals(PlayerPanel.Art, ui.panel); assertTrue(ui.playerOpen)
-        ui.panel = PlayerPanel.Lyrics; waitForIdle()
+        // In the middle of a song the words scroll back, whether or not anyone had begun to read.
+        swipeBy(250f); assertEquals(PlayerPanel.Lyrics, ui.panel); onNodeWithText("Follow the song").assertExists()
         swipeBy(-700f); assertEquals(PlayerPanel.Lyrics, ui.panel)
-        swipeBy(250f); assertEquals(PlayerPanel.Lyrics, ui.panel, "Someone reading ahead can scroll back")
+        repeat(12) { if (ui.panel == PlayerPanel.Lyrics) swipeBy(700f) }
+        assertEquals(PlayerPanel.Art, ui.panel, "From the first line there is nowhere else to go"); assertTrue(ui.playerOpen)
     }
 
     @Test fun aHeldLineBecomesAPicture() = flow(start = { playerOpen = true; panel = PlayerPanel.Lyrics }) { fake ->
