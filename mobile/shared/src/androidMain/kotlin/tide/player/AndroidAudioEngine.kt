@@ -156,7 +156,7 @@ class AndroidAudioEngine internal constructor(
         if (whole || player.totalBufferedDuration >= 10_000) soon(following)
     }
 
-    override fun soon(track: Track) {
+    override fun soon(track: Track, atMs: Long) {
         early = track.videoId
         if (saved(track.videoId) == null) store.fetchStart(key(track.videoId))
     }

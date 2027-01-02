@@ -49,6 +49,7 @@ import platform.posix.setsockopt
 import platform.posix.sockaddr_in
 import platform.posix.socket
 import platform.posix.socklen_tVar
+import platform.posix.usleep
 import kotlin.concurrent.AtomicInt
 import kotlin.concurrent.AtomicReference
 import kotlin.concurrent.Volatile
@@ -87,10 +88,10 @@ private fun writeTone(path: String, seconds: Int, hertz: Double) {
 }
 
 /**
- * The tone in [path] laid out as YouTube does: the sound in a fragment, and its length in the header as well.
+ * The tone in [path] laid out as YouTube does: the sound in ten-second fragments, and its length in the header as well.
  * AVFoundation adds the two up and reads twice the length.
  */
-internal fun countedTwice(path: String): String {
+internal fun countedTwice(path: String, index: Boolean = true): String {
     val old = FileSystem.SYSTEM.read(path.toPath()) { readByteArray() }
     fun int(at: Int) = (0..3).fold(0) { sum, i -> sum shl 8 or (old[at + i].toInt() and 0xff) }
     fun box(type: String, vararg parts: ByteArray) = Buffer().writeInt(8 + parts.sumOf { it.size }).writeUtf8(type).apply { parts.forEach { write(it) } }.readByteArray()
@@ -115,15 +116,20 @@ internal fun countedTwice(path: String): String {
         }
     }
     val header = boxes(0, old.size)
-    fun fragment(offset: Int) = box(
-        "moof", box("mfhd", ints(0, 1)),
-        box("traf", box("tfhd", ints(0x020000, 1)), box("tfdt", ints(0, 0)), box("trun", ints(0x000201, sizes.size, offset), ints(*sizes))),
-    )
-    val twice = "$path.twice.m4a"
+    val fragments = sizes.toList().chunked(430).mapIndexed { i, packets ->
+        fun head(offset: Int) = box(
+            "moof", box("mfhd", ints(0, i + 1)),
+            box("traf", box("tfhd", ints(0x020000, 1)), box("tfdt", ints(0, i * 430 * 1024)), box("trun", ints(0x000201, packets.size, offset), ints(*packets.toIntArray()))),
+        )
+        val from = sound.also { sound += packets.sum() }
+        packets.size to head(head(0).size + 8) + box("mdat", old.copyOfRange(from, sound))
+    }
+    val table = box("sidx", ints(0, 1, 44_100, 0, 0, fragments.size), *fragments.map { (count, bytes) -> ints(bytes.size, count * 1024, 0x90000000.toInt()) }.toTypedArray())
+    val twice = "$path.twice.$index.m4a"
     FileSystem.SYSTEM.write(twice.toPath()) {
         header.forEach { write(it) }
-        write(fragment(fragment(0).size + 8))
-        write(box("mdat", old.copyOfRange(sound, sound + sizes.sum())))
+        if (index) write(table)
+        fragments.forEach { write(it.second) }
     }
     return twice
 }
@@ -141,8 +147,14 @@ internal class ToneServer(path: String) {
     val size get() = body.size
     val served = AtomicInt(0)
     val refused = AtomicInt(0)
+    /** Bytes handed out, and what imitates a phone's network: how long each answer takes to begin, and its speed. */
+    val sent = AtomicInt(0)
+    @Volatile var delayMs = 0
+    @Volatile var bytesPerSecond = 0
     /** Answer this many good requests, then refuse everything. */
     @Volatile var refuseAfter = Int.MAX_VALUE
+    /** A word in the addresses that stopped working. */
+    @Volatile var gone = "/expired"
     /** The requests for /echo and /redirect, as they arrived. */
     val requests = AtomicReference<List<List<String>>>(emptyList())
     val port: Int
@@ -199,8 +211,9 @@ internal class ToneServer(path: String) {
             close(client)
             return
         }
+        if (delayMs > 0) usleep((delayMs * 1000).convert())
         val allowed = lines.any { it.equals("X-Tide-Test: yes", ignoreCase = true) }
-        if (!allowed || "/expired" in lines[0] || served.value >= refuseAfter) {
+        if (!allowed || gone in lines[0] || served.value >= refuseAfter) {
             refused.incrementAndGet()
             write(client, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encodeToByteArray())
         } else {
@@ -218,11 +231,14 @@ internal class ToneServer(path: String) {
     }
 
     private fun write(client: Int, bytes: ByteArray): Boolean {
-        var sent = 0
-        while (sent < bytes.size) {
-            val count = bytes.usePinned { send(client, it.addressOf(sent), (bytes.size - sent).convert(), 0) }.toInt()
+        var done = 0
+        while (done < bytes.size) {
+            val piece = if (bytesPerSecond > 0) minOf(bytes.size - done, bytesPerSecond / 50) else bytes.size - done
+            val count = bytes.usePinned { send(client, it.addressOf(done), piece.convert(), 0) }.toInt()
             if (count <= 0) return false
-            sent += count
+            done += count
+            sent.addAndGet(count)
+            if (bytesPerSecond > 0) usleep(20_000u)
         }
         return true
     }
