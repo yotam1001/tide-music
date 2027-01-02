@@ -81,7 +81,7 @@ class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val heb
             listOf("Chill", "Focus", "Workout", "Energize", "Feel good", "Party", "Romance", "Sleep", "Commute").map { MoodCategory(it, "Moods and moments", "m$it") } + listOf("Hip-hop", "Indie and alternative", "Jazz", "Mizrahi", "Electronic", "Classical").map { MoodCategory(it, "Genres", "g$it") })
     }
     override suspend fun mood(params: String) = answer("mood $params") { listOf(Shelf("Playlists", cards(CardKind.Playlist, 6)), Shelf("Albums", cards(CardKind.Album, 5))) }
-    override suspend fun suggestions(query: String) = answer("suggestions $query") { listOf("$query valley", "${query}a vale", "$query slow harbour", "$query live at home") }
+    override suspend fun suggestions(query: String) = answer("suggestions $query") { Suggestions(listOf("$query valley", "${query}a vale", "$query slow harbour", "$query live at home"), cards(CardKind.Artist, 1) + cards(CardKind.Song, 2) + cards(CardKind.Album, 1)) }
     override suspend fun search(query: String, filter: SearchFilter) = answer("search $query $filter") {
         if (empty) Page(emptyList()) else when (filter) {
             SearchFilter.All -> Page(listOf(Shelf("Top result", cards(CardKind.Artist, 1)), Shelf("Songs", cards(CardKind.Song, 4, 0).map { it.copy(subtitle = "Song · ${it.subtitle}") }), Shelf("Albums", cards(CardKind.Album, 3)), Shelf("Playlists", cards(CardKind.Playlist, 3))))
@@ -174,6 +174,8 @@ class FakePlatform : PlatformActions {
     val calls = mutableListOf<String>()
     override suspend fun signIn(): Boolean { calls += "signIn"; return true }
     override fun share(text: String) { calls += "share $text" }
+    val pictures = mutableListOf<androidx.compose.ui.graphics.ImageBitmap>()
+    override suspend fun sharePicture(picture: androidx.compose.ui.graphics.ImageBitmap) { pictures += picture }
     override fun openUrl(url: String) { calls += "open $url" }
     override val versionName = "0.1.0"
     override val supportsEqualizer = true

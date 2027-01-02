@@ -69,7 +69,7 @@ class SearchModel(private val ui: TideUi) {
     /** What the results on screen belong to; null while typing or exploring. */
     var submitted by mutableStateOf<String?>(null); private set
     var filter by mutableStateOf(SearchFilter.All); private set
-    var suggestions by mutableStateOf<List<String>>(emptyList()); private set
+    var suggestions by mutableStateOf(Suggestions()); private set
     var results by mutableStateOf<Pager<Shelf>?>(null); private set
     private var typing: Job? = null
 
@@ -80,11 +80,11 @@ class SearchModel(private val ui: TideUi) {
         if (next == text) return
         text = next; submitted = null; results = null
         typing?.cancel()
-        if (next.isBlank()) { suggestions = emptyList(); return }
+        if (next.isBlank()) { suggestions = Suggestions(); return }
         typing = ui.scope.launch {
             delay(180)
             // Suggestions are a help, not a page: when they fail the listener can still search.
-            suggestions = try { ui.music.suggestions(next.trim()) } catch (e: CancellationException) { throw e } catch (_: Throwable) { emptyList() }
+            suggestions = try { ui.music.suggestions(next.trim()) } catch (e: CancellationException) { throw e } catch (_: Throwable) { Suggestions() }
         }
     }
 
@@ -101,7 +101,7 @@ class SearchModel(private val ui: TideUi) {
 
     fun narrow(next: SearchFilter) { if (filter != next) { filter = next; run() } }
     fun forget(query: String?) = ui.graph.settings.update { s -> s.copy(searchHistory = if (query == null) emptyList() else s.searchHistory - query) }
-    fun back() { text = ""; submitted = null; results = null; suggestions = emptyList(); filter = SearchFilter.All }
+    fun back() { text = ""; submitted = null; results = null; suggestions = Suggestions(); filter = SearchFilter.All }
 
     private fun run() {
         val query = submitted ?: return

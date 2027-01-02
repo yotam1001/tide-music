@@ -69,6 +69,9 @@ data class MoodCategory(val title: String, val group: String, val params: String
 @Serializable
 data class ExplorePage(val shelves: List<Shelf>, val categories: List<MoodCategory>)
 
+/** What may be meant by the letters typed so far: words to search for, and songs, artists and albums to open at once. */
+data class Suggestions(val words: List<String> = emptyList(), val found: List<Card> = emptyList())
+
 enum class SearchFilter { All, Songs, Videos, Albums, Artists, Playlists }
 enum class Rating { None, Liked, Disliked }
 

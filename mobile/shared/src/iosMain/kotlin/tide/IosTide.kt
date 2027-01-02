@@ -76,7 +76,8 @@ class IosTide {
     ).also { audio.onOutputGone = it::stayStopped }
     // Jams talk to a relay, so they get a client that has never seen an account.
     private val jams = JamController(plainClient(), queue, engine, scope, session)
-    private val actions = IosPlatformActions { topViewController()?.let { signIn(it, session) } ?: false }
+    private val cards = CardShelf(files, folder(NSCachesDirectory) / "cards", clock)
+    private val actions = IosPlatformActions(cards) { topViewController()?.let { signIn(it, session) } ?: false }
 
     val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings(), pages = PageStore(files, folder(NSCachesDirectory) / "pages"))
 
@@ -93,6 +94,7 @@ class IosTide {
         reportListening(jams.player, music, settings, session, scope, clock)
         scope.launch {
             sessionLoaded.join()
+            cards.sweep()
             session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->
                 // The first song would otherwise wait for YouTube's player script.
                 if (account != null) resolver.warmUp()
