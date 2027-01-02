@@ -104,6 +104,21 @@ class RenderTest {
         render("home-hebrew", dark, Fake(FakeMusic(hebrew = true), player = FakePlayer((0..5).map { Songs.hebrew(it) })))
     }
 
+    /** Songs to hear again: on Home, their own page, and the water going out. */
+    @Test fun rediscover() {
+        val long = Look("long", 1080, 3600, 2.75f); val longLight = Look("long-light", 1080, 3600, 2.75f, theme = ThemeMode.Light)
+        fun fake(hebrew: Boolean = false) = Fake(listening = dropped(hebrew = hebrew))
+        for (look in listOf(long, longLight)) render("home-rediscover", look, fake())
+        for (look in listOf(large, small, tablet)) render("home-rediscover", Look(look.name, look.w, look.h * 2, look.density, look.font, bars = look.bars), fake())
+        render("home-rediscover", Look("rtl", 1080, 3600, 2.75f, rtl = true), fake(true))
+        for (look in all + rtl + long) render("star-rediscover", look, fake(look.rtl)) { open(Route.Rediscover) }
+        // One of them was played this morning.
+        val back = fake(); kotlinx.coroutines.runBlocking { back.graph.listening!!.run { val who = tide.data.listenerKey(FakeSession().account.value); keep(who, tide.data.Heard(NOW - 3_600_000L, rediscovered(who, NOW, FixedClock.zone) { true }[1].track, 200)) } }
+        render("home-rediscover-back", long, back)
+        render("star-rediscover-nothing", dark, Fake(listening = dropped(recap = false, lately = 0).also { kotlinx.coroutines.runBlocking { it.clear() } })) { open(Route.Rediscover) }
+        for (at in listOf(5, 9, 13)) moving("star-rediscover-ebbing-$at", at, fake(), 2340, 100) { open(Route.Rediscover) }
+    }
+
     @Test fun search() {
         val recent = Settings(animations = false, searchHistory = listOf("mira vale", "slow harbour", "מכתב מהים"))
         phones.forEach { render("explore", it, Fake(settings = recent)) { select(Tab.Search) } }

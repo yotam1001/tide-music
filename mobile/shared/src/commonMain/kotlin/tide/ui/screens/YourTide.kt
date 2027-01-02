@@ -328,7 +328,7 @@ internal fun front(ui: TideUi, recap: Recap, faces: Map<String, String>): Front 
     )
 }
 
-private fun plays(n: Int) = if (n == 1) "1 play" else "${grouped(n)} plays"
+internal fun plays(n: Int) = if (n == 1) "1 play" else "${grouped(n)} plays"
 private fun TideUi.openArtist(artist: ArtistRef) = openArtist(Track("", "", artist.name, listOf(artist)))
 
 @Composable
@@ -372,7 +372,7 @@ private fun Plain(tide: YourTide?, today: Long, offered: List<Period>, period: P
 }
 
 @Composable
-private fun Centred(content: @Composable ColumnScope.() -> Unit) =
+internal fun Centred(content: @Composable ColumnScope.() -> Unit) =
     Box(Modifier.fillMaxWidth(), Alignment.TopCenter) { Column(Modifier.widthIn(max = Widest).fillMaxWidth(), content = content) }
 
 // The page under it.
@@ -428,7 +428,7 @@ private fun Place(place: Int, was: Int?, compared: Boolean) {
 }
 
 @Composable
-private fun SongLine(track: Track, detail: String?, onClick: () -> Unit, place: (@Composable () -> Unit)? = null) {
+internal fun SongLine(track: Track, detail: String?, onClick: () -> Unit, place: (@Composable () -> Unit)? = null) {
     val ui = LocalUi.current
     val c = Tide.colors
     val current by ui.currentId.collectAsState()

@@ -1,10 +1,12 @@
 package tide.ui.state
 
+import tide.data.Again
 import tide.data.Bar
 import tide.data.Known
 import tide.data.Span
 import tide.data.YourTide
 import tide.data.dateOf
+import tide.data.monthOf
 import tide.data.weekdayOf
 import kotlin.math.abs
 
@@ -140,4 +142,26 @@ fun spokenDay(tide: YourTide): String {
     val peak = tide.peak ?: return "Nothing heard yet"
     fun part(name: String, hours: IntRange) = "$name ${spokenLength(hours.sumOf { tide.hours[it] })}"
     return "Most listening around ${hourName(peak).lowercase()}. ${part("Night", 0..4)}, ${part("morning", 5..11)}, ${part("afternoon", 12..17)}, ${part("evening", 18..23)}."
+}
+
+/** Why a song is worth hearing again, as something small and something large: "Not played here since" and "October". */
+internal fun againWords(song: Again, today: Long): Pair<String, String> {
+    val since = song.since; val recap = song.recap
+    return when {
+        song.back -> "Played again" to "Today"
+        // Within the last year a month needs no year to its name.
+        since != null -> "Not played here since" to monthName(since) + if (monthOf(today) - since > 10) " ${since / 12}" else ""
+        recap != null -> if (recap.count() == 12) "From your" to "${recap.first / 12}" else "From your recap of" to seasonName(recap, short = true)
+        else -> "You played it here" to count(song.plays, "time")
+    }
+}
+
+/** The same as one heading over several songs. Playing one of them today doesn't move it to another. */
+internal fun againHeading(song: Again, today: Long): String {
+    val recap = song.recap
+    return when {
+        recap != null && recap.count() < 12 -> "From your recap of ${seasonName(recap, short = false)}"
+        song.since == null && recap == null -> "Played here a lot before"
+        else -> againWords(song.copy(back = false), today).let { (small, large) -> "$small $large" }
+    }
 }
