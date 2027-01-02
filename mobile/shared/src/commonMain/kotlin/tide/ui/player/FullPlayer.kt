@@ -239,10 +239,14 @@ private class Turning {
 }
 
 /** What belongs to the cover in front: it gives way as the cover leaves, and the next song's comes in with its own. */
-private fun Modifier.turned(turning: Turning, far: Dp) = graphicsLayer {
-    val shift = turning.shift
-    alpha = (1f - abs(shift) * 2.4f).coerceIn(0f, 1f)
-    translationX = -shift * 2 * far.toPx() * if (layoutDirection == LayoutDirection.Rtl) -1 else 1
+@Composable
+private fun Modifier.turned(turning: Turning, far: Dp): Modifier {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    return graphicsLayer {
+        val shift = turning.shift
+        alpha = (1f - abs(shift) * 2.4f).coerceIn(0f, 1f)
+        translationX = -shift * 2 * far.toPx() * if (rtl) -1 else 1
+    }
 }
 
 /** The song whose cover is in front. While covers turn that is not always the one that plays. */
