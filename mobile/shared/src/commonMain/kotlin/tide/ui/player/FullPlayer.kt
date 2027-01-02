@@ -74,6 +74,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tide.model.Track
 import tide.ui.DarkSystemBars
+import tide.ui.path.TravelStrip
+import tide.ui.path.rememberTravel
 import tide.ui.parts.*
 import tide.ui.state.*
 import tide.ui.theme.Icons
@@ -506,23 +508,26 @@ private fun Dock(track: Track, modifier: Modifier, upNext: Boolean = false) {
     val words = ui.panel == PlayerPanel.Lyrics
     val queue = ui.panel == PlayerPanel.Queue
     val shape = RoundedCornerShape(27.dp)
+    val travel = rememberTravel(ui)
     Row(modifier.fillMaxWidth().height(54.dp).clip(shape).background(c.text.copy(alpha = .10f)).border(1.dp, c.text.copy(alpha = .07f), shape), verticalAlignment = Alignment.CenterVertically) {
         if (!upNext) Row(
-            Modifier.weight(1f).fillMaxHeight().background(if (words) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Lyrics) }
+            (if (travel == null) Modifier.weight(1f) else Modifier).fillMaxHeight().background(if (words) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Lyrics) }
                 .semantics { contentDescription = "Lyrics"; if (words) stateDescription = "On" }.padding(start = 18.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Lyrics, null, Modifier.size(20.dp), if (words) c.accentInk else c.text)
-            SungLine(track, Modifier.weight(1f).padding(start = 12.dp), quiet = words)
+            if (travel == null) SungLine(track, Modifier.weight(1f).padding(start = 12.dp), quiet = words)
         }
         if (!upNext) Box(Modifier.width(1.dp).height(24.dp).background(c.text.copy(alpha = .14f)))
+        // A path says how far along it is, where a queue would say what comes next.
+        if (travel != null) TravelStrip(travel, Modifier.weight(1f).fillMaxHeight())
         Row(
-            (if (upNext) Modifier.weight(1f) else Modifier).fillMaxHeight().background(if (queue) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Queue) }
+            (if (upNext && travel == null) Modifier.weight(1f) else Modifier).fillMaxHeight().background(if (queue) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Queue) }
                 .semantics { contentDescription = "Queue"; if (queue) stateDescription = "On" else if (next != null) stateDescription = "Next is ${next.title}" }.padding(start = 14.dp, end = 16.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
         ) {
-            if (next != null) TrackArt(next, 32.dp, corner = 7.dp)
-            if (upNext) Column(Modifier.weight(1f).clearAndSetSemantics { }) {
+            if (next != null && travel == null) TrackArt(next, 32.dp, corner = 7.dp)
+            if (upNext && travel == null) Column(Modifier.weight(1f).clearAndSetSemantics { }) {
                 if (next == null) Words("Queue", Tide.type.label) else {
                     Words("Up next", Tide.type.label.copy(fontSize = 11.sp, lineHeight = 14.sp), color = c.text.copy(alpha = .7f))
                     Words(next.title, Tide.type.strong)

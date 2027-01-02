@@ -46,6 +46,7 @@ sealed interface Sheet {
     data class Rename(val card: Card) : Sheet
     data class Delete(val card: Card) : Sheet
     data class Artists(val track: Track) : Sheet
+    data class OfPath(val from: Track, val to: Track) : Sheet
     data object Sleep : Sheet
     data object Speed : Sheet
     data object Accounts : Sheet

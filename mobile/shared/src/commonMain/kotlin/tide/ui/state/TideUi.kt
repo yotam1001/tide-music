@@ -81,6 +81,8 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     internal var poster by mutableStateOf<tide.ui.card.Poster?>(null)
     /** "Your tide" while it is told as a story, over everything else. */
     internal var tale by mutableStateOf<tide.ui.tale.Tale?>(null)
+    /** A path from one song to another, over everything else. */
+    internal var path by mutableStateOf<tide.ui.path.PathStage?>(null)
     /** Whether the story should begin by itself as soon as there is something to tell. */
     internal var taleDue by mutableStateOf(false)
     /** How the last picture looked, so the next one starts the same way. */
@@ -104,7 +106,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     }
 
     fun open(route: Route) {
-        sheet = null; lyricDraft = null; poster = null; tale = null; taleDue = false; playerOpen = false; chosen = null
+        sheet = null; lyricDraft = null; poster = null; tale = null; path = null; taleDue = false; playerOpen = false; chosen = null
         if (this.route.key != route.key) stacks.getValue(tab).add(route)
     }
 
@@ -122,7 +124,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     /** Takes the chosen songs and ends the choosing. */
     fun withChosen(then: (List<Track>) -> Unit) { val songs = chosen ?: return; chosen = null; then(songs) }
 
-    val canGoBack get() = chosen != null || sheet != null || lyricDraft != null || poster != null || tale != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
+    val canGoBack get() = chosen != null || sheet != null || lyricDraft != null || poster != null || tale != null || path != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
 
     fun back(): Boolean {
         when {
@@ -130,6 +132,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
             lyricDraft != null -> lyricDraft = null
             poster != null -> poster = null
             tale != null -> tale = null
+            path != null -> path = path?.back()
             chosen != null && !playerOpen -> chosen = null
             playerOpen && panel != PlayerPanel.Art -> panel = PlayerPanel.Art
             playerOpen -> playerOpen = false
@@ -200,6 +203,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         return Loader(scope, { store.page(mine, kind, id, type)?.let(open) }, { if ((who ?: "guest") == mine) store.keep(mine, kind, id, type, save(it)) }, load)
     }
     fun mood(params: String) = detail("mood $params") { Loader(scope) { music.mood(params) } }
+    internal fun path(from: Track, to: Track) = detail("path ${from.videoId} ${to.videoId}") { tide.ui.path.PathModel(this, from, to) }
     fun lyrics(track: Track) = detail("lyrics ${track.videoId}") { Loader(scope) { LyricsResult(music.lyrics(track)) } }
 
     // Messages.
@@ -324,7 +328,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     fun openArtist(track: Track) {
         val known = track.artists.filter { it.id.isNotEmpty() }
         when (known.size) {
-            0 -> { search.submit(track.artist); sheet = null; playerOpen = false; tab = Tab.Search }
+            0 -> { search.submit(track.artist); sheet = null; path = null; playerOpen = false; tab = Tab.Search }
             1 -> open(Route.Artist(Card(CardKind.Artist, known[0].id, known[0].name)))
             else -> sheet = Sheet.Artists(track)
         }
@@ -401,7 +405,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     /** Shows what a link from another app leads to. A song plays at once: that is what sharing one is for. */
     fun follow(target: LinkTarget) {
-        sheet = null; lyricDraft = null; poster = null; tale = null; taleDue = false
+        sheet = null; lyricDraft = null; poster = null; tale = null; path = null; taleDue = false
         when (target) {
             is LinkTarget.Song -> act("Couldn't play the song") {
                 val track = music.trackOf(target.videoId) ?: throw MusicError.Unavailable("This song isn't available")
