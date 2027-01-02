@@ -115,6 +115,14 @@ class FlowTest {
         assertEquals(4..6, (3..6).tapped(3)); assertEquals(3..5, (3..6).tapped(6)); assertEquals(5..6, (3..6).tapped(4)); assertEquals(3..3, (3..3).tapped(3), "One line always stays")
     }
 
+    @Test fun rowsOfAPictureAreEvenAndEndAtAPause() {
+        val no = List(5) { false }
+        assertEquals(listOf(3), tide.ui.card.breaks(listOf(1f, 1f, 1f, 1f, 2f), no, 0f, 2, 10f), "No lost last word")
+        assertEquals(listOf(2), tide.ui.card.breaks(List(5) { 1f }, listOf(false, true, false, false, false), 0f, 2, 10f), "After the comma")
+        assertEquals(listOf(2, 4), tide.ui.card.breaks(List(6) { 1f }, List(6) { false }, 0f, 3, 2f))
+        assertNull(tide.ui.card.breaks(List(5) { 1f }, no, 0f, 2, 2f), "Too many words for the rows")
+    }
+
     @Test fun aPartOfALongLineSharesTheWholeLine() {
         val long = "Slow harbour, hold me while the evening falls"
         val shown = tide.ui.player.splitLine(Songs.lyrics.lines[3], 84_000) { it.length <= 40 }

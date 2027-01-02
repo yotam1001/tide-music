@@ -113,9 +113,9 @@ private val White = Color(0xFFFDFBF9)
 private fun BlurCard(track: Track, lines: List<String>, shape: CardShape, light: CardLight) {
     val story = shape == CardShape.Story
     val ground = lyricsPalette(light.colour).window
-    val water = remember(light, shape) { light.pool?.let { stillWater(it, ground, 90, 90 * shape.high / CARD_WIDE) } }
+    val water = remember(light, shape) { light.pool?.let { stillWater(it, ground, light.colour, 90, 90 * shape.high / CARD_WIDE) } }
     Column(Modifier.fillMaxSize().drawBehind { drawWater(water, ground) }.padding(if (story) Story else Square), if (story) Arrangement.Center else Arrangement.SpaceBetween) {
-        VerseText(lines, White, if (story) 370.dp else 228.dp, if (story) 44 else 38)
+        VerseText(lines, White, if (story) 370.dp else 228.dp, if (story) 42 else 44)
         Credit(track, light, White, small = true, Modifier.padding(top = if (story) 34.dp else 20.dp))
     }
 }
@@ -130,7 +130,7 @@ private fun DrawScope.drawWater(water: ImageBitmap?, ground: Color) {
 private fun PaperCard(track: Track, lines: List<String>, shape: CardShape, light: CardLight) {
     val story = shape == CardShape.Story
     val (paper, ink) = paperAndInk(light.colour)
-    Column(Modifier.fillMaxSize().drawBehind { drawRect(paper) }.padding(if (story) Story else Square), if (story) Arrangement.Center else Arrangement.SpaceBetween) {
+    Column(Modifier.fillMaxSize().drawBehind { drawRect(paper); drawRect(Grain) }.padding(if (story) Story else Square), if (story) Arrangement.Center else Arrangement.SpaceBetween) {
         if (story) {
             val measurer = rememberTextMeasurer(0)
             val style = Tide.type.lyric
@@ -140,7 +140,7 @@ private fun PaperCard(track: Track, lines: List<String>, shape: CardShape, light
             Sleeve(track, light.cover, side, 6.dp)
             Spacer(Modifier.height(26.dp))
             VerseText(lines, ink, PaperRoom - side, 34)
-        } else VerseText(lines, ink, 228.dp, 38)
+        } else VerseText(lines, ink, 228.dp, 44)
         Credit(track, light, ink, small = !story, Modifier.padding(top = if (story) 24.dp else 20.dp))
     }
 }
@@ -151,7 +151,7 @@ private val PaperRoom = 376.dp
 
 internal fun paperAndInk(art: Color?): Pair<Color, Color> {
     val hue = art ?: Color(0xFFB0506F)
-    return hue.mix(Color(0xFFFFFDF8), .30f) to hue.mix(Color(0xFF0C0A0B), .26f)
+    return hue.mix(Color(0xFFFFFDF8), .22f) to hue.mix(Color(0xFF0C0A0B), .34f)
 }
 
 /** The cover from edge to edge, running on in its own colours under the words as it does in the player. */
@@ -170,13 +170,12 @@ private fun CoverCard(track: Track, lines: List<String>, shape: CardShape, light
 
 /** Darkens what lies under the words, and only that: it begins a little above them, however many there are. */
 private fun Modifier.shaded(bright: Float) = drawBehind {
-    val above = 120.dp.toPx()
-    val dark = .44f + bright * .36f
+    val above = 170.dp.toPx()
+    val dark = .40f + bright * .34f
     val whole = size.height + above
-    drawRect(
-        Brush.verticalGradient(0f to Color.Transparent, above * .5f / whole to Color.Black.copy(alpha = dark * .42f), above / whole to Color.Black.copy(alpha = dark), 1f to Color.Black.copy(alpha = (dark + .14f).coerceAtMost(.86f)), startY = -above, endY = size.height),
-        Offset(0f, -above), Size(size.width, whole),
-    )
+    // Eased at both ends: a straight ramp shows as a band across a bright sky.
+    val ramp = (0..8).map { i -> val t = i / 8f; above * t / whole to Color.Black.copy(alpha = dark * t * t * (3 - 2 * t)) }
+    drawRect(Brush.verticalGradient(*ramp.toTypedArray(), 1f to Color.Black.copy(alpha = dark + .12f), startY = -above, endY = size.height), Offset(0f, -above), Size(size.width, whole))
 }
 
 @Composable
@@ -206,12 +205,14 @@ private fun VerseText(lines: List<String>, ink: Color, high: Dp, most: Int) {
 private fun Credit(track: Track, light: CardLight, ink: Color, small: Boolean, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     if (small) { Sleeve(track, light.small ?: light.cover, 44.dp, 5.dp); Spacer(Modifier.width(12.dp)) }
     Column(Modifier.weight(1f)) {
-        Words(track.title, Tide.type.strong, color = ink)
+        Words(track.title, Tide.type.strong, color = ink, lines = 2)
         Words(track.artist, Tide.type.meta, color = ink.copy(alpha = .74f))
     }
     Spacer(Modifier.width(16.dp))
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Icon(Icons.Mark, null, Modifier.size(19.dp), ink.copy(alpha = .86f))
-        Words("Tide", Tide.type.card, Modifier.padding(start = 5.dp), ink.copy(alpha = .86f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Mark, null, Modifier.size(19.dp), ink.copy(alpha = .86f))
+            Words("Tide", Tide.type.card, Modifier.padding(start = 5.dp), ink.copy(alpha = .86f))
+        }
     }
 }

@@ -128,7 +128,7 @@ private fun Bench(ui: TideUi, draft: LyricDraft, lines: List<LyricLine>, chosen:
                 share()
             }
         } else Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val room = (this@BoxWithConstraints.maxHeight * .27f).coerceAtMost(280.dp)
+            val room = (this@BoxWithConstraints.maxHeight * .29f).coerceAtMost(280.dp)
             preview(Modifier.weight(1f).fillMaxWidth())
             Looks(ui, light)
             Choice(draft, lines, chosen, Modifier.widthIn(max = 640.dp).height(room))
@@ -173,7 +173,7 @@ private fun Option(label: String, on: Boolean, onClick: () -> Unit, picture: @Co
 @Composable
 private fun Swatch(look: CardLook, light: CardLight?) = when (look) {
     CardLook.Blur -> {
-        val water = remember(light) { light?.pool?.let { stillWater(it, Color.Black, 40, 40) } }
+        val water = remember(light) { light?.pool?.let { stillWater(it, Color.Black, light.colour, 40, 40) } }
         val ground = lyricsPalette(light?.colour).window
         Spacer(Modifier.fillMaxSize().drawBehind { if (water == null) drawRect(ground) else drawImage(water, dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1), filterQuality = FilterQuality.High) })
     }

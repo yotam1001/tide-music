@@ -95,13 +95,15 @@ private class Water {
     }
 }
 
-private fun DrawScope.paint(pool: Pool, strength: Float, clock: Float) {
+/** [wash] brings the mixture back to the cover's one colour, which three layers over each other can turn to brown. */
+private fun DrawScope.paint(pool: Pool, strength: Float, clock: Float, wash: Color = Color.Transparent, shadow: Float = 1f) {
     val across = hypot(size.width, size.height)
     turned(pool.sheet, across * 1.06f, 0f, 0f, clock * 5.5f, strength)
     turned(pool.disc, across * .86f, size.width * -.34f, size.height * -.26f, 140f - clock * 9f, strength)
     turned(pool.disc, across * .74f, size.width * .38f, size.height * .24f, 250f + clock * 12f, strength)
+    if (wash.alpha > 0f) drawRect(wash)
     // White words have to stand on any cover, so a bright one is dimmed more.
-    val dim = (.16f + pool.bright * .62f).coerceIn(.24f, .62f)
+    val dim = (.16f + pool.bright * .62f).coerceIn(.24f, .62f) * shadow
     fun shade(by: Float) = Color.Black.copy(alpha = by.coerceAtMost(.72f) * strength)
     drawRect(Brush.verticalGradient(0f to shade(dim + .06f), .4f to shade(dim), 1f to shade(dim + .16f)))
 }
@@ -111,6 +113,6 @@ private fun DrawScope.turned(picture: ImageBitmap, side: Float, x: Float, y: Flo
 }) { drawImage(picture, dstOffset = IntOffset((-side / 2).toInt(), (-side / 2).toInt()), dstSize = IntSize(side.toInt(), side.toInt()), alpha = strength, filterQuality = FilterQuality.Medium) }
 
 /** One moment of the same water, for a picture that stays still. Small, to be stretched as [Drift] is. */
-internal fun stillWater(pool: Pool, ground: Color, wide: Int, tall: Int): ImageBitmap = ImageBitmap(wide, tall).also { sheet ->
-    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(sheet), Size(wide.toFloat(), tall.toFloat())) { drawRect(ground); paint(pool, 1f, clock = 0f) }
+internal fun stillWater(pool: Pool, ground: Color, colour: Color?, wide: Int, tall: Int): ImageBitmap = ImageBitmap(wide, tall).also { sheet ->
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(sheet), Size(wide.toFloat(), tall.toFloat())) { drawRect(ground); paint(pool, 1f, clock = 0f, (colour ?: ground).copy(alpha = .38f), shadow = .86f) }
 }
