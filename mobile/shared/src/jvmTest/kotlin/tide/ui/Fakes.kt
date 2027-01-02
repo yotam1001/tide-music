@@ -131,6 +131,17 @@ fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int
     return store
 }
 
+/** Someone who had other favourites last summer and autumn, and a recap of the year, and plays none of them now. */
+fun dropped(recap: Boolean = true, lately: Int = 30, hebrew: Boolean = false): tide.data.ListeningStore = listened(20).also { store ->
+    val who = tide.data.listenerKey(FakeSession().account.value)
+    fun old(i: Int) = if (hebrew && i % 2 == 0 && i < 10) Songs.hebrew(i / 2) else Many.track(i * 5 + 2)
+    kotlinx.coroutines.runBlocking {
+        for (i in 0 until lately) store.keep(who, tide.data.Heard(NOW - (i % 14 + 1) * 86_400_000L - i * 300_000L, Many.track(120 + i), 200))
+        for (i in 0..13) repeat(6 + i * 7 % 13) { n -> store.keep(who, tide.data.Heard(NOW - (66 + i * 11 + n * 2) * 86_400_000L - i * 300_000L, old(i), 200)) }
+        if (recap) store.keepRecap(who, tide.data.Recap("RCyear", "2026 Recap", (0..39).map { Many.track(it * 3 + 1) }))
+    }
+}
+
 /** [timed] is how closely the lyrics are timed: by word, by line or not at all. */
 class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word", val past: List<Pair<String, List<Track>>>? = null, val recaps: List<Card> = emptyList(), val near: suspend (String) -> List<Track> = { emptyList() }) : MusicService {
     val calls = mutableListOf<String>()

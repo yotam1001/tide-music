@@ -76,6 +76,7 @@ fun HomeScreen() {
 
     // What leads the page is not repeated right under it.
     val shown = remember(shelves.items, lead) { shelves.items.mapIndexedNotNull { i, shelf -> if (i > 0 || lead == null) shelf else shelf.copy(cards = shelf.cards - lead).takeIf { it.cards.isNotEmpty() } } }
+    val again = rememberAgain()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
         val room = maxWidth
@@ -91,7 +92,12 @@ fun HomeScreen() {
                 }
                 if (mood != null) moodShelves(ui, mood, tile)
                 else {
-                    itemsIndexed(shown, key = { i, s -> "$i ${s.title}" }, contentType = { _, s -> if (s.songs) "songs" else "cards" }) { i, shelf -> ShelfView(shelf, if (i == 0) tile + 20.dp else tile, songsAsRows = true, room = room) }
+                    fun shelves(from: Int, to: Int) = itemsIndexed(shown.subList(from, to), key = { i, s -> "${from + i} ${s.title}" }, contentType = { _, s -> if (s.songs) "songs" else "cards" }) { i, shelf -> ShelfView(shelf, if (from + i == 0) tile + 20.dp else tile, songsAsRows = true, room = room) }
+                    // Under the first shelf, which is usually "Listen again": what hasn't been, for a while.
+                    val above = minOf(1, shown.size)
+                    shelves(0, above)
+                    if (again.isNotEmpty() && !shelves.initial) item(key = " again", contentType = "again") { RediscoverShelf(again) }
+                    shelves(above, shown.size)
                     val error = shelves.error
                     when {
                         shelves.initial -> item(key = " bones") { ShelfBones(3, tile) }

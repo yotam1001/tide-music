@@ -94,6 +94,8 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     /** Whether the listener has chosen [tidePeriod]. Until then Tide picks the year around New Year. */
     internal var tidePicked = false; private set
     internal fun pickTide(period: Period) { tidePicked = true; tidePeriod = period }
+    /** The songs to hear again that were shown last, and whose they are. */
+    internal var again by mutableStateOf<Pair<String, List<tide.data.Again>>?>(null)
     /** Opens "Your tide" and tells it. */
     fun tellTide() { open(Route.YourTide); taleDue = true }
     /** Asks the screen in front to scroll to its top; the tab bar does this on a second tap. */
