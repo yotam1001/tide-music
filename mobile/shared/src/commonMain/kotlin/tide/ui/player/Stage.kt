@@ -71,7 +71,8 @@ internal fun Stage(track: Track, modifier: Modifier = Modifier) {
     val lines = remember(lyrics) { lyrics.lines.inParts { it.length <= 42 }.withPauses() }
     val rests = remember(lines) { Rests(lines) }
     val settings by ui.graph.settings.settings.collectAsState()
-    val position = rememberPosition(if (Tide.motion) 0 else 100, settings.lyricsShiftMs.toLong()) { rests.at(it) }
+    // Every second frame: here the words are a glance and not the page, and drawing each frame for them took two thirds of the player's power.
+    val position = rememberPosition(if (Tide.motion) 25 else 100, settings.lyricsShiftMs.toLong()) { rests.at(it) }
     val at by remember(lines) { derivedStateOf { lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 60 } } }
     val motion = Tide.motion
     // At the edge where the song's name stands under it, whatever the language.
