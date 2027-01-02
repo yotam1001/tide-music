@@ -21,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -167,6 +169,27 @@ class RenderTest {
         render("lyrics-none", dark, Fake(FakeMusic(empty = true)), open(PlayerPanel.Lyrics))
     }
 
+    /** The cover as a record: at rest, in every shape of player, and on its way. */
+    @Test fun record() {
+        fun lead(i: Int) = FakePlayer(listOf(i, 1, 2, 3).map { Songs.track(it) })
+        fun turning() = Settings(animations = false, record = true)
+        for (look in all + rtl) render("player-record", look, Fake(settings = turning()), open(PlayerPanel.Art))
+        for ((name, art) in listOf("white" to 200, "black" to 201, "loud" to 202, "grey" to 203, "paper" to 204, "water" to 1, "face" to 102))
+            render("player-record-$name", dark, Fake(settings = turning(), player = FakePlayer(listOf(Songs.track(1).copy(artworkUrl = "art://$art"), Songs.track(2)))), open(PlayerPanel.Art))
+        render("player-record-card", dark, Fake(settings = turning().copy(fullScreenCover = false)), open(PlayerPanel.Art))
+        // The switch has only just been touched, and the cover is turning into the record.
+        for (at in listOf(3, 6, 9)) { val fake = Fake(player = lead(0)); moving("player-record-becoming-$at", 20 + at, fake, 2340, 50, { if (it == 20) fake.settings.update { s -> s.copy(record = true) } }, open(PlayerPanel.Art)) }
+        moving("player-record-running", 70, Fake(settings = turning(), player = lead(4)), 2340, 50, place = open(PlayerPanel.Art))
+        for (at in listOf(3, 5)) { val fake = Fake(settings = turning(), player = lead(4)); moving("player-record-next-$at", 30 + at, fake, 2340, 50, { if (it == 30) fake.player.next() }, open(PlayerPanel.Art)) }
+        for (at in listOf(3, 5)) moving("player-record-opening-$at", at, Fake(settings = turning(), player = lead(0)), 2340, 50, place = open(PlayerPanel.Art))
+        // A finger goes round from three o'clock to past six, and the song with it.
+        moving("player-record-held", 44, Fake(settings = turning(), player = lead(0)), 2340, 50, { step ->
+            val turn = (step - 30) * 9 * kotlin.math.PI.toFloat() / 180
+            val at = androidx.compose.ui.geometry.Offset(540 + 430 * kotlin.math.cos(turn), 610 + 430 * kotlin.math.sin(turn))
+            if (step >= 30) sendPointerEvent(if (step == 30) PointerEventType.Press else PointerEventType.Move, at, type = PointerType.Touch)
+        }, open(PlayerPanel.Art))
+    }
+
     /** The pictures themselves, pixel for pixel as they are shared. */
     @Test fun lyricCards() {
         val one = listOf("Slow harbour, hold me while the evening falls")
@@ -231,7 +254,7 @@ class RenderTest {
     }
 
     /** A page [steps] frames of 100 ms after it opened, with motion on. */
-    private fun moving(name: String, steps: Int, fake: Fake, high: Int = 3000, each: Int = 100, place: TideUi.() -> Unit) {
+    private fun moving(name: String, steps: Int, fake: Fake, high: Int = 3000, each: Int = 100, during: ImageComposeScene.(Int) -> Unit = {}, place: TideUi.() -> Unit) {
         fake.settings.update { it.copy(animations = true) }
         javax.swing.SwingUtilities.invokeAndWait {
             if (System.getenv("TIDE_RENDER")?.let { Regex(it).containsMatchIn(name) } == false) return@invokeAndWait
@@ -239,7 +262,7 @@ class RenderTest {
             val ui = TideUi(fake.graph, FixedClock, time); time.scheduler.runCurrent(); ui.place()
             ImageComposeScene(1080, high, Density(2.75f), coroutineContext = time) { CompositionLocalProvider(LocalBars provides dark.bars) { TideApp(ui) } }.use { scene ->
                 var t = 0L
-                repeat(steps) { scene.render(t); t += each * 1_000_000L; time.scheduler.advanceTimeBy(each.toLong()) }
+                repeat(steps) { scene.during(it); scene.render(t); t += each * 1_000_000L; time.scheduler.advanceTimeBy(each.toLong()) }
                 File("build/renders").apply { mkdirs() }.resolve("$name.png").writeBytes(scene.render(t).encodeToData()!!.bytes)
             }
         }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -165,8 +166,12 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     private fun <T> slice(pick: (PlayerState) -> T): StateFlow<T> =
         player.state.map(pick).distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, pick(player.state.value))
 
+    /** Where a finger on the record has the song, until it lets go: whatever shows the position follows it. */
+    internal val scrubbed = MutableStateFlow<Long?>(null)
+
     /** Where playback is now, worked out from the engine's last report. */
     fun position(): Long {
+        scrubbed.value?.let { return it }
         val state = player.state.value
         val engine = state.engine
         val moved = if (engine.playing && !engine.buffering) ((clock.now() - engine.positionAtEpochMs) * graph.settings.settings.value.audio.speed).toLong().coerceAtLeast(0) else 0

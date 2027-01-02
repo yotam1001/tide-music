@@ -39,7 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -194,7 +193,7 @@ private fun Upright(
     Column(safe.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val inner = Modifier.widthIn(max = 600.dp)
         val onCover = bleed && panel == PlayerPanel.Art
-        if (onCover) CloseOverCover(fade.align(Alignment.Start)) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
+        if (onCover) Row(fade.fillMaxWidth().padding(horizontal = 10.dp)) { CloseOverCover(Modifier); Spacer(Modifier.weight(1f)); RecordSwitch(Modifier.padding(top = 2.dp)) } else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
         // On a tall phone the line being sung stands large where the cover has sunk into its colours.
         val stage = onCover && height >= 740.dp
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -299,6 +298,9 @@ private fun BleedCover(turning: Turning, shown: Boolean, width: Dp, side: Dp, pr
     val state by ui.queue.collectAsState()
     val pager = rememberCovers(state.queue.size, state.index.coerceAtLeast(0), turning)
     val motion = Tide.motion
+    val look = rememberRecordLook(progress)
+    val top = screenInsets().calculateTopPadding() + 12.dp
+    val across = min(width - 28.dp, side - top - 16.dp)
     val seen by animateFloatAsState(if (shown) 1f else 0f, if (motion) tween(260) else snap())
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     HorizontalPager(
@@ -319,7 +321,9 @@ private fun BleedCover(turning: Turning, shown: Boolean, width: Dp, side: Dp, pr
             compositingStrategy = CompositingStrategy.Offscreen
         }.drawWithContent {
             drawContent()
-            val t = progress()
+            // A record has an edge of its own.
+            val t = progress() * (1f - look.round)
+            if (t <= 0f) return@drawWithContent
             // The foot dissolves into the page, which carries on in the same colours.
             // It slows down as it goes: a fade that stops all at once shows as a line, however faint it is there.
             fun left(part: Float) = Color.Black.copy(alpha = 1f - (1f - part) * t)
@@ -337,9 +341,14 @@ private fun BleedCover(turning: Turning, shown: Boolean, width: Dp, side: Dp, pr
             Modifier.fillMaxSize().clipToBounds().graphicsLayer {
                 alpha = if (page == pager.currentPage || progress() > .98f) 1f else 0f
                 val past = (pager.currentPage - page + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
-                translationX = past * size.width * .55f * if (rtl) -1 else 1
+                // Records roll away beside each other.
+                translationX = past * size.width * .55f * (1f - look.round) * if (rtl) -1 else 1
             }.semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" },
-        ) { ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, width * 1.4f) }
+        ) {
+            RecordCover(track, look, page == state.index, width, side, across, top + across / 2, away = { (page - pager.currentPage - pager.currentPageOffsetFraction) * if (rtl) -1 else 1 }) {
+                ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, width * 1.4f)
+            }
+        }
     }
 }
 
@@ -358,10 +367,12 @@ private fun CardCover(turning: Turning, progress: () -> Float, root: () -> Layou
     val ui = LocalUi.current
     val state by ui.queue.collectAsState()
     val pager = rememberCovers(state.queue.size, state.index.coerceAtLeast(0), turning)
+    val look = rememberRecordLook(progress)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val side = min(min(maxWidth - 48.dp, maxHeight - 12.dp), 560.dp).coerceAtLeast(80.dp)
         val density = LocalDensity.current
         val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val width = maxWidth
         var shift by remember { mutableStateOf(Offset.Zero) }
         val small = with(density) { MiniArt.toPx() / side.toPx() }
         HorizontalPager(
@@ -385,11 +396,18 @@ private fun CardCover(turning: Turning, progress: () -> Float, root: () -> Layou
         ) { page ->
             val track = state.queue.getOrNull(page) ?: return@HorizontalPager
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (page == pager.currentPage || progress() > .98f) 1f else 0f }, Alignment.Center) {
-                Box(Modifier.shadow(28.dp, RoundedCornerShape(18.dp)).size(side).clip(RoundedCornerShape(18.dp)).semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" }) {
-                    ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, side)
+                Box(Modifier.size(side).graphicsLayer {
+                    // The record is round and brings a shadow of its own.
+                    val card = look.round <= 0f
+                    shape = RoundedCornerShape(18.dp); clip = card; shadowElevation = if (card) 28.dp.toPx() else 0f
+                }.semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" }) {
+                    RecordCover(track, look, page == state.index, side, side, side, side / 2, 18.dp, { (page - pager.currentPage - pager.currentPageOffsetFraction) * width / side * if (rtl) -1 else 1 }) {
+                        ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, side)
+                    }
                 }
             }
         }
+        Box(Modifier.size(side).align(Alignment.Center)) { RecordSwitch(Modifier.align(Alignment.TopEnd).graphicsLayer { alpha = ((progress() - .6f) / .4f).coerceIn(0f, 1f) }) }
     }
 }
 
@@ -398,7 +416,7 @@ private fun CardCover(turning: Turning, progress: () -> Float, root: () -> Layou
 private fun CloseOverCover(modifier: Modifier) {
     val ui = LocalUi.current
     Box(
-        modifier.padding(start = 10.dp, top = 2.dp).size(52.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { ui.playerOpen = false }.semantics { contentDescription = "Close the player" },
+        modifier.padding(top = 2.dp).size(52.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { ui.playerOpen = false }.semantics { contentDescription = "Close the player" },
         Alignment.Center,
     ) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = .46f)).border(1.dp, Color.White.copy(alpha = .16f), CircleShape), Alignment.Center) { Icon(Icons.Down, null, Modifier.size(24.dp), Color.White) }

@@ -73,6 +73,67 @@ class FlowTest {
         assertEquals(PlayerPanel.Art, ui.panel, "From the first line there is nowhere else to go"); assertTrue(ui.playerOpen)
     }
 
+    private val record = Settings(animations = false, record = true)
+    private fun queued() = FakePlayer((0..8).map { Songs.track(it) }, playing = false)
+    private fun ComposeUiTest.disc() = onAllNodesWithTag("Record", useUnmergedTree = true)[0]
+    /** A finger on the record's edge, [from] degrees clockwise from three o'clock, that goes round by [by]. */
+    private fun ComposeUiTest.goRound(from: Int, by: Int) {
+        fun TouchInjectionScope.edge(degrees: Int) = center + androidx.compose.ui.geometry.Offset(kotlin.math.cos(degrees * kotlin.math.PI / 180).toFloat(), kotlin.math.sin(degrees * kotlin.math.PI / 180).toFloat()) * (width * .42f)
+        disc().performTouchInput { down(edge(from)) }
+        for (i in 1..kotlin.math.abs(by) / 6) disc().performTouchInput { moveTo(edge(from + if (by > 0) i * 6 else -i * 6)) }
+        waitForIdle()
+    }
+
+    @Test fun theCoverBecomesARecordAndStaysOne() = flow(start = { playerOpen = true }) { fake ->
+        onAllNodesWithTag("Record", useUnmergedTree = true).assertCountEquals(0)
+        press("Show as a record"); disc().assertExists(); assertTrue(fake.settings.settings.value.record)
+        press("Show the cover"); onAllNodesWithTag("Record", useUnmergedTree = true).assertCountEquals(0); assertFalse(fake.settings.settings.value.record)
+        assertTrue(fake.player.calls.isEmpty()); assertTrue(ui.playerOpen)
+    }
+
+    @Test fun turningTheRecordMovesTheSongWhenTheFingerLetsGo() = flow(Fake(player = queued(), settings = record), { playerOpen = true }) { fake ->
+        val before = ui.position()
+        goRound(0, 180)
+        val there = ui.position()
+        // Ten turns are the whole song, so half a turn is a twentieth of it.
+        assertTrue(there - before in 7_000..8_500, "Clockwise is forwards: $before to $there")
+        assertTrue(fake.player.calls.isEmpty(), "The song itself waits for the finger")
+        onNodeWithText(time(there)).assertExists()
+        disc().performTouchInput { up() }; waitForIdle()
+        assertEquals(listOf("seek $there"), fake.player.calls); assertEquals(there, ui.position()); assertNull(ui.scrubbed.value)
+        goRound(200, -180); disc().performTouchInput { up() }; waitForIdle()
+        assertTrue(ui.position() < there - 7_000, "And back: ${ui.position()}")
+        assertTrue(ui.playerOpen); assertEquals(0, ui.queue.value.index)
+    }
+
+    @Test fun theRecordStopsAtBothEndsOfTheSong() = flow(Fake(player = queued(), settings = record), { playerOpen = true }) { fake ->
+        goRound(0, -360 * 6); assertEquals(0, ui.position()); disc().performTouchInput { up() }; waitForIdle()
+        goRound(0, 360 * 11); disc().performTouchInput { up() }; waitForIdle()
+        assertEquals(listOf("seek 0", "seek 167000"), fake.player.calls, "Never into the next song")
+    }
+
+    @Test fun aRecordPushedAsideMakesRoomForTheNext() = flow(Fake(player = queued(), settings = record), { playerOpen = true }) { fake ->
+        disc().performTouchInput { swipe(centerRight.copy(x = width * .9f), centerLeft, 200) }; waitForIdle()
+        assertEquals(listOf("jumpTo 1"), fake.player.calls); assertTrue(ui.playerOpen)
+        onNodeWithContentDescription("Show the cover").assertExists()
+    }
+
+    @Test fun theRecordLetsThePlayerBePulledDown() = flow(Fake(player = queued(), settings = record), { playerOpen = true }) { fake ->
+        disc().performTouchInput { swipe(center, center.copy(y = center.y + 700f), 200) }; waitForIdle()
+        assertFalse(ui.playerOpen); assertTrue(fake.player.calls.isEmpty())
+    }
+
+    /** A flick runs on by itself; a song that changes meanwhile is left where it is. */
+    @Test fun aFlickedRecordNeverMovesAnotherSong() = flow(Fake(player = queued(), settings = record.copy(animations = true)), { playerOpen = true }) { fake ->
+        mainClock.autoAdvance = false
+        goRound(0, 90); disc().performTouchInput { up() }
+        mainClock.advanceTimeBy(100); val early = ui.position()
+        mainClock.advanceTimeBy(200); assertTrue(ui.position() > early, "It carries on"); assertTrue(fake.player.calls.isEmpty())
+        fake.player.next(); mainClock.advanceTimeBy(100)
+        assertEquals(listOf("next"), fake.player.calls); assertNull(ui.scrubbed.value)
+        mainClock.autoAdvance = true
+    }
+
     @Test fun aHeldLineBecomesAPicture() = flow(start = { playerOpen = true; panel = PlayerPanel.Lyrics }) { fake ->
         onNodeWithText("All the lights are leaning on the sea").performTouchInput { longClick() }; waitForIdle()
         assertEquals(4..4, ui.lyricDraft?.chosen)
