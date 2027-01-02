@@ -198,7 +198,7 @@ private fun Upright(
     Column((if (panel == PlayerPanel.Queue) Modifier.takesDown(taken) else Modifier).then(safe).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val inner = Modifier.widthIn(max = 600.dp)
         val onCover = bleed && panel == PlayerPanel.Art
-        if (onCover) Row(fade.fillMaxWidth().padding(horizontal = 10.dp)) { CloseOverCover(Modifier); Spacer(Modifier.weight(1f)); RecordSwitch(Modifier.padding(top = 2.dp)) } else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
+        if (onCover) CloseOverCover(fade.align(Alignment.Start).padding(start = 10.dp)) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
         // On a tall phone the line being sung stands large where the cover has sunk into its colours.
         val stage = onCover && height >= 740.dp
         Box(Modifier.weight(1f).fillMaxWidth().then(if (panel == PlayerPanel.Queue) with(taken) { Modifier.follows() } else Modifier)) {
@@ -304,7 +304,7 @@ private fun BleedCover(turning: Turning, shown: Boolean, width: Dp, side: Dp, pr
     val pager = rememberCovers(state.queue.size, state.index.coerceAtLeast(0), turning)
     val motion = Tide.motion
     val look = rememberRecordLook(progress)
-    // The record lies clear of the buttons in its corners, and of the line being sung under it.
+    // The record lies clear of the button in its corner, and of the line being sung under it.
     val top = screenInsets().calculateTopPadding() + 26.dp
     val across = min(width - 44.dp, side - top - 16.dp)
     val seen by animateFloatAsState(if (shown) 1f else 0f, if (motion) tween(260) else snap())
@@ -413,7 +413,6 @@ private fun CardCover(turning: Turning, progress: () -> Float, root: () -> Layou
                 }
             }
         }
-        Box(Modifier.size(side).align(Alignment.Center)) { RecordSwitch(Modifier.align(Alignment.TopEnd).graphicsLayer { alpha = ((progress() - .6f) / .4f).coerceIn(0f, 1f) }) }
     }
 }
 

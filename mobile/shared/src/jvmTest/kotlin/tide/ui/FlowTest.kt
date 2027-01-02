@@ -93,10 +93,12 @@ class FlowTest {
         waitForIdle()
     }
 
-    @Test fun theCoverBecomesARecordAndStaysOne() = flow(start = { playerOpen = true }) { fake ->
+    @Test fun theCoverIsARecordOnlyWhereSettingsSaySo() = flow(start = { playerOpen = true }) { fake ->
         onAllNodesWithTag("Record", useUnmergedTree = true).assertCountEquals(0)
-        press("Show as a record"); disc().assertExists(); assertTrue(fake.settings.settings.value.record)
-        press("Show the cover"); onAllNodesWithTag("Record", useUnmergedTree = true).assertCountEquals(0); assertFalse(fake.settings.settings.value.record)
+        ui.playerOpen = false; ui.open(Route.LookSettings); waitForIdle()
+        onNodeWithText("Cover as a record").performScrollTo().performClick(); waitForIdle(); assertTrue(fake.settings.settings.value.record)
+        ui.playerOpen = true; waitForIdle(); disc().assertExists()
+        fake.settings.update { it.copy(record = false) }; waitForIdle(); onAllNodesWithTag("Record", useUnmergedTree = true).assertCountEquals(0)
         assertTrue(fake.player.calls.isEmpty()); assertTrue(ui.playerOpen)
     }
 
@@ -124,7 +126,7 @@ class FlowTest {
     @Test fun aRecordPushedAsideMakesRoomForTheNext() = flow(Fake(player = queued(), settings = record), { playerOpen = true }) { fake ->
         disc().performTouchInput { swipe(centerRight.copy(x = width * .9f), centerLeft, 200) }; waitForIdle()
         assertEquals(listOf("jumpTo 1"), fake.player.calls); assertTrue(ui.playerOpen)
-        onNodeWithContentDescription("Show the cover").assertExists()
+        disc().assertExists()
     }
 
     @Test fun theRecordLetsThePlayerBePulledDown() = flow(Fake(player = queued(), settings = record), { playerOpen = true }) { fake ->

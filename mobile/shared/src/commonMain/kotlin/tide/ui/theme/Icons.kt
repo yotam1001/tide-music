@@ -85,7 +85,6 @@ object Icons {
     val Downloaded = icon("Downloaded") { line(circle(12f, 12f, 8.3f)); line("M8.2 12.3 11 15l4.9-5.5") }
     val Person = icon("Person") { line(circle(12f, 8f, 3.8f)); line("M4.8 20c.4-3.7 3.2-6 7.2-6s6.8 2.3 7.2 6") }
     val Disc = icon("Disc") { line(circle(12f, 12f, 8.3f)); line(circle(12f, 12f, 2.3f)) }
-    val Picture = icon("Picture") { line("M6.2 4.2h11.6c1.1 0 2 .9 2 2v11.6c0 1.1-.9 2-2 2H6.2c-1.1 0-2-.9-2-2V6.2c0-1.1.9-2 2-2ZM4.4 16.2 9 11.6l5 5M12.6 15.2l2.6-2.6 4.4 4.4"); fill(circle(14.9f, 8.7f, .7f)) }
     val Share = icon("Share") { line("M12 15V4M8 7.7 12 3.7l4 4M7.5 11H6c-.6 0-1 .4-1 1v7.5c0 .6.4 1 1 1h12c.6 0 1-.4 1-1V12c0-.6-.4-1-1-1h-1.5") }
     val Sleep = icon("Sleep") { line("M19.8 14.3A8.3 8.3 0 0 1 9.7 4.2a8.3 8.3 0 1 0 10.1 10.1Z") }
     val Speed = icon("Speed") { line("M5.7 18.5a8.7 8.7 0 1 1 12.6 0"); line("M12 13.5 15.8 9"); fill(circle(12f, 13.5f, .8f)) }

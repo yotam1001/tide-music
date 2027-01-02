@@ -195,6 +195,7 @@ fun LookSettingsScreen() {
                 Picture("Full screen", s.fullScreenCover, Modifier.weight(1f), { store.update { it.copy(fullScreenCover = true) } }) { player(it, full = true) }
                 Picture("Whole cover", !s.fullScreenCover, Modifier.weight(1f), { store.update { it.copy(fullScreenCover = false) } }) { player(it, full = false) }
             }
+            SwitchRow("Cover as a record", "It spins with the music. Turn it to move through the song.", s.record) { on -> store.update { it.copy(record = on) } }
         }
         Group("Tabs") {
             Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp)) {

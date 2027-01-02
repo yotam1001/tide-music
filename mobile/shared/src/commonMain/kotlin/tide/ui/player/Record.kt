@@ -366,19 +366,3 @@ private fun Modifier.turnedBy(hand: Turner, on: Boolean): Modifier = if (!on) th
         if (turning) hand.letGo(0f)
     }
 }
-
-/** From the cover to the record and back, on the same ground as the way out of the player. */
-@Composable
-internal fun RecordSwitch(modifier: Modifier) {
-    val ui = LocalUi.current
-    val settings by ui.graph.settings.settings.collectAsState()
-    Box(
-        modifier.size(52.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { ui.graph.settings.update { it.copy(record = !it.record) } }
-            .semantics { contentDescription = if (settings.record) "Show the cover" else "Show as a record" },
-        Alignment.Center,
-    ) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = .46f)).border(1.dp, Color.White.copy(alpha = .16f), CircleShape), Alignment.Center) {
-            Icon(if (settings.record) Icons.Picture else Icons.Disc, null, Modifier.size(22.dp), Color.White)
-        }
-    }
-}
