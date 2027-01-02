@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -84,7 +85,7 @@ internal fun RediscoverShelf(songs: List<Again>) {
     val ui = LocalUi.current
     Column(Modifier.padding(top = 24.dp)) {
         SectionTitle(TITLE, action = "See all") { ui.open(Route.Rediscover) }
-        Words("You used to play these a lot", Tide.type.meta, Modifier.padding(horizontal = LocalEdges.current.side).padding(bottom = 12.dp), Tide.colors.muted, lines = 2)
+        Words("You used to play these a lot", Tide.type.meta, Modifier.padding(horizontal = LocalEdges.current.side).offset(y = (-7).dp).padding(bottom = 5.dp), Tide.colors.muted, lines = 2)
         LazyRow(contentPadding = PaddingValues(horizontal = LocalEdges.current.side), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             itemsIndexed(songs, key = { _, it -> it.track.videoId }) { i, song -> Sunken(song, i, 184.dp) { ui.playAgain(songs, i) } }
         }
@@ -105,7 +106,7 @@ private fun Sunken(song: Again, number: Int, wide: Dp, onClick: () -> Unit) {
             val level = if (song.back) .30f else .40f * grown
             Box(Modifier.fillMaxSize().drawWithContent { drawContent(); sea(level, number * .37f, 5.dp.toPx(), water.window, water.accent, 5) }) { ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, wide * 1.22f) }
             Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp).padding(bottom = 11.dp).clearAndSetSemantics { }) {
-                Words(small, Tide.type.label, color = water.text.copy(alpha = .86f))
+                Fitted(small, Tide.type.label, water.text.copy(alpha = .86f), Modifier.fillMaxWidth())
                 Fitted(large, Tide.type.hero, water.text, Modifier.fillMaxWidth())
             }
         }
@@ -118,7 +119,7 @@ private fun Sunken(song: Again, number: Int, wide: Dp, onClick: () -> Unit) {
 @Composable
 private fun Fitted(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     val side = if (LocalLayoutDirection.current == LayoutDirection.Ltr) TextAlign.Left else TextAlign.Right
-    BasicText(text, modifier, style.copy(color = color, textAlign = side), maxLines = 1, autoSize = TextAutoSize.StepBased(14.sp, style.fontSize, 1.sp))
+    BasicText(text, modifier, style.copy(color = color, textAlign = side), maxLines = 1, autoSize = TextAutoSize.StepBased(9.sp, style.fontSize, .5.sp))
 }
 
 /** Water over whatever lies under it, up to [level] of the height, with Tide's contour lines below its edge. */
@@ -145,7 +146,10 @@ internal fun RediscoverScreen() {
     val today = localDay(ui.clock.now(), ui.clock.zone)
     val edges = LocalEdges.current
     val list = rememberLazyListState()
-    val groups = remember(songs, today) { songs.groupBy { againHeading(it, today) }.toList() }
+    val groups = remember(songs, today) { 
+        // What Tide counted itself comes first, the latest month on top, and then the recaps.
+        songs.sortedWith(compareBy<Again> { it.recap != null }.thenByDescending { it.since ?: it.recap?.last ?: 0 }).groupBy { againHeading(it, today) }.toList()
+    }
     val order = remember(groups) { groups.flatMap { it.second } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val high = (maxHeight * .56f).coerceIn(300.dp, 520.dp)
@@ -173,9 +177,11 @@ private fun Shore(songs: List<Again>, high: Dp) {
     val water = remember(art) { playerPalette(art) }
     val window = Tide.colors.window
     val motion = Tide.motion
-    val rest = .47f
-    val level = remember { Animatable(if (motion) 1.06f else rest) }
-    LaunchedEffect(motion) { if (motion) level.animateTo(rest, tween(1400, 160, FastOutSlowInEasing)) else level.snapTo(rest) }
+    // How far the tide has gone out.
+    val out = remember { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(motion) { if (motion) out.animateTo(1f, tween(1400, 160, FastOutSlowInEasing)) else out.snapTo(1f) }
+    // The words always stay in the water, however large they are.
+    var words by remember { mutableIntStateOf(0) }
     val stretch = rememberStretch()
     BoxWithConstraints(Modifier.fillMaxWidth().height(high).then(stretch.watch).clipToBounds()) {
         val columns = if (maxWidth > 700.dp) 6 else 3
@@ -183,7 +189,9 @@ private fun Shore(songs: List<Again>, high: Dp) {
         Column(Modifier.fillMaxSize().clearAndSetSemantics { }.drawWithContent {
             drawContent()
             drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .50f), Color.Transparent), endY = 120.dp.toPx()))
-            sea(level.value, .2f + level.value * .8f, 11.dp.toPx(), water.window, water.accent, 9)
+            val rest = ((words + 70.dp.toPx()) / size.height).coerceAtMost(.76f)
+            val level = 1.06f + (rest - 1.06f) * out.value
+            sea(level, 1f - out.value * .45f, 11.dp.toPx(), water.window, water.accent, 9)
             // The water runs out into the page.
             drawRect(Brush.verticalGradient(.86f to window.copy(alpha = 0f), 1f to window))
         }) {
@@ -196,7 +204,7 @@ private fun Shore(songs: List<Again>, high: Dp) {
         }
         CompositionLocalProvider(LocalPalette provides water) {
             Centred {
-                Column(Modifier.height(high).padding(horizontal = edges.side).padding(bottom = 30.dp), Arrangement.Bottom) {
+                Column(Modifier.height(high).wrapContentHeight(Alignment.Bottom).onSizeChanged { words = it.height }.padding(horizontal = edges.side).padding(bottom = 30.dp)) {
                     Fitted(TITLE, Tide.type.hero.copy(fontSize = 54.sp, lineHeight = 58.sp), water.text, Modifier.semantics { heading() })
                     Words("${count(songs.size, "song")} you used to play a lot", Tide.type.card, Modifier.padding(top = 2.dp, bottom = 16.dp), water.text.copy(alpha = .88f), lines = 2)
                     MainButton("Play all", icon = Icons.Play) { ui.playAgain(songs, 0) }
