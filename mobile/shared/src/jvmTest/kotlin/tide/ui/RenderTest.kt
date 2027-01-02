@@ -295,9 +295,24 @@ class RenderTest {
         for (look in listOf(dark, small)) render("tide-poster-maker", look, Fake(listening = year), { open(Route.YourTide); poster = posterOf(this, Period.Week, false) })
     }
 
+    /** Swiping through new songs, over everything. */
+    @Test fun dip() {
+        val songs = listOf(0, 1, 2, 3, 5, 6, 7, 11, 4, 14).map { Songs.track(it) }
+        fun fake(near: List<tide.model.Track> = songs, music: FakeMusic = FakeMusic(near = near)) = Fake(music, listening = listened(0), settings = Settings(animations = false, experiments = setOf("dip")))
+        val begin: TideUi.() -> Unit = { select(Tab.Library); experiments.start(tide.ui.experiments.DipFeature) }
+        for (look in all) render("dip", look, fake(), begin)
+        for ((name, n) in listOf("white" to 2, "grey" to 6, "long" to 11, "loud" to 7)) render("dip-$name", dark, fake(listOf(Songs.track(n)) + songs), begin)
+        render("dip-hebrew", rtl, fake((1..4).map { Songs.hebrew(it) }), begin); render("dip-hebrew", dark, fake((1..4).map { Songs.hebrew(it) }), begin)
+        render("dip-paused", dark, fake(), begin) { player.togglePlay() }
+        render("dip-loading", dark, fake(music = FakeMusic(hang = true)), begin)
+        render("dip-offline", dark, fake(music = FakeMusic(MusicError.Offline())), begin)
+        for (look in listOf(dark, light)) render("dip-in-library", look, fake()) { select(Tab.Library) }
+    }
+
     @Test fun settings() {
         val full = Look("full", 1080, 5600, 2.75f)
         for (look in listOf(dark, light, large, small, side)) render("settings", look) { open(Route.Settings) }
+        render("settings-experiments", full.let { Look("full", 1080, 3000, 2.75f) }, Fake(settings = Settings(animations = false, experiments = setOf("dip")))) { open(Route.Settings) }
         render("settings-signed-out", dark, Fake(session = FakeSession(false))) { open(Route.Settings) }
         for (look in listOf(dark, light, full)) { render("settings-look", look) { open(Route.LookSettings) }; render("settings-sound", look) { open(Route.SoundSettings) } }
         render("settings-storage", dark, Fake(downloads = mixed)) { open(Route.StorageSettings) }; render("settings-about", dark) { open(Route.About) }

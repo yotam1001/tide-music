@@ -54,6 +54,7 @@ internal interface Experiment {
 /** Every experiment there is. Taking a line away takes the experiment away. */
 internal val Features: List<Feature> = listOf(
     // To find music:
+    DipFeature,
 
     // To play with music:
 
