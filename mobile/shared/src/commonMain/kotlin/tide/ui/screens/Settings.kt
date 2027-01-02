@@ -159,7 +159,7 @@ fun SettingsScreen() {
     val ui = LocalUi.current
     val s by ui.graph.settings.settings.collectAsState()
     val account by ui.graph.session.account.collectAsState()
-    val items by ui.graph.downloads.items.collectAsState()
+    val songs = downloadCount()
     SettingsPage("Settings") {
         Profile(account)
         Spacer(Modifier.height(14.dp))
@@ -169,7 +169,7 @@ fun SettingsScreen() {
             Line()
             Subject(Icons.Equalizer, Color(0xFF6A58B8), "Sound and lyrics", listOfNotNull("${Qualities.first { it.first == s.audio.quality }.second} quality", if (s.audio.crossfadeSeconds > 0) "${s.audio.crossfadeSeconds} s crossfade" else null, if (s.audio.equalizerEnabled) presetName(s.audio.equalizerBands) else null).joinToString(", ")) { ui.open(Route.SoundSettings) }
             Line()
-            Subject(Icons.Download, Color(0xFF2F7F8D), "Downloads and storage", if (items.isEmpty()) "Nothing downloaded" else "${count(items.size, "song")} on this phone") { ui.open(Route.StorageSettings) }
+            Subject(Icons.Download, Color(0xFF2F7F8D), "Downloads and storage", if (songs == 0) "Nothing downloaded" else "${count(songs, "song")} on this phone") { ui.open(Route.StorageSettings) }
             Line()
             Subject(Icons.Info, Color(0xFF8A6A3C), "About Tide", "Version ${ui.graph.platform.versionName}") { ui.open(Route.About) }
         }
@@ -363,13 +363,20 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.sketch(p: Palette) 
     drawCircle(p.accent, 5.5f * u, Offset(size.width - 15 * u, 68 * u))
 }
 
+/** How many songs are kept or on their way. Not the list itself, which changes at every step of a download. */
+@Composable
+private fun downloadCount(): Int {
+    val items = LocalUi.current.graph.downloads.items.collectAsState()
+    return remember { derivedStateOf { items.value.size } }.value
+}
+
 @Composable
 private fun Storage(s: Settings) {
     val ui = LocalUi.current
     val c = Tide.colors
-    val items by ui.graph.downloads.items.collectAsState()
+    val songs = downloadCount()
     var round by remember { mutableStateOf(0) }
-    val usage by produceState<Pair<Long, Long>?>(null, items.size, round) { value = try { ui.graph.downloads.usage() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) { null } }
+    val usage by produceState<Pair<Long, Long>?>(null, songs, round) { value = try { ui.graph.downloads.usage() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) { null } }
     Group(null) {
         Column(Modifier.padding(16.dp)) {
             val (kept, cached) = usage ?: (0L to 0L)
@@ -382,7 +389,7 @@ private fun Storage(s: Settings) {
                 Legend(c.accent, "Downloads ${bytes(kept)}"); if (ui.graph.platform.supportsSongCache) Legend(c.accentInk.copy(alpha = .55f), "Cache ${bytes(cached)}")
             }
         }
-        LinkRow("Downloaded songs", value = if (items.isEmpty()) "None" else count(items.size, "song")) { ui.library.section = LibrarySection.Downloads; ui.select(Tab.Library) }
+        LinkRow("Downloaded songs", value = if (songs == 0) "None" else count(songs, "song")) { ui.library.section = LibrarySection.Downloads; ui.select(Tab.Library) }
     }
     Group("Downloads") {
         SwitchRow("Download on Wi-Fi only", null, s.downloadOnWifiOnly) { on -> ui.graph.settings.update { it.copy(downloadOnWifiOnly = on) } }

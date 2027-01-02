@@ -436,6 +436,13 @@ class FlowTest {
         ui.choose(first); assertTrue(ui.back()); assertNull(ui.chosen)
     }
 
+    @Test fun onlyTheListOfDownloadsFollowsTheirProgress() = flow(start = { select(Tab.Library) }) { fake ->
+        // One follower is TideUi itself, which passes on only what is finished.
+        assertEquals(1, fake.downloads.items.subscriptionCount.value)
+        ui.library.section = tide.ui.state.LibrarySection.Downloads; waitForIdle()
+        assertEquals(2, fake.downloads.items.subscriptionCount.value)
+    }
+
     @Test fun downloadsAreArranged() {
         val items = (0..5).map { tide.player.Download(Songs.track(it), tide.player.DownloadStatus.Done, 1f) }
         assertEquals(items.asReversed(), tide.ui.state.arranged(items, tide.ui.state.DownloadOrder.Recent).single().second)

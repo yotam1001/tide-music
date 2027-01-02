@@ -49,7 +49,8 @@ import kotlin.math.sin
 fun LevelBars(moving: Boolean, side: Dp, ink: Color, modifier: Modifier = Modifier) {
     val ui = LocalUi.current
     val phase = remember { mutableFloatStateOf(0f) }
-    val alive = moving && Tide.motion && !ui.playerOpen
+    // Nor while something else covers the whole page.
+    val alive = moving && Tide.motion && !ui.playerOpen && ui.tale == null && ui.poster == null && ui.lyricDraft == null
     // Twenty steps a second are plenty for bars this small.
     LaunchedEffect(alive) { if (alive) while (true) { withFrameMillis { phase.floatValue = it % 1400 / 1400f }; delay(50) } }
     Canvas(modifier.size(side)) {

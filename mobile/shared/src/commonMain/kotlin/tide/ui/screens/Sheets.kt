@@ -46,8 +46,9 @@ private fun SongMenu(track: Track, from: SongOrigin) {
     val ui = LocalUi.current
     val c = Tide.colors
     LaunchedEffect(track.videoId) { ui.learnRating(track.videoId) }
-    val downloads by ui.graph.downloads.items.collectAsState()
-    val saved = downloads.firstOrNull { it.track.videoId == track.videoId }
+    val downloads = ui.graph.downloads.items.collectAsState()
+    // Not its progress, which would make the menu again several times a second.
+    val saved by remember(track.videoId) { derivedStateOf { downloads.value.firstOrNull { it.track.videoId == track.videoId }?.status } }
     val rating = ui.ratings[track.videoId]
     fun run(action: () -> Unit) { ui.sheet = null; action() }
     Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -65,7 +66,7 @@ private fun SongMenu(track: Track, from: SongOrigin) {
     MenuRow(Icons.Radio, "Start song radio") { run { ui.player.playRadio(track); ui.say("Starting radio") } }
     MenuRow(Icons.AddToPlaylist, "Add to playlist") { ui.sheet = Sheet.AddToPlaylist(listOf(track)) }
     if (from != SongOrigin.Player && from !is SongOrigin.Queue) MenuRow(Icons.Check, "Select songs") { run { ui.choose(track) } }
-    when (saved?.status) {
+    when (saved) {
         DownloadStatus.Done -> MenuRow(Icons.Downloaded, "Remove download", tint = c.accentInk) { run { ui.graph.downloads.remove(setOf(track.videoId)); ui.say("Removed from downloads") } }
         DownloadStatus.Queued, DownloadStatus.Downloading -> MenuRow(Icons.Close, "Cancel download") { run { ui.graph.downloads.remove(setOf(track.videoId)) } }
         else -> MenuRow(Icons.Download, "Download") { run { ui.download(listOf(track)) } }
