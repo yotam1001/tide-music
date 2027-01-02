@@ -177,9 +177,13 @@ sign() {
 put() {
   rm -rf "$home/new.app" "$home/old.app"
   cp -R "$1" "$home/new.app" || return 1
-  if ! xcrun devicectl device install app --device "$device" --timeout 300 "$1" >"$work/install.log" 2>&1; then
-    rm -rf "$home/new.app"; return 1
-  fi
+  local try done=
+  # A locked iPhone may drop the connection while the app is on its way.
+  for try in 1 2 3; do
+    xcrun devicectl device install app --device "$device" --timeout 300 "$1" >"$work/install.log" 2>&1 && done=1 && break
+    sleep 10
+  done
+  [ -n "$done" ] || { rm -rf "$home/new.app"; return 1; }
   mv "$home/Tide.app" "$home/old.app" && mv "$home/new.app" "$home/Tide.app"
   rm -rf "$home/old.app" "$home/warned"
 }
