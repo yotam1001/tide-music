@@ -46,6 +46,12 @@ import tide.ui.state.spokenTime
 import tide.ui.state.time
 import tide.ui.theme.Tide
 
+/** The beat of everything that moves slowly: about 24 times a second. */
+internal const val BEAT = 42L
+
+/** How long to wait after a frame at [at] so that whatever waits [wait] or so moves in the same frame: two things that each redraw the screen on their own make it redraw twice as often. */
+internal fun toBeat(at: Long, wait: Long = BEAT): Long = ((wait + BEAT / 2) / BEAT).coerceAtLeast(1) * BEAT - at.mod(BEAT)
+
 /**
  * The playing position, for drawing. Read it inside draw or a derived state, never straight in composition.
  * [every] is how often it moves; 0 means each frame, but no more than about 60 a second. [rest] may ask for a pause
@@ -62,9 +68,11 @@ fun rememberPosition(every: Long, shift: Long = 0, rest: (Long) -> Long = { 0 })
     }
     LaunchedEffect(ui, now.playing, now.buffering, now.index, every, shift) {
         position.longValue = ui.position() + shift
+        var at = 0L
         if (now.playing && !now.buffering) while (true) {
-            delay(maxOf(every, rest(position.longValue), 8))
-            withFrameMillis { }
+            val wait = maxOf(every, rest(position.longValue))
+            delay(if (wait < BEAT) maxOf(wait, 8) else toBeat(at, wait))
+            at = withFrameMillis { it }
             position.longValue = ui.position() + shift
         }
     }
@@ -90,8 +98,7 @@ fun WaveSeek(modifier: Modifier = Modifier, between: @Composable () -> Unit = {}
         var last = 0L
         if (moving) while (true) {
             withFrameMillis { at -> if (last > 0) phase.floatValue += (at - last).coerceAtMost(90) / 1000f; last = at }
-            // Slow water looks the same at half the frames, for half the work.
-            delay(30)
+            delay(toBeat(last))
         }
     }
     val front = remember { Path() }
