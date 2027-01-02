@@ -2,7 +2,7 @@
 import io, subprocess, sys
 E='mobile/shared/src/iosMain/kotlin/tide/player/IosAudioEngine.kt'; T='mobile/shared/src/iosTest/kotlin/tide/player/IosPlaybackTest.kt'
 v=sys.argv[1]
-if v=='old': subprocess.check_call(['git','checkout','02394487','--','mobile/shared/src'])
+if v=='old': subprocess.check_call(['git','rm','-rq','mobile/shared/src']); subprocess.check_call(['git','checkout','02394487','--','mobile/shared/src'])
 def ed(f,a,b):
     s=io.open(f,encoding='utf-8').read(); assert s.count(a)==1,(a,s.count(a)); io.open(f,'w',encoding='utf-8').write(s.replace(a,b))
 if v=='noairplay': ed(E,'AVQueuePlayer().apply { allowsExternalPlayback = false }','AVQueuePlayer()')

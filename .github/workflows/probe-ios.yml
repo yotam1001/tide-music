@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [head, noairplay, oldhurry, old]
+        variant: [head, old]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,10 +25,17 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: python3 mobile/probe/apply.py ${{ matrix.variant }}
-      - name: Play three times
+      - name: Play
         working-directory: mobile
         run: |
           phone=$(xcrun simctl list devices available | sed -nE 's/^ +iPhone.*\(([0-9A-F-]{36})\).*/\1/p' | tail -1)
           xcrun simctl bootstatus "$phone" -b
           scripts/gradle.sh :shared:linkDebugTestIosSimulatorArm64
-          for k in 1 2 3; do echo "ROUND $k"; xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe" '--ktest_filter=tide.player.IosPlaybackTest.*' || true; done
+          T=tide.player.IosPlaybackTest
+          play() { echo "ROUND $1 $2"; xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe" "--ktest_filter=$3" || true; }
+          for k in 1 2 3 4 5 6; do
+            play "$k" start "$T.plays_*:$T.starts_*:$T.next_song*:$T.a_length_read_twice*:$T.a_download_read_twice*"
+            play "$k" untold "$T.a_file_without_a_table_still_crossfades"
+            play "$k" plain "$T.crossfade_overlaps*"
+            play "$k" download "$T.a_download_read_twice*"
+          done
