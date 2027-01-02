@@ -25,6 +25,8 @@ data class Settings(
     val tintFromArtwork: Boolean = false,
     /** The player's cover from edge to edge, or the whole of it as a card. */
     val fullScreenCover: Boolean = true,
+    /** That cover as a record, which turns and can be turned. */
+    val record: Boolean = false,
     /** The tabs as a card that hovers over the page, or a bar along the bottom. */
     val floatingTabs: Boolean = true,
     /** Playlists and artists in the library as covers rather than rows. */
