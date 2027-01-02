@@ -57,6 +57,7 @@ internal val Features: List<Feature> = listOf(
     DipFeature,
 
     // To play with music:
+    GuessFeature,
 
 )
 

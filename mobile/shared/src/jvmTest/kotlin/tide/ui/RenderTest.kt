@@ -273,6 +273,25 @@ class RenderTest {
         }
     }
 
+    /** A game with the listener's own songs: on the clock, right, wrong, too late, and the end. */
+    @Test fun guess() {
+        val songs = listened(60)
+        fun fake() = Fake(listening = songs, settings = Settings(animations = false, experiments = setOf("dip", "guess")), player = FakePlayer((0..5).map { Songs.track(it) }))
+        fun at(ms: Long): TideUi.() -> Unit = { (player as FakePlayer).state.value.let { s -> (player as FakePlayer).state.value = s.copy(engine = s.engine.copy(positionMs = ms)) } }
+        fun game(name: String, look: Look, then: TideUi.(tide.ui.experiments.GuessModel) -> Unit) {
+            lateinit var model: tide.ui.experiments.GuessModel
+            show("guess-$name", look, fake(), { model = tide.ui.experiments.GuessModel(this, scope, kotlin.random.Random(4)) }, { then(model) }) { ui ->
+                CompositionLocalProvider(LocalUi provides ui) { TideTheme(false, null, false) { tide.ui.experiments.GuessScreen(ui, model) } }
+            }
+        }
+        for (look in all + rtl) game("playing", look) { at(5_200)() }
+        for (look in all) game("right", look) { model -> at(700)(); model.guess(model.round!!.song); model.next(); at(1_400)(); model.guess(model.round!!.song) }
+        game("wrong", dark) { model -> at(6_000)(); model.guess(model.round!!.answers.first { it !== model.round!!.song }) }
+        for (look in all) game("over", look) { model -> repeat(10) { i -> at(900L + i * 1_100)(); model.guess(if (i % 4 == 2) model.round!!.answers.first { it !== model.round!!.song } else model.round!!.song); model.next() } }
+        render("guess-none", dark, Fake(FakeMusic(empty = true), session = FakeSession(false)), { experiments.start(tide.ui.experiments.GuessFeature) })
+        for (look in listOf(dark, light, large)) render("guess-in-library", look, fake()) { select(Tab.Library) }
+    }
+
     /** The pictures that are shared, at their own size, and the page that makes them. */
     @Test fun tidePosters() {
         val year = listened(400)
