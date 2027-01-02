@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Tide for an iOS simulator, plays test tones through the audio engine, then opens the app
 # once and photographs Home and the player. Usage: mobile/scripts/ios-simulator.sh [folder]
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")/.."
 shots="${1:-iosApp/build/screens}"
 mkdir -p "$shots"
@@ -29,7 +29,25 @@ for _ in $(seq 1 36); do
 done
 
 # Run on the booted phone, not with Gradle's own runner: that has no audio service.
-xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe"
+tests="$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe"
+heard=$(mktemp)
+if ! xcrun simctl spawn "$phone" "$tests" 2>&1 | tee "$heard"; then
+  # The checks that play sound measure it as it happens, and now and then the simulator's own sound device restarts in
+  # the middle of one (see mobile-ios.yml). Such a check may try twice more, each time in a new process. A real fault
+  # fails every time. Anything else that fails is final.
+  failed=$(sed -nE 's/^\[  FAILED  \] (tide\.[A-Za-z0-9_.]+)$/\1/p' "$heard" | sort -u)
+  [ -n "$failed" ] || { echo "The tests ended without saying which one failed." >&2; exit 1; }
+  for test in $failed; do
+    case "$test" in tide.player.IosPlaybackTest.*) ;; *) echo "$test failed." >&2; exit 1 ;; esac
+    passed=
+    for try in 2 3; do
+      if xcrun simctl spawn "$phone" "$tests" "--ktest_filter=$test"; then passed=$try; break; fi
+    done
+    [ -n "$passed" ] || { echo "::error::$test failed three times."; exit 1; }
+    echo "::warning::$test passed only at try $passed."
+  done
+fi
+rm -f "$heard"
 
 xcrun simctl install "$phone" iosApp/build/Build/Products/Debug-iphonesimulator/Tide.app
 

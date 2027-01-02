@@ -40,12 +40,14 @@ class FlowTest {
     }
 
     private fun ComposeUiTest.press(label: String) { onAllNodesWithContentDescription(label).onLast().performClick(); waitForIdle() }
+    /** The player asks for the words of a song only once it has stayed for a moment. */
+    private fun ComposeUiTest.wordsArrive() { mainClock.advanceTimeBy(1_000); waitForIdle() }
     private fun ComposeUiTest.tap(text: String) { onAllNodesWithText(text).onLast().performClick(); waitForIdle() }
 
     @Test fun playerOpensAndBackClosesOneThingAtATime() = flow {
         onNodeWithText("Slow Harbour").performClick(); waitForIdle()
         assertTrue(ui.playerOpen)
-        press("Lyrics"); assertEquals(PlayerPanel.Lyrics, ui.panel)
+        wordsArrive(); press("Lyrics"); assertEquals(PlayerPanel.Lyrics, ui.panel)
         press("Options for Slow Harbour"); assertNotNull(ui.sheet)
         assertTrue(ui.back()); assertNull(ui.sheet)
         ui.back(); assertEquals(PlayerPanel.Art, ui.panel)
@@ -404,7 +406,15 @@ class FlowTest {
 
     @Test fun theLineBeingSungIsShownOnceAndTheBarNamesTheNextSong() = flow(start = { playerOpen = true }) {
         onNodeWithText("Up next", useUnmergedTree = true).assertExists()
+        wordsArrive()
+        assertEquals(1, onAllNodesWithContentDescription("Lyrics").fetchSemanticsNodes().size, "One way to the lyrics, which is the line itself")
+        press("Lyrics"); assertEquals(PlayerPanel.Lyrics, ui.panel); ui.back(); waitForIdle()
         press("Queue"); assertEquals(PlayerPanel.Queue, ui.panel)
+    }
+
+    @Test fun wordsWithoutTimesCanStillBeOpenedFromThePlayer() {
+        flow(Fake(FakeMusic(timed = "none")), { playerOpen = true }) { wordsArrive(); onNodeWithText("Show lyrics", useUnmergedTree = true).assertExists(); press("Lyrics"); assertEquals(PlayerPanel.Lyrics, ui.panel) }
+        flow(Fake(FakeMusic(empty = true)), { playerOpen = true }) { wordsArrive(); onNodeWithText("Show lyrics", useUnmergedTree = true).assertDoesNotExist() }
     }
 
     @Test fun myTideBecomesAPicture() = flow(Fake(listening = listened(40)), { open(Route.YourTide) }) { fake ->

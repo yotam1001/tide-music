@@ -491,7 +491,7 @@ private fun Transport(now: NowPlaying, modifier: Modifier, side: Dp) {
 
 /**
  * One quiet strip instead of a row of buttons: the line being sung, and what comes next. With [upNext] the line stands
- * large above it already, so the strip names the next song instead of saying the words twice.
+ * large above it already and opens the lyrics itself, so the strip is all about the next song.
  */
 @Composable
 private fun Dock(track: Track, modifier: Modifier, upNext: Boolean = false) {
@@ -504,15 +504,15 @@ private fun Dock(track: Track, modifier: Modifier, upNext: Boolean = false) {
     val queue = ui.panel == PlayerPanel.Queue
     val shape = RoundedCornerShape(27.dp)
     Row(modifier.fillMaxWidth().height(54.dp).clip(shape).background(c.text.copy(alpha = .10f)).border(1.dp, c.text.copy(alpha = .07f), shape), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            (if (upNext) Modifier else Modifier.weight(1f)).fillMaxHeight().background(if (words) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Lyrics) }
-                .semantics { contentDescription = "Lyrics"; if (words) stateDescription = "On" }.padding(start = 18.dp, end = if (upNext) 16.dp else 12.dp),
+        if (!upNext) Row(
+            Modifier.weight(1f).fillMaxHeight().background(if (words) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Lyrics) }
+                .semantics { contentDescription = "Lyrics"; if (words) stateDescription = "On" }.padding(start = 18.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Lyrics, null, Modifier.size(20.dp), if (words) c.accentInk else c.text)
-            if (!upNext) SungLine(track, Modifier.weight(1f).padding(start = 12.dp), quiet = words)
+            SungLine(track, Modifier.weight(1f).padding(start = 12.dp), quiet = words)
         }
-        Box(Modifier.width(1.dp).height(24.dp).background(c.text.copy(alpha = .14f)))
+        if (!upNext) Box(Modifier.width(1.dp).height(24.dp).background(c.text.copy(alpha = .14f)))
         Row(
             (if (upNext) Modifier.weight(1f) else Modifier).fillMaxHeight().background(if (queue) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Queue) }
                 .semantics { contentDescription = "Queue"; if (queue) stateDescription = "On" else if (next != null) stateDescription = "Next is ${next.title}" }.padding(start = 14.dp, end = 16.dp),
