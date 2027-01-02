@@ -6,6 +6,10 @@ Your sign-in, as session cookies locked with a key held by the phone's own secur
 
 Your downloads with their lyrics, settings, recent searches, pinned playlists, blocked artists and the queue. Signing out removes the sign-in and leaves your downloads. Removing the app removes the rest.
 
+Home as you last saw it, and the albums, playlists and artists you opened last, so that they are there at once the next time. Signing out deletes them.
+
+Songs you just heard, and the beginning of the one that comes next, up to the limit you set under Downloads and storage.
+
 A picture of lyrics that you share waits in Tide's own temporary folder so that the other app can read it. Tide deletes it once it is a day old, or the next time it opens after that.
 
 Who Tide talks to
