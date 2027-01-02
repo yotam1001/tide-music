@@ -9,7 +9,7 @@ import tide.model.Lyrics
 import tide.model.Track
 
 /** What lies behind the words on a lyrics picture. */
-enum class CardLook(val label: String) { Blur("Blur"), Paper("Paper"), Cover("Cover") }
+enum class CardLook(val label: String) { Cover("Cover"), Paper("Paper"), Blur("Blur") }
 
 /** 9:16 for stories, 1:1 for posts and chats. */
 enum class CardShape(val label: String, val high: Int) { Story("Story", 640), Square("Square", 360) }

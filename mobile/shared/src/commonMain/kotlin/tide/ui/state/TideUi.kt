@@ -72,7 +72,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     /** Lyrics being made into a picture, over the page and the player. */
     var lyricDraft by mutableStateOf<LyricDraft?>(null)
     /** How the last picture looked, so the next one starts the same way. */
-    var cardLook by mutableStateOf(CardLook.Blur)
+    var cardLook by mutableStateOf(CardLook.Cover)
     var cardShape by mutableStateOf(CardShape.Story)
     var panel by mutableStateOf(PlayerPanel.Art)
     /** Asks the screen in front to scroll to its top; the tab bar does this on a second tap. */
