@@ -157,6 +157,14 @@ class RenewIphoneTests(unittest.TestCase):
         self.assertLess(self.days_left(), 3.1)
         self.assertEqual(before, self.cached.read_bytes())
 
+    def test_locked_mac_is_not_a_missing_account(self):
+        self.keep(3)
+        before = self.cached.read_bytes()
+        self.assertEqual(0, self.run_script(build_error="No Accounts: User interaction is not allowed.").returncode)
+        self.assertFalse(self.installed())
+        self.assertEqual(before, self.cached.read_bytes())
+        self.assertIn("until this Mac is unlocked", (self.kept / "renew.log").read_text())
+
     def test_carplay_build_is_refused(self):
         self.assertEqual(1, self.keep(7, entitlement="com.apple.developer.carplay-audio").returncode)
         self.assertFalse(self.kept.exists())

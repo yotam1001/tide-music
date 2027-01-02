@@ -34,7 +34,7 @@ installs Tide and leaves a small background job on the Mac. Every four hours it 
 days are left. If so, it gets a new seven-day profile from Apple, signs the same Tide with it and installs it
 over the old one. Songs, settings and sign-in stay.
 
-- The Mac has to be on and signed in now and then, with the iPhone on the cable or on the same Wi-Fi. Wi-Fi needs
+- The Mac has to be on and **unlocked** now and then, as Xcode can't use your Apple ID behind the lock screen, with the iPhone on the cable or on the same Wi-Fi. Wi-Fi needs
   the iPhone to have been connected by cable and trusted once.
 - It waits while the Mac is on battery or nearly full, and while Tide is open on the iPhone. With under two days
   left it no longer waits for the charger and, if it still can't renew, shows one notification. On the last day it renews
