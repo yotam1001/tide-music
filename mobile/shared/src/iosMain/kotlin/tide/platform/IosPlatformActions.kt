@@ -12,6 +12,7 @@ import platform.Foundation.NSBundle
 import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowScene
@@ -46,6 +47,12 @@ class IosPlatformActions(private val cards: CardShelf, private val openSignIn: s
             popover.sourceRect = top.view.bounds.useContents { CGRectMake(size.width / 2, size.height - 1, 1.0, 1.0) }
         }
         top.presentViewController(sheet, animated = true, completion = null)
+    }
+
+    override val canOpenSettings = true
+    override fun openSettings() {
+        val target = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return
+        dispatch_async(dispatch_get_main_queue()) { UIApplication.sharedApplication.openURL(target, options = emptyMap<Any?, Any>(), completionHandler = null) }
     }
 
     override fun openUrl(url: String) {

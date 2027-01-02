@@ -39,6 +39,10 @@ private const val HEART = "M12 20S3.6 15.2 3.6 9.2C3.6 6.5 5.7 4.5 8.1 4.5c1.6 0
 private const val HOUSE = "M4 10.6 12 4l8 6.6V19c0 .6-.4 1-1 1h-4.6v-5.4H9.6V20H5c-.6 0-1-.4-1-1Z"
 private const val ARROW_LOOP = "M17 3.5 20 6.5 17 9.5M4 11.5V9.5a3 3 0 0 1 3-3H20M7 20.5 4 17.5 7 14.5M20 12.5v2a3 3 0 0 1-3 3H4"
 
+/** A screen that is open at the corner where the waves come in. */
+private const val SCREEN = "M3.8 8.6V6.5c0-.8.6-1.4 1.4-1.4h13.6c.8 0 1.4.6 1.4 1.4v11c0 .8-.6 1.4-1.4 1.4h-4.6"
+private const val CAST_WAVES = "M3.8 11.9a7 7 0 0 1 7 7M3.8 15.4a3.5 3.5 0 0 1 3.5 3.5"
+
 object Icons {
     val Home = icon("Home") { line(HOUSE) }
     val HomeOn = icon("HomeOn") { fill(HOUSE) }
@@ -99,6 +103,14 @@ object Icons {
     val Note = icon("Note") { line("M9 17.5V6l10-2v11.5M9 9.5l10-2"); line(circle(6.7f, 17.5f, 2.3f)); line(circle(16.7f, 15.5f, 2.3f)) }
     val Equalizer = icon("Equalizer") { line("M6 4v8M6 16v4M12 4v3M12 11v9M18 4v9M18 17v3"); line(circle(6f, 14f, 1.9f)); line(circle(12f, 9f, 1.9f)); line(circle(18f, 15f, 1.9f)) }
     val Lock = icon("Lock") { line("M6.5 10.5h11c.6 0 1 .4 1 1v7c0 .6-.4 1-1 1h-11c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1ZM8.3 10.5V7.8a3.7 3.7 0 0 1 7.4 0v2.7") }
+    val Cast = icon("Cast") { line(SCREEN); line(CAST_WAVES); fill(circle(4.3f, 18.7f, .5f)) }
+    val CastOn = icon("CastOn") { line(SCREEN); line(CAST_WAVES); fill(circle(4.3f, 18.7f, .5f)); fill("M7.6 8.6h8.8v6.8h-2.1a11.6 11.6 0 0 0-6.7-5Z") }
+    val Phone = icon("Phone") { line("M8.2 3.5h7.6c.8 0 1.4.6 1.4 1.4v14.2c0 .8-.6 1.4-1.4 1.4H8.2c-.8 0-1.4-.6-1.4-1.4V4.9c0-.8.6-1.4 1.4-1.4ZM11 17.6h2") }
+    val Screen = icon("Screen") { line("M4.8 5h14.4c.7 0 1.3.6 1.3 1.3v8.9c0 .7-.6 1.3-1.3 1.3H4.8c-.7 0-1.3-.6-1.3-1.3V6.3C3.5 5.6 4.1 5 4.8 5ZM8.5 19.7h7") }
+    val Speaker = icon("Speaker") { line("M7.9 3.5h8.2c.8 0 1.4.6 1.4 1.4v14.2c0 .8-.6 1.4-1.4 1.4H7.9c-.8 0-1.4-.6-1.4-1.4V4.9c0-.8.6-1.4 1.4-1.4Z"); line(circle(12f, 14.4f, 3f)); fill(circle(12f, 7.6f, .8f)) }
+    val Speakers = icon("Speakers") { line("M5.2 5.5h5.6c.7 0 1.2.5 1.2 1.2v11.1c0 .7-.5 1.2-1.2 1.2H5.2c-.7 0-1.2-.5-1.2-1.2V6.7c0-.7.5-1.2 1.2-1.2ZM15 5.5h3.8c.7 0 1.2.5 1.2 1.2v11.1c0 .7-.5 1.2-1.2 1.2H15"); line(circle(8f, 14f, 1.9f)); fill(circle(8f, 9f, .6f)); line("M15.6 12.2a1.9 1.9 0 0 1 0 3.6") }
+    val VolumeLow = icon("VolumeLow") { line("M6.5 9.7h2.9L13.5 6v12l-4.1-3.7H6.5c-.4 0-.8-.4-.8-.8v-3c0-.4.4-.8.8-.8Z") }
+    val VolumeHigh = icon("VolumeHigh") { line("M4.5 9.7h2.9L11.5 6v12l-4.1-3.7H4.5c-.4 0-.8-.4-.8-.8v-3c0-.4.4-.8.8-.8ZM14.8 9.2a4 4 0 0 1 0 5.6M17.4 6.6a7.6 7.6 0 0 1 0 10.8") }
     val Remove = icon("Remove") { line("M5 12h14", 1.9f) }
 
     /** The app's mark, traced from `ui/assets/tide-logo.svg`. Draw it untinted. */

@@ -30,6 +30,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import tide.Settings
 import tide.ThemeMode
+import tide.cast.CastPhase
+import tide.cast.CastState
 import tide.data.MusicError
 import tide.model.Card
 import tide.model.CardKind
@@ -205,6 +207,22 @@ class RenderTest {
         render("accounts", dark) { sheet = Sheet.Accounts }
         for (look in listOf(dark, light, large)) render("star", look) { askStar() }
         render("toast", dark) { say("Created Rainy desk", "Open") }
+    }
+
+    @Test fun casting() {
+        val here = CastState(looking = true); val kitchen = Rooms[1]
+        val there = CastState(CastPhase.There, kitchen, Rooms, looking = true, late = true, volume = .45f)
+        fun fake(state: CastState) = Fake(settings = Settings(), casting = FakeCasting(state))
+        for (look in listOf(dark, small, side, tablet, rtl)) render("player-casting", look, fake(there), open(PlayerPanel.Art))
+        render("player-casting-queue", dark, fake(there), open(PlayerPanel.Queue))
+        fun sheet(name: String, look: Look, state: CastState) = render("cast-$name", look, Fake(casting = FakeCasting(state))) { playerOpen = true; sheet = Sheet.Cast }
+        sheet("searching", dark, here)
+        for (look in phones + side + tablet + rtl) { sheet("devices", look, here.copy(devices = Rooms, late = true)); sheet("connected", look, there) }
+        sheet("connecting", dark, here.copy(phase = CastPhase.Connecting, device = Rooms[2], devices = Rooms, late = true))
+        sheet("returning", dark, there.copy(phase = CastPhase.Returning)); sheet("fixed-volume", dark, there.copy(volume = null))
+        for (look in listOf(dark, light)) sheet("none", look, CastState(late = true))
+        sheet("denied", dark, here.copy(denied = true)); sheet("problem", dark, here.copy(devices = Rooms, late = true, problem = "Kitchen doesn't answer"))
+        render("settings-sound-casting", dark, Fake(casting = FakeCasting(there))) { open(Route.SoundSettings) }
     }
 
     @Test fun yourTide() {

@@ -366,6 +366,7 @@ class TidePlayerController(
             EngineEvent.SkipNext -> next()
             EngineEvent.SkipPrevious -> previous()
             EngineEvent.Play -> if (parkedAt != null) togglePlay()
+            is EngineEvent.Found -> onFound(event.videoId)
             is EngineEvent.AdvancedToNext -> onAdvanced(event.videoId)
             is EngineEvent.Ended -> if (isCurrent(event.videoId)) onEnded()
             is EngineEvent.Failed -> if (isCurrent(event.videoId)) onFailed(event.error, event.wanted)
@@ -394,6 +395,16 @@ class TidePlayerController(
             following != null -> advance(following)
             else -> ranOut()
         }
+        commit()
+    }
+
+    /** The restored queue takes up the song that never stopped. */
+    private fun onFound(videoId: String) {
+        val at = (index..index + 1).firstOrNull { queue.getOrNull(it)?.track?.videoId == videoId } ?: queue.indexOfFirst { it.track.videoId == videoId }
+        if (at < 0) return engine.stop()
+        index = at
+        arrived(engine.state.value.positionMs)
+        engineNext(force = true)
         commit()
     }
 

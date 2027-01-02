@@ -22,6 +22,7 @@ import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import tide.cast.iosCasting
 import tide.data.AccountSession
 import tide.data.LinkTarget
 import tide.data.ListeningStore
@@ -70,7 +71,8 @@ class IosTide {
     internal val network = NetworkWatch()
     private val downloads = IosDownloads(resolver, settings, network, lyrics, music::lyrics)
     private val audio = IosAudioEngine(resolver, network, downloads::localAudio)
-    private val engine = JamEngine(audio, scope)
+    private val cast = iosCasting(audio, resolver, settings, { id -> downloads.localAudio(id)?.path?.toPath() }, scope, clock, support / "player")
+    private val engine = JamEngine(cast.engine, scope).also(cast::stayHereDuring)
     private val queue = TidePlayerController(
         engine, music, settings, FileQueueStorage(files, support / "player", scope), scope, clock,
         // What another app plays by then is not to be cut off.
@@ -83,7 +85,7 @@ class IosTide {
     private val cards = CardShelf(files, folder(NSCachesDirectory) / "cards", clock)
     private val actions = IosPlatformActions(cards) { topViewController()?.let { signIn(it, session) } ?: false }
 
-    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings(), pages = PageStore(files, folder(NSCachesDirectory) / "pages"), listening = listening)
+    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings(), pages = PageStore(files, folder(NSCachesDirectory) / "pages"), listening = listening, casting = cast)
 
     /** What a link from another app leads to, until it is on the screen. */
     internal val incoming = MutableStateFlow<LinkTarget?>(null)
@@ -112,8 +114,11 @@ class IosTide {
         }
         // A parked or restored song stays on the lock screen, where play brings it back.
         scope.launch {
-            jams.player.state.map { it.current to it.engine.positionMs }.distinctUntilChanged().collect { (track, at) -> audio.rest(track, at) }
+            jams.player.state.map { Triple(it.current, it.engine.positionMs, it.engine.playing && !it.engine.buffering) }.distinctUntilChanged()
+                .collect { (track, at, playing) -> audio.rest(track, at, playing && cast.state.value.away) }
         }
+        scope.launch { cast.state.map { it.away }.distinctUntilChanged().collect { audio.elsewhere = if (it) cast.engine else null } }
+        cast.lookBack()
         NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) { jams.onForeground() }
     }
 

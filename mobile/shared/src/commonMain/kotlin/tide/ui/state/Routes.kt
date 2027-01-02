@@ -48,6 +48,7 @@ sealed interface Sheet {
     data class Artists(val track: Track) : Sheet
     data object Sleep : Sheet
     data object Speed : Sheet
+    data object Cast : Sheet
     data object Accounts : Sheet
     data object SignOut : Sheet
     data object ForgetListening : Sheet

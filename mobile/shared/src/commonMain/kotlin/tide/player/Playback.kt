@@ -85,6 +85,8 @@ sealed interface EngineEvent {
     data object SkipPrevious : EngineEvent
     /** The same, for play while the engine holds no song: after [AudioEngine.stop], or before the first load. */
     data object Play : EngineEvent
+    /** A song that began before Tide was closed still plays, on another device. */
+    data class Found(val videoId: String) : EngineEvent
 }
 
 @Serializable

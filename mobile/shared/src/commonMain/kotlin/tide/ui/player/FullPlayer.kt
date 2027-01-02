@@ -143,7 +143,7 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                 // A tablet: the song on the left, what goes with it always open on the right.
                 landscape -> Row(safe.fillMaxSize()) {
                     Column(Modifier.weight(1.1f).fillMaxHeight().padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        TopBar(track, fade)
+                        TopBar(track, fade, cast = true)
                         Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 16.dp)) { Region(turning, track, PlayerPanel.Art, progress, root, margin, fade) }
                         Column(Modifier.widthIn(max = 560.dp).padding(bottom = 28.dp)) { Title(track, now, false, fade); WaveSeek(fade); Transport(now, fade.padding(top = 6.dp), 72.dp) }
                     }
@@ -413,16 +413,17 @@ private fun Unusual(modifier: Modifier = Modifier) {
     val settings by ui.graph.settings.settings.collectAsState()
     val speed = settings.audio.speed
     val sleep = sleepWords(state.sleepAtEpochMs, state.sleepAfterTrack)
-    val words = listOfNotNull(sleep?.let { if (it == "This song") "Stops after this song" else "Stops in $it" }, if (speed != 1f) "Speed ${speedWords(speed)}" else null)
+    val device = castingTo()
+    val words = listOfNotNull(device?.let { "Plays on $it" }, sleep?.let { if (it == "This song") "Stops after this song" else "Stops in $it" }, if (speed != 1f) "Speed ${speedWords(speed)}" else null)
     if (words.isNotEmpty()) Words(
         words.joinToString("  ·  "), Tide.type.tiny,
-        modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { ui.sheet = if (sleep != null) Sheet.Sleep else Sheet.Speed }.padding(horizontal = 8.dp, vertical = 3.dp),
+        modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { ui.sheet = if (device != null) Sheet.Cast else if (sleep != null) Sheet.Sleep else Sheet.Speed }.padding(horizontal = 8.dp, vertical = 3.dp),
         Tide.colors.accentInk, align = TextAlign.Center,
     )
 }
 
 @Composable
-private fun TopBar(track: Track, modifier: Modifier) {
+private fun TopBar(track: Track, modifier: Modifier, cast: Boolean = false) {
     val ui = LocalUi.current
     val state by ui.queue.collectAsState()
     Row(modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -434,6 +435,7 @@ private fun TopBar(track: Track, modifier: Modifier) {
             }
             Unusual(Modifier.padding(top = 1.dp))
         }
+        if (cast) CastButton(Modifier.size(48.dp).clip(CircleShape))
         IconAction(Icons.More, "Options for ${track.title}") { ui.sheet = Sheet.Song(track, SongOrigin.Player) }
     }
 }
@@ -504,6 +506,7 @@ private fun Dock(track: Track, modifier: Modifier, upNext: Boolean = false) {
     val queue = ui.panel == PlayerPanel.Queue
     val shape = RoundedCornerShape(27.dp)
     Row(modifier.fillMaxWidth().height(54.dp).clip(shape).background(c.text.copy(alpha = .10f)).border(1.dp, c.text.copy(alpha = .07f), shape), verticalAlignment = Alignment.CenterVertically) {
+        if (CastButton(Modifier.width(56.dp).fillMaxHeight())) Box(Modifier.width(1.dp).height(24.dp).background(c.text.copy(alpha = .14f)))
         if (!upNext) Row(
             Modifier.weight(1f).fillMaxHeight().background(if (words) c.text.copy(alpha = .12f) else Color.Transparent).clickable(role = Role.Button) { flip(PlayerPanel.Lyrics) }
                 .semantics { contentDescription = "Lyrics"; if (words) stateDescription = "On" }.padding(start = 18.dp, end = 12.dp),

@@ -75,6 +75,7 @@ import tide.ui.parts.*
 import tide.ui.card.LyricCardMaker
 import tide.ui.card.TidePosterMaker
 import tide.ui.tale.TaleStory
+import tide.ui.player.CastNotices
 import tide.ui.player.LyricsPanel
 import tide.ui.player.MiniHeight
 import tide.ui.player.PlayerSheet
@@ -172,6 +173,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         TaleStory(ui, Modifier.hushed(ui.sheet != null || ui.poster != null))
         TidePosterMaker(ui, Modifier.hushed(ui.sheet != null))
         StarCard(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
+        CastNotices(ui)
         Toast(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
         SheetHost(ui.sheet, ::sheetTitle, { ui.sheet = null }) { SheetContent(it) }
     }

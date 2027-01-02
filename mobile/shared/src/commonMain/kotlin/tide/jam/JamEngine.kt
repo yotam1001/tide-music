@@ -74,6 +74,7 @@ class JamEngine(private val real: AudioEngine, scope: CoroutineScope) : AudioEng
         if (!follows.value) {
             when (event) {
                 is EngineEvent.AdvancedToNext -> begin(event.videoId)
+                is EngineEvent.Found -> begin(event.videoId)
                 is EngineEvent.Failed -> if (event.videoId == target) failed = true
                 else -> Unit
             }

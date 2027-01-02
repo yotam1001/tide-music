@@ -29,6 +29,8 @@ import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import tide.SettingsStore
+import tide.cast.Casting
+import tide.cast.androidCasting
 import tide.data.LyricsStore
 import tide.data.MusicError
 import tide.data.MusicService
@@ -59,7 +61,10 @@ class AndroidPlayback(
     private val app = context.applicationContext
     private val store = AudioStore(app, resolver) { settings.settings.value.cacheLimitMb * 1024L * 1024 }
     val downloads = AndroidDownloads(app, store, settings, music, lyrics, scope)
-    private val engine = JamEngine(AndroidAudioEngine(app, store, downloads::saved), scope)
+    private val cast = androidCasting(app, AndroidAudioEngine(app, store, downloads::saved), resolver, settings, { downloads.saved(it)?.file?.toOkioPath() }, scope)
+    /** Speakers and TVs the music can move to. */
+    val casting: Casting get() = cast
+    private val engine = JamEngine(cast.engine, scope).also(cast::stayHereDuring)
     private val audio = app.getSystemService(AudioManager::class.java)
     private val queue = TidePlayerController(
         engine, music, settings, FileQueueStorage(FileSystem.SYSTEM, app.filesDir.toOkioPath() / "player", scope), scope, System::currentTimeMillis,
@@ -105,6 +110,7 @@ class AndroidPlayback(
     }
 
     init {
+        cast.lookBack()
         // Headphones that are gone must not turn into the loudspeaker. Without sound the system doesn't warn of that itself.
         audio.registerAudioDeviceCallback(object : AudioDeviceCallback() {
             override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) { if (removed.any { it.isSink }) stayStopped() }

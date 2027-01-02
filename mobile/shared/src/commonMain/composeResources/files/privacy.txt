@@ -28,4 +28,6 @@ On the move
 
 Android Auto and CarPlay show your lists and covers on the car's screen. A widget shows the song that is playing. Songs you share contain the song's name and its YouTube Music address.
 
+Speakers and TVs with Google Cast, only when you pick one. Tide looks for them on your own network while the list is open. The one you pick receives the song, its title, artist, album and cover, and nothing about your account. It fetches a song from YouTube itself, or from this phone, which then answers that device's requests on your own network until you stop.
+
 Tide is open source, so all of this can be checked at github.com/yotam1001/tide-music.

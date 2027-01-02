@@ -28,6 +28,9 @@ kotlin {
     compilerOptions { freeCompilerArgs.add("-Xexpect-actual-classes") }
 
     sourceSets {
+        // Plain Java, so the tests try the same sockets that Android ships. A source set between the two would cost the iPhone's its own.
+        androidMain { kotlin.srcDir("src/javaNet/kotlin") }
+        jvmTest { kotlin.srcDir("src/javaNet/kotlin") }
         commonMain.dependencies {
             api(libs.compose.runtime)
             api(libs.compose.foundation)

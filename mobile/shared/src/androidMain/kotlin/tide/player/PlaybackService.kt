@@ -67,7 +67,7 @@ class PlaybackService : MediaLibraryService() {
             }
         })
         val open = openApp()
-        val player = ControllerPlayer(playback.player, playback.settings, scope).forSession()
+        val player = ControllerPlayer(playback.player, playback.settings, playback.casting, scope).forSession()
         session = MediaLibrarySession.Builder(this, player, Callbacks())
             .apply { if (open != null) setSessionActivity(open) }
             .setMediaButtonPreferences(buttons())
@@ -161,6 +161,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (playback.player.state.value.engine.playing) return
         playback.stayStopped()
+        // Nobody would be left to let go of a device.
+        if (playback.casting.state.value.away) playback.casting.playHere()
         pauseAllPlayersAndStopSelf()
     }
 

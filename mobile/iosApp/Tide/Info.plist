@@ -42,6 +42,13 @@
 	<!-- The share sheet's Save Image closes the app without this. Tide itself never touches the photos. -->
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saves the lyrics picture you made to your photos.</string>
+	<!-- iOS asks the listener the first time the list of Cast devices opens. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Finds speakers and TVs with Google Cast on your Wi-Fi and plays your music on the one you pick.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_googlecast._tcp</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

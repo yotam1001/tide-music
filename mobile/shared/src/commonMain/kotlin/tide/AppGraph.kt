@@ -3,6 +3,7 @@ package tide
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
+import tide.cast.Casting
 import tide.data.MusicService
 import tide.data.ListeningStore
 import tide.data.PageStore
@@ -81,6 +82,9 @@ interface PlatformActions {
     val supportsSkipSilence: Boolean
     /** Streamed songs are kept for the next time, within a limit the listener sets. */
     val supportsSongCache: Boolean get() = true
+    /** Whether [openSettings] leads to what the phone allows Tide. */
+    val canOpenSettings: Boolean get() = false
+    fun openSettings() {}
 }
 
 /** Everything the interface needs. Each platform builds one; previews and tests use fakes. */
@@ -101,4 +105,6 @@ class AppGraph(
     val pages: PageStore? = null,
     /** What was listened to, kept on this phone. Null hides "Your tide". */
     val listening: ListeningStore? = null,
+    /** Speakers and TVs on the network. Null hides the button. */
+    val casting: Casting? = null,
 )

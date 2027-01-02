@@ -179,13 +179,24 @@ class IosAudioEngine(
     private val sessionObservers = mutableListOf<Any>()
 
     private val nowPlaying = NowPlaying(
-        onPlay = ::playFromOutside,
-        onPause = ::pause,
-        onToggle = { if (wanted) pause() else playFromOutside() },
+        onPlay = ::pressedPlay,
+        onPause = ::pressedPause,
+        onToggle = { if (elsewhere?.state?.value?.playing ?: wanted) pressedPause() else pressedPlay() },
         onNext = { emit(EngineEvent.SkipNext) },
         onPrevious = { emit(EngineEvent.SkipPrevious) },
-        onSeek = ::seekTo,
+        onSeek = { ms -> elsewhere?.seekTo(ms) ?: seekTo(ms) },
     )
+
+    /** Where the lock screen's buttons go while a device on the network plays. */
+    var elsewhere: AudioEngine? = null
+
+    private fun pressedPlay() {
+        val there = elsewhere
+        // With nothing loaded there either, only the queue knows what to play.
+        if (there?.state?.value?.videoId != null) there.play() else playFromOutside()
+    }
+
+    private fun pressedPause() { elsewhere?.pause() ?: pause() }
 
     init {
         observe(AVAudioSessionInterruptionNotification, null, sessionObservers) { onInterruption(it) }
@@ -321,14 +332,14 @@ class IosAudioEngine(
     }
 
     /**
-     * What the lock screen shows while nothing is loaded: the song play would continue, or nothing
-     * once the queue is empty. Ignored while a song is loaded.
+     * What the lock screen shows while nothing is loaded: the song play would continue, the one a device on the
+     * network plays, or nothing once the queue is empty. Ignored while a song is loaded.
      */
-    fun rest(track: Track?, positionMs: Long) = onMain {
+    fun rest(track: Track?, positionMs: Long, playing: Boolean = false) = onMain {
         if (current != null) return@onMain
         if (track == null) return@onMain nowPlaying.clear()
         nowPlaying.show(track)
-        nowPlaying.update(EngineState(track.videoId, positionMs = positionMs, durationMs = (track.durationSeconds ?: 0) * 1000L), settings.speed)
+        nowPlaying.update(EngineState(track.videoId, playing, positionMs = positionMs, durationMs = (track.durationSeconds ?: 0) * 1000L), settings.speed)
     }
 
     /** Play from the lock screen, headset or car. With nothing loaded, only the queue knows what to play. */

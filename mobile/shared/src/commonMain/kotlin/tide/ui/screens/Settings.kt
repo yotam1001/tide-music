@@ -51,6 +51,7 @@ import tide.player.AudioQuality
 import tide.player.AudioSettings
 import tide.resources.Res
 import tide.ui.parts.*
+import tide.ui.player.CastNote
 import tide.ui.state.*
 import tide.ui.theme.Icons
 import tide.ui.theme.Palette
@@ -218,6 +219,7 @@ fun SoundSettingsScreen() {
     val platform = ui.graph.platform
     fun audio(change: (AudioSettings) -> AudioSettings) = store.update { it.copy(audio = change(it.audio)) }
     SettingsPage("Sound and lyrics") {
+        CastNote()
         Group("Quality") {
             Choice("On Wi-Fi", null, Qualities, s.audio.quality) { q -> audio { it.copy(quality = q) } }
             Choice("On mobile data", null, Qualities, s.audio.cellularQuality) { q -> audio { it.copy(cellularQuality = q) } }
@@ -432,6 +434,7 @@ fun EqualizerScreen() {
     var bands by remember(s.audio.equalizerBands) { mutableStateOf(s.audio.equalizerBands) }
     fun save(next: List<Float>, enabled: Boolean = true) = store.update { it.copy(audio = it.audio.copy(equalizerBands = next, equalizerEnabled = enabled)) }
     SettingsPage("Equalizer") {
+        CastNote()
         Group(null) {
             SwitchRow("Use the equalizer", null, on) { save(bands, it) }
         }

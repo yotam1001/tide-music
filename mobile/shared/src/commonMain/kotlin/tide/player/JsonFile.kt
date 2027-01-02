@@ -42,6 +42,8 @@ class JsonFile<T>(
         false
     }
 
+    fun delete() { try { files.delete(path, mustExist = false) } catch (_: Exception) { } }
+
     private inline fun <R> decode(block: () -> R): R? = try { block() } catch (_: Exception) { null }
 
     private companion object {

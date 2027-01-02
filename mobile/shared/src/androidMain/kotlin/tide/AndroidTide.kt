@@ -87,7 +87,7 @@ class AndroidTide(context: Context) {
     private val cards = CardShelf(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "cards", System::currentTimeMillis)
 
     val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings, Updates(HttpClient(OkHttp)),
-        PageStore(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "pages"), listening)
+        PageStore(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "pages"), listening, playback.casting)
 
     private val _incoming = MutableStateFlow<LinkTarget?>(null)
     /** What a link from another app leads to, until [opened] says that it is on the screen. */

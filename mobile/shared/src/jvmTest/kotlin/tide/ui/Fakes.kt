@@ -251,12 +251,28 @@ class Fake(
     val music: FakeMusic = FakeMusic(), val session: FakeSession = FakeSession(),
     val player: FakePlayer = FakePlayer((0..5).map { Songs.track(it) } + (6..12).map { Songs.track(it, recommended = true) }),
     val downloads: FakeDownloads = FakeDownloads(), settings: Settings = Settings(animations = false), val platform: FakePlatform = FakePlatform(),
-    pages: tide.data.PageStore? = null, listening: tide.data.ListeningStore? = null,
+    pages: tide.data.PageStore? = null, listening: tide.data.ListeningStore? = null, val casting: FakeCasting = FakeCasting(),
 ) {
     val settings = FakeSettings(settings)
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val jams = JamController(HttpClient(MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }), player, JamEngine(SilentEngine, scope), scope, null)
-    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams, pages = pages, listening = listening)
+    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams, pages = pages, listening = listening, casting = casting)
+}
+
+/** Devices that belong to nobody. */
+val Rooms = listOf(
+    tide.cast.CastDevice("1", "Bedroom", "Nest Mini", tide.cast.CastKind.Speaker), tide.cast.CastDevice("2", "Kitchen", "Nest Audio", tide.cast.CastKind.Speaker),
+    tide.cast.CastDevice("3", "Living room TV", "Chromecast", tide.cast.CastKind.Screen), tide.cast.CastDevice("4", "Whole house", "Google Cast Group", tide.cast.CastKind.Group),
+)
+
+class FakeCasting(start: tide.cast.CastState = tide.cast.CastState()) : tide.cast.Casting {
+    override val state = MutableStateFlow(start)
+    override val notices = emptyFlow<String>()
+    val calls = mutableListOf<String>()
+    override fun look(on: Boolean) { calls += "look $on" }
+    override fun playOn(device: tide.cast.CastDevice) { calls += "on ${device.name}"; state.update { it.copy(phase = tide.cast.CastPhase.There, device = device, volume = .4f) } }
+    override fun playHere() { calls += "here"; state.update { it.copy(phase = tide.cast.CastPhase.Here, device = null, volume = null) } }
+    override fun setVolume(level: Float) { calls += "volume $level"; state.update { it.copy(volume = level) } }
 }
 
 private object SilentEngine : AudioEngine {

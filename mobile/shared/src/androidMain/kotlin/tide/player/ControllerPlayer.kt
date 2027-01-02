@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
@@ -21,7 +22,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import tide.SettingsStore
+import tide.cast.Casting
 import tide.model.Track
+import kotlin.math.roundToInt
 
 /**
  * The queue as the system sees it: notification, lock screen, headset, car and watch all act on
@@ -30,6 +33,7 @@ import tide.model.Track
 internal class ControllerPlayer(
     private val controller: PlayerController,
     private val settings: SettingsStore,
+    private val casting: Casting,
     private val scope: CoroutineScope,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private var stopped = false
@@ -42,6 +46,7 @@ internal class ControllerPlayer(
     private var told: PlayerState? = null
     private val watching: Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         launch(start = CoroutineStart.UNDISPATCHED) { settings.settings.map { it.audio.speed }.distinctUntilChanged().collect { invalidateState() } }
+        launch(start = CoroutineStart.UNDISPATCHED) { casting.state.map { it.away to it.volume }.distinctUntilChanged().collect { invalidateState() } }
         controller.state.collect {
             val revived = stopped && it.engine.playing
             if (revived) stopped = false
@@ -53,7 +58,13 @@ internal class ControllerPlayer(
 
     override fun getState(): State {
         val now = controller.state.value
-        val builder = State.Builder().setAvailableCommands(COMMANDS).setPlaybackParameters(PlaybackParameters(settings.settings.value.audio.speed))
+        val there = casting.state.value.takeIf { it.away }
+        val builder = State.Builder().setAvailableCommands(if (there?.volume != null) COMMANDS_AWAY else COMMANDS).setPlaybackParameters(PlaybackParameters(settings.settings.value.audio.speed))
+        // The phone's volume keys then turn the device up and down, also while the screen is off.
+        if (there != null) {
+            builder.setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMaxVolume(if (there.volume != null) VOLUME_STEPS else 0).build())
+            there.volume?.let { builder.setDeviceVolume((it * VOLUME_STEPS).roundToInt()) }
+        }
         told = now
         if (now.current == null) return builder.setPlaybackState(Player.STATE_IDLE).build()
         // Long queues would be sent whole to every client at each change.
@@ -137,6 +148,11 @@ internal class ControllerPlayer(
         )
     }
 
+    private fun turn(steps: Int) { casting.state.value.volume?.let { casting.setVolume(it + steps.toFloat() / VOLUME_STEPS) } }
+    override fun handleSetDeviceVolume(deviceVolume: Int, flags: Int): ListenableFuture<*> = done { casting.setVolume(deviceVolume.toFloat() / VOLUME_STEPS) }
+    override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> = done { turn(1) }
+    override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> = done { turn(-1) }
+
     private inline fun done(action: () -> Unit): ListenableFuture<*> {
         action()
         return Futures.immediateVoidFuture()
@@ -161,6 +177,10 @@ internal class ControllerPlayer(
             Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE, Player.COMMAND_SET_MEDIA_ITEM,
             Player.COMMAND_GET_CURRENT_MEDIA_ITEM, Player.COMMAND_GET_TIMELINE, Player.COMMAND_GET_METADATA,
         ).build()
+        val COMMANDS_AWAY: Player.Commands = COMMANDS.buildUpon()
+            .addAll(Player.COMMAND_GET_DEVICE_VOLUME, Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS, Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS).build()
+        /** Fine enough to be gentle, and not so fine that the keys seem to do nothing. */
+        const val VOLUME_STEPS = 25
     }
 }
 
