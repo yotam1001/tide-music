@@ -128,9 +128,9 @@ private val Side = 26.dp
 @Composable
 internal fun TidePoster(poster: Poster, shape: CardShape, first: CardLight, second: CardLight, covers: List<Painter?>) {
     val story = shape == CardShape.Story
-    // A cover without colour leaves the poster to the other picture's.
-    val colour = listOfNotNull(first.colour, second.colour).let { all -> all.firstOrNull { !it.plain } ?: all.firstOrNull() }
-    val ground = lyricsPalette(colour).window.mix(Color(0xFF0B0B0D), .58f)
+    // A cover without a colour worth showing leaves the poster to the other picture's, and both of them to Tide's own.
+    val colour = listOfNotNull(first.colour, second.colour).firstOrNull { !it.plain && it.vivid } ?: Color(0xFFB0305A)
+    val ground = lyricsPalette(colour).window.mix(Color(0xFF0B0B0D), .70f)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, LocalDensity provides CardDensity) {
         Box(Modifier.fillMaxSize().background(ground)) {
             val high = if (story) 346.dp else 236.dp
