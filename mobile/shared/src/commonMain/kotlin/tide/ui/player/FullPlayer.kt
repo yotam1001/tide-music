@@ -112,13 +112,13 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
             // The lyrics lie over the player as a sheet: 0 covers it, 1 is out of sight below.
             val motion = Tide.motion
             val words = upright && ui.panel == PlayerPanel.Lyrics
-            val down = remember { Animatable(if (words) 0f else 1f) }
+            val down = remember { Slid(if (words) 0f else 1f) }
             // What the lyrics were opened over, until they cover it. Closing them always leads to the cover.
             var beneath by remember { mutableStateOf(PlayerPanel.Art) }
             LaunchedEffect(ui.panel, words, motion) {
                 if (!words) beneath = ui.panel
                 val to = if (words) 0f else 1f
-                if (motion) down.animateTo(to, tween(300, easing = FastOutSlowInEasing)) else down.snapTo(to)
+                if (motion) down.to(to, tween(300, easing = FastOutSlowInEasing)) else down.put(to)
                 if (words) beneath = PlayerPanel.Art
             }
             val bare by remember { derivedStateOf { down.value > 0f } }
@@ -166,9 +166,9 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                         val scope = rememberCoroutineScope()
                         val full = constraints.maxHeight.toFloat().coerceAtLeast(1f)
                         val pull = remember(full, motion) {
-                            Pull({ by -> scope.launch { down.snapTo((down.value + by / full).coerceIn(0f, 1f)) } }) { speed ->
+                            Pull({ by -> down.put((down.value + by / full).coerceIn(0f, 1f)) }) { speed ->
                                 if (speed > 900 || speed > -900 && down.value > .18f) ui.panel = PlayerPanel.Art
-                                else scope.launch { if (motion) down.animateTo(0f, spring(stiffness = 500f)) else down.snapTo(0f) }
+                                else scope.launch { if (motion) down.to(0f, spring(stiffness = 500f)) else down.put(0f) }
                             }
                         }
                         LyricsPage(track, now, pull, fade.graphicsLayer {
@@ -190,14 +190,17 @@ private fun Upright(
 ) {
     val turning = remember { Turning() }
     val front = inFront(track, turning)
+    val ui = LocalUi.current
+    val taken = rememberTakenDown { ui.panel = PlayerPanel.Art }
     if (bleed) BleedCover(turning, panel == PlayerPanel.Art, width, side, progress, margin)
-    Column(safe.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+    // With the queue open a swipe down closes the queue, and only from the cover the player.
+    Column((if (panel == PlayerPanel.Queue) Modifier.takesDown(taken) else Modifier).then(safe).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val inner = Modifier.widthIn(max = 600.dp)
         val onCover = bleed && panel == PlayerPanel.Art
         if (onCover) CloseOverCover(fade.align(Alignment.Start)) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
         // On a tall phone the line being sung stands large where the cover has sunk into its colours.
         val stage = onCover && height >= 740.dp
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().then(if (panel == PlayerPanel.Queue) with(taken) { Modifier.follows() } else Modifier)) {
             if (!bleed || panel != PlayerPanel.Art) Region(turning, track, panel, progress, root, margin, fade)
             if (stage) Stage(front, fade.then(inner).turned(turning, 90.dp).align(Alignment.BottomCenter).padding(bottom = 14.dp))
         }

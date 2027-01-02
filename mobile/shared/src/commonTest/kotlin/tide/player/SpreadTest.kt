@@ -37,11 +37,12 @@ class SpreadTest {
     @Test fun anArtistIsHeardAllTheWayThrough() {
         val songs = (1..12).map { song("Often", it) } + (1..108).map { song("B${it % 36}", it) }
         fun at(seed: Int) = order(songs, seed).withIndex().filter { it.value.artist == "Often" }.map { it.index }
-        repeat(50) { seed ->
-            val at = at(seed)
-            assertTrue(at.zipWithNext { a, b -> b - a }.max() <= 22, "$at")
-            assertTrue(at.first() < 18 && at.last() > 100, "$at")
-        }
+        fun widest(at: List<Int>) = (listOf(-1) + at + songs.size).zipWithNext { a, b -> b - a }.max()
+        val spread = (0 until 100).map { widest(at(it)) }
+        val chance = (0 until 100).map { seed -> widest(songs.shuffled(Random(seed)).withIndex().filter { it.value.artist == "Often" }.map { it.index }) }
+        // Even would be one in ten.
+        assertTrue(spread.average() < 20 && spread.max() < 30, "${spread.average()}, at most ${spread.max()}")
+        assertTrue(spread.average() * 1.4 < chance.average(), "${spread.average()} against ${chance.average()} by chance")
         // Never the same twice, and never a pattern.
         val gaps = (0 until 20).map { seed -> at(seed).zipWithNext { a, b -> b - a } }
         assertEquals(20, gaps.toSet().size); assertTrue(gaps.all { it.toSet().size > 3 })

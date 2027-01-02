@@ -63,6 +63,13 @@ class FlowTest {
         assertEquals(emptyList(), fake.player.calls)
     }
 
+    @Test fun aCardThatWasOnlyNudgedGoesBackToItsPlace() = flow {
+        repeat(4) { i ->
+            onAllNodesWithText("Mira Vale").onLast().performTouchInput { down(center); repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(if (i % 2 == 0) 0f else 9f, -14f), 40) }; up() }; waitForIdle()
+            assertFalse(ui.playerOpen); onNodeWithContentDescription("Close the player").assertDoesNotExist()
+        }
+    }
+
     @Test fun lyricsSwipeDownToThePlayer() = flow(start = { playerOpen = true; panel = PlayerPanel.Lyrics }) {
         fun swipeBy(y: Float) { onRoot().performTouchInput { swipe(center, center.copy(y = center.y + y), 300) }; waitForIdle() }
         onNodeWithContentDescription("Close the lyrics").performTouchInput { swipe(center, center.copy(y = center.y + 900f), 300) }; waitForIdle()
@@ -506,6 +513,18 @@ class FlowTest {
     @Test fun swipingTheCoverSkips() = flow(start = { playerOpen = true }) { fake ->
         onNodeWithContentDescription("Cover of Low Season").performTouchInput { swipeLeft() }; waitForIdle()
         assertEquals(listOf("jumpTo 1"), fake.player.calls)
+    }
+
+    @Test fun theQueueClosesWithASwipeDown() = flow(start = { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        fun from(text: String, y: Float) { onAllNodesWithText(text).onLast().performTouchInput { swipe(center, center.copy(y = center.y + y), 300) }; waitForIdle() }
+        from("Night Bus", 60f); assertEquals(PlayerPanel.Queue, ui.panel, "A short pull springs back")
+        from("Night Bus", 500f); assertEquals(PlayerPanel.Art, ui.panel); assertTrue(ui.playerOpen, "Only the queue closes")
+        ui.panel = PlayerPanel.Queue; waitForIdle(); from("Playing from", 500f); assertEquals(PlayerPanel.Art, ui.panel); assertTrue(ui.playerOpen)
+        // Further down in the list the same swipe scrolls it back first.
+        ui.panel = PlayerPanel.Queue; waitForIdle()
+        onAllNodes(hasScrollToNodeAction()).onLast().performTouchInput { swipe(center, center.copy(y = center.y - 400f), 300) }; waitForIdle()
+        onAllNodes(hasScrollToNodeAction()).onLast().performTouchInput { swipe(center, center.copy(y = center.y + 120f), 400) }; waitForIdle()
+        assertEquals(PlayerPanel.Queue, ui.panel); assertEquals(emptyList(), fake.player.calls)
     }
 
     @Test fun queueReordersByHandleAndRemovesBySwipe() = flow(start = { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
