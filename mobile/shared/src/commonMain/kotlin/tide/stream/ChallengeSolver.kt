@@ -33,6 +33,7 @@ internal class ChallengeSolver(
 ) {
     private val loading = Mutex()
     private var scripts: List<String>? = null
+    private var known: Pair<String, String>? = null
 
     /** Reduces a player script to the reusable form [solve] needs. Slow once per player version. */
     suspend fun preprocess(playerScript: String): String {
@@ -50,12 +51,17 @@ internal class ChallengeSolver(
 
     suspend fun solve(preprocessed: String, n: String?, signature: String?): Solution {
         if (n == null && signature == null) return Solution(null, null)
+        // The player comes with the scripts that are the same every time, so an engine can have it ready for the next song.
+        val player = known?.takeIf { it.first == preprocessed }?.second
+            ?: "var tidePlayer=${JsonPrimitive(preprocessed)};".also { known = preprocessed to it }
         return results(run(buildJsonObject {
             put("type", "preprocessed")
-            put("preprocessed_player", preprocessed)
             requests(n, signature)
-        }), n, signature)
+        }, player), n, signature)
     }
+
+    /** Solves something that doesn't matter, so that the first song finds the player already read. */
+    suspend fun warmUp(preprocessed: String) { solve(preprocessed, PROBE_N, null) }
 
     class Solution(val n: String?, val signature: String?)
 
@@ -85,8 +91,9 @@ internal class ChallengeSolver(
         return Solution(solvedN, next(signature))
     }
 
-    private suspend fun run(input: JsonObject): JsonObject {
-        val scripts = load() + "tideSolve(lib,tideCore,$input)"
+    private suspend fun run(input: JsonObject, player: String? = null): JsonObject {
+        val scripts = if (player == null) load() + "tideSolve(lib,tideCore,$input)"
+        else load() + player + "tideSolve(lib,tideCore,Object.assign($input,{preprocessed_player:tidePlayer}))"
         val text = try {
             js.evaluate(scripts)
         } catch (error: CancellationException) {

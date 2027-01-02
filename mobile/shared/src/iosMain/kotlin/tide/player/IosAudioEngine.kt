@@ -608,9 +608,9 @@ class IosAudioEngine(
     /** The song has what it needs for a while, so fetching something else can't make it stall. */
     private val Song.settled get() = seekTarget == null && (aheadMs >= 30_000 || positionMs + aheadMs >= durationMs - 500)
 
-    /** AVPlayer likes to gather several seconds before it starts. Half a second is enough to begin with. */
+    /** AVPlayer calls a song ready only with its second fragment there, and likes to gather more. Half a second is enough to begin with. */
     private fun hurry(song: Song) {
-        if (song.hurried || !wanted || !song.ready || song.seekTarget != null || song.ended) return
+        if (song.hurried || !wanted || song.item == null || song.seekTarget != null || song.ended) return
         val player = song.player ?: return
         if (player.timeControlStatus == AVPlayerTimeControlStatusPlaying) song.hurried = true
         else if (song.aheadMs >= START_MS) { song.hurried = true; player.playImmediatelyAtRate(settings.speed.coerceIn(0.5f, 2f)) }
