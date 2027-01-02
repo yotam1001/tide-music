@@ -137,10 +137,11 @@ private fun rememberRecaps(period: Period): Recaps {
     var failed by remember(period, account) { mutableStateOf(false) }
     var tries by remember { mutableStateOf(0) }
     LaunchedEffect(period, account, card?.id, tries) {
-        if (card == null || kept.any { it.id == card.id }) return@LaunchedEffect
+        // One kept before lengths were is fetched once more, while the old one goes on being shown.
+        if (card == null || kept.any { it.id == card.id && it.tracks.any { song -> song.durationSeconds != null } }) return@LaunchedEffect
         failed = false
         val tracks = try { ui.music.playlist(card.id).tracks.items } catch (error: CancellationException) { throw error } catch (_: Throwable) { emptyList() }
-        if (tracks.size < 5) failed = true else store.keepRecap(listenerKey(account), Recap(card.id, card.title, tracks))
+        if (tracks.size < 5) failed = true else if (kept.none { it.id == card.id } || tracks.any { it.durationSeconds != null }) store.keepRecap(listenerKey(account), Recap(card.id, card.title, tracks))
     }
     fun has(span: Span) = recapFor(span, titles, today) { it } != null
     return Recaps(known != null, has(Span.Month), has(Span.Year), recap, card != null && recap == null && !failed, failed && recap == null) { tries++ }

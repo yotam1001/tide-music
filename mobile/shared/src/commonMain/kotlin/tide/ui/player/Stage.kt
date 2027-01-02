@@ -42,9 +42,9 @@ internal fun Stage(track: Track, modifier: Modifier = Modifier) {
     LaunchedEffect(loader, ui.playerOpen) { if (ui.playerOpen) { delay(700); loader.ensure() } }
     val lyrics = loader.value?.lyrics?.takeIf { it.synced } ?: return
     val lines = remember(lyrics) { lyrics.lines.inParts { it.length <= 42 }.withPauses() }
-    val byWord = remember(lines) { lines.any { it.words.isNotEmpty() } }
+    val rests = remember(lines) { Rests(lines) }
     val settings by ui.graph.settings.settings.collectAsState()
-    val position = rememberPosition(if (byWord && Tide.motion) 0 else 100, settings.lyricsShiftMs.toLong())
+    val position = rememberPosition(if (Tide.motion) 0 else 100, settings.lyricsShiftMs.toLong()) { rests.at(it) }
     val at by remember(lines) { derivedStateOf { lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + 60 } } }
     val motion = Tide.motion
     // At the edge where the song's name stands under it, whatever the language.

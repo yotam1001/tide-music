@@ -58,7 +58,8 @@ class AndroidAudioEngine internal constructor(
         val tone = ToneProcessor(store::gainDb).also { it.settings = settings }
         val player: ExoPlayer = ExoPlayer.Builder(context, audioOnly(tone), DefaultMediaSourceFactory(store.playback).setLoadErrorHandlingPolicy(patience))
             // Half a second of music is enough to begin with; after a real gap it waits for more.
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 50_000, 500, 1_500).build())
+            // And it loads in gulps with long rests between them, so that the phone's radio can sleep instead of sipping all the time.
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 150_000, 500, 1_500).build())
             .setLooper(Looper.getMainLooper())
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false)
             .setWakeMode(C.WAKE_MODE_NETWORK)

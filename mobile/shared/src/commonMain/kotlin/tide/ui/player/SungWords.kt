@@ -78,6 +78,21 @@ internal fun List<LyricLine>.withPauses(): List<LyricLine> = buildList {
     }
 }
 
+/**
+ * How long the words can go without looking at the clock. A line needs every frame while it is sung and its dots while
+ * they breathe; once its last word has settled, nothing moves until the next one is near.
+ */
+internal class Rests(private val lines: List<LyricLine>) {
+    private val over = LongArray(lines.size) { i -> val line = lines[i]; wordSpans(line).lastOrNull()?.let { it.endMs + SETTLE } ?: ((line.startMs ?: 0) + 600) }
+
+    fun at(now: Long): Long {
+        val i = lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= now }
+        // Wide awake again before the next line, or it would start a moment late.
+        if ((lines.getOrNull(i + 1)?.startMs ?: Long.MAX_VALUE) - now < 500) return 0
+        return if (i < 0 || lines[i].text.isNotBlank() && now > over[i]) 80 else 0
+    }
+}
+
 /** One word laid out by itself, so it can move, grow and glow without its neighbours. */
 internal class Single(val text: TextLayoutResult, val at: Offset, val rightToLeft: Boolean, val startMs: Long, val endMs: Long) {
     /** Kept pictures of the word and its glow. Moving those is far cheaper than drawing and blurring letters in every frame. */

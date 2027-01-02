@@ -146,19 +146,9 @@ private fun Lines(track: Track, lyrics: Lyrics, side: Dp, page: Boolean, pull: P
     val motion = Tide.motion
     // A line that would fill half the page is easier to follow in parts.
     val lines = remember(lyrics) { if (lyrics.synced) lyrics.lines.inParts { it.length <= if (page) 40 else 46 }.withPauses() else lyrics.lines }
-    // Words need every frame. A line timed as a whole needs them only around its start and while its dots breathe.
-    val byWord = remember(lines) { lines.any { it.words.isNotEmpty() } }
+    val rests = remember(lines) { Rests(lines) }
     val settings by ui.graph.settings.settings.collectAsState()
-    val position = rememberPosition(if (!lyrics.synced) 1000 else if (motion) 0 else 120, settings.lyricsShiftMs.toLong()) { at ->
-        if (byWord) 0 else {
-            val i = lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= at }
-            val line = lines.getOrNull(i)
-            // Wide awake again before the next line, or it would start a moment late.
-            val soon = (lines.getOrNull(i + 1)?.startMs ?: Long.MAX_VALUE) - at < 500
-            val calm = !soon && (line == null || line.text.isNotBlank() && at > (line.startMs ?: 0) + 600)
-            if (calm) 80 else 0
-        }
-    }
+    val position = rememberPosition(if (!lyrics.synced) 1000 else if (motion) 0 else 120, settings.lyricsShiftMs.toLong()) { rests.at(it) }
     val current by remember(lines) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue } else -1 } }
     // The page starts moving just before the line is sung, so that it is in place for its first word.
     val coming by remember(lines) { derivedStateOf { if (lyrics.synced) lines.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= position.longValue + LEAD_MS } else -1 } }

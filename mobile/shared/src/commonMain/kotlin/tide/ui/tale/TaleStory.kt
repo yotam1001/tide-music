@@ -231,9 +231,11 @@ private val Pairs = listOf(
     Color(0xFFA8370F) to Color(0xFFFFE0A8), Color(0xFF16357C) to Color(0xFF9AD2FF),
 )
 
-/** A cover's colour, made deep enough for white words; without one, a colour of Tide's own. */
-private fun ground(art: Color?, number: Int): Color {
-    var ground = art?.takeIf { !it.plain } ?: listOf(Color(0xFF9C2F52), Color(0xFF146B66), Color(0xFF6B45B0), Color(0xFFA8502F), Color(0xFF2C58A8))[number % 5]
+/** A cover's colour, made deep enough for white words; without a strong one, the scene's [own]. */
+private fun ground(art: Color?, own: Color): Color {
+    // Brown and grey are no colours for a whole screen.
+    fun strong(it: Color) = maxOf(it.red, it.green, it.blue).let { top -> top > 0f && (top - minOf(it.red, it.green, it.blue)) / top > .42f }
+    var ground = art?.takeIf { !it.plain && strong(it) } ?: own
     // A dull cover's colour is too tired for a whole screen.
     val grey = (ground.red + ground.green + ground.blue) / 3
     val strength = (.30f / (maxOf(ground.red, ground.green, ground.blue) - minOf(ground.red, ground.green, ground.blue))).coerceIn(1f, 2.2f)
@@ -282,7 +284,7 @@ private fun SceneOf(ui: TideUi, tale: Tale, scene: Scene, room: Room, number: In
     // A scene with a picture wears its colour. The others have two loud ones of their own, and no two in a row the same.
     val pictured = scene is Opening || scene is Wall || scene is Star && (scene.plays.isNotEmpty() || scene.artist != null)
     val pair = Pairs[number % Pairs.size]
-    val ground = if (pictured) remember(art, number) { ground(art, number) } else pair.first
+    val ground = if (pictured) remember(art, number) { ground(art, pair.first) } else pair.first
     val ink = if (pictured) ground.mix(Color.White, .48f) else pair.second
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(ground.mix(Color.White, .93f), ground.mix(Color.Black, .74f)))), Alignment.BottomCenter) {
         when (scene) {
@@ -483,7 +485,7 @@ private fun GuessScene(scene: Guess, room: Room, ink: Color, time: () -> Float, 
 @Composable
 private fun TypeScene(scene: Type, room: Room, ink: Color, time: () -> Float) {
     val wide = room.inner - room.side * 2
-    Canvas(Modifier.fillMaxSize()) { water(.22f * since(time(), .3f, 1.8f), time(), ink.copy(alpha = .7f)) }
+    Canvas(Modifier.fillMaxSize()) { water(.13f * since(time(), .3f, 1.8f), time(), ink.copy(alpha = .7f)) }
     Column(Modifier.fillMaxHeight().width(room.inner).padding(horizontal = room.side).padding(top = room.top, bottom = room.foot), Arrangement.Center) {
         // The artists go round like a record, with the turning slowed from a spin to a drift.
         val disc = min(wide, room.high * .40f)

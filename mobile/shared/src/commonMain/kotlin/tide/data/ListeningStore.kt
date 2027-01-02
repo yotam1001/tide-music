@@ -47,7 +47,7 @@ class ListeningStore(
     @Serializable
     private data class Month(val songs: List<Song> = emptyList(), val plays: List<Play> = emptyList(), val older: List<Older> = emptyList())
     @Serializable
-    private data class Song(val id: String, val title: String, val artist: String, val artists: List<ArtistRef> = emptyList(), val cover: String? = null, val album: String = "", val albumId: String? = null)
+    private data class Song(val id: String, val title: String, val artist: String, val artists: List<ArtistRef> = emptyList(), val cover: String? = null, val album: String = "", val albumId: String? = null, /** In seconds; only kept with a recap. */ val long: Int? = null)
     @Serializable
     private data class Play(val at: Long, val song: Int, val seconds: Int)
     /** From YouTube Music's history: heard on a day [from]..[to]. */
@@ -123,7 +123,7 @@ class ListeningStore(
     suspend fun recaps(who: String): List<Recap> = withContext(disk) { recapFile(who).read().orEmpty().map { kept -> Recap(kept.id, kept.title, kept.songs.map { it.track() }) } }
     suspend fun keepRecap(who: String, recap: Recap) = withContext(disk) {
         val rest = recapFile(who).read().orEmpty().filter { it.id != recap.id }
-        recapFile(who).write((rest + KeptRecap(recap.id, recap.title, recap.tracks.take(100).map { it.song() })).takeLast(RECAPS))
+        recapFile(who).write((rest + KeptRecap(recap.id, recap.title, recap.tracks.take(100).map { it.song().copy(long = it.durationSeconds) })).takeLast(RECAPS))
         changed.update { it + 1 }
     }
 
@@ -156,7 +156,7 @@ class ListeningStore(
             month.older.mapNotNull { play -> tracks.getOrNull(play.song)?.let { Heard(play.at, it, play.seconds, play.from..play.to) } }
     }
 
-    private fun Song.track() = Track(id, title, artist, artists, album, albumId, artworkUrl = cover)
+    private fun Song.track() = Track(id, title, artist, artists, album, albumId, artworkUrl = cover, durationSeconds = long)
     private fun Track.song() = Song(videoId, title.take(200), artist.take(200), artists.take(6), artworkUrl, album.take(200), albumId)
 
     private fun packed(plays: List<Heard>): Month {

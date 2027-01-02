@@ -52,8 +52,8 @@ internal fun Drift(url: String?, moving: Boolean, ground: Color, modifier: Modif
         var last = 0L
         if (moving && motion) while (true) {
             withFrameMillis { at -> if (last > 0) water.pass(at - last, turns = true); last = at; water.mix(latest) }
-            // Slow enough that half the frames look the same.
-            delay(25)
+            // Nothing in it is sharp and it turns a few degrees a second: twenty pictures a second look the same as sixty.
+            delay(42)
         }
     }
     Spacer(modifier.fillMaxSize().drawBehind {

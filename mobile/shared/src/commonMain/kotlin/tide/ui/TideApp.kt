@@ -149,8 +149,8 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         // A screen reader should only meet what is in front.
         val making = ui.lyricDraft != null || ui.poster != null || ui.tale != null
         val covered = ui.sheet != null || making
-        // Nothing of the page shows under an open player, so it is not drawn.
-        Row(Modifier.fillMaxSize().drawWithContent { if (expansion.value < 1f) drawContent() }.hushed(covered || ui.playerOpen)) {
+        // Nothing of the page shows under an open player or a story, so it is not drawn.
+        Row(Modifier.fillMaxSize().drawWithContent { if (expansion.value < 1f && ui.tale == null) drawContent() }.hushed(covered || ui.playerOpen)) {
             if (rail) SideRail(ui, Modifier.padding(bottom = below + mini), insets.calculateTopPadding(), insets.calculateStartPadding(direction))
             Column(Modifier.weight(1f).padding(end = if (rail && !pane) insets.calculateEndPadding(direction) else 0.dp)) {
                 Rejected(ui, edges.top)
