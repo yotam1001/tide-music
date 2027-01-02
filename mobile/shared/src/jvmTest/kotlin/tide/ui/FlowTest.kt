@@ -267,7 +267,7 @@ class FlowTest {
         onNodeWithContentDescription("Songs, artists, albums").performTextInput("mir")
         waitUntil(timeoutMillis = 5_000) { ui.search.suggestions.found.isNotEmpty() }; waitForIdle()
         onAllNodesWithText(Songs.track(1).title).onFirst().performClick(); waitForIdle()
-        assertTrue(fake.player.calls.any { it.startsWith("play") }, fake.player.calls.toString())
+        assertEquals(listOf("radio v1"), fake.player.calls)
         assertNull(ui.search.submitted); onNodeWithContentDescription("Songs, artists, albums").assertIsNotFocused()
     }
 
