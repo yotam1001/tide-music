@@ -6,6 +6,10 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import io.ktor.client.HttpClient
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -50,6 +54,7 @@ class AndroidTide(context: Context) {
     private val resolver = TideStreamResolver(
         http, session, WebViewJsEngine(app), PlayerScriptCache(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "player-script"),
         clock = System::currentTimeMillis,
+        approach = ::approach,
         // Silent unless asked for with `setprop log.tag.TideTiming DEBUG`. Says what took how long, never about which song.
         timing = { what, ms -> if (Log.isLoggable("TideTiming", Log.DEBUG)) Log.d("TideTiming", "$what $ms ms") },
     )
@@ -90,6 +95,18 @@ class AndroidTide(context: Context) {
         // Another person's queue must not keep playing after sign-out.
         scope.launch {
             session.account.map { it != null }.distinctUntilChanged().drop(1).collect { signedIn -> if (!signedIn) playback.player.stop() }
+        }
+    }
+
+    /** Opens a connection that the song's first bytes then travel over. Reaching a new server takes as long as everything else together. */
+    private fun approach(origin: String) {
+        if (!origin.endsWith(".googlevideo.com")) return
+        thread(isDaemon = true) {
+            try {
+                // Read to its end and never disconnected, so that the system keeps the connection for the next request.
+                (URL("$origin/generate_204").openConnection() as HttpURLConnection).run { connectTimeout = 5_000; readTimeout = 5_000; responseCode; (errorStream ?: inputStream).use { it.readBytes() } }
+            } catch (_: IOException) {
+            }
         }
     }
 

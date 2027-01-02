@@ -72,6 +72,7 @@ class ResolverTest {
     private val directory = Files.createTempDirectory("tide-stream-test").toFile().apply { deleteOnExit() }.toOkioPath()
     private var now = 1_000_000_000_000L
     private val calls = mutableListOf<HttpRequestData>()
+    private val approached = mutableListOf<String>()
     private val session = FakeSession()
     private val js = FakeJs()
     private var playerId = "aaaaaaaa"
@@ -111,7 +112,7 @@ class ResolverTest {
                 }
             }
         }
-        return TideStreamResolver(HttpClient(engine), session, js, PlayerScriptCache(FileSystem.SYSTEM, directory)) { now }
+        return TideStreamResolver(HttpClient(engine), session, js, PlayerScriptCache(FileSystem.SYSTEM, directory), approach = { approached += it }) { now }
     }
 
     private suspend fun TideStreamResolver.song(fresh: Boolean = false, quality: AudioQuality = AudioQuality.High) =
@@ -124,6 +125,7 @@ class ResolverTest {
         assertTrue("n=cba" in stream.url && stream.url.endsWith("&sig=1%3DS"), stream.url)
         assertEquals(256_000, stream.bitrate)
         assertEquals(1000L, stream.contentLength)
+        assertEquals(listOf("https://media.test"), approached, "only the server, never the address")
         assertEquals(-4.5f, stream.loudnessGainDb)
         assertEquals((now / 1000 + 21_600) * 1000, stream.expiresAtEpochMs)
         // The session stays with YouTube.

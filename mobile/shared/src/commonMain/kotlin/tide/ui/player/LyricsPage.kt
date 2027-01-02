@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -44,7 +43,7 @@ internal fun LyricsPage(track: Track, now: NowPlaying, pull: Pull, modifier: Mod
                 IconAction(Icons.Down, "Close the lyrics") { ui.panel = PlayerPanel.Art }
                 TrackArt(track, 42.dp, Modifier.padding(start = 2.dp), corner = 8.dp)
                 Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
-                    Words(track.title, Tide.type.strong, if (Tide.motion) Modifier.basicMarquee(iterations = 1, initialDelayMillis = 2500) else Modifier)
+                    SongTitle(track.title, Tide.type.strong)
                     Words(track.artist, Tide.type.meta, color = palette.muted)
                 }
                 IconAction(Icons.More, "Options for ${track.title}") { ui.sheet = Sheet.Song(track, SongOrigin.Player) }
