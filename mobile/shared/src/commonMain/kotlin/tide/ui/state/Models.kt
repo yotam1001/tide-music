@@ -1,6 +1,7 @@
 package tide.ui.state
 
 import tide.player.Download
+import tide.data.SavedHome
 import tide.data.parseLink
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -18,10 +19,35 @@ class HomeModel(private val ui: TideUi) {
     val explore = Loader(ui.scope) { ui.music.explore() }
     var mood by mutableStateOf<MoodCategory?>(null); private set
 
-    fun ensure() { shelves.ensure(); explore.ensure(); if (ui.graph.session.account.value != null) ui.library.playlists.ensure() }
+    private var shownFor: String? = null
+    private var keeping: Job? = null
+
+    fun ensure() {
+        shelves.ensure(); explore.ensure(); if (ui.graph.session.account.value != null) ui.library.playlists.ensure()
+        val store = ui.graph.pages ?: return
+        val who = ui.who ?: return
+        if (shownFor == who) return
+        shownFor = who
+        // Last time's page at once; the one that was just asked for takes its place.
+        keeping?.cancel()
+        keeping = ui.scope.launch {
+            store.home(who)?.let { old -> shelves.show(old.shelves); old.explore?.let(explore::show); ui.library.playlists.show(old.playlists) }
+            repeat(15) {
+                delay(4_000)
+                if (!shelves.started || shelves.stale) return@repeat
+                store.keepHome(who, SavedHome(shelves.items.take(10), explore.value, ui.library.playlists.items.take(12)))
+                return@launch
+            }
+        }
+    }
     fun refresh(): Job = ui.scope.launch { explore.reload(); ui.library.playlists.takeIf { ui.graph.session.account.value != null }?.reload(); shelves.reload().join() }
     fun choose(next: MoodCategory?) { mood = next; next?.let { ui.mood(it.params).ensure() } }
-    fun reset() { mood = null; shelves.reset() }
+    fun reset() {
+        mood = null; shelves.reset()
+        shownFor = null; keeping?.cancel()
+        // Nothing of an account stays behind when it signs out.
+        if (ui.graph.session.account.value == null) ui.graph.pages?.let { store -> ui.scope.launch { store.clear() } }
+    }
 
     /** The desktop order, then whatever else the service lists as a mood. */
     val moods: List<MoodCategory> get() {

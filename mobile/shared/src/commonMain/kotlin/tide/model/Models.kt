@@ -64,7 +64,9 @@ data class ArtistPage(
     val shelves: List<Shelf>,
 )
 
+@Serializable
 data class MoodCategory(val title: String, val group: String, val params: String)
+@Serializable
 data class ExplorePage(val shelves: List<Shelf>, val categories: List<MoodCategory>)
 
 enum class SearchFilter { All, Songs, Videos, Albums, Artists, Playlists }

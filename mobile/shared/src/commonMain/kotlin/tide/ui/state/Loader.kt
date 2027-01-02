@@ -23,6 +23,9 @@ open class Loader<T : Any>(protected val scope: CoroutineScope, private val bloc
     /** Loads once. Safe to call every time a screen appears. */
     fun ensure() { if (value == null && !loading && error == null) reload() }
 
+    /** Something older to look at while the real one is on its way. */
+    fun show(old: T) { if (value == null) value = old }
+
     fun reload(): Job {
         job?.cancel()
         loading = true; error = null
@@ -55,15 +58,20 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> 
     private var next by mutableStateOf<String?>(null)
     private var job: Job? = null
     private var everything: Job? = null
+    /** What is shown was kept from another day. */
+    var stale by mutableStateOf(false); private set
     val hasMore get() = next != null
     val initial get() = !started && error == null
 
-    fun start(page: Page<T>) { job?.cancel(); everything?.cancel(); items = once(page.items); next = page.continuation; started = true; loading = false; error = null }
+    fun start(page: Page<T>) { job?.cancel(); everything?.cancel(); items = once(page.items); next = page.continuation; started = true; stale = false; loading = false; error = null }
 
     private fun once(all: List<T>) = if (id == null) all else all.distinctBy(id)
 
+    /** Something older to look at while the real first page is on its way. */
+    fun show(old: List<T>) { if (!started && old.isNotEmpty()) { items = once(old); started = true; stale = true } }
+
     /** Back to the beginning, as if never opened. */
-    fun reset() { job?.cancel(); everything?.cancel(); items = emptyList(); next = null; started = false; loading = false; error = null }
+    fun reset() { job?.cancel(); everything?.cancel(); items = emptyList(); next = null; started = false; stale = false; loading = false; error = null }
 
     fun ensure() { if (!started && !loading && error == null) reload() }
 
@@ -75,7 +83,7 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> 
 
     fun more() { if (next != null && !loading && error == null) { loading = true; launch(next) } }
 
-    fun retry() { error = null; if (started) more() else reload() }
+    fun retry() { error = null; if (started && !stale) more() else reload() }
 
     /** Everything, for searching and sorting inside a long list. Stops quietly when a page fails. */
     suspend fun all(): List<T> {
@@ -94,7 +102,7 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> 
             val page = fetch(from)
             items = once(if (from == null) page.items else items + page.items)
             next = page.continuation.takeIf { it != from && page.items.isNotEmpty() }
-            started = true; loading = false
+            started = true; stale = false; loading = false
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

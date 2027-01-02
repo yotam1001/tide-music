@@ -184,11 +184,12 @@ class Fake(
     val music: FakeMusic = FakeMusic(), val session: FakeSession = FakeSession(),
     val player: FakePlayer = FakePlayer((0..5).map { Songs.track(it) } + (6..12).map { Songs.track(it, recommended = true) }),
     val downloads: FakeDownloads = FakeDownloads(), settings: Settings = Settings(animations = false), val platform: FakePlatform = FakePlatform(),
+    pages: tide.data.PageStore? = null,
 ) {
     val settings = FakeSettings(settings)
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val jams = JamController(HttpClient(MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }), player, JamEngine(SilentEngine, scope), scope, null)
-    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams)
+    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams, pages = pages)
 }
 
 private object SilentEngine : AudioEngine {

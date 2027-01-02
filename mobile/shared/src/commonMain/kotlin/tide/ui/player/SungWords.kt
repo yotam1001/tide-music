@@ -24,9 +24,6 @@ import kotlin.math.roundToInt
 
 internal class WordSpan(val from: Int, val to: Int, val startMs: Long, val endMs: Long)
 
-/** The longest that light takes through a line timed as a whole, its last word included. */
-internal const val SWEEP_MS = 700L
-
 /** How long a word takes to come to rest after it is sung. */
 internal const val SETTLE = 460L
 
@@ -43,21 +40,6 @@ internal fun wordSpans(line: LyricLine): List<WordSpan> {
         val text = word.text.trim()
         val from = if (text.isEmpty()) -1 else line.text.indexOf(text, at)
         if (from < 0) null else WordSpan(from, from + text.length, word.startMs, minOf(word.endMs, word.startMs + sungFor(text))).also { at = it.to }
-    }
-}
-
-/**
- * For a line timed only as a whole: it lights up at once, with just enough of a ripple to feel alive. Any slower and
- * it would look like words being timed, and be wrong.
- */
-internal fun sweep(line: LyricLine, until: Long?): List<WordSpan> {
-    val start = line.startMs ?: return emptyList()
-    val length = ((listOfNotNull(line.endMs, until).filter { it > start }.minOrNull() ?: (start + 3000)) - start)
-    val run = (length * .2f).toLong().coerceIn(120, SWEEP_MS - 320)
-    val words = Regex("\\S+").findAll(line.text).map { it.range }.toList()
-    return words.map { word ->
-        val at = start + run * word.first / line.text.length.coerceAtLeast(1)
-        WordSpan(word.first, word.last + 1, at, at + 320)
     }
 }
 

@@ -87,6 +87,9 @@ class AndroidPlayback(
     /** For when music that an outage stopped is no longer expected back. */
     internal fun stayStopped() = queue.stayStopped()
 
+    /** Prepares the song that play would continue with. */
+    internal fun getReady() = queue.getReady()
+
     /** "Play … on Tide", from an assistant that opens the app to do it. */
     fun playFromSearch(intent: Intent) {
         asking?.cancel()

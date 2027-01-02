@@ -29,6 +29,8 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import kotlinx.coroutines.runBlocking
 import tide.data.MusicError
 
@@ -81,14 +83,43 @@ internal class AudioStore(context: Context, private val resolver: StreamResolver
     }
     private val gains = ConcurrentHashMap<String, Float>()
 
-    val playback: DataSource.Factory = DefaultDataSource.Factory(
-        context,
-        CacheDataSource.Factory()
-            .setCache(cache)
-            .setCacheKeyFactory { spec -> SongKey.from(spec.uri).also(::recallGain).cacheKey }
-            .setUpstreamDataSourceFactory { network(::admitToCache) }
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR),
-    )
+    private val cached = CacheDataSource.Factory()
+        .setCache(cache)
+        .setCacheKeyFactory { spec -> SongKey.from(spec.uri).also(::recallGain).cacheKey }
+        .setUpstreamDataSourceFactory { network(::admitToCache) }
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    val playback: DataSource.Factory = DefaultDataSource.Factory(context, cached)
+
+    private class Fetch(val videoId: String) { @Volatile var stopped = false; var task: Future<*>? = null }
+    private val ahead = Executors.newSingleThreadExecutor()
+    private var fetch: Fetch? = null
+
+    /** Finds the song's address and puts its first seconds into the cache. Quietly gives up when that fails. Main thread. */
+    fun fetchStart(key: SongKey) {
+        stopFetching(null)
+        val fetch = Fetch(key.videoId).also { this.fetch = it }
+        fetch.task = ahead.submit {
+            try {
+                if (fetch.stopped || cache.isCached(key.cacheKey, 0, START_BYTES) || isComplete(key)) return@submit
+                val source = cached.createDataSource()
+                try {
+                    source.open(DataSpec.Builder().setUri(key.uri).setLength(START_BYTES).build())
+                    val buffer = ByteArray(32 * 1024)
+                    while (!fetch.stopped && source.read(buffer, 0, buffer.size) != C.RESULT_END_OF_INPUT) Unit
+                } finally { source.close() }
+            } catch (_: Exception) {
+                // Played for real, the song asks again and says what is wrong.
+            }
+        }
+    }
+
+    /** Makes way for a song that is wanted now. When it is [videoId] itself, the address on its way is not thrown away. */
+    fun stopFetching(videoId: String?) {
+        val fetch = fetch ?: return
+        this.fetch = null
+        fetch.stopped = true
+        if (fetch.videoId != videoId) fetch.task?.cancel(true)
+    }
 
     /** Straight from the network. [admit] sees every address before its bytes are read. */
     fun network(admit: (SongKey, StreamInfo, Long) -> Unit): DataSource = NetworkSongSource(http, ::address, admit)
@@ -142,7 +173,8 @@ internal class AudioStore(context: Context, private val resolver: StreamResolver
 
     private fun remember(key: SongKey, info: StreamInfo) = cache.applyContentMetadataMutations(
         key.cacheKey,
-        ContentMetadataMutations().set(FORMAT, info.format).set(GAIN, info.loudnessGainDb?.toString().orEmpty()),
+        ContentMetadataMutations().set(FORMAT, info.format).set(GAIN, info.loudnessGainDb?.toString().orEmpty())
+            .also { notes -> info.contentLength?.let { ContentMetadataMutations.setContentLength(notes, it) } },
     )
 
     private fun note(key: SongKey, name: String): String =
@@ -154,6 +186,8 @@ internal class AudioStore(context: Context, private val resolver: StreamResolver
 
     companion object {
         val CONTAINERS = setOf("audio/mp4", "audio/webm")
+        /** Over ten seconds at the highest quality. */
+        private const val START_BYTES = 384L * 1024
         private const val FORMAT = "tide_format"
         private const val GAIN = "tide_gain"
     }
@@ -203,7 +237,7 @@ private class NetworkSongSource(
         admit(key, info, position)
         info.contentLength?.let {
             if (position > it) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
-            if (end == C.LENGTH_UNSET.toLong()) end = it
+            if (end == C.LENGTH_UNSET.toLong() || end > it) end = it
         }
         if (position == end) {
             partEnd = end

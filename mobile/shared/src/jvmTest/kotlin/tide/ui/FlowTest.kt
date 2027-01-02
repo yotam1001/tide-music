@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.Dispatchers
+import okio.Path.Companion.toPath
 import tide.Settings
 import tide.data.MusicError
 import tide.model.Rating
@@ -70,6 +71,20 @@ class FlowTest {
         field.performClick(); waitForIdle(); field.assertIsFocused()
         onNodeWithText("Search").performTouchInput { click(centerRight) }; waitForIdle()
         field.assertIsNotFocused(); assertEquals(Tab.Search, ui.tab)
+    }
+
+    @Test fun homeShowsLastTimesPageWithoutAConnection() {
+        val files = okio.fakefilesystem.FakeFileSystem()
+        val store = tide.data.PageStore(files, "/pages".toPath(), Dispatchers.Unconfined)
+        val old = tide.data.SavedHome(listOf(tide.model.Shelf("Kept from yesterday", listOf(Songs.card(tide.model.CardKind.Album, 1)))))
+        val music = FakeMusic(MusicError.Offline())
+        flow(Fake(music, pages = store), { kotlinx.coroutines.runBlocking { store.keepHome(who!!, old) } }) {
+            onNodeWithText("Kept from yesterday").assertExists()
+            music.fail = null; ui.home.shelves.retry(); waitForIdle()
+            assertFalse(ui.home.shelves.stale); onNodeWithText("Kept from yesterday").assertDoesNotExist()
+            kotlinx.coroutines.runBlocking { ui.graph.session.signOut() }; waitForIdle()
+            assertFalse(files.exists("/pages".toPath()), "Nothing stays after signing out")
+        }
     }
 
     @Test fun closingTheStarCardIsForGood() = flow { fake ->

@@ -71,7 +71,7 @@ class SolverTest {
         }
         val cache = PlayerScriptCache(FileSystem.SYSTEM, File(scripts ?: error("TIDE_PLAYER_SCRIPTS"), "cache").toOkioPath())
         val session = FakeSession(headers = emptyMap(), visitor = null)
-        val resolver = TideStreamResolver(http, session, NodeJsEngine(), cache, System::currentTimeMillis)
+        val resolver = TideStreamResolver(http, session, NodeJsEngine(), cache, clock = System::currentTimeMillis)
         val stream = resolver.resolve("dQw4w9WgXcQ", AudioQuality.High, setOf("audio/webm", "audio/mp4"))
         println("${stream.mimeType} ${stream.bitrate} gain=${stream.loudnessGainDb} agent=${stream.headers}")
         delay(3000)

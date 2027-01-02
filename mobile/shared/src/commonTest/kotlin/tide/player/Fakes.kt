@@ -18,6 +18,7 @@ class FakeEngine(private val clock: () -> Long) : AudioEngine {
     override val events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 64)
     val loads = mutableListOf<Pair<String, Long>>()
     var upNext: Track? = null
+    val readied = mutableListOf<String>()
     var level = 1f
     var stops = 0
     var settings: AudioSettings? = null
@@ -29,6 +30,7 @@ class FakeEngine(private val clock: () -> Long) : AudioEngine {
     }
 
     override fun setNext(track: Track?) { upNext = track }
+    override fun soon(track: Track) { readied += track.videoId }
     override fun play() { state.value = state.value.copy(playing = true, positionAtEpochMs = clock()) }
     override fun pause() { state.value = state.value.copy(playing = false) }
     override fun seekTo(ms: Long) { state.value = state.value.copy(positionMs = ms, positionAtEpochMs = clock()) }

@@ -301,7 +301,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     // Home and recommendations, as this listener wants them.
 
-    private val who get() = graph.session.account.value?.let { stableSeed("${it.index} ${it.pageId ?: it.handle.ifEmpty { it.name }}").toString() }
+    internal val who get() = graph.session.account.value?.let { stableSeed("${it.index} ${it.pageId ?: it.handle.ifEmpty { it.name }}").toString() }
     fun pins(settings: tide.Settings): List<Card> = who?.let { settings.pins[it] }.orEmpty()
     fun isPinned(card: Card) = pins(graph.settings.settings.value).any { it.id == card.id && it.kind == card.kind }
 

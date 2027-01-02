@@ -25,6 +25,7 @@ import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import tide.data.AccountSession
 import tide.data.LinkTarget
 import tide.data.LyricsStore
+import tide.data.PageStore
 import tide.data.Ratings
 import tide.data.YouTubeMusicService
 import tide.jam.JamController
@@ -60,7 +61,7 @@ class IosTide {
     private val session = AccountSession(secretsOf(KeychainSecretStore(), files, support, IosDownloads.defaultDirectory()), http)
     private val settings = SettingsStoreImpl(files, support / "settings.json", scope)
     private val resolver = TideStreamResolver(
-        http, session, JavaScriptCoreEngine(), PlayerScriptCache(files, folder(NSCachesDirectory) / "player-script"), clock,
+        http, session, JavaScriptCoreEngine(), PlayerScriptCache(files, folder(NSCachesDirectory) / "player-script"), clock = clock,
     )
     private val lyrics = LyricsStore(files, IosDownloads.defaultDirectory())
     private val music = YouTubeMusicService(http, session, { settings.settings.value.blockedArtists }, lyrics) { settings.settings.value.externalLyrics }
@@ -77,7 +78,7 @@ class IosTide {
     private val jams = JamController(plainClient(), queue, engine, scope, session)
     private val actions = IosPlatformActions { topViewController()?.let { signIn(it, session) } ?: false }
 
-    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings())
+    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings(), pages = PageStore(files, folder(NSCachesDirectory) / "pages"))
 
     /** What a link from another app leads to, until it is on the screen. */
     internal val incoming = MutableStateFlow<LinkTarget?>(null)
@@ -95,6 +96,7 @@ class IosTide {
             session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->
                 // The first song would otherwise wait for YouTube's player script.
                 if (account != null) resolver.warmUp()
+                queue.getReady()
             }
         }
         // Another person's queue must not keep playing after sign-out.

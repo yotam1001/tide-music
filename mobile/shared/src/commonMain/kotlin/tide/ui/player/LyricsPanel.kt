@@ -141,7 +141,7 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean, pull: Pull?) {
     val motion = Tide.motion
     // A line that would fill half the page is easier to follow in parts.
     val lines = remember(lyrics) { if (lyrics.synced) lyrics.lines.inParts { it.length <= if (page) 40 else 46 }.withPauses() else lyrics.lines }
-    // Words need every frame. A line timed as a whole needs them only while light runs through it or its dots breathe.
+    // Words need every frame. A line timed as a whole needs them only around its start and while its dots breathe.
     val byWord = remember(lines) { lines.any { it.words.isNotEmpty() } }
     val settings by ui.graph.settings.settings.collectAsState()
     val position = rememberPosition(if (!lyrics.synced) 1000 else if (motion) 0 else 120, settings.lyricsShiftMs.toLong()) { at ->
@@ -150,7 +150,7 @@ private fun Lines(lyrics: Lyrics, side: Dp, page: Boolean, pull: Pull?) {
             val line = lines.getOrNull(i)
             // Wide awake again before the next line, or it would start a moment late.
             val soon = (lines.getOrNull(i + 1)?.startMs ?: Long.MAX_VALUE) - at < 500
-            val calm = !soon && (line == null || line.text.isNotBlank() && at > (line.startMs ?: 0) + SWEEP_MS + SETTLE)
+            val calm = !soon && (line == null || line.text.isNotBlank() && at > (line.startMs ?: 0) + 600)
             if (calm) 80 else 0
         }
     }
@@ -258,14 +258,15 @@ private fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, sync
     // The last word is allowed to end, even when the next line has begun.
     val finishing by remember(timed) { derivedStateOf { timed.isNotEmpty() && position.longValue in timed.first().startMs..timed.last().endMs + SETTLE } }
     val lit = active || finishing && motion
-    val colour by animateColorAsState(if (lit || !synced) ink else ink.copy(alpha = rest), if (motion) tween(420) else snap())
+    val colour by animateColorAsState(if (lit || !synced) ink else ink.copy(alpha = rest), if (motion) tween(if (timed.isEmpty() && lit) 240 else 420) else snap())
     val near by animateFloatAsState(if (lit || !synced) 1f else 0f, if (motion) spring(.75f, 220f) else snap())
     val faint by animateFloatAsState(1f - .13f * (away - 1).coerceIn(0, 4), if (motion) tween(420) else snap())
     // In steps: fading it would make a new blur for every line in every frame, and nobody sees the steps under the fade.
     val blur = if (!focus || away == 0 || lit) 0f else .5f + .75f * (away - 1).coerceAtMost(3)
     val measure = rememberTextMeasurer(cacheSize = 0)
+    // Without times for its words a line lights up as one: guessed words would only look wrong.
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val spans = remember(line, until, motion) { if (!synced || pause) emptyList() else timed.ifEmpty { if (motion) sweep(line, until) else emptyList() } }
+    val spans = remember(line, until, motion) { if (!synced || pause) emptyList() else timed }
     val graphics = LocalGraphicsContext.current
     val words = remember(layout, spans, lit, style) { if (lit && spans.isNotEmpty()) layout?.takeIf { it.layoutInput.text.text == line.text }?.let { singled(it, spans, measure, style) } else null }
     DisposableEffect(words) { onDispose { words?.forEach { it.release(graphics) } } }

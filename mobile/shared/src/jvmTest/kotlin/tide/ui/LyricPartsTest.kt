@@ -54,12 +54,8 @@ class LyricPartsTest {
         assertTrue(oh.endMs < 4700, "${oh.endMs}")
     }
 
-    @Test fun lightRunsThroughAWholeLineEarlyAndInOrder() {
-        val words = sweep(LyricLine("hold me while the evening falls", 10_000, 14_000), 15_000)
-        assertEquals(6, words.size)
-        assertEquals(10_000L, words.first().startMs)
-        assertTrue(words.zipWithNext().all { (a, b) -> a.startMs < b.startMs } && words.last().endMs <= 10_000 + SWEEP_MS)
-    }
+    @Test fun aLineWithoutWordTimesIsNeverTakenApart() =
+        assertTrue(wordSpans(LyricLine("hold me while the evening falls", 10_000, 14_000)).isEmpty())
 
     @Test fun everyWordSurvivesInAnyLanguage() {
         for (text in listOf("שמעתי אותך מזמזמת מעבר לקיר כל הלילה", "averyveryverylongsinglewordindeed and more", "a b c d e f g h i j k l m n o p q r s t"))

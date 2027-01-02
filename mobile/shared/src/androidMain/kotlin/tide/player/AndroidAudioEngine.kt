@@ -17,6 +17,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.Log
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
@@ -56,6 +57,8 @@ class AndroidAudioEngine internal constructor(
     private inner class Deck : Player.Listener {
         val tone = ToneProcessor(store::gainDb).also { it.settings = settings }
         val player: ExoPlayer = ExoPlayer.Builder(context, audioOnly(tone), DefaultMediaSourceFactory(store.playback).setLoadErrorHandlingPolicy(patience))
+            // Half a second of music is enough to begin with; after a real gap it waits for more.
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 50_000, 500, 1_500).build())
             .setLooper(Looper.getMainLooper())
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -135,12 +138,31 @@ class AndroidAudioEngine internal constructor(
         override fun run() {
             if (!sounding()) return
             followFade()
+            lookAhead()
             if (SystemClock.elapsedRealtime() - publishedAt >= 900) publish()
             handler.postDelayed(this, if (fading) 25 else if (settings.crossfadeSeconds > 0) 200 else 1_000)
         }
     }
 
+    /** The song whose beginning was last fetched early. */
+    private var early: String? = null
+
+    /** Fetches the beginning of the next song once this one has enough to go on, so that skipping to it is heard at once. */
+    private fun lookAhead() {
+        val following = next ?: return
+        val player = main.player
+        if (following.videoId == early || player.playbackState != Player.STATE_READY) return
+        val whole = player.duration != C.TIME_UNSET && player.bufferedPosition >= player.duration
+        if (whole || player.totalBufferedDuration >= 10_000) soon(following)
+    }
+
+    override fun soon(track: Track) {
+        early = track.videoId
+        if (saved(track.videoId) == null) store.fetchStart(key(track.videoId))
+    }
+
     override fun load(track: Track, startAtMs: Long, play: Boolean) {
+        store.stopFetching(track.videoId)
         endFade()
         standby?.clear()
         current = track
