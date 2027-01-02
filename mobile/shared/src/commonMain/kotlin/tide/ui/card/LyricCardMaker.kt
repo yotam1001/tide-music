@@ -115,7 +115,7 @@ private fun Bench(ui: TideUi, draft: LyricDraft, lines: List<LyricLine>, chosen:
     }
     val preview = @Composable { modifier: Modifier ->
         Box(modifier.padding(horizontal = 24.dp, vertical = 10.dp), Alignment.Center) {
-            if (light != null) Preview(layer, ui.cardShape, words) { LyricCard(draft.track, words, ui.cardLook, ui.cardShape, light) }
+            if (light != null) CardPreview(layer, ui.cardShape, "Picture with the words: ${words.joinToString(", ")}") { LyricCard(draft.track, words, ui.cardLook, ui.cardShape, light) }
         }
     }
     val share = @Composable { MainButton("Share picture", Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), Icons.Share, enabled = light != null && !sending, onClick = send) }
@@ -139,12 +139,12 @@ private fun Bench(ui: TideUi, draft: LyricDraft, lines: List<LyricLine>, chosen:
 
 /** Shows [card] at whatever size there is room for, but draws it at the size it is shared in, into [layer]: the preview is the picture. */
 @Composable
-private fun Preview(layer: GraphicsLayer, shape: CardShape, words: List<String>, card: @Composable () -> Unit) {
+internal fun CardPreview(layer: GraphicsLayer, shape: CardShape, spoken: String, card: @Composable () -> Unit) {
     val real = shape.pixels
     val corner = RoundedCornerShape(14.dp)
     Layout(
         { Box(Modifier.drawWithContent { layer.record(size = real) { this@drawWithContent.drawContent() }; drawLayer(layer) }) { card() } },
-        Modifier.shadow(20.dp, corner).clip(corner).border(1.dp, Tide.colors.text.copy(alpha = .20f), corner).clearAndSetSemantics { role = Role.Image; contentDescription = "Picture with the words: ${words.joinToString(", ")}" },
+        Modifier.shadow(20.dp, corner).clip(corner).border(1.dp, Tide.colors.text.copy(alpha = .20f), corner).clearAndSetSemantics { role = Role.Image; contentDescription = spoken },
     ) { parts, limits ->
         val scale = minOf(limits.maxWidth / real.width.toFloat(), limits.maxHeight / real.height.toFloat())
         val part = parts.single().measure(Constraints.fixed(real.width, real.height))
@@ -157,7 +157,12 @@ private fun Preview(layer: GraphicsLayer, shape: CardShape, words: List<String>,
 private fun Looks(ui: TideUi, light: CardLight?) = Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp), Arrangement.Center, Alignment.CenterVertically) {
     Row(Modifier.selectableGroup(), Arrangement.spacedBy(4.dp)) { CardLook.entries.forEach { look -> Option(look.label, ui.cardLook == look, { ui.cardLook = look }) { Swatch(look, light) } } }
     Box(Modifier.padding(horizontal = 10.dp).size(1.dp, 40.dp).background(Tide.colors.text.copy(alpha = .16f)))
-    Row(Modifier.selectableGroup(), Arrangement.spacedBy(4.dp)) { CardShape.entries.forEach { shape -> Option(shape.label, ui.cardShape == shape, { ui.cardShape = shape }) { Outline(if (shape == CardShape.Story) 14.dp else 20.dp, if (shape == CardShape.Story) 24.dp else 20.dp) } } }
+    Shapes(ui)
+}
+
+@Composable
+internal fun Shapes(ui: TideUi) = Row(Modifier.selectableGroup(), Arrangement.spacedBy(4.dp)) {
+    CardShape.entries.forEach { shape -> Option(shape.label, ui.cardShape == shape, { ui.cardShape = shape }) { Outline(if (shape == CardShape.Story) 14.dp else 20.dp, if (shape == CardShape.Story) 24.dp else 20.dp) } }
 }
 
 @Composable

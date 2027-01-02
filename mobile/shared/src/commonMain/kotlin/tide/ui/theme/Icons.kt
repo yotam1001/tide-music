@@ -95,6 +95,7 @@ object Icons {
     val Sort = icon("Sort", mirror = true) { line("M4.5 7h15M4.5 12h10M4.5 17h5") }
     val History = icon("History") { line("M4.3 9.2A8.3 8.3 0 1 1 3.7 12M4 4.8v4.4h4.4M12 7.5V12l3.2 2") }
     val Offline = icon("Offline") { line("M4 4l16 16M2.8 9.3a13.3 13.3 0 0 1 4-2.6M10.5 5.6a13.2 13.2 0 0 1 10.7 3.7M6 12.8a8.7 8.7 0 0 1 3.4-2.1M14.8 10.9c1.2.4 2.3 1.1 3.2 1.9M9.3 16.2a4 4 0 0 1 4.2-.7"); fill(circle(12f, 19.3f, .7f)) }
+    val Waves = icon("Waves") { for (y in listOf(7.5f, 12.5f, 17.5f)) line("M3.5 ${y}c2.8-3.2 5.7-3.2 8.5 0s5.7 3.2 8.5 0") }
     val Note = icon("Note") { line("M9 17.5V6l10-2v11.5M9 9.5l10-2"); line(circle(6.7f, 17.5f, 2.3f)); line(circle(16.7f, 15.5f, 2.3f)) }
     val Equalizer = icon("Equalizer") { line("M6 4v8M6 16v4M12 4v3M12 11v9M18 4v9M18 17v3"); line(circle(6f, 14f, 1.9f)); line(circle(12f, 9f, 1.9f)); line(circle(18f, 15f, 1.9f)) }
     val Lock = icon("Lock") { line("M6.5 10.5h11c.6 0 1 .4 1 1v7c0 .6-.4 1-1 1h-11c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1ZM8.3 10.5V7.8a3.7 3.7 0 0 1 7.4 0v2.7") }

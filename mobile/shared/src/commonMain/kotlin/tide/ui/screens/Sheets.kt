@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
 fun sheetTitle(sheet: Sheet) = when (sheet) {
     is Sheet.Song -> "Options for ${sheet.track.title}"; is Sheet.AddToPlaylist -> "Add to playlist"; is Sheet.NewPlaylist -> "New playlist"
     is Sheet.PlaylistMenu -> "Options for ${sheet.card.title}"; is Sheet.Rename -> "Rename playlist"; is Sheet.Delete -> "Delete playlist"; is Sheet.Artists -> "Artists"
-    Sheet.Sleep -> "Sleep timer"; Sheet.Speed -> "Playback speed"; Sheet.Accounts -> "Accounts"; Sheet.SignOut -> "Sign out"
+    Sheet.Sleep -> "Sleep timer"; Sheet.Speed -> "Playback speed"; Sheet.Accounts -> "Accounts"; Sheet.SignOut -> "Sign out"; Sheet.ForgetListening -> "Delete your listening"
 }
 
 @Composable
@@ -37,7 +37,8 @@ fun ColumnScope.SheetContent(sheet: Sheet) = when (sheet) {
     Sheet.Sleep -> SleepSheet()
     Sheet.Speed -> SpeedSheet()
     Sheet.Accounts -> AccountsSheet()
-    Sheet.SignOut -> Confirm("Sign out?", "Your downloads stay on this phone. Sign in again any time.", "Sign out") { ui -> ui.sheet = null; ui.act("Couldn't sign out", "Signed out") { ui.graph.session.signOut() } }
+    Sheet.SignOut -> Confirm("Sign out?", "Your downloads stay on this phone, and Your tide starts again from nothing. Sign in again any time.", "Sign out") { ui -> ui.sheet = null; ui.act("Couldn't sign out", "Signed out") { ui.graph.session.signOut() } }
+    Sheet.ForgetListening -> Confirm("Delete your listening?", "Your tide starts again from nothing. This can't be undone, and your YouTube Music history stays as it is.", "Delete") { ui -> ui.sheet = null; ui.forgetListening() }
 }
 
 @Composable
@@ -226,6 +227,7 @@ private fun AccountsSheet() {
         }
     }
     CompositionLocalProvider(LocalEdges provides Edges(side = 20.dp)) { loader.error?.let { FailedRow(it) { loader.reload() } } }
+    if (ui.graph.listening != null) MenuRow(Icons.Waves, "Your tide", "What you've been listening to") { ui.open(Route.YourTide) }
     MenuRow(Icons.Plus, "Use a different account") { ui.sheet = null; ui.signIn() }
     MenuRow(Icons.Settings, "Settings") { ui.open(Route.Settings) }
     MenuRow(Icons.Close, "Sign out") { ui.sheet = Sheet.SignOut }

@@ -28,14 +28,17 @@ import tide.AppGraph
 import tide.data.MusicError
 import tide.data.without
 import tide.data.LinkTarget
-import tide.ui.theme.stableSeed
+import tide.data.Filling
+import tide.data.accountNumber
+import tide.data.listenerKey
 import tide.model.*
 import tide.player.PlayerState
 import tide.ui.localHour
+import tide.ui.zoneOffsetMs
 import kotlin.time.Clock
 
 /** The wall clock, replaceable so renders and tests are repeatable. */
-class TideClock(val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }, val hour: () -> Int = ::localHour)
+class TideClock(val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }, val hour: () -> Int = ::localHour, val zone: (Long) -> Long = ::zoneOffsetMs)
 
 /** Who and what is playing, without the position: it only changes when the screen should. */
 data class NowPlaying(
@@ -74,10 +77,14 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     var playerOpen by mutableStateOf(false)
     /** Lyrics being made into a picture, over the page and the player. */
     var lyricDraft by mutableStateOf<LyricDraft?>(null)
+    /** What a picture of "Your tide" would say, while one is being made. */
+    internal var poster by mutableStateOf<tide.ui.card.Poster?>(null)
     /** How the last picture looked, so the next one starts the same way. */
     var cardLook by mutableStateOf(CardLook.Cover)
     var cardShape by mutableStateOf(CardShape.Story)
     var panel by mutableStateOf(PlayerPanel.Art)
+    /** What "Your tide" is about, where there is enough to say about it. */
+    var tidePeriod by mutableStateOf(Period.Week)
     /** Asks the screen in front to scroll to its top; the tab bar does this on a second tap. */
     var topRequests by mutableStateOf(0); private set
 
@@ -88,7 +95,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     }
 
     fun open(route: Route) {
-        sheet = null; lyricDraft = null; playerOpen = false; chosen = null
+        sheet = null; lyricDraft = null; poster = null; playerOpen = false; chosen = null
         if (this.route.key != route.key) stacks.getValue(tab).add(route)
     }
 
@@ -106,12 +113,13 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     /** Takes the chosen songs and ends the choosing. */
     fun withChosen(then: (List<Track>) -> Unit) { val songs = chosen ?: return; chosen = null; then(songs) }
 
-    val canGoBack get() = chosen != null || sheet != null || lyricDraft != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
+    val canGoBack get() = chosen != null || sheet != null || lyricDraft != null || poster != null || playerOpen || depth > 1 || home.mood != null || search.canGoBack || tab != Tab.Home
 
     fun back(): Boolean {
         when {
             sheet != null -> sheet = null
             lyricDraft != null -> lyricDraft = null
+            poster != null -> poster = null
             chosen != null && !playerOpen -> chosen = null
             playerOpen && panel != PlayerPanel.Art -> panel = PlayerPanel.Art
             playerOpen -> playerOpen = false
@@ -318,7 +326,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     // Home and recommendations, as this listener wants them.
 
-    internal val who get() = graph.session.account.value?.let { stableSeed("${it.index} ${it.pageId ?: it.handle.ifEmpty { it.name }}").toString() }
+    internal val who get() = graph.session.account.value?.let(::accountNumber)
     fun pins(settings: tide.Settings): List<Card> = who?.let { settings.pins[it] }.orEmpty()
     fun isPinned(card: Card) = pins(graph.settings.settings.value).any { it.id == card.id && it.kind == card.kind }
 
@@ -330,6 +338,39 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         }
         say(if (on) "Pinned to Home" else "Removed from Home")
     }
+
+    /** True while older plays are being fetched. */
+    var filling by mutableStateOf(false); private set
+    private var filler: Job? = null
+    private var fillingFor: String? = null
+
+    /**
+     * Gives a new "Your tide" something to show: the account's own YouTube Music history, fetched once. Not where Tide
+     * has counted for two weeks already, and not after the listener deleted it, unless it is [asked] for.
+     */
+    fun fillTide(asked: Boolean = false) {
+        val store = graph.listening ?: return
+        val account = graph.session.account.value ?: return
+        if (!graph.settings.settings.value.keepListening) return
+        val who = listenerKey(account)
+        if (filling && fillingFor == who) return
+        filler?.cancel()
+        filling = true; fillingFor = who
+        filler = scope.launch {
+            try {
+                val thin = store.plays(who).none { it.at < clock.now() - THIN_MS }
+                if (!asked && (store.filling(who) != Filling.Open || !thin)) return@launch
+                val history = music.history()
+                // Another account may have taken over while this one's history was on its way.
+                if (graph.session.account.value == account && graph.settings.settings.value.keepListening) store.fill(who, history, clock.now(), clock.zone)
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+                // Tried again the next time the page opens. The page works without it.
+                if (asked) say(shortProblem("Couldn't get your history", e))
+            } finally { if (fillingFor == who) filling = false }
+        }
+    }
+
+    fun forgetListening() { act("Couldn't delete your listening", "Your listening is deleted") { graph.listening?.clear(listenerKey(graph.session.account.value)) } }
 
     fun isBlocked(artist: ArtistRef) = graph.settings.settings.value.blockedArtists.any { it.same(artist) }
 
@@ -349,7 +390,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     /** Shows what a link from another app leads to. A song plays at once: that is what sharing one is for. */
     fun follow(target: LinkTarget) {
-        sheet = null; lyricDraft = null
+        sheet = null; lyricDraft = null; poster = null
         when (target) {
             is LinkTarget.Song -> act("Couldn't play the song") {
                 val track = music.trackOf(target.videoId) ?: throw MusicError.Unavailable("This song isn't available")
@@ -430,6 +471,8 @@ internal fun starDue(settings: tide.Settings, now: Long) =
     !settings.starAnswered && settings.launches >= STAR_AFTER_LAUNCHES && settings.firstOpenedMs > 0 && now - settings.firstOpenedMs >= STAR_AFTER_MS
 
 private const val MAX_PINS = 8
+/** Older than this, Tide's own record is enough. */
+private const val THIN_MS = 14 * 24 * 60 * 60_000L
 private const val UPDATE_EVERY_MS = 24 * 60 * 60_000L
 
 class LyricsResult(val lyrics: Lyrics?)

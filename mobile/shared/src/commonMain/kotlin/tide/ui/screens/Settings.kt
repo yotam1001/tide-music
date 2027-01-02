@@ -239,6 +239,10 @@ fun SoundSettingsScreen() {
         if (account != null) Group("Recommendations") {
             SwitchRow("Listening history", "Adds what you play here to your YouTube Music history, so its recommendations learn from it", s.reportHistory) { on -> store.update { it.copy(reportHistory = on) } }
         }
+        if (ui.graph.listening != null) Group("Your tide") {
+            SwitchRow("Count what I play", "Adds up your songs and hours, only on this phone, and starts from your YouTube Music history. Never sent anywhere.", s.keepListening) { on -> store.update { it.copy(keepListening = on) } }
+            LinkRow("Delete your listening", "Your tide starts again from nothing") { ui.sheet = Sheet.ForgetListening }
+        }
         if (s.blockedArtists.isNotEmpty()) Group("Not recommended") {
             s.blockedArtists.forEach { artist ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

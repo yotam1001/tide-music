@@ -73,6 +73,7 @@ import tide.AppGraph
 import tide.ui.jam.JamBar
 import tide.ui.parts.*
 import tide.ui.card.LyricCardMaker
+import tide.ui.card.TidePosterMaker
 import tide.ui.player.LyricsPanel
 import tide.ui.player.MiniHeight
 import tide.ui.player.PlayerSheet
@@ -124,7 +125,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
 
     // What opens over a page takes the keyboard's place. A sheet with a field of its own asks for it again, after this.
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(ui.sheet != null, ui.lyricDraft != null, ui.playerOpen) { if (ui.sheet != null || ui.lyricDraft != null || ui.playerOpen) focus.clearFocus() }
+    LaunchedEffect(ui.sheet != null, ui.lyricDraft != null, ui.poster != null, ui.playerOpen) { if (ui.sheet != null || ui.lyricDraft != null || ui.poster != null || ui.playerOpen) focus.clearFocus() }
 
     // Made once here rather than inside the first frame that needs it, but only when Compose can draw.
     LaunchedEffect(Unit) { withContext(artWork) { Grain } }
@@ -145,7 +146,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         val jam = jamShown(ui)
         val edges = Edges(insets.calculateTopPadding(), below + mini + if (jam) JamBarHeight else 0.dp, if (rail) 24.dp else 16.dp)
         // A screen reader should only meet what is in front.
-        val making = ui.lyricDraft != null
+        val making = ui.lyricDraft != null || ui.poster != null
         val covered = ui.sheet != null || making
         // Nothing of the page shows under an open player, so it is not drawn.
         Row(Modifier.fillMaxSize().drawWithContent { if (expansion.value < 1f) drawContent() }.hushed(covered || ui.playerOpen)) {
@@ -167,6 +168,7 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         ChoosingBar(ui, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f }.padding(bottom = foot))
         if (!rail) if (floats) FloatingBar(ui, foot, away) else BottomBar(ui, under, away)
         LyricCardMaker(ui, Modifier.hushed(ui.sheet != null))
+        TidePosterMaker(ui, Modifier.hushed(ui.sheet != null))
         StarCard(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
         Toast(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = edges.bottom + 10.dp))
         SheetHost(ui.sheet, ::sheetTitle, { ui.sheet = null }) { SheetContent(it) }
@@ -220,6 +222,7 @@ private fun Pages(ui: TideUi) {
                 is Route.Playlist -> PlaylistScreen(route)
                 is Route.Artist -> ArtistScreen(route)
                 is Route.Mood -> MoodScreen(route)
+                Route.YourTide -> YourTideScreen()
                 Route.Settings -> SettingsScreen()
                 Route.LookSettings -> LookSettingsScreen()
                 Route.SoundSettings -> SoundSettingsScreen()
@@ -428,7 +431,7 @@ private fun ChoosingBar(ui: TideUi, modifier: Modifier) {
 private fun StarCard(ui: TideUi, modifier: Modifier) {
     val motion = Tide.motion
     val c = Tide.colors
-    val shown = ui.askingStar && ui.chosen == null && !ui.playerOpen && ui.sheet == null && ui.lyricDraft == null && ui.message == null
+    val shown = ui.askingStar && ui.chosen == null && !ui.playerOpen && ui.sheet == null && ui.lyricDraft == null && ui.poster == null && ui.message == null
     AnimatedVisibility(shown, modifier, if (motion) fadeIn(tween(220)) + slideInVertically(tween(300)) { it / 3 } else EnterTransition.None, if (motion) fadeOut(tween(160)) else ExitTransition.None) {
         val shape = RoundedCornerShape(18.dp)
         Column(Modifier.padding(horizontal = 12.dp).widthIn(max = 460.dp).shadow(18.dp, shape).clip(shape).background(c.raised).border(1.dp, c.text.copy(alpha = .09f), shape).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 14.dp)) {
