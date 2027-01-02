@@ -169,6 +169,8 @@ private fun Lines(track: Track, lyrics: Lyrics, side: Dp, page: Boolean, pull: P
     var atRest by remember { mutableStateOf(true) }
     // While the words follow the song, or are at their top, a swipe down takes the page away. Whoever has begun to read scrolls freely.
     var hand by remember { mutableStateOf(Hand.Away) }
+    // The next song can begin under the finger; its words take the place of these, and nobody would let go of the page.
+    DisposableEffect(pull) { onDispose { if (hand == Hand.Pulls) pull?.end(0f) } }
     val handing = if (pull == null) Modifier else Modifier.pointerInput(pull) {
         awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); atRest = !reading; hand = Hand.Down }
     }.nestedScroll(remember(pull, list) {

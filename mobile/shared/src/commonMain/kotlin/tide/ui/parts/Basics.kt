@@ -226,7 +226,7 @@ fun Field(
 ) {
     val c = Tide.colors
     BasicTextField(
-        value = value, onValueChange = onChange, modifier = modifier.semantics { contentDescription = hint }, singleLine = true, textStyle = Tide.type.row.copy(color = c.text), cursorBrush = SolidColor(c.accentInk),
+        value = value, onValueChange = onChange, modifier = modifier.holdsCursor().semantics { contentDescription = hint }, singleLine = true, textStyle = Tide.type.row.copy(color = c.text), cursorBrush = SolidColor(c.accentInk),
         visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(imeAction = ime, capitalization = capitals, keyboardType = keyboard, autoCorrectEnabled = if (keyboard == KeyboardType.Text) null else false), keyboardActions = KeyboardActions { onDone() },
         decorationBox = { inner ->

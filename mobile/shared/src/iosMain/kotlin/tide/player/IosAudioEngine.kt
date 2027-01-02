@@ -177,6 +177,7 @@ class IosAudioEngine(
     // Transport
 
     override fun load(track: Track, startAtMs: Long, play: Boolean) = onMain {
+        early?.takeIf { it.first != track.videoId }?.second?.cancel()
         val prepared = next?.takeIf { it.track.videoId == track.videoId }?.source
         endFade()
         clearNext()
@@ -198,11 +199,15 @@ class IosAudioEngine(
         keepTicking()
     }
 
+    /** The song being looked up early. YouTube is asked one thing at a time, so it must not stand in the way of another. */
+    private var early: Pair<String, Job>? = null
+
     override fun soon(track: Track) = onMain {
+        early?.second?.cancel()
         if (localAudio(track.videoId) != null) return@onMain
         val quality = if (network.state.value.cellular) settings.cellularQuality else settings.quality
         // The resolver keeps the address. A failure explains itself when the song is played.
-        scope.launch { try { resolver.resolve(track.videoId, quality, setOf("audio/mp4")) } catch (e: CancellationException) { throw e } catch (_: Exception) { } }
+        early = track.videoId to scope.launch { try { resolver.resolve(track.videoId, quality, setOf("audio/mp4")) } catch (e: CancellationException) { throw e } catch (_: Exception) { } }
     }
 
     override fun play() = onMain {

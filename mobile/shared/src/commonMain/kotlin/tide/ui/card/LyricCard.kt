@@ -1,9 +1,13 @@
 package tide.ui.card
 
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -160,12 +164,18 @@ private fun CoverCard(track: Track, lines: List<String>, shape: CardShape, light
     val story = shape == CardShape.Story
     val ground = lyricsPalette(light.colour).window
     Box(Modifier.fillMaxSize().drawBehind { drawWater(light.below, ground) }) {
-        Sleeve(track, light.cover, CARD_WIDE.dp, 0.dp, if (story) Modifier.softEdges(0.dp, 120.dp) else Modifier)
+        Sleeve(track, light.cover, CARD_WIDE.dp, 0.dp, if (story) Modifier.softEdges(0.dp, 120.dp) else Modifier.sunk())
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().shaded(light.pool?.bright ?: .4f).padding(start = Side, end = Side, bottom = if (story) 92.dp else Side)) {
             VerseText(lines, White, if (story) 250.dp else 220.dp, if (story) 36 else 30)
             Credit(track, light, White, small = false, Modifier.padding(top = if (story) 24.dp else 16.dp))
         }
     }
+}
+
+/** A square has no room under the cover, so its lower half sinks into the colours; small words are lost on a busy cover. */
+private fun Modifier.sunk() = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    drawContent()
+    drawRect(Brush.verticalGradient(.30f to Color.Black, .55f to Color.Black.copy(alpha = .52f), .80f to Color.Transparent), blendMode = BlendMode.DstIn)
 }
 
 /** Darkens what lies under the words, and only that: it begins a little above them, however many there are. */
@@ -211,8 +221,9 @@ private fun Credit(track: Track, light: CardLight, ink: Color, small: Boolean, m
     Spacer(Modifier.width(16.dp))
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Mark, null, Modifier.size(19.dp), ink.copy(alpha = .86f))
-            Words("Tide", Tide.type.card, Modifier.padding(start = 5.dp), ink.copy(alpha = .86f))
+            // The app's own icon in its own colours: who sees the picture should know it again in a store.
+            Image(rememberVectorPainter(Icons.Logo), null, Modifier.size(26.dp))
+            Words("Tide", Tide.type.card, Modifier.padding(start = 8.dp), ink)
         }
     }
 }

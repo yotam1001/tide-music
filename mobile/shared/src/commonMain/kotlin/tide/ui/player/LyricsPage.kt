@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import tide.model.Track
 import tide.ui.parts.*
+import tide.ui.state.LyricDraft
 import tide.ui.state.NowPlaying
 import tide.ui.state.PlayerPanel
 import tide.ui.state.Sheet
@@ -46,6 +47,8 @@ internal fun LyricsPage(track: Track, now: NowPlaying, pull: Pull, modifier: Mod
                     SongTitle(track.title, Tide.type.strong)
                     Words(track.artist, Tide.type.meta, color = palette.muted)
                 }
+                // Holding a line does the same, but nobody would guess that.
+                if (ui.lyrics(track).value?.lyrics?.lines?.any { it.text.isNotBlank() } == true) IconAction(Icons.Share, "Share lyrics") { ui.lyricDraft = LyricDraft(track) }
                 IconAction(Icons.More, "Options for ${track.title}") { ui.sheet = Sheet.Song(track, SongOrigin.Player) }
             }
             LyricsPanel(track, Modifier.weight(1f).widthIn(max = 640.dp), side = 24.dp, page = true, pull = pull)
