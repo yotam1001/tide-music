@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -38,7 +39,6 @@ fun LibraryScreen() {
     val library = ui.library
     val section = library.section
     val account by ui.graph.session.account.collectAsState()
-    val downloads by ui.graph.downloads.items.collectAsState()
     val downloaded = rememberDownloaded()
     val current by ui.currentId.collectAsState()
     val now by ui.now.collectAsState()
@@ -64,7 +64,7 @@ fun LibraryScreen() {
             val tile = (maxWidth - edges.side * 2 - 14.dp * (columns - 1)) / columns
             val padding = PaddingValues(top = 8.dp, bottom = edges.bottom + 24.dp)
             when {
-                section == LibrarySection.Downloads -> LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding, cacheWindow = Ready) { downloads(ui, downloads, current, now.playing) }
+                section == LibrarySection.Downloads -> Downloads(list, padding, current, now.playing)
                 account == null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                     // Counted on the phone, so it is there without an account.
                     item { TideCard() }
@@ -76,7 +76,7 @@ fun LibraryScreen() {
                             LibrarySection.Playlists -> {
                                 val start: @Composable ColumnScope.() -> Unit = { MainButton("New playlist", icon = Icons.Plus) { ui.sheet = Sheet.NewPlaylist() } }
                                 item(key = "pinned") { Column {
-                                    val saved = downloads.count { it.status == DownloadStatus.Done }
+                                    val saved = downloaded.size
                                     Row(Modifier.padding(horizontal = edges.side, vertical = 6.dp), Arrangement.spacedBy(12.dp)) {
                                         Pinned("Liked Songs", "Every song you liked", Icons.Heart, Color(0xFFD65A80), Color(0xFF7A1F42), Modifier.weight(1f)) { ui.tap(LikedSongs) }
                                         Pinned("Downloads", if (saved == 0) "Nothing saved yet" else count(saved, "song"), Icons.Download, Color(0xFF3E8E9B), Color(0xFF123B52), Modifier.weight(1f)) { library.section = LibrarySection.Downloads }
@@ -174,12 +174,23 @@ private fun LazyListScope.history(loader: Loader<List<Pair<String, List<Track>>>
     }
 }
 
-private fun LazyListScope.downloads(ui: TideUi, items: List<Download>, current: String?, playing: Boolean) {
+/** Reads the list of downloads itself: it changes several times a second while a song arrives, and the rest of the library has no part in that. */
+@Composable
+private fun Downloads(list: LazyListState, padding: PaddingValues, current: String?, playing: Boolean) {
+    val ui = LocalUi.current
+    val items by ui.graph.downloads.items.collectAsState()
+    val order = ui.library.downloadOrder
+    val groups = remember(items, order) { arranged(items, order) }
+    // Plays in the order on the page.
+    val done = remember(groups) { groups.flatMap { it.second }.filter { it.status == DownloadStatus.Done }.map { it.track } }
+    // The same list until a song is added to it or goes: every row holds on to it, and would be made again at each step of a download.
+    val ready = remember(done) { done }
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding, cacheWindow = Ready) { downloads(ui, items, groups, ready, current, playing) }
+}
+
+private fun LazyListScope.downloads(ui: TideUi, items: List<Download>, groups: List<Pair<String, List<Download>>>, ready: List<Track>, current: String?, playing: Boolean) {
     if (items.isEmpty()) { item { Notice(Icons.Download, "No downloads yet", "Download songs, albums or playlists from their menus to play them without a connection.") }; return }
     val order = ui.library.downloadOrder
-    val groups = arranged(items, order)
-    // Plays in the order on the page.
-    val ready = groups.flatMap { it.second }.filter { it.status == DownloadStatus.Done }.map { it.track }
     if (ready.isNotEmpty()) item(key = " play") { PlayBar(ready.size, false, ready, "Downloads") }
     if (items.size > 1) item(key = " order") { ChipRow(DownloadOrder.entries.map { it.label }, order.ordinal) { ui.library.downloadOrder = DownloadOrder.entries[it] } }
     groups.forEach { (heading, songs) ->

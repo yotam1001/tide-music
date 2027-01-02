@@ -71,6 +71,24 @@ class EqualizerTest {
         assertTrue(left.all { it.isFinite() && abs(it) <= 1.05f })
     }
 
+    @Test fun aCrossfadeIsOnlyWatchedCloselyNearTheEnd() {
+        fun looks(speed: Float, rest: Long = 1_000): List<Long> = buildList {
+            var at = 0L
+            while (at < 240_000) { add(at); at += (fadeRestMs(240_000 - at, 6_000, 15_000, speed, rest) * speed).toLong() }
+        }
+        val looks = looks(1f)
+        // Every 200 ms from beginning to end, as before, would be 1200.
+        assertTrue(looks.size in 300..340, "${looks.size} looks")
+        assertTrue(looks(1f, 4_000).size in 160..190, "${looks(1f, 4_000).size} looks")
+        for (speed in listOf(.5f, 1f, 2f, 3f)) for (rest in listOf(1_000L, 4_000L)) {
+            // The next song is made ready with at least the time it is meant to have, less one short step.
+            val ready = looks(speed, rest).first { 240_000 - it <= 6_000 + 15_000 * speed }
+            assertTrue(240_000 - ready > 6_000 + 15_000 * speed - 200 * speed - 1, "$speed: $ready")
+        }
+        assertEquals(200, fadeRestMs(null, 6_000, 15_000, 1f))
+        assertEquals(1_000, fadeRestMs(1_000, 0, 15_000, 1f))
+    }
+
     @Test fun crossfadeKeepsPower() {
         for (i in 0..20) crossfadeGains(i / 20f).let { (out, into) -> assertEquals(1f, out * out + into * into, 1e-5f) }
         assertEquals(1f, crossfadeGains(-1f).first)

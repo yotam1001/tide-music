@@ -15,6 +15,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.Log
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -89,6 +90,12 @@ class AndroidAudioEngine internal constructor(
             }
         }
 
+        /** Wi-Fi is only kept wide awake for songs that come over it, not for downloaded ones. */
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            val streams = (0 until player.mediaItemCount).any { player.getMediaItemAt(it).localConfiguration?.uri?.scheme == SongKey.SCHEME }
+            player.setWakeMode(if (streams) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (this === main && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) onJoined(mediaItem?.mediaId)
         }
@@ -141,8 +148,33 @@ class AndroidAudioEngine internal constructor(
             followFade()
             lookAhead()
             if (SystemClock.elapsedRealtime() - publishedAt >= 900) publish()
-            handler.postDelayed(this, if (fading) 25 else if (settings.crossfadeSeconds > 0) 200 else 1_000)
+            handler.postDelayed(this, restMs())
         }
+    }
+
+    /** Since when the song has gone on without anything happening to it. */
+    private var steadyFrom = 0L
+
+    /**
+     * Everyone who shows the position counts on from the last one reported, and the player tells of every change by
+     * itself. So a song that simply plays is looked at rarely, for hours with the screen off. Skipped silence can't
+     * be counted on from anywhere.
+     */
+    private fun restMs(): Long {
+        if (fading) return 25
+        val player = main.player
+        val fetched = next.let { it == null || it.videoId == early }
+        val steady = fetched && !settings.skipSilence && player.playbackState == Player.STATE_READY && SystemClock.elapsedRealtime() - steadyFrom > 10_000
+        val left = if (player.duration == C.TIME_UNSET) null else player.duration - player.currentPosition
+        return fadeRestMs(left, settings.crossfadeSeconds * 1000L, PRELOAD_MS, settings.speed, if (steady) 4_000 else 1_000)
+    }
+
+    /** After a change, which may bring something to do while the ticker rests. */
+    private fun lookSoon() {
+        steadyFrom = SystemClock.elapsedRealtime()
+        if (fading || !sounding()) return
+        handler.removeCallbacks(ticker)
+        handler.postDelayed(ticker, 200)
     }
 
     /** The song whose beginning was last fetched early. */
@@ -185,6 +217,7 @@ class AndroidAudioEngine internal constructor(
         next = track
         unjoin()
         stage()
+        lookSoon()
     }
 
     override fun play() {
@@ -226,6 +259,7 @@ class AndroidAudioEngine internal constructor(
         endFade()
         main.player.seekTo(ms)
         publish()
+        lookSoon()
     }
 
     override fun stop() {
@@ -244,6 +278,7 @@ class AndroidAudioEngine internal constructor(
         this.settings = settings
         main.tune()
         standby?.tune()
+        lookSoon()
         if (!fadeChanged) return
         endFade()
         standbyBroken = false
@@ -263,6 +298,7 @@ class AndroidAudioEngine internal constructor(
 
     private fun drive() {
         val on = sounding()
+        steadyFrom = SystemClock.elapsedRealtime()
         main.player.playWhenReady = on
         standby?.player?.playWhenReady = on && fading
         handler.removeCallbacks(ticker)
@@ -304,6 +340,7 @@ class AndroidAudioEngine internal constructor(
         repaired = false
         standbyBroken = false
         publish()
+        lookSoon()
         _events.tryEmit(EngineEvent.AdvancedToNext(track.videoId))
     }
 

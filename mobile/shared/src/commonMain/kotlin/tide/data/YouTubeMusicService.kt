@@ -7,6 +7,7 @@ import kotlin.time.Clock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -337,6 +338,32 @@ class YouTubeMusicService(
 
     private class Watch(val items: List<QueueItem>, val lyricsId: String?)
 
+    /** A question about one song. Whoever asks the same meanwhile waits for its answer at [lock]. */
+    private class Asked(val who: String) {
+        val lock = Mutex()
+        val at = TimeSource.Monotonic.markNow()
+        var answer: Watch? = null
+    }
+
+    private val asked = LinkedHashMap<String, Asked>()
+    private val askedLock = Mutex()
+
+    /**
+     * What YouTube says about [video] itself. Its rating and its lyrics stand in the same long reply, and the screen,
+     * the notification and the lyrics page all want one of them as a song begins: they share it instead of each
+     * fetching it. Kept for the last few songs, for the account that asked, and never a failure.
+     */
+    private suspend fun about(video: String): Watch {
+        val who = session.authenticated(MUSIC_ORIGIN)?.let(::sessionIdentity).orEmpty()
+        val mine = askedLock.withLock {
+            val known = asked.remove(video)?.takeIf { it.who == who && it.at.elapsedNow() < 10.minutes } ?: Asked(who)
+            asked[video] = known
+            while (asked.size > 4) asked.remove(asked.keys.first())
+            known
+        }
+        return mine.lock.withLock { mine.answer ?: watch(video).also { mine.answer = it } }
+    }
+
     /**
      * YouTube Music's Up next queue. Without [radio] it is the listener's own automix for [video],
      * which is what plays after a song; with it, the song's radio.
@@ -382,7 +409,7 @@ class YouTubeMusicService(
 
     override suspend fun trackOf(videoId: String): Track? {
         val id = videoId(videoId) ?: return null
-        return watch(id).items.firstOrNull { it.track.videoId == id }?.track
+        return about(id).items.firstOrNull { it.track.videoId == id }?.track
     }
 
     override suspend fun radio(videoId: String): List<Track> {
@@ -415,7 +442,7 @@ class YouTubeMusicService(
         val video = videoId(track.videoId) ?: return@coroutineScope null
         saved?.read(video)?.let { return@coroutineScope it }
         var failure: MusicError? = null
-        val watch = try { watch(video) } catch (error: MusicError.SignedOut) { throw error } catch (error: MusicError) { failure = error; null }
+        val watch = try { about(video) } catch (error: MusicError.SignedOut) { throw error } catch (error: MusicError) { failure = error; null }
         // YouTube Music's own details match LRCLIB best; the track's are used when it can't be asked.
         val details = watch?.items?.firstOrNull { it.track.videoId == video }?.track
             ?.let { it.copy(durationSeconds = it.durationSeconds ?: track.durationSeconds) } ?: track
@@ -465,7 +492,7 @@ class YouTubeMusicService(
     override suspend fun rating(videoId: String): Rating {
         val video = videoId(videoId) ?: return Rating.None
         if (session.authenticated(MUSIC_ORIGIN) == null) return Rating.None
-        val item = watch(video).items.firstOrNull { it.track.videoId == video || it.counterpart?.track?.videoId == video }
+        val item = about(video).items.firstOrNull { it.track.videoId == video || it.counterpart?.track?.videoId == video }
         return when (if (item?.track?.videoId == video) item.like else item?.counterpart?.like) {
             "LIKE" -> Rating.Liked
             "DISLIKE" -> Rating.Disliked
@@ -476,7 +503,8 @@ class YouTubeMusicService(
     override suspend fun rate(videoId: String, rating: Rating) {
         val video = videoId(videoId) ?: throw MusicError.Unavailable("This song isn't available")
         val action = when (rating) { Rating.Liked -> "like"; Rating.Disliked -> "dislike"; Rating.None -> "removelike" }
-        write("like/$action", target("videoId", video))
+        // Without an answer the change may still have been made, so what was known goes either way.
+        try { write("like/$action", target("videoId", video)) } finally { withContext(NonCancellable) { askedLock.withLock { asked.remove(video) } } }
     }
 
     override suspend fun setAlbumSaved(audioPlaylistId: String, saved: Boolean) = setPlaylistSaved(audioPlaylistId, saved)
