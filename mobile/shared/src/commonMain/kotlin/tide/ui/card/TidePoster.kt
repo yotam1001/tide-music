@@ -133,8 +133,11 @@ internal fun TidePoster(poster: Poster, shape: CardShape, first: CardLight, seco
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { Named(poster.first, story); Named(poster.second, story) }
                 Row(Modifier.fillMaxWidth().padding(top = if (story) 12.dp else 8.dp), verticalAlignment = Alignment.Bottom) {
                     Number(poster.number, if (story) 46.dp else 34.dp, Modifier.weight(1f))
-                    // A season's own name fills the line.
-                    if (story) if (poster.title.isNotEmpty()) Words(poster.title, Tide.type.strong, Modifier.padding(bottom = 7.dp), White.copy(alpha = .84f)) else Unit else Mark()
+                    when {
+                        !story -> Mark()
+                        // A season's own name fills the line.
+                        poster.title.isNotEmpty() -> Words(poster.title, Tide.type.strong, Modifier.padding(bottom = 7.dp), White.copy(alpha = .84f))
+                    }
                 }
                 Column(Modifier.padding(top = if (story) 10.dp else 6.dp), Arrangement.spacedBy(if (story) 5.dp else 3.dp)) {
                     poster.rows.zip(covers).take(if (story) 5 else 3).forEach { (row, cover) -> RowOf(row, cover, if (story) 26.dp else 22.dp) }

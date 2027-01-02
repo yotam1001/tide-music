@@ -71,7 +71,7 @@ class OlderPlaysTest {
         assertEquals("on Tuesday evening", bestTime(yourTide(week + evening(5_000), Span.Week, now, utc)))
         // A month is one bar of a year, so there it is known.
         val year = yourTide(olderPlays(listOf("December 2026" to songs("a", "b"), "November 2026" to songs("c")), emptyList(), now, utc), Span.Year, now, utc)
-        assertNull(bestTime(year), "months before the record may have been fuller"); assertEquals(600, year.seconds); assertTrue(year.bars.none { it.known == Known.About })
+        assertNull(bestTime(year), "months before the record may have been fuller"); assertEquals(600, year.seconds); assertEquals(listOf(Known.Partly, Known.Yes, Known.About), year.bars.takeLast(3).map { it.known }, "nothing says that January was quiet")
     }
 
     @Test fun twoHundredSongsOverEightDaysClaimNoMoreThanThat() {
