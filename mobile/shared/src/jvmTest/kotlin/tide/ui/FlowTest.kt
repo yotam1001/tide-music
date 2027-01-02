@@ -121,7 +121,8 @@ class FlowTest {
         }
         waitForIdle()
         val seen = onRoot().captureToImage().toPixelMap()
-        assertEquals(Color.Red, seen[100, 2]); assertEquals(Color.Red, seen[100, 98])
+        // The colour thins out on its way down, so only mostly red; without it these would be plain blue.
+        for (y in listOf(2, 50, 98)) assertTrue(seen[100, y].red > .5f, "at $y: ${seen[100, y]}")
     }
 
     @Test fun closingTheStarCardIsForGood() = flow { fake ->
