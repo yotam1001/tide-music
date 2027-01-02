@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import okio.FileSystem
@@ -27,7 +28,7 @@ data class Heard(val at: Long, val track: Track, val seconds: Int, val days: Lon
 
 /** Whether older plays may be fetched: they come once, and after a deletion only when asked for. */
 @Serializable
-enum class Filling { Open, Done, Deleted }
+enum class Filling { Open, Filled, Deleted }
 
 /** A number made from the account, never its name. Someone without an account has a record too. */
 internal fun listenerKey(account: Account?): String = account?.let(::accountNumber) ?: "guest"
@@ -46,12 +47,15 @@ class ListeningStore(
     @Serializable
     private data class Month(val songs: List<Song> = emptyList(), val plays: List<Play> = emptyList(), val older: List<Older> = emptyList())
     @Serializable
-    private data class Song(val id: String, val title: String, val artist: String, val artists: List<ArtistRef> = emptyList(), val cover: String? = null)
+    private data class Song(val id: String, val title: String, val artist: String, val artists: List<ArtistRef> = emptyList(), val cover: String? = null, val album: String = "", val albumId: String? = null)
     @Serializable
     private data class Play(val at: Long, val song: Int, val seconds: Int)
     /** From YouTube Music's history: heard on a day [from]..[to]. */
     @Serializable
     private data class Older(val at: Long, val song: Int, val seconds: Int, val from: Long, val to: Long)
+
+    @Serializable
+    private data class KeptRecap(val id: String, val title: String, val songs: List<Song>)
 
     private val changed = MutableStateFlow(0)
     /** Goes up whenever something was added or removed. */
@@ -77,7 +81,7 @@ class ListeningStore(
         // An earlier filling goes: this one holds the same plays.
         paths(who).forEach { path -> read(path).let { all -> if (all.any { it.days != null }) file(path).write(packed(all.filter { it.days == null })) } }
         add(who, olderPlays(history, own, now, zone))
-        fillFile(who).write(Filling.Done)
+        fillFile(who).write(Filling.Filled)
     }
 
     /** Oldest first. A damaged month is left out. */
@@ -92,9 +96,17 @@ class ListeningStore(
         faceFile(who).write((faceFile(who).read().orEmpty() - artist + (artist to url)).entries.toList().takeLast(FACES).associate { it.toPair() })
     }
 
+    /** The recaps YouTube made for this listener, as far as the page has needed them. */
+    suspend fun recaps(who: String): List<Recap> = withContext(disk) { recapFile(who).read().orEmpty().map { kept -> Recap(kept.id, kept.title, kept.songs.map { it.track() }) } }
+    suspend fun keepRecap(who: String, recap: Recap) = withContext(disk) {
+        val rest = recapFile(who).read().orEmpty().filter { it.id != recap.id }
+        recapFile(who).write((rest + KeptRecap(recap.id, recap.title, recap.tracks.take(100).map { it.song() })).takeLast(RECAPS))
+        changed.update { it + 1 }
+    }
+
     /** Forgets one listener, or everyone. */
     suspend fun clear(who: String? = null) = withContext(disk) {
-        if (who != null) { paths(who).forEach(::delete); delete(directory / "$who$FACE_FILE"); fillFile(who).write(Filling.Deleted) }
+        if (who != null) { paths(who).forEach(::delete); delete(directory / "$who$FACE_FILE"); delete(directory / "$who$RECAP_FILE"); fillFile(who).write(Filling.Deleted) }
         else try { files.deleteRecursively(directory, mustExist = false) } catch (_: okio.IOException) { }
         changed.update { it + 1 }
     }
@@ -104,23 +116,27 @@ class ListeningStore(
         val month = monthOf(localDay(at) { 0 })
         return directory / "$who-${month.floorDiv(12L).toString().padStart(4, '0')}-${(month.mod(12L) + 1).toString().padStart(2, '0')}.json"
     }
-    private fun paths(who: String) = files.listOrNull(directory).orEmpty().filter { it.name.startsWith("$who-") && it.name.endsWith(".json") && !it.name.endsWith(FACE_FILE) && !it.name.endsWith(FILL_FILE) }.sortedBy { it.name }
+    private fun paths(who: String) = files.listOrNull(directory).orEmpty().filter { it.name.startsWith("$who-") && it.name.endsWith(".json") && !it.name.endsWith(FACE_FILE) && !it.name.endsWith(FILL_FILE) && !it.name.endsWith(RECAP_FILE) }.sortedBy { it.name }
     private fun delete(path: Path) { try { files.delete(path, mustExist = false) } catch (_: okio.IOException) { } }
     private fun faceFile(who: String) = JsonFile(files, directory / "$who$FACE_FILE", MapSerializer(String.serializer(), String.serializer()))
+    private fun recapFile(who: String) = JsonFile(files, directory / "$who$RECAP_FILE", ListSerializer(KeptRecap.serializer()))
     private fun fillFile(who: String) = JsonFile(files, directory / "$who$FILL_FILE", Filling.serializer())
     private fun file(path: Path) = JsonFile(files, path, Month.serializer())
 
     private fun read(path: Path): List<Heard> {
         val month = file(path).read() ?: return emptyList()
-        val tracks = month.songs.map { Track(it.id, it.title, it.artist, it.artists, artworkUrl = it.cover) }
+        val tracks = month.songs.map { it.track() }
         return month.plays.mapNotNull { play -> tracks.getOrNull(play.song)?.let { Heard(play.at, it, play.seconds) } } +
             month.older.mapNotNull { play -> tracks.getOrNull(play.song)?.let { Heard(play.at, it, play.seconds, play.from..play.to) } }
     }
 
+    private fun Song.track() = Track(id, title, artist, artists, album, albumId, artworkUrl = cover)
+    private fun Track.song() = Song(videoId, title.take(200), artist.take(200), artists.take(6), artworkUrl, album.take(200), albumId)
+
     private fun packed(plays: List<Heard>): Month {
         // The newest name and cover win.
         val songs = LinkedHashMap<String, Song>()
-        plays.forEach { (_, t) -> songs[t.videoId] = Song(t.videoId, t.title.take(200), t.artist.take(200), t.artists.take(6), t.artworkUrl) }
+        plays.forEach { (_, t) -> songs[t.videoId] = t.song() }
         val places = songs.keys.withIndex().associate { (i, id) -> id to i }
         val (own, older) = plays.partition { it.days == null }
         return Month(
@@ -134,6 +150,8 @@ class ListeningStore(
         const val MONTHS = 13
         const val FACES = 60
         private const val FACE_FILE = "-faces.json"
+        const val RECAPS = 12
+        private const val RECAP_FILE = "-recaps.json"
         private const val FILL_FILE = "-filling.json"
         /** More than a hundred songs a day, every day. */
         const val MONTH_LIMIT = 4_000

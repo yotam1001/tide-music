@@ -3,9 +3,12 @@ package tide.ui.stats
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import tide.data.Bar
+import tide.data.Known
 
 /**
  * Slopes for a smooth line through [levels] that never passes them: a crest or a trough lies exactly on its day, and
@@ -15,29 +18,58 @@ internal fun slopes(levels: List<Float>): List<Float> {
     val rise = levels.zipWithNext { a, b -> b - a }
     return levels.indices.map { i ->
         val a = rise.getOrNull(i - 1); val b = rise.getOrNull(i)
-        // Flat at the ends, so the water runs on level where nothing is known.
+        // Flat at the ends, where nothing says how it went on.
         if (a == null || b == null || a * b <= 0f) 0f else 2 * a * b / (a + b)
     }
 }
 
-/** The surface over evenly spaced days: [x] is where a day stands, [y] how high its [levels] value is on the page. */
-internal fun surface(levels: List<Float>, slopes: List<Float>, x: (Float) -> Float, y: (Float) -> Float, from: Float, to: Float): Path = Path().apply {
-    moveTo(from, y(levels.first()))
-    lineTo(x(0f), y(levels.first()))
-    for (i in 1..levels.lastIndex) cubicTo(
-        x(i - 2 / 3f), y(levels[i - 1] + slopes[i - 1] / 3), x(i - 1 / 3f), y(levels[i] - slopes[i] / 3), x(i.toFloat()), y(levels[i]),
-    )
-    lineTo(to, y(levels.last()))
+/** The height of the line through [levels] at [at], which counts in days and may lie between two. */
+internal fun heightAt(levels: List<Float>, slopes: List<Float>, at: Float): Float {
+    val i = at.toInt().coerceIn(0, (levels.size - 2).coerceAtLeast(0))
+    if (levels.size < 2) return levels.firstOrNull() ?: 0f
+    val t = (at - i).coerceIn(0f, 1f); val u = 1 - t
+    val a = levels[i]; val b = levels[i + 1]
+    return u * u * u * a + 3 * u * u * t * (a + slopes[i] / 3) + 3 * u * t * t * (b - slopes[i + 1] / 3) + t * t * t * b
 }
 
-/** Water with contour lines under its surface, each calmer than the one above, as on Tide's covers. */
-internal fun DrawScope.water(levels: List<Float>, x: (Float) -> Float, top: Float, room: Float, spread: Float, ink: Color, fill: Color, lines: Int, line: Float, hair: Float, from: Float = 0f, to: Float = size.width) {
+private const val POINTS = 180
+
+/**
+ * The listening of a span as a line of [POINTS] heights, whatever number of days it has, so that one span's water can
+ * turn into another's. It begins at [from], a part of the width: before that nothing is known, and nothing is drawn.
+ */
+internal class Swell(val heights: FloatArray, val from: Float) {
+    fun at(part: Float) = heights[(part * POINTS).toInt().coerceIn(0, POINTS)]
+
+    /** [part] of the way from this to [to]. */
+    fun towards(to: Swell, part: Float) = if (part >= 1f) to else Swell(FloatArray(POINTS + 1) { heights[it] + (to.heights[it] - heights[it]) * part }, from + (to.from - from) * part)
+
+    fun path(x: (Float) -> Float, y: (Float) -> Float, end: Float = 1f): Path = Path().apply {
+        val first = (from * POINTS).toInt()
+        moveTo(x(from), y(heights[first]))
+        for (i in first + 1..(POINTS * end).toInt()) lineTo(x(i / POINTS.toFloat()), y(heights[i]))
+    }
+
+    companion object {
+        val Flat = Swell(FloatArray(POINTS + 1), 0f)
+    }
+}
+
+internal fun swellOf(bars: List<Bar>): Swell {
+    val first = bars.indexOfFirst { it.known != Known.No }.coerceAtLeast(0)
+    val highest = bars.maxOf { it.seconds }.coerceAtLeast(1).toFloat()
+    // What isn't known takes the first known height, so the line starts level instead of climbing out of nothing.
+    val levels = bars.mapIndexed { i, bar -> (if (i < first) bars[first] else bar).seconds / highest }
     val slopes = slopes(levels)
-    fun at(t: Float) = surface(levels, slopes, x, { top + room * (1 - it * (1 - t)) + spread * t }, from, to)
-    val under = at(0f).apply { lineTo(to, top + room + spread); lineTo(from, top + room + spread); close() }
-    drawPath(under, Brush.verticalGradient(listOf(fill, fill.copy(alpha = 0f)), startY = top, endY = top + room + spread))
+    return Swell(FloatArray(POINTS + 1) { heightAt(levels, slopes, it / POINTS.toFloat() * (bars.size - 1)) }, first / (bars.size - 1).coerceAtLeast(1).toFloat())
+}
+
+/** Water with contour lines under its surface, each calmer than the one above, as on Tide's covers. All of them come down to [floor], which is nothing at all. */
+internal fun DrawScope.water(swell: Swell, x: (Float) -> Float, top: Float, floor: Float, ink: Color, fill: Color, lines: Int, line: Float, hair: Float) {
+    val room = floor - top
+    drawPath(swell.path(x, { floor - room * it }).apply { lineTo(x(1f), floor); lineTo(x(swell.from), floor); close() }, Brush.verticalGradient(listOf(fill, fill.copy(alpha = 0f)), startY = top, endY = floor))
     for (i in lines - 1 downTo 0) {
-        val t = i / (lines - 1f)
-        drawPath(at(t), ink.copy(alpha = ink.alpha * if (i == 0) 1f else .62f * (1f - t * .88f)), style = Stroke(if (i == 0) line else hair, join = StrokeJoin.Round))
+        val t = i / lines.toFloat()
+        drawPath(swell.path(x, { floor - room * it * (1 - t) }), ink.copy(alpha = ink.alpha * if (i == 0) 1f else .62f * (1f - t * .88f)), style = Stroke(if (i == 0) line else hair, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }

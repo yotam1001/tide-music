@@ -1,6 +1,7 @@
 package tide.data
 
 import tide.model.Track
+import kotlin.math.ceil
 
 private val MONTH_NAMES = listOf("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
 private val DAY_NAMES = listOf("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -59,10 +60,18 @@ internal fun olderPlays(history: List<Pair<String, List<Track>>>, own: List<Hear
     val mine = own.groupingBy { it.track.videoId to localDay(it.at, zone) }.eachCount().toMutableMap()
     var end = today
     var serial = 0
-    return history.flatMap { (title, tracks) ->
-        val named = historyDays(title, today) ?: return@flatMap emptyList()
+    var songs = 0
+    val read = history.mapNotNull { (title, tracks) -> historyDays(title, today)?.takeIf { tracks.isNotEmpty() }?.let { it to tracks } }
+    return read.flatMapIndexed { nth, (named, tracks) ->
         // A month or a week only has the days that the headings above it have left over.
-        val days = minOf(named.first, end)..minOf(named.last, end).coerceAtLeast(minOf(named.first, end))
+        val whole = minOf(named.first, end)..minOf(named.last, end).coerceAtLeast(minOf(named.first, end))
+        // The list just stops somewhere, most often inside its last week or month. What came before isn't known, so that
+        // group only reaches back as far as its songs would, going by the days after it.
+        val days = if (nth < read.lastIndex || nth == 0) whole else {
+            val perDay = (songs / (today - whole.last).coerceAtLeast(1).toDouble()).coerceAtLeast(1.0)
+            maxOf(whole.first, whole.last - ceil(tracks.size / perDay).toLong() + 1)..whole.last
+        }
+        songs += tracks.size
         end = minOf(end, if (named.first == named.last) days.first else days.first - 1)
         val left = tracks.filter { track ->
             // A day to either side as well: YouTube's day may end at another hour than the listener's.
