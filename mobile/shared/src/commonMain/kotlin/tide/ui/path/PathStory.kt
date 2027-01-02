@@ -2,6 +2,7 @@ package tide.ui.path
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
@@ -12,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -24,23 +26,26 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -54,7 +59,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,11 +93,17 @@ import kotlin.math.roundToInt
 @Stable
 internal class PathStage(val from: Track, val to: Track? = null, val before: PathStage? = null, private val unfolded: Boolean = false) {
     var open by mutableStateOf(unfolded)
+    /** How far it is pulled down, and whether it has come in all the way. */
+    val away = Slid(0f)
+    var there by mutableStateOf(false)
+    /** Nothing under it can be seen, so nothing under it has to be drawn. Read this while drawing. */
+    val covers get() = there && away.value == 0f
     /** What back leads to: first the songs fold up again, if they were unfolded here. */
     fun back(): PathStage? = if (open && !unfolded) { open = false; this } else before
 }
 
 /** Lies over everything while there is a [TideUi.path]. */
+@OptIn(androidx.compose.animation.ExperimentalAnimationApi::class)
 @Composable
 internal fun PathStory(ui: TideUi, modifier: Modifier = Modifier) {
     var last by remember { mutableStateOf<PathStage?>(null) }
@@ -105,6 +118,8 @@ internal fun PathStory(ui: TideUi, modifier: Modifier = Modifier) {
         DarkSystemBars(true)
         CompositionLocalProvider(LocalPalette provides colours, LocalContentColor provides Color.White) {
             // The first cover stands in the same place in both, so only what is under it changes.
+            val come = transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible
+            last?.let { stage -> LaunchedEffect(stage, come) { if (come && motion) delay(260); stage.there = come }; DisposableEffect(stage) { onDispose { stage.there = false } } }
             AnimatedContent(last, Modifier.semantics { paneTitle = "Path" }, { if (motion) fadeIn(tween(240)) togetherWith fadeOut(tween(240)) else EnterTransition.None togetherWith ExitTransition.None }, contentKey = { it?.from?.videoId to it?.to?.videoId }) { stage ->
                 if (stage?.to != null) key(stage) { Journey(ui, stage, ui.path(stage.from, stage.to)) } else if (stage != null) WhereTo(ui, stage)
             }
@@ -210,11 +225,16 @@ private fun Journey(ui: TideUi, stage: PathStage, model: PathModel) = BoxWithCon
         Folds(highDp.toPx(), stripe, least, 64.dp.toPx(), head * squeeze, foot * squeeze, settled)
     }
 
-    val fold = remember(stage) { Slid(if (stage.open) 1f else 0f) }
+    // Asked once and not watched: what opens and closes it must not make the whole screen anew just as it begins to move.
+    val begun = remember(stage) { Snapshot.withoutReadObservation { stage.open } }
+    val fold = remember(stage) { Slid(if (begun) 1f else 0f) }
     val scrolled = remember(stage) { mutableFloatStateOf(0f) }
-    val away = remember(stage) { Slid(0f) }
+    val away = stage.away
     // Where the fold is on its way to.
-    var aim by remember(stage) { mutableStateOf(stage.open) }
+    var aim by remember(stage) { mutableStateOf(begun) }
+    // What can be pressed changes when the movement has come to an end, and not in its first frame.
+    var opened by remember(stage) { mutableStateOf(begun) }
+    LaunchedEffect(stage) { snapshotFlow { if (fold.value >= 1f) true else if (fold.value <= 0f) false else null }.collect { if (it != null) opened = it } }
     fun settle(open: Boolean, speed: Float = 0f) {
         if (open != stage.open) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         stage.open = open; aim = open
@@ -222,7 +242,7 @@ private fun Journey(ui: TideUi, stage: PathStage, model: PathModel) = BoxWithCon
         scope.launch { if (motion) fold.to(end, Settle, speed) else fold.put(end); if (fold.value == 0f) scrolled.floatValue = 0f }
     }
     // Back, or the player, opened or closed it.
-    LaunchedEffect(stage.open) { if (aim != stage.open) settle(stage.open) }
+    LaunchedEffect(stage) { snapshotFlow { stage.open }.collect { if (aim != it) settle(it) } }
     val there = { var sum = 0f; for (band in bands) sum += band.there.value; sum }
     val upper = { folds.top(fold.value, there(), slack.value) }
     val lower = { folds.bottom(fold.value, there(), slack.value) }
@@ -258,55 +278,60 @@ private fun Journey(ui: TideUi, stage: PathStage, model: PathModel) = BoxWithCon
                 },
             ),
     ) {
-        val scrolls = folds.spare > 0f && stage.open
-        // The songs. Each is as high as it will be when unfolded; only what is drawn of it changes, so nothing is measured again on the way.
-        Box(Modifier.fillMaxSize().then(if (scrolls) Modifier.scrollable(rememberScrollableState { by -> val before = scrolled.floatValue; scrolled.floatValue = (before - by).coerceIn(0f, folds.spare); before - scrolled.floatValue }, Orientation.Vertical) else Modifier)) {
-            val now by ui.now.collectAsState()
-            val journey = rememberTravel(ui)
-            bands.toList().forEachIndexed { i, band ->
-                val number = if (stops == null) i + 1 else stops.indexOfFirst { it.track.videoId == band.track.videoId } + 1
-                key(band.track.videoId) {
-                    Stripe(band, folds, { fold.value }, {
-                        // Asked while drawing, when there may already be fewer than when this was made: counted up to itself, and never by number.
-                        var before = 0f; for (one in bands) { if (one.track.videoId == band.track.videoId) break; before += one.there.value }
-                        folds.edge(fold.value, before, there(), slack.value, band.late, scrolled.floatValue)
-                    }, side, rtl, lit = journey != null && now.track?.videoId == band.track.videoId, playing = now.playing,
-                        if (stage.open && !band.leaving) Modifier.tap({ travel(ui, model, number - 1) }, { ui.sheet = Sheet.Song(band.track) }, "Play from here")
-                            .semantics(mergeDescendants = true) { contentDescription = "Song $number of ${model.songs.size}, ${band.track.cleanTitle}, ${band.track.artist}" } else Modifier.clearAndSetSemantics { })
-                }
-            }
-        }
-
+        // Everything below is drawn once and then only moved: while it unfolds, no picture, text or gradient is made again.
         // Dark under the two names only as far as each cover needs it.
         val needA = rememberNeed(from.artworkUrl, 12..21); val needB = rememberNeed(to.artworkUrl, 0..8)
-        // The two songs it is about. Their covers are opaque, so the bands can pass under them.
-        val tallTop = highDp * .62f; val tallBottom = highDp * .68f
-        Box(Modifier.fillMaxWidth().height(tallTop).drawWithContent { val edge = upper(); if (edge > 0f) clipRect(bottom = edge.coerceAtMost(size.height)) { this@drawWithContent.drawContent(); shade(edge, tallA + line, fold.value, needA) } }) {
-            // As the cover gives way it moves at half the speed of its edge, like something lying behind it.
-            Box(Modifier.fillMaxWidth().height(highDp * .50f).graphicsLayer { translationY = ((upper() - size.height) * .42f).coerceAtMost(0f) }) { ArtFill(from.artworkUrl, from.album.ifEmpty { from.title }, Cover.Song, maxOf(wide, highDp * .5f), ratio = 1f) }
+        val tallTop = highDp * .50f; val tallBottom = highDp * .68f
+        // The first cover ends at its edge, or the dimmed bands would let it through. As it gives way it moves at half the speed of that edge.
+        Box(Modifier.fillMaxWidth().height(tallTop).graphicsLayer { translationY = upper() - size.height; clip = true }) {
+            Box(Modifier.fillMaxSize().graphicsLayer { translationY = ((size.height - upper()) * .58f).coerceAtLeast(0f) }) { ArtFill(from.artworkUrl, from.album.ifEmpty { from.title }, Cover.Song, maxOf(wide, tallTop), ratio = 1f) }
+            Shade(with(density) { ((tallA + line) * 1.35f).toDp() } + 80.dp, Modifier.align(Alignment.BottomCenter)) { Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = needA * .8f), Color.Black.copy(alpha = needA))) }
         }
-        Column(Modifier.padding(horizontal = side).widthIn(max = inner).heightIn(min = 0.dp).graphicsLayer { translationY = upper() - size.height - 20.dp.toPx() }.semantics(mergeDescendants = true) { heading(); contentDescription = "From ${from.cleanTitle}, ${from.artist}" }) {
-            LargeName(from.cleanTitle, nameA, Modifier.clearAndSetSemantics { }.graphicsLayer { val s = between(1f, scaleA, fold.value); scaleX = s; scaleY = s; transformOrigin = TransformOrigin(if (rtl) 1f else 0f, 1f) })
+        Shade(84.dp, Modifier) { Brush.verticalGradient(listOf(Color.Black.copy(alpha = .34f), Color.Transparent)) }
+        Bands(bands, folds, { fold.value }, upper, { slack.value }, there, { scrolled.floatValue }, side, inner, rtl)
+        // And the last one in front, its upper edge cutting off the bands.
+        val rest = remember(folds, density) { folds.high * .468f + settled * stripe / 2 }
+        Box(Modifier.fillMaxWidth().height(tallBottom).graphicsLayer { translationY = lower(); clip = true }) {
+            Box(Modifier.fillMaxWidth().height(highDp * .56f).graphicsLayer { translationY = ((rest - lower()) * .42f).coerceAtMost(0f) }) { ArtFill(to.artworkUrl, to.album.ifEmpty { to.title }, Cover.Song, maxOf(wide, highDp * .56f), ratio = 1f) }
+            Shade(with(density) { ((tallB + line) * 1.5f).toDp() } + 60.dp, Modifier) { Brush.verticalGradient(0f to Color.Black.copy(alpha = needB), .55f to Color.Black.copy(alpha = needB * .8f), 1f to Color.Transparent) }
+        }
+        Shade(minOf(130.dp, with(density) { (folds.high - folds.openBottom).toDp() }), Modifier.align(Alignment.BottomCenter)) { Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .46f))) }
+
+        // A name that changes its size is a picture of itself meanwhile: written at every size, each letter would be made again in every frame.
+        fun GraphicsLayerScope.named(scale: Float, origin: Float) { val s = between(1f, scale, fold.value); scaleX = s; scaleY = s; val edge = Margin.toPx(); transformOrigin = TransformOrigin((if (rtl) size.width - edge else edge) / size.width, (if (origin > 0f) size.height - edge else edge) / size.height); compositingStrategy = if (fold.value > 0f && fold.value < 1f) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
+        Column(Modifier.padding(horizontal = side).widthIn(max = inner).graphicsLayer { translationY = upper() - size.height - 20.dp.toPx() }.semantics(mergeDescendants = true) { heading(); contentDescription = "From ${from.cleanTitle}, ${from.artist}" }) {
+            LargeName(from.cleanTitle, nameA, Modifier.clearAndSetSemantics { }.margined { named(scaleA, 1f) })
             Words(from.artist, Tide.type.body, Modifier.padding(top = 3.dp).clearAndSetSemantics { }, Color.White.copy(alpha = .88f))
         }
-        val rest = remember(folds, density) { folds.high * .468f + settled * stripe / 2 }
-        Box(Modifier.fillMaxWidth().height(tallBottom).graphicsLayer { translationY = lower() }.drawWithContent { clipRect { this@drawWithContent.drawContent(); val dark = tallB + line + 40.dp.toPx(); drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = needB), .55f to Color.Black.copy(alpha = needB * .8f), 1f to Color.Transparent, endY = dark * 1.5f), size = Size(size.width, dark * 1.5f)); val end = folds.high - lower(); drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .46f)), end - 130.dp.toPx(), end)) } }) {
-            Box(Modifier.fillMaxWidth().height(highDp * .56f).graphicsLayer { translationY = ((rest - lower()) * .42f).coerceAtMost(0f) }) { ArtFill(to.artworkUrl, to.album.ifEmpty { to.title }, Cover.Song, maxOf(wide, highDp * .56f), ratio = 1f) }
-        }
         Column(Modifier.padding(horizontal = side).widthIn(max = inner).graphicsLayer { translationY = lower() + 18.dp.toPx() }.semantics(mergeDescendants = true) { heading(); contentDescription = "To ${to.cleanTitle}, ${to.artist}" }) {
-            LargeName(to.cleanTitle, nameB, Modifier.clearAndSetSemantics { }.graphicsLayer { val s = between(1f, scaleB, fold.value); scaleX = s; scaleY = s; transformOrigin = TransformOrigin(if (rtl) 1f else 0f, 0f) })
+            LargeName(to.cleanTitle, nameB, Modifier.clearAndSetSemantics { }.margined { named(scaleB, 0f) })
             Words(to.artist, Tide.type.body, Modifier.padding(top = 3.dp).graphicsLayer { translationY = -tallB * (1f - between(1f, scaleB, fold.value)) }.clearAndSetSemantics { }, Color.White.copy(alpha = .88f))
         }
 
-        // Unfolded, what is left of either cover folds the songs up again.
-        if (stage.open && able) for (above in listOf(true, false)) Box(
-            Modifier.align(if (above) Alignment.TopCenter else Alignment.BottomCenter).fillMaxWidth().height(with(density) { (if (above) folds.openTop else folds.high - folds.openBottom).toDp() })
-                .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Fold the songs") { settle(false) }.then(if (above) Modifier.semantics { contentDescription = "Fold the songs" } else Modifier.clearAndSetSemantics { }),
-        )
-        // Folded, all the stripes are one button.
-        if (able && !stage.open) Box(
+        // What can be pressed has nothing to draw. Folded, all the stripes are one button.
+        if (able && !opened) Box(
             Modifier.fillMaxWidth().height(with(density) { (settled * stripe).toDp() } + 20.dp).graphicsLayer { translationY = upper() - 10.dp.toPx() }
                 .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { settle(true) }.semantics { contentDescription = "Show the ${count(settled, "song")} between" },
+        )
+        val now by ui.now.collectAsState()
+        val lit = if (rememberTravel(ui) != null) now.track?.videoId else null
+        val roll = rememberScrollableState { by -> val before = scrolled.floatValue; scrolled.floatValue = (before - by).coerceIn(0f, folds.spare); before - scrolled.floatValue }
+        if (opened && able) Box(Modifier.fillMaxSize().then(if (folds.spare > 0f) Modifier.scrollable(roll, Orientation.Vertical) else Modifier)) {
+            bands.toList().forEach { band -> if (!band.leaving) key(band.track.videoId) {
+                val number = model.songs.indexOfFirst { it.videoId == band.track.videoId } + 1
+                val on = band.track.videoId == lit
+                Box(
+                    Modifier.fillMaxWidth().height(with(density) { folds.band.toDp() }).graphicsLayer { translationY = bands.edgeOf(band, folds, fold.value, there(), slack.value, scrolled.floatValue) }
+                        .tap({ travel(ui, model, number - 1) }, { ui.sheet = Sheet.Song(band.track) }, "Play from here")
+                        .semantics(mergeDescendants = true) { contentDescription = "Song $number of ${model.songs.size}, ${band.track.cleanTitle}, ${band.track.artist}"; if (on) stateDescription = if (now.playing) "Playing" else "Paused" },
+                    Alignment.CenterEnd,
+                ) { if (on) LevelBars(now.playing, 22.dp, Color.White, Modifier.padding(end = side).graphicsLayer { alpha = ((fold.value - .6f) / .4f).coerceIn(0f, 1f); compositingStrategy = CompositingStrategy.ModulateAlpha }) }
+            } }
+        }
+        // Unfolded, what is left of either cover folds the songs up again.
+        if (opened && able) for (above in listOf(true, false)) Box(
+            Modifier.align(if (above) Alignment.TopCenter else Alignment.BottomCenter).fillMaxWidth().height(with(density) { (if (above) folds.openTop else folds.high - folds.openBottom).toDp() })
+                .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Fold the songs") { settle(false) }.then(if (above) Modifier.semantics { contentDescription = "Fold the songs" } else Modifier.clearAndSetSemantics { }),
         )
         if (apart) Box(Modifier.fillMaxWidth().height(with(density) { message.toDp() }).graphicsLayer { translationY = upper(); alpha = ((lower() - upper()) / size.height * 3f - 2f).coerceIn(0f, 1f) }.semantics { liveRegion = LiveRegionMode.Polite }, Alignment.Center) {
             val error = model.error
@@ -334,7 +359,7 @@ private fun Journey(ui: TideUi, stage: PathStage, model: PathModel) = BoxWithCon
                 val minutes = length(stops.sumOf { it.track.durationSeconds ?: 210 })
                 // These words are English, and keep their order in every language.
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { Row(Modifier.weight(1f).padding(horizontal = 18.dp).semantics(mergeDescendants = true) { }, if (rtl) Arrangement.End else Arrangement.Start) {
-                    Words("${count(stops.size, "song")},", Tide.type.strong, Modifier.onSizeChanged { before.floatValue = it.width.toFloat() + 4.dp.toPx(density.density) }.graphicsLayer { alpha = (1f - fold.value * 5f).coerceIn(0f, 1f) }, Color.White)
+                    Words("${count(stops.size, "song")},", Tide.type.strong, Modifier.onSizeChanged { before.floatValue = it.width.toFloat() + 4.dp.toPx(density.density) }.graphicsLayer { alpha = (1f - fold.value * 5f).coerceIn(0f, 1f); compositingStrategy = CompositingStrategy.ModulateAlpha }, Color.White)
                     Words(minutes, Tide.type.strong, Modifier.padding(start = 4.dp).graphicsLayer { translationX = if (rtl) 0f else -before.floatValue * ((fold.value - .2f) / .8f).coerceIn(0f, 1f) }, Color.White)
                 } }
                 IconAction(Icons.More, "More for this path", tint = Color.White) { ui.sheet = Sheet.OfPath(from, to) }
@@ -351,12 +376,18 @@ private fun Dp.toPx(density: Float) = value * density
 /** Where the ones from the beginning end and the ones from the other side begin. */
 private fun middle(count: Int) = (count + 1) / 2
 
-/** Darkness under the name on the first cover, whatever the cover is, and a little under the clock. */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.shade(edge: Float, words: Float, part: Float, need: Float) {
-    val tall = (words + 60.dp.toPx()) * between(1.35f, 1.1f, part)
-    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = need * .8f), Color.Black.copy(alpha = need)), edge - tall, edge))
-    drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .34f), Color.Transparent), endY = 84.dp.toPx()))
-}
+private val Margin = 12.dp
+
+/** A layer with a margin that takes no room: as a picture, a name would lose the tails of its letters, which reach out of their line. */
+private fun Modifier.margined(layer: GraphicsLayerScope.() -> Unit) = layout { text, limits ->
+    val edge = Margin.roundToPx()
+    val placed = text.measure(limits.copy(minWidth = 0, minHeight = 0, maxWidth = if (limits.hasBoundedWidth) limits.maxWidth + 2 * edge else limits.maxWidth))
+    layout(placed.width - 2 * edge, placed.height - 2 * edge) { placed.place(-edge, -edge) }
+}.graphicsLayer(layer).padding(Margin)
+
+/** Darkness that is made once and then only moved. */
+@Composable
+private fun Shade(tall: Dp, modifier: Modifier, brush: () -> Brush) = Spacer(modifier.fillMaxWidth().height(tall).drawWithCache { val made = brush(); onDrawBehind { drawRect(made) } })
 
 /** How dark a cover has to be made where a name lies on it, over these [rows] of its far out of focus copy. Never nothing: what is out of focus hides its light lines. */
 @Composable
@@ -367,38 +398,66 @@ internal fun rememberNeed(url: String?, rows: IntRange): Float {
 
 private fun ImageBitmap.rows(rows: IntRange): List<Color> { val map = toPixelMap(); return rows.filter { it < height }.flatMap { y -> (0 until width).map { map[it, y] } } }
 
-private val Richer = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.28f) })
+/** The upper edge of [band]. Asked while drawing, when there may already be fewer than a moment ago: so it is looked for, and never counted on. */
+private fun List<Band>.edgeOf(band: Band, folds: Folds, part: Float, there: Float, slack: Float, scrolled: Float): Float {
+    var before = 0f
+    for (one in this) { if (one.track.videoId == band.track.videoId) break; before += one.there.value }
+    return folds.edge(part, before, there, slack, band.late, scrolled)
+}
 
-/** One song: its own cover far out of focus, with its name coming out of the middle as it opens. */
+/** What a band is filled with, ready to be stretched: a few hundred pixels, richer than the cover. And how much white letters need it dimmed. */
+private class Filling(val picture: ImageBitmap, val dim: Float)
+
+private fun filling(soft: ImageBitmap): Filling {
+    val map = soft.toPixelMap()
+    val all = List(SLICE * soft.width) { i -> map[i % soft.width, SLICE_FROM + i / soft.width].let { c ->
+        val grey = .213f * c.red + .715f * c.green + .072f * c.blue
+        fun rich(v: Float) = (grey + (v - grey) * 1.28f).coerceIn(0f, 1f)
+        Color(rich(c.red), rich(c.green), rich(c.blue))
+    } }
+    val picture = ImageBitmap(soft.width, SLICE); val canvas = Canvas(picture); val paint = Paint()
+    all.forEachIndexed { i, colour -> paint.color = colour; val x = (i % soft.width).toFloat(); val y = (i / soft.width).toFloat(); canvas.drawRect(x, y, x + 1, y + 1, paint) }
+    return Filling(picture, dimFor(all))
+}
+
+/** A song's picture and its name, made once when it comes in. */
+private class Painted(val band: Band, val filling: Filling?, val plain: Brush, val name: TextLayoutResult)
+
+/**
+ * All the songs on one canvas. In a frame that is one small picture stretched and one ready line of text for each of
+ * them, with no layer of their own: a name comes out of the middle as soon as its band is high enough to hold it.
+ */
 @Composable
-private fun Stripe(band: Band, folds: Folds, part: () -> Float, edge: () -> Float, side: Dp, rtl: Boolean, lit: Boolean, playing: Boolean, modifier: Modifier) {
-    val track = band.track
-    val soft = rememberSoftArt(track.artworkUrl)
-    val dim = remember(soft) { soft?.let { dimFor(it.slice()) } ?: 0f }
-    val plain = remember(track.videoId) { ArtGradients[stableSeed(track.album.ifEmpty { track.title }) % ArtGradients.size] }
-    Box(
-        Modifier.fillMaxWidth().height(with(LocalDensity.current) { folds.band.toDp() }).graphicsLayer { translationY = edge() }.drawWithContent {
-            val now = part(); val tall = folds.tall(now, band.there.value)
-            if (tall <= 0f) return@drawWithContent
-            // A hair over, so that no line of the ground shows between two of them.
-            clipRect(bottom = tall + 1f) {
-                if (soft != null) drawImage(soft, IntOffset(0, SLICE_FROM), IntSize(soft.width, SLICE), IntOffset.Zero, IntSize(size.width.roundToInt() + 1, tall.roundToInt() + 2), colorFilter = Richer, filterQuality = FilterQuality.High)
-                else drawRect(Brush.horizontalGradient(listOf(plain.first, plain.second)))
-                if (dim > 0f) drawRect(Color.Black, alpha = dim * now)
-                translate(top = (tall - size.height) / 2) { this@drawWithContent.drawContent() }
+private fun Bands(bands: List<Band>, folds: Folds, part: () -> Float, upper: () -> Float, slack: () -> Float, there: () -> Float, scrolled: () -> Float, side: Dp, inner: Dp, rtl: Boolean) {
+    val measure = rememberTextMeasurer(0)
+    val style = Tide.type.section
+    val room = with(LocalDensity.current) { (inner - 34.dp).roundToPx() }
+    val all = bands.toList().map { band -> key(band.track.videoId) {
+        val soft = rememberSoftArt(band.track.artworkUrl)
+        val filling = remember(soft) { soft?.let(::filling) }
+        val plain = remember { ArtGradients[stableSeed(band.track.album.ifEmpty { band.track.title }) % ArtGradients.size].let { Brush.horizontalGradient(listOf(it.first, it.second)) } }
+        val name = remember(style, room, measure) { measure.measure(band.track.cleanTitle, style, TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = room)) }
+        remember(band, filling, name) { Painted(band, filling, plain, name) }
+    } }
+    val edgeAt = with(LocalDensity.current) { side.toPx() }
+    Canvas(Modifier.fillMaxSize()) {
+        val now = part(); val sum = there(); val empty = slack(); val gone = scrolled()
+        // Only bands that are scrolled can come under the first cover.
+        clipRect(top = if (gone > 0f) upper() else 0f) {
+            for (one in all) {
+                val tall = folds.tall(now, one.band.there.value)
+                if (tall < .5f) continue
+                val top = bands.edgeOf(one.band, folds, now, sum, empty, gone)
+                if (top > size.height || top + tall < 0f) continue
+                // From one whole pixel to the next band's, so that no line of the ground shows between them.
+                val from = top.roundToInt(); val high = (top + tall).roundToInt() - from
+                val filling = one.filling
+                if (filling != null) drawImage(filling.picture, dstOffset = IntOffset(0, from), dstSize = IntSize(size.width.roundToInt() + 1, high), alpha = 1f - filling.dim * now, filterQuality = FilterQuality.Medium)
+                else drawRect(one.plain, Offset(0f, from.toFloat()), Size(size.width, high.toFloat()))
+                val letters = one.name.size.height
+                val seen = ((tall - letters) / ((folds.band - letters) * .55f).coerceAtLeast(1f)).coerceIn(0f, 1f) * ((now - .15f) * 4f).coerceIn(0f, 1f)
+                if (seen > 0f) drawText(one.name, Color.White, Offset(if (rtl) size.width - edgeAt - one.name.size.width else edgeAt, top + (tall - letters) / 2), seen)
             }
-        }.then(modifier),
-        Alignment.CenterStart,
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = side).graphicsLayer { alpha = ((part() - .22f) / .5f).coerceIn(0f, 1f) }, verticalAlignment = Alignment.CenterVertically) {
-            Words(track.cleanTitle, Tide.type.section, Modifier.weight(1f).clearAndSetSemantics { }, Color.White)
-            if (lit) LevelBars(playing, 22.dp, Color.White, Modifier.padding(start = 12.dp).semantics { stateDescription = if (playing) "Playing" else "Paused" })
         }
     }
 }
-
-private fun ImageBitmap.slice(): List<Color> { val map = toPixelMap(); return (SLICE_FROM until SLICE_FROM + SLICE).flatMap { y -> (0 until width).map { x -> map[x, y].let { c ->
-    // As it will be drawn, so a little richer.
-    val grey = .213f * c.red + .715f * c.green + .072f * c.blue
-    Color((grey + (c.red - grey) * 1.28f).coerceIn(0f, 1f), (grey + (c.green - grey) * 1.28f).coerceIn(0f, 1f), (grey + (c.blue - grey) * 1.28f).coerceIn(0f, 1f))
-} } } }

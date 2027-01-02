@@ -418,7 +418,7 @@ class FlowTest {
         // From here on the test moves the clock itself.
         mainClock.autoAdvance = false; fake.settings.update { it.copy(animations = true) }; mainClock.advanceTimeBy(600)
         val stripes = onNodeWithContentDescription(folded(songs)); val start = stripes.fetchSemanticsNode().boundsInRoot.top
-        fun edge() = onNodeWithContentDescription("Song 2 of ${songs.size}", substring = true).fetchSemanticsNode().boundsInRoot.top
+        fun edge() = stripes.fetchSemanticsNode().boundsInRoot.top
         stripes.performClick(); mainClock.advanceTimeBy(120); val early = edge(); mainClock.advanceTimeBy(100); val later = edge()
         assertTrue(later < early && early < start + 40f, "On its way up: $start, $early, $later")
         // Back while it is still opening: it turns round from where it is, without a jump.
@@ -429,7 +429,7 @@ class FlowTest {
         onNodeWithContentDescription(folded(songs)).performClick(); mainClock.advanceTimeBy(120)
         onRoot().performTouchInput { down(center); repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, 60f)) }; up() }
         mainClock.advanceTimeBy(3_000)
-        if (ui.path!!.open) assertTrue(edge() < start - 100f) else assertEquals(start, onNodeWithContentDescription(folded(songs)).fetchSemanticsNode().boundsInRoot.top, 1f)
+        if (ui.path!!.open) assertTrue(onNodeWithContentDescription("Song 2 of ${songs.size}", substring = true).fetchSemanticsNode().boundsInRoot.top < start - 100f) else assertEquals(start, onNodeWithContentDescription(folded(songs)).fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
     @Test fun anotherWayChangesTheStripesInPlace() = flow(aPath()) {

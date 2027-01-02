@@ -150,8 +150,10 @@ private fun Shell(ui: TideUi, playing: Boolean) {
         // A screen reader should only meet what is in front.
         val making = ui.lyricDraft != null || ui.poster != null || ui.tale != null || ui.path != null
         val covered = ui.sheet != null || making
+        // Under a path at rest nothing of all this shows: not the page, the player, nor the tabs.
+        val seen = Modifier.drawWithContent { if (ui.path?.covers != true) drawContent() }
         // Nothing of the page shows under an open player or a story, so it is not drawn.
-        Row(Modifier.fillMaxSize().drawWithContent { if (expansion.value < 1f && ui.tale == null) drawContent() }.hushed(covered || ui.playerOpen)) {
+        Row(Modifier.fillMaxSize().then(seen).drawWithContent { if (expansion.value < 1f && ui.tale == null) drawContent() }.hushed(covered || ui.playerOpen)) {
             if (rail) SideRail(ui, Modifier.padding(bottom = below + mini), insets.calculateTopPadding(), insets.calculateStartPadding(direction))
             Column(Modifier.weight(1f).padding(end = if (rail && !pane) insets.calculateEndPadding(direction) else 0.dp)) {
                 Rejected(ui, edges.top)
@@ -160,14 +162,14 @@ private fun Shell(ui: TideUi, playing: Boolean) {
             }
             if (pane) NowPane(ui, edges, Modifier.padding(end = insets.calculateEndPadding(direction)))
         }
-        if (!rail) BottomFade(below + mini, mini, floats, Modifier.align(Alignment.BottomCenter))
-        if (jam) JamStrip(ui, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).padding(bottom = below + mini, start = if (rail) RailWidth + insets.calculateStartPadding(direction) else 0.dp))
-        if (playing) PlayerSheet(below, rail, expansion, Modifier.hushed(covered))
+        if (!rail) BottomFade(below + mini, mini, floats, Modifier.then(seen).align(Alignment.BottomCenter))
+        if (jam) JamStrip(ui, seen.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).padding(bottom = below + mini, start = if (rail) RailWidth + insets.calculateStartPadding(direction) else 0.dp))
+        if (playing) PlayerSheet(below, rail, expansion, seen.hushed(covered))
         val choosing = ui.chosen != null
         // The choosing bar takes the tabs' place: leaving the page would lose what was chosen.
         val tabsSeen by animateFloatAsState(if (choosing) 0f else 1f, if (Tide.motion) tween(160) else snap())
-        val away = Modifier.hushed(covered || ui.playerOpen || choosing).align(Alignment.BottomCenter).graphicsLayer { translationY = (expansion.value + (1f - tabsSeen)) * size.height * 1.2f }
-        ChoosingBar(ui, Modifier.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f }.padding(bottom = foot))
+        val away = seen.hushed(covered || ui.playerOpen || choosing).align(Alignment.BottomCenter).graphicsLayer { translationY = (expansion.value + (1f - tabsSeen)) * size.height * 1.2f }
+        ChoosingBar(ui, seen.hushed(covered || ui.playerOpen).align(Alignment.BottomCenter).graphicsLayer { translationY = expansion.value * size.height * 1.2f }.padding(bottom = foot))
         if (!rail) if (floats) FloatingBar(ui, foot, away) else BottomBar(ui, under, away)
         LyricCardMaker(ui, Modifier.hushed(ui.sheet != null))
         TaleStory(ui, Modifier.hushed(ui.sheet != null || ui.poster != null))
