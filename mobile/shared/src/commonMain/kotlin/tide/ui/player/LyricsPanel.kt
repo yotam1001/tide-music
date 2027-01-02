@@ -304,11 +304,11 @@ internal fun Line(line: LyricLine, until: Long?, active: Boolean, away: Int, syn
         ))
         Box(Modifier.padding(horizontal = 10.dp, vertical = if (focus) 12.dp else 10.dp)) { if (pause) Dots(line, until, active, position, ink)
         else Text(
-            // Lyrics follow their own language: a Hebrew verse starts on the right.
+            // Lyrics follow their own language: a Hebrew verse starts on the right, unless it has to line up with something.
             line.text, Modifier.fillMaxWidth().then(
                 if (words != null) Modifier.drawWithContent { words.forEach { word(it, graphics, now.value, ink, rest, glows = !c.light, lifts = motion) } } else Modifier,
             ),
-            color = colour, style = style, textAlign = TextAlign.Start, onTextLayout = { layout = it },
+            color = colour, style = style, textAlign = if (style.textAlign == TextAlign.Unspecified) TextAlign.Start else style.textAlign, onTextLayout = { layout = it },
         ) }
     }
 }
