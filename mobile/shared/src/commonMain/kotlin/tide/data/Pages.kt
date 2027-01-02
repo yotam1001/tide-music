@@ -298,8 +298,11 @@ internal fun parseFilteredSearch(contents: JsonElement?, filter: SearchFilter): 
     return cards to next
 }
 
-internal fun parseSuggestions(reply: JsonElement?): List<String> =
-    reply["contents"].items.flatMap { it["searchSuggestionsSectionRenderer"]["contents"].items }.mapNotNull {
+internal fun parseSuggestions(reply: JsonElement?): Suggestions {
+    val all = reply["contents"].items.flatMap { it["searchSuggestionsSectionRenderer"]["contents"].items }
+    val words = all.mapNotNull {
         (it["searchSuggestionRenderer"] ?: it["historySuggestionRenderer"])
             .path("navigationEndpoint", "searchEndpoint", "query").string?.let { q -> clean(q, 120) }?.takeIf(String::isNotEmpty)
     }.distinct().take(8)
+    return Suggestions(words, all.mapNotNull(::entry).filterNot { it.profile }.cards().take(4))
+}

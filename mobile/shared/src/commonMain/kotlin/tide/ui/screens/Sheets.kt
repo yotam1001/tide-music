@@ -81,6 +81,7 @@ private fun SongMenu(track: Track, from: SongOrigin) {
         MenuRow(Icons.Speed, "Playback speed") { ui.sheet = Sheet.Speed }
     }
     MenuRow(Icons.Share, "Share") { run { ui.share(track) } }
+    MenuRow(Icons.Lyrics, "Share lyrics") { run { ui.lyricDraft = LyricDraft(track) } }
     if (from is SongOrigin.Queue) MenuRow(Icons.Trash, "Remove from queue") { run { if (ui.player.state.value.queue.getOrNull(from.index)?.videoId == track.videoId) ui.player.removeAt(from.index) } }
     if (from is SongOrigin.Playlist) MenuRow(Icons.Trash, "Remove from this playlist") { run { ui.playlist(Card(CardKind.Playlist, from.id, "")).remove(track) } }
 }

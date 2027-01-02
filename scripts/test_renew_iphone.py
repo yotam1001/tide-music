@@ -1,4 +1,4 @@
-"""Exercise the iPhone renewal with stand-ins for Apple's tools: no phone, account or signing key needed."""
+"""Exercise the iPhone renewal and updates with stand-ins for Apple's tools: no phone, account or signing key needed."""
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -32,16 +32,37 @@ elif name == "codesign":
 elif name == "xcodebuild":
     if state["build_error"]: print("error: " + state["build_error"]); sys.exit(65)
     cached = pathlib.Path(os.environ["HOME"], "PROFILES", "x.mobileprovision")
-    app = pathlib.Path(args[args.index("-derivedDataPath") + 1], "Build/Products/Release-iphoneos/Stub.app"); app.mkdir(parents=True)
+    scheme = args[args.index("-scheme") + 1]
+    app = pathlib.Path(args[args.index("-derivedDataPath") + 1], "Build/Products/Release-iphoneos", scheme + ".app"); app.mkdir(parents=True)
+    if scheme == "Tide":
+        (app / "Tide").write_text(pathlib.Path(os.environ["HOME"], "Library/Caches/com.tidemusic.renew-iphone/source/HEAD").read_text())
+        (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.tide", "CFBundleShortVersionString": "0.2"}))
     if not cached.exists():
         cached.write_bytes(plistlib.dumps({"ExpirationDate": datetime.utcnow().replace(microsecond=0) + timedelta(days=state["new_days"]),
             "TeamIdentifier": ["TEAM"], "Entitlements": {"application-identifier": "TEAM.app.tide"}}))
     shutil.copy(cached, app / "embedded.mobileprovision")
+elif name == "curl":
+    if state["offline"]: sys.exit(6)
+    pathlib.Path(args[args.index("-o") + 1]).write_text(json.dumps({"workflow_runs": [
+        {"head_sha": sha, "conclusion": end} for sha, end in state["runs"]]}))
+elif name == "git":
+    here, args = pathlib.Path(args[1]), args[2:]
+    if args[0] == "merge-base":
+        old, new = args[2:]; line = state["branch"]
+        sys.exit(0 if old in line and (new.startswith("refs/") or new in line and line.index(old) <= line.index(new)) else 1)
+    if args[0] == "checkout": (here / "mobile/iosApp").mkdir(parents=True, exist_ok=True); (here / "HEAD").write_text(args[-1])
+elif name == "xcrun" and args[0] == "python3": os.execv(sys.executable, [sys.executable] + args[1:])
+elif name == "xcrun" and args[0] == "xctrace":
+    if args[1] == "export":
+        print("<r><mnemonic>process</mnemonic><mnemonic>cpu-total-user</mnemonic><mnemonic>cpu-total-system</mnemonic>")
+        for i in range(12): print('<row><p fmt="Tide (77)"/><u>%d</u><s>5</s></row>' % (i if state["playing"] else 1))
+        print("</r>")
 elif name == "xcrun":
     if "devices" in args: out().write_text(json.dumps({"result": {"devices": [
         {"identifier": "other", "hardwareProperties": {}, "connectionProperties": {"tunnelState": "connected"}},
         {"identifier": "a", "hardwareProperties": {"udid": "PHONE"}, "connectionProperties": {"tunnelState": state["tunnel"]}}]}}))
     elif "apps" in args: out().write_text(json.dumps({"result": {"apps": [{"bundleIdentifier": "app.tide"}] if state["installed"] else []}}))
+    elif "processes" in args and "--json-output" not in args: print("1 /sbin/launchd" + ("\n77 /x/Tide.app/Tide" if state["running"] else ""))
     elif "processes" in args: out().write_text("/x/Tide.app/Tide" if state["running"] else "{}")
     elif "install" in args: sys.exit(0 if state["accepts"] else 1)
 '''.replace("PROFILES", PROFILES)
@@ -59,13 +80,14 @@ class RenewIphoneTests(unittest.TestCase):
         self.cached.parent.mkdir(parents=True)
         tools = self.root / "bin"
         tools.mkdir()
-        for name in "security pmset df openssl xcodegen codesign xcodebuild xcrun osascript launchctl".split():
+        for name in "security pmset df openssl xcodegen codesign xcodebuild xcrun osascript launchctl curl git".split():
             (tools / name).write_text(FAKE)
             (tools / name).chmod(0o755)
         self.env = dict(os.environ, HOME=str(self.home), FAKE=str(self.root), TMPDIR=str(self.root),
                         PATH=f"{tools}:{os.environ['PATH']}")
         self.state = dict(power="AC", free=9_000_000, entitlement="get-task-allow", build_error="", new_days=7,
-                          tunnel="connected", installed=True, running=False, accepts=True)
+                          tunnel="connected", installed=True, running=False, accepts=True,
+                          playing=False, offline=False, branch=["aaa", "bbb", "ccc"], runs=[["bbb", "success"], ["aaa", "success"]])
 
     def run_script(self, *args, **state):
         (self.root / "state.json").write_text(json.dumps({**self.state, **state}))
@@ -77,7 +99,7 @@ class RenewIphoneTests(unittest.TestCase):
         self.assertNotIn("uninstall", self.calls)
         return result
 
-    def keep(self, days, **state):
+    def keep(self, days, commit=None, **state):
         app = self.root / "Tide.app"
         app.mkdir(exist_ok=True)
         (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.tide"}))
@@ -87,7 +109,7 @@ class RenewIphoneTests(unittest.TestCase):
                                   "Entitlements": {"application-identifier": "TEAM.app.tide"}})
         (app / "embedded.mobileprovision").write_bytes(profile)
         self.cached.write_bytes(profile)
-        return self.run_script("--setup", str(app), "PHONE", **state)
+        return self.run_script("--setup", str(app), "PHONE", *([commit] if commit else []), **state)
 
     def days_left(self):
         profile = plistlib.loads((self.kept / "Tide.app/embedded.mobileprovision").read_bytes())
@@ -172,11 +194,115 @@ class RenewIphoneTests(unittest.TestCase):
     def test_stop_removes_everything(self):
         self.keep(3)
         agent = self.home / "Library/LaunchAgents/com.tidemusic.renew-iphone.plist"
-        self.assertEqual(14400, plistlib.loads(agent.read_bytes())["StartInterval"])
+        self.assertEqual(1800, plistlib.loads(agent.read_bytes())["StartInterval"])
         self.assertEqual(0, self.run_script("--kept", "PHONE").returncode)
         self.assertNotEqual(0, self.run_script("--kept", "ANOTHER").returncode)
         self.run_script("--stop")
         self.assertFalse(agent.exists() or self.kept.exists())
+
+    def updating(self, days=6, commit="aaa"):
+        self.keep(days, commit)
+        self.run_script("--updates")
+
+    def kept_program(self):
+        return (self.kept / "Tide.app/Tide").read_text()
+
+    def assert_untouched(self):
+        self.assertFalse(self.installed())
+        self.assertEqual("the program", self.kept_program())
+        self.assertEqual("aaa", (self.kept / "commit").read_text().strip())
+        self.assertNotIn("osascript", self.calls)
+
+    def test_no_updates_unless_asked_for(self):
+        self.keep(6, "aaa")
+        self.run_script()
+        self.assertNotIn("curl", self.calls)
+        self.assertIn("Updates are off", self.run_script("--status").stdout)
+
+    def test_installs_a_newer_version_once_and_keeps_it(self):
+        self.updating()
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue(self.installed())
+        self.assertEqual("bbb", self.kept_program())
+        status = self.run_script("--status").stdout
+        self.assertIn("Tide 0.2 (bbb)", status)
+        self.assertIn("Updated to Tide 0.2 (bbb)", status)
+        self.run_script()
+        self.assertNotIn("xcodebuild", self.calls)
+        self.assertFalse(self.installed())
+
+    def test_only_newer_passing_merged_commits(self):
+        self.updating()
+        for runs in ([["aaa", "success"]], [["bbb", "failure"]], [["bbb", None], ["aaa", "success"]], [["bbb", "cancelled"]],
+                     [["bbb", "failure"], ["bbb", "success"]], [["fork", "success"]], []):
+            with self.subTest(runs):
+                self.assertEqual(0, self.run_script(runs=runs).returncode)
+                self.assertNotIn("xcodebuild", self.calls)
+                self.assert_untouched()
+        self.run_script(runs=[["aaa", "success"], ["bbb", "success"], ["ccc", "success"]])
+        self.assertEqual("ccc", self.kept_program())
+
+    def test_a_build_from_elsewhere_is_left_alone(self):
+        self.updating(commit="mine")
+        self.run_script()
+        self.assertNotIn("xcodebuild", self.calls)
+        self.assertIn("not in feat/mobile", self.run_script("--status").stdout)
+
+    def test_update_waits_for_the_phone_without_building_again(self):
+        self.updating()
+        self.run_script(tunnel="unavailable")
+        self.assertIn("xcodebuild", self.calls)
+        self.assert_untouched()
+        for reason, words in ((dict(tunnel="unavailable"), "not reachable"), (dict(installed=False), "removed"),
+                              (dict(running=True, playing=True), "isn't playing"), (dict(accepts=False), "refused")):
+            with self.subTest(reason):
+                self.assertEqual(0, self.run_script(**reason).returncode)
+                self.assertNotIn("xcodebuild", self.calls)
+                if "accepts" not in reason:
+                    self.assertFalse(self.installed())
+                self.assertEqual("the program", self.kept_program())
+                self.assertIn(words, self.run_script("--status").stdout)
+        self.assertFalse((self.kept / "renew.log").exists())
+        self.run_script(running=True, offline=True)
+        self.assertEqual("bbb", self.kept_program())
+
+    def test_failed_build_changes_nothing_and_rests(self):
+        self.updating(3)
+        self.run_script(build_error="it does not compile", tunnel="unavailable")
+        self.assert_untouched()
+        self.run_script(build_error="it does not compile", tunnel="unavailable")
+        self.assertNotIn("xcodebuild", self.calls)
+        self.assertEqual(1, (self.kept / "renew.log").read_text().count("Could not build"))
+        self.run_script(runs=[], tunnel="connected")
+        self.assertIn("Renewed until", (self.kept / "renew.log").read_text())
+        self.assertEqual("the program", self.kept_program())
+        self.run_script(runs=[["ccc", "success"], ["bbb", "success"]])
+        self.assertEqual("ccc", self.kept_program())
+
+    def test_locked_mac_is_no_failed_build(self):
+        self.updating()
+        self.run_script(build_error="No Accounts: User interaction is not allowed.")
+        self.assertIn("until this Mac is unlocked", self.run_script("--status").stdout)
+        self.run_script()
+        self.assertEqual("bbb", self.kept_program())
+
+    def test_update_never_shortens_the_time_left(self):
+        self.updating(3)
+        self.run_script(tunnel="unavailable")
+        self.run_script("--now")
+        self.run_script()
+        self.assertEqual("bbb", self.kept_program())
+        self.assertGreater(self.days_left(), 6.9)
+
+    def test_updates_can_be_turned_off(self):
+        self.updating()
+        self.run_script(tunnel="unavailable")
+        self.run_script("--no-updates")
+        self.run_script()
+        self.assertNotIn("curl", self.calls)
+        self.assert_untouched()
+        self.assertFalse((self.home / "Library/Caches/com.tidemusic.renew-iphone").exists())
 
 
 if __name__ == "__main__":

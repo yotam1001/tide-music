@@ -22,7 +22,7 @@ interface MusicService {
     suspend fun explore(): ExplorePage
     suspend fun mood(params: String): List<Shelf>
 
-    suspend fun suggestions(query: String): List<String>
+    suspend fun suggestions(query: String): Suggestions
     suspend fun search(query: String, filter: SearchFilter): Page<Shelf>
     suspend fun searchMore(continuation: String): Page<Shelf>
 

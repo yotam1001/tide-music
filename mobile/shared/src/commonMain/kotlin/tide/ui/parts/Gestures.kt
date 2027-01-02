@@ -1,5 +1,10 @@
 package tide.ui.parts
 
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -207,6 +212,53 @@ fun SwipeAway(onGone: () -> Unit, modifier: Modifier = Modifier, enabled: Boolea
     }
 }
 
+/**
+ * Pulling a song aside, from the start of the row, adds it to the queue. It gives a tick where letting go will count,
+ * and hardly moves beyond that.
+ */
+@Composable
+internal fun Modifier.pullToQueue(enabled: Boolean, onQueue: () -> Unit): Modifier {
+    if (!enabled) return this
+    val scope = rememberCoroutineScope()
+    val x = remember { Animatable(0f) }
+    // Where the finger is. [x] follows a moment later, and several moves can come at once.
+    var at by remember { mutableFloatStateOf(0f) }
+    val haptics = LocalHapticFeedback.current
+    val way = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+    val far = with(LocalDensity.current) { 76.dp.toPx() }
+    val queue by rememberUpdatedState(onQueue)
+    val ink = Tide.colors.accentInk
+    val motion = Tide.motion
+    val pull = rememberDraggableState { moved ->
+        val before = at
+        val by = moved * way
+        val to = (before + if (before >= far && by > 0) by * .2f else by).coerceAtLeast(0f)
+        if (before < far && to >= far) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+        at = to
+        scope.launch { x.snapTo(at) }
+    }
+    return draggable(pull, Orientation.Horizontal, onDragStarted = { at = x.value }, onDragStopped = {
+        if (at >= far) queue()
+        at = 0f
+        if (motion) x.animateTo(0f, spring(.8f, 500f)) else x.snapTo(0f)
+    }).drawBehind {
+        if (x.value <= 0f) return@drawBehind
+        val near = (x.value / far).coerceAtMost(1f)
+        val left = if (way > 0) 0f else size.width - x.value
+        drawRect(ink.copy(alpha = if (near < 1f) .10f else .20f), Offset(left, 0f), Size(x.value, size.height))
+        // A plus, drawn by hand: a painter for every row of a long list would cost more than the gesture is worth.
+        val middle = Offset(left + x.value / 2, size.height / 2)
+        val arm = 9.dp.toPx() * near
+        for (end in listOf(Offset(arm, 0f), Offset(0f, arm))) drawLine(ink.copy(alpha = near), middle - end, middle + end, 2.4.dp.toPx(), StrokeCap.Round)
+    }.graphicsLayer { translationX = x.value * way }
+}
+
+/** Whether the finger on the screen came down in a text field. There is one finger that counts, and one thread. */
+private var inField = false
+
+/** Goes on every text field, for [foldsKeyboard]. */
+internal fun Modifier.holdsCursor() = pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); inField = true } }
+
 /** Puts the keyboard away when the page is swiped up or down, or tapped where nothing else answers. */
 @Composable
 internal fun Modifier.foldsKeyboard(): Modifier {
@@ -214,9 +266,12 @@ internal fun Modifier.foldsKeyboard(): Modifier {
     return pointerInput(focus) {
         awaitEachGesture {
             // Only watches, so the swipe still scrolls what it is on.
+            inField = false
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             while (true) {
                 val finger = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                // A finger that rests in the text first is moving the cursor.
+                if (inField && finger.uptimeMillis - down.uptimeMillis > 300) break
                 val moved = finger.position - down.position
                 if (abs(moved.y) > 24.dp.toPx() && abs(moved.y) > abs(moved.x)) { focus.clearFocus(); break }
                 if (!finger.pressed) break

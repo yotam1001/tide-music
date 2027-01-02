@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -18,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import tide.model.Track
 import tide.ui.parts.*
+import tide.ui.state.LyricDraft
 import tide.ui.state.NowPlaying
 import tide.ui.state.PlayerPanel
 import tide.ui.state.Sheet
@@ -44,9 +44,11 @@ internal fun LyricsPage(track: Track, now: NowPlaying, pull: Pull, modifier: Mod
                 IconAction(Icons.Down, "Close the lyrics") { ui.panel = PlayerPanel.Art }
                 TrackArt(track, 42.dp, Modifier.padding(start = 2.dp), corner = 8.dp)
                 Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
-                    Words(track.title, Tide.type.strong, if (Tide.motion) Modifier.basicMarquee(iterations = 1, initialDelayMillis = 2500) else Modifier)
+                    SongTitle(track.title, Tide.type.strong)
                     Words(track.artist, Tide.type.meta, color = palette.muted)
                 }
+                // Holding a line does the same, but nobody would guess that.
+                if (ui.lyrics(track).value?.lyrics?.lines?.any { it.text.isNotBlank() } == true) IconAction(Icons.Share, "Share lyrics") { ui.lyricDraft = LyricDraft(track) }
                 IconAction(Icons.More, "Options for ${track.title}") { ui.sheet = Sheet.Song(track, SongOrigin.Player) }
             }
             LyricsPanel(track, Modifier.weight(1f).widthIn(max = 640.dp), side = 24.dp, page = true, pull = pull)

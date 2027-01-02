@@ -19,7 +19,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -400,9 +399,9 @@ private fun Title(track: Track, now: NowPlaying, compact: Boolean, modifier: Mod
         if (compact) TrackArt(track, 46.dp, Modifier.clickable(onClickLabel = "Show the cover") { ui.panel = PlayerPanel.Art }, corner = 8.dp).also { Spacer(Modifier.width(12.dp)) }
         Column(Modifier.weight(1f)) {
             val album = track.albumId != null
-            Words(
-                track.title, if (compact) Tide.type.card else if (small) Tide.type.page else Tide.type.hero,
-                (if (Tide.motion) Modifier.basicMarquee(iterations = 2, initialDelayMillis = 2500) else Modifier).then(if (album) Modifier.clickable(onClickLabel = "Go to album") { ui.openAlbum(track) } else Modifier),
+            SongTitle(
+                track.title, if (compact) Tide.type.card else if (small) Tide.type.page else Tide.type.hero, if (compact || small) 1 else 2,
+                if (album) Modifier.clickable(onClickLabel = "Go to album") { ui.openAlbum(track) } else Modifier,
             )
             Row(Modifier.clickable(onClickLabel = "Go to artist") { ui.openArtist(track) }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (track.explicit) { Explicit(); Spacer(Modifier.width(7.dp)) }

@@ -80,7 +80,8 @@ class IosTide {
     private val jams = JamController(plainClient(), queue, engine, scope, session)
     // Beside the downloads, which iCloud backups leave out: this never leaves the phone.
     private val listening = ListeningStore(files, IosDownloads.defaultDirectory() / "listening")
-    private val actions = IosPlatformActions { topViewController()?.let { signIn(it, session) } ?: false }
+    private val cards = CardShelf(files, folder(NSCachesDirectory) / "cards", clock)
+    private val actions = IosPlatformActions(cards) { topViewController()?.let { signIn(it, session) } ?: false }
 
     val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings(), pages = PageStore(files, folder(NSCachesDirectory) / "pages"), listening = listening)
 
@@ -98,6 +99,7 @@ class IosTide {
         keepListening(jams.player, listening, settings, session, scope, clock)
         scope.launch {
             sessionLoaded.join()
+            cards.sweep()
             session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->
                 // The first song would otherwise wait for YouTube's player script.
                 if (account != null) resolver.warmUp()

@@ -1,5 +1,11 @@
 package tide.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import tide.ui.state.Pager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -28,8 +34,15 @@ import tide.ui.theme.Tide
 fun PageBar(title: String, scrolled: Boolean, modifier: Modifier = Modifier, ground: Color = Tide.colors.window, actions: @Composable RowScope.() -> Unit = {}) {
     val ui = LocalUi.current
     val edges = LocalEdges.current
+    val seen by animateFloatAsState(if (scrolled) 1f else 0f, if (Tide.motion) tween(160) else snap())
     Row(
-        modifier.fillMaxWidth().drawBehind { if (scrolled) drawRect(ground) }.padding(top = edges.top, start = 4.dp, end = 4.dp).heightIn(min = 54.dp),
+        modifier.fillMaxWidth().drawBehind {
+            if (seen == 0f) return@drawBehind
+            drawRect(ground, alpha = seen)
+            // Rows sink under the bar instead of being cut by it.
+            val soft = 16.dp.toPx()
+            drawRect(Brush.verticalGradient(listOf(ground.copy(alpha = seen), ground.copy(alpha = 0f)), size.height, size.height + soft), Offset(0f, size.height), Size(size.width, soft))
+        }.padding(top = edges.top, start = 4.dp, end = 4.dp).heightIn(min = 54.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconAction(Icons.Back, "Back") { ui.back() }

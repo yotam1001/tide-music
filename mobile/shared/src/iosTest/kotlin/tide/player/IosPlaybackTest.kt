@@ -19,8 +19,10 @@ import platform.AVFAudio.AVAudioSessionInterruptionReasonKey
 import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
+import platform.AVFoundation.AVURLAsset
 import platform.CoreFoundation.CFRunLoopRunInMode
 import platform.CoreFoundation.kCFRunLoopDefaultMode
+import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
@@ -103,7 +105,40 @@ class IosPlaybackTest {
         until("sound") { !state.buffering && state.positionMs > 3_300 }
     }
 
-    @Test fun next_song_follows_without_a_gap() {
+    @Test fun next_song_follows_without_a_gap() = nextSongFollows()
+
+    @Test fun a_length_read_twice_still_ends_on_time() {
+        assertTrue(CMTimeGetSeconds(AVURLAsset(uRL = NSURL.fileURLWithPath(twice), options = null).duration) > TONE_SECONDS * 1.9, "the file no longer shows the mistake")
+        withDoubledFile {
+            nextSongFollows()
+            assertTrue(abs(state.durationMs - TONE_SECONDS * 1000) < 200, "duration ${state.durationMs}")
+        }
+    }
+
+    @Test fun a_length_read_twice_still_crossfades() = withDoubledFile { crossfades() }
+
+    @Test fun a_download_read_twice_still_ends_on_time() {
+        val offline = IosAudioEngine(resolver, network) { LocalAudio(twice, null) }
+        val heard = mutableListOf<EngineEvent>()
+        watching.launch { offline.events.collect { heard += it } }
+        // Only the song list knows its length.
+        offline.load(track("a").copy(durationSeconds = TONE_SECONDS), startAtMs = (TONE_SECONDS - 2) * 1000L)
+        until("sound") { offline.state.value.let { it.playing && !it.buffering } }
+        val from = nowMs()
+        until("end") { heard.isNotEmpty() }
+        assertEquals(listOf<EngineEvent>(EngineEvent.Ended("a")), heard)
+        assertTrue(nowMs() - from < 2_600, "ended after ${nowMs() - from} ms")
+        offline.close()
+    }
+
+    private fun withDoubledFile(test: () -> Unit) {
+        val other = ToneServer(twice)
+        resolver.server = other
+        resolver.durationMs = TONE_SECONDS * 1000L
+        try { test() } finally { engine.stop(); other.stop() }
+    }
+
+    private fun nextSongFollows() {
         engine.load(track("a"), startAtMs = (TONE_SECONDS - 4) * 1000L)
         engine.setNext(track("b"))
         until("sound") { !state.buffering && state.playing && state.videoId == "a" && state.positionMs > 4_300 }
@@ -122,7 +157,9 @@ class IosPlaybackTest {
         until("play again from the start") { state.playing && !state.buffering && state.positionMs in 200..3_000 }
     }
 
-    @Test fun crossfade_overlaps_both_songs_at_equal_power() {
+    @Test fun crossfade_overlaps_both_songs_at_equal_power() = crossfades()
+
+    private fun crossfades() {
         engine.apply(AudioSettings(crossfadeSeconds = 2))
         engine.load(track("a"), startAtMs = (TONE_SECONDS - 5) * 1000L)
         engine.setNext(track("b"))
@@ -380,10 +417,11 @@ class IosPlaybackTest {
         }
     }
 
-    private class FakeResolver(private val server: ToneServer) : StreamResolver {
+    private class FakeResolver(var server: ToneServer) : StreamResolver {
         var expired = 0
         var error: Throwable? = null
         var gainDb: Float? = null
+        var durationMs: Long? = null
         var containers: Set<String>? = null
         val asked = mutableListOf<Boolean>()
 
@@ -394,7 +432,7 @@ class IosPlaybackTest {
             val path = if (expired > 0) "expired".also { expired-- } else "song"
             return StreamInfo(
                 server.url(path), mapOf("X-Tide-Test" to "yes"), "audio/mp4", 128_000,
-                server.size.toLong(), gainDb, nowMs() + 3_600_000,
+                server.size.toLong(), gainDb, nowMs() + 3_600_000, durationMs,
             )
         }
     }
@@ -407,6 +445,7 @@ class IosPlaybackTest {
     private companion object {
         const val TONE_SECONDS = 9
         val tone by lazy { toneFile(TONE_SECONDS) }
+        val twice by lazy { countedTwice(tone) }
         fun track(id: String) = Track(id, "Song $id", "Tide")
     }
 }

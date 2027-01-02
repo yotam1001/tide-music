@@ -72,14 +72,16 @@ fun SongRow(
     track: Track, active: Boolean, playing: Boolean, modifier: Modifier = Modifier, number: Int? = null, showTime: Boolean = false, downloaded: Boolean = false,
     side: Dp = LocalEdges.current.side, detail: String = track.artist, trailing: (@Composable RowScope.() -> Unit)? = null,
     /** False where a row is not one of many to choose from, such as the queue. */
-    choosable: Boolean = true, onMenu: (() -> Unit)?, onClick: () -> Unit,
+    choosable: Boolean = true,
+    /** False inside something that is itself swiped sideways. */
+    pulls: Boolean = choosable && trailing == null, onMenu: (() -> Unit)?, onClick: () -> Unit,
 ) {
     val c = Tide.colors
     val ui = LocalUi.current
     val choosing = choosable && ui.chosen != null
     val chosen = choosing && ui.chosen.orEmpty().any { it.videoId == track.videoId }
     Row(
-        modifier.fillMaxWidth().then(
+        modifier.fillMaxWidth().pullToQueue(pulls && !choosing) { ui.addToQueue(listOf(track)) }.then(
             if (choosing) Modifier.background(if (chosen) c.accentInk.copy(alpha = .12f) else Color.Transparent).toggleable(chosen, role = Role.Checkbox) { ui.choose(track) }
             else Modifier.tap(onClick, onMenu, "Play"),
         ).semantics { if (active) stateDescription = if (playing) "Playing" else "Paused" }.heightIn(min = 64.dp).padding(start = side, end = if (onMenu != null || trailing != null) (side - 12.dp).coerceAtLeast(0.dp) else side),
@@ -124,10 +126,10 @@ private fun Badges(track: Track, downloaded: Boolean) = Row(horizontalArrangemen
 
 /** An album, playlist, artist or song as a row. */
 @Composable
-fun CardRow(card: Card, modifier: Modifier = Modifier, art: Dp = 52.dp, detail: String = card.subtitle, active: Boolean = false, playing: Boolean = false, onMenu: (() -> Unit)? = null, onClick: () -> Unit) {
+fun CardRow(card: Card, modifier: Modifier = Modifier, art: Dp = 52.dp, detail: String = card.subtitle, active: Boolean = false, playing: Boolean = false, onPull: (() -> Unit)? = null, onMenu: (() -> Unit)? = null, onClick: () -> Unit) {
     val side = LocalEdges.current.side
     Row(
-        modifier.fillMaxWidth().tap(onClick, onMenu, if (card.kind == CardKind.Song) "Play" else "Open").heightIn(min = art + 16.dp).padding(start = side, end = if (onMenu != null) side - 12.dp else side),
+        modifier.fillMaxWidth().pullToQueue(onPull != null) { onPull?.invoke() }.tap(onClick, onMenu, if (card.kind == CardKind.Song) "Play" else "Open").heightIn(min = art + 16.dp).padding(start = side, end = if (onMenu != null) side - 12.dp else side),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {

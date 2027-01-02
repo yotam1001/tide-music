@@ -68,6 +68,8 @@ fun HomeScreen() {
     val lead = if (!signedIn) null else home.supermix ?: first?.cards?.firstOrNull { it.artworkUrl != null && it.kind != CardKind.Artist }
     val label = if (lead != null && lead == home.supermix) "Made for you" else first?.title.orEmpty()
     if (mood == null) list.LoadMore(shelves, ahead = 8)
+    // Last time's page hides that today's never came; it is fetched without anyone scrolling down to where it says so.
+    shelves.error?.let { if (shelves.stale) ComesBack(it) { home.again() } }
 
     // What leads the page is not repeated right under it.
     val shown = remember(shelves.items, lead) { shelves.items.mapIndexedNotNull { i, shelf -> if (i > 0 || lead == null) shelf else shelf.copy(cards = shelf.cards - lead).takeIf { it.cards.isNotEmpty() } } }
@@ -89,8 +91,8 @@ fun HomeScreen() {
                     val error = shelves.error
                     when {
                         shelves.initial -> item(key = " bones") { ShelfBones(3, tile) }
-                        error != null && shelves.items.isEmpty() -> item(key = " error") { Failed(error) { shelves.retry(); home.explore.run { if (error != null) reload() else ensure() }; ui.library.playlists.run { if (error != null) retry() } } }
-                        error != null -> item(key = " more") { FailedRow(error) { shelves.retry() } }
+                        error != null && shelves.items.isEmpty() -> item(key = " error") { Failed(error) { home.again() } }
+                        error != null -> item(key = " more") { FailedRow(error, itself = !shelves.stale) { home.again() } }
                         shelves.hasMore -> item(key = " more") { ShelfBones(2, tile) }
                         shelves.items.isEmpty() -> item(key = " empty") { Notice(Icons.Home, "Nothing here yet", "Play a few songs and your mixes will show up here.") { MainButton("Find music", icon = Icons.Search) { ui.select(Tab.Search) } } }
                     }
@@ -243,7 +245,7 @@ fun ShelfView(shelf: Shelf, side: Dp, songsAsRows: Boolean = false, modifier: Mo
                     LazyHorizontalGrid(GridCells.Fixed(3), Modifier.height(row * 3), contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         itemsIndexed(shelf.cards, key = { i, _ -> keys[i] }) { _, card ->
                             val track = remember(card) { card.toTrack() }
-                            SongRow(track, current == card.id, now.playing, Modifier.width(width), side = 0.dp, onMenu = { ui.sheet = Sheet.Song(track) }) { ui.playSong(track) }
+                            SongRow(track, current == card.id, now.playing, Modifier.width(width), side = 0.dp, pulls = false, onMenu = { ui.sheet = Sheet.Song(track) }) { ui.playSong(track) }
                         }
                     }
                 }

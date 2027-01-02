@@ -195,9 +195,9 @@ class YouTubeMusicService(
     // endregion
     // region Search
 
-    override suspend fun suggestions(query: String): List<String> {
+    override suspend fun suggestions(query: String): Suggestions {
         val input = clean(query, 120)
-        if (input.length < 2) return emptyList()
+        if (input.length < 2) return Suggestions()
         val json = request("music/get_search_suggestions", buildJsonObject { put("input", input) }).json
         return parse { parseSuggestions(json) }
     }

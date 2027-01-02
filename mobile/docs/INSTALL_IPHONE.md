@@ -30,20 +30,41 @@ The script tells you what is missing if a step was skipped. `--build-only` signs
 mobile/scripts/install-iphone.sh --keep-fresh
 ```
 
-installs Tide and leaves a small background job on the Mac. Every four hours it looks whether fewer than four
+installs Tide and leaves a small background job on the Mac. Every half hour it looks whether fewer than four
 days are left. If so, it gets a new seven-day profile from Apple, signs the same Tide with it and installs it
 over the old one. Songs, settings and sign-in stay.
 
-- The Mac has to be on and **unlocked** now and then, as Xcode can't use your Apple ID behind the lock screen, with the iPhone on the cable or on the same Wi-Fi. Wi-Fi needs
-  the iPhone to have been connected by cable and trusted once.
+- The Mac has to be on and **unlocked** now and then, as Xcode can't use your Apple ID behind the lock screen. The
+  iPhone has to be on the cable or on the same Wi-Fi; Wi-Fi needs it to have been connected and trusted once.
 - It waits while the Mac is on battery or nearly full, and while Tide is open on the iPhone. With under two days
   left it no longer waits for the charger and, if it still can't renew, shows one notification. On the last day it renews
   even if Tide is open.
 - If you delete Tide from the iPhone, it stays deleted.
 - If Apple wants you to sign in again, do that in **Xcode → Settings → Accounts**.
 
-`mobile/scripts/renew-iphone.sh --status` shows the expiry date and the last log lines, `--now` renews at once.
+`mobile/scripts/renew-iphone.sh --status` shows the version and commit, the expiry date and the last log lines, `--now` renews at once.
 `mobile/scripts/install-iphone.sh --stop-keeping` ends it and removes everything it kept on the Mac.
+
+### Update it by itself
+
+```sh
+mobile/scripts/install-iphone.sh --updates
+```
+
+does all of the above, and the same job also installs newer versions of Tide. If Tide is already kept fresh,
+`mobile/scripts/renew-iphone.sh --updates` turns it on without installing anything now.
+
+- It only takes commits that are in `feat/mobile` of this repository and whose **Mobile iOS** checks on GitHub passed.
+  The Mac then runs that code to build it, so turn this on only if you trust the repository.
+- It builds in its own copy of the source, in `~/Library/Caches/com.tidemusic.renew-iphone`, one build at a time and at
+  low priority. It waits for the charger and for 8 GB of free space.
+- It installs once the iPhone is reachable and Tide isn't playing. Songs, settings and sign-in stay, and the new version
+  is the one that is renewed from then on.
+- If a build or an install fails, the version you have stays and is still renewed. It tries again later, without notifications.
+- A build you made yourself from a commit that isn't in `feat/mobile` is left alone.
+
+`--status` also shows when it last looked and what an update is waiting for.
+`mobile/scripts/renew-iphone.sh --no-updates` turns updates off; renewing goes on.
 
 ### Limits of a free Apple ID
 
