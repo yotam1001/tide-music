@@ -398,15 +398,15 @@ class IosAudioEngine(
         val item = AVPlayerItem(asset = song.playlist?.asset(options) ?: AVURLAsset(uRL = source.url, options = options))
         if (on("PITCH")) item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
         if (on("BUFFER")) item.preferredForwardBufferDuration = if (early) EARLY_SECONDS else AHEAD_SECONDS
-        observe(AVPlayerItemDidPlayToEndTimeNotification, item, song.observers) { onEnd(song) }
-        observe(AVPlayerItemFailedToPlayToEndTimeNotification, item, song.observers) { note ->
+        if (on("ITEMOBS")) observe(AVPlayerItemDidPlayToEndTimeNotification, item, song.observers) { onEnd(song) }
+        if (on("ITEMOBS")) observe(AVPlayerItemFailedToPlayToEndTimeNotification, item, song.observers) { note ->
             val error = note.userInfo?.get(AVPlayerItemFailedToPlayToEndTimeErrorKey) as? NSError
             retry(song, error.toMusicError("Playback failed"))
         }
         song.item = item
         song.player = player
         player.insertItem(item, afterItem = null)
-        player.actionAtItemEnd =
+        if (on("END") || song === next && player === current?.player) player.actionAtItemEnd =
             if (song === next && player === current?.player) AVPlayerActionAtItemEndAdvance else AVPlayerActionAtItemEndPause
         applyVolume()
         if (song === current) applyRate()
@@ -530,7 +530,7 @@ class IosAudioEngine(
         } else {
             old?.let(::release)
         }
-        timed("atEnd") { new.player?.actionAtItemEnd = AVPlayerActionAtItemEndPause }
+        if (on("END")) timed("atEnd") { new.player?.actionAtItemEnd = AVPlayerActionAtItemEndPause }
         if (on("BUFFER")) timed("buffer") { new.item?.preferredForwardBufferDuration = AHEAD_SECONDS }
         applyVolume()
         applyRate()
@@ -617,7 +617,7 @@ class IosAudioEngine(
         // the beginning waits in a player of its own, for whoever presses Next.
         val shared = song.player.takeIf { crossfade == 0L && due }
         if (shared != null && following.item != null && following.player !== shared) detach(following)
-        if (following.item == null && (due || !following.later && song.settled)) {
+        if (following.item == null && (due || !following.later && song.settled) && (on("EARLY") || crossfade == 0L || song.remainingMs < 4_000)) {
             if (following.source?.expired == true) return open(following, fresh = true)
             attach(following, shared ?: newPlayer(), early = shared == null)
         }
