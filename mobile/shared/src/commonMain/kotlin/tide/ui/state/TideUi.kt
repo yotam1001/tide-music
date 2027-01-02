@@ -200,6 +200,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         return Loader(scope, { store.page(mine, kind, id, type)?.let(open) }, { if ((who ?: "guest") == mine) store.keep(mine, kind, id, type, save(it)) }, load)
     }
     fun mood(params: String) = detail("mood $params") { Loader(scope) { music.mood(params) } }
+    internal fun path(from: Track, to: Track) = detail("path ${from.videoId} ${to.videoId}") { tide.ui.path.PathModel(this, from, to) }
     fun lyrics(track: Track) = detail("lyrics ${track.videoId}") { Loader(scope) { LyricsResult(music.lyrics(track)) } }
 
     // Messages.

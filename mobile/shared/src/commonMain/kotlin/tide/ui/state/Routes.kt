@@ -18,6 +18,8 @@ sealed interface Route {
     @Serializable data class Playlist(val card: Card) : Route
     @Serializable data class Artist(val card: Card) : Route
     @Serializable data class Mood(val title: String, val params: String) : Route
+    /** The songs that lead from one to another. Without [to] it asks where to go. */
+    @Serializable data class Path(val from: Track, val to: Track? = null) : Route
     @Serializable data object YourTide : Route
     @Serializable data object Settings : Route
     @Serializable data object LookSettings : Route
@@ -33,6 +35,7 @@ sealed interface Route {
         is Playlist -> "playlist ${card.id}"
         is Artist -> "artist ${card.id}"
         is Mood -> "mood $params"
+        is Path -> "path ${from.videoId} ${to?.videoId}"
         else -> toString()
     }
 }

@@ -371,6 +371,19 @@ class FlowTest {
         pressOnPage(hasText("Play the story")); press("Close the story"); assertNull(ui.tale)
     }
 
+    @Test fun aPathLeadsFromASongsMenuToAnother() = flow(Fake(FakeMusic(near = neighbours { if (it == "v0") 30 else 44 }), player = FakePlayer((0..8).map { Songs.track(it) }, playing = false))) { fake ->
+        ui.sheet = Sheet.Song(Songs.track(0)); waitForIdle(); onNodeWithText("Path to another song").performScrollTo(); tap("Path to another song")
+        assertNull(ui.sheet); onNodeWithText("Where to?").assertExists()
+        onNodeWithContentDescription("Any song").performTextInput("harbour"); onNodeWithContentDescription("Any song").performImeAction(); waitForIdle()
+        onNodeWithText("Still Here").performScrollTo(); tap("Still Here")
+        val path = ui.path(Songs.track(0), Songs.track(7))
+        val songs = path.songs
+        assertTrue(songs.size in 6..14); assertEquals("v0", songs.first().videoId); assertEquals("v7", songs.last().videoId)
+        tap("Play"); assertEquals("play ${songs.size} 0 Slow Harbour to Still Here null false", fake.player.calls.last())
+        press("Save as a playlist"); assertTrue("create Slow Harbour to Still Here ${songs.map { it.videoId }}" in fake.music.calls)
+        ui.back(); waitForIdle(); onNodeWithText("Where to?").assertExists()
+    }
+
     @Test fun homeSaysWhereItEnds() = flow {
         scrollTo("You're all caught up"); val before = ui.topRequests
         onNodeWithText("Back to top").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); waitForIdle(); assertEquals(before + 1, ui.topRequests)

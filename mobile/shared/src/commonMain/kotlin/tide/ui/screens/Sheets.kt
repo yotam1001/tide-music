@@ -64,6 +64,7 @@ private fun SongMenu(track: Track, from: SongOrigin) {
         if (from !is SongOrigin.Queue) MenuRow(Icons.AddToQueue, "Add to queue") { run { ui.addToQueue(listOf(track)) } }
     }
     MenuRow(Icons.Radio, "Start song radio") { run { ui.player.playRadio(track); ui.say("Starting radio") } }
+    MenuRow(Icons.Path, "Path to another song") { run { ui.open(Route.Path(track)) } }
     MenuRow(Icons.AddToPlaylist, "Add to playlist") { ui.sheet = Sheet.AddToPlaylist(listOf(track)) }
     if (from != SongOrigin.Player && from !is SongOrigin.Queue) MenuRow(Icons.Check, "Select songs") { run { ui.choose(track) } }
     when (saved) {

@@ -295,6 +295,24 @@ class RenderTest {
         for (look in listOf(dark, small)) render("tide-poster-maker", look, Fake(listening = year), { open(Route.YourTide); poster = posterOf(this, Period.Week, false) })
     }
 
+    /** Radios with nothing in common: every song leads to others of its own. */
+    private suspend fun foreign(id: String) = neighbours { if (it == "v0") 30 else 44 }(id.substringBefore(' ')).take(6).map { it.copy(videoId = "${it.videoId} $id", title = "${it.title} $id", artists = emptyList(), artist = "${it.artist} $id") }
+
+    /** From one song to another, from the question to the last stop. */
+    @Test fun path() {
+        val from = Songs.track(0); val to = Songs.track(7); val years = listened(30)
+        val near = neighbours { if (it == "v0") 30 else if (it == "v7") 44 else 90 }
+        fun fake(near: suspend (String) -> List<tide.model.Track>, fail: MusicError? = null, player: FakePlayer = FakePlayer((3..8).map { Songs.track(it) })) = Fake(FakeMusic(fail, near = near), listening = years, player = player)
+        for (look in all + rtl) { render("path-pick", look, fake(near)) { open(Route.Path(from)) }; render("path-found", look, fake(near)) { open(Route.Path(from, to)) } }
+        val long = Look("whole", 590, 2700, 1.5f); val longLight = Look("whole-light", 590, 2700, 1.5f, theme = ThemeMode.Light); val longLarge = Look("whole-large-text", 590, 3300, 1.5f, font = 1.5f)
+        for (look in listOf(long, longLight, longLarge)) render("path-found", look, fake(near)) { open(Route.Path(from, to)) }
+        for (look in listOf(dark, light, long)) render("path-playing", look, fake(near), { open(Route.Path(from, to)); path(from, to).ensure() }) { path(from, to).let { player.play(it.songs, 2, it.title) } }
+        for (look in listOf(dark, light, small, side)) { var asked = 0; render("path-looking", look, fake({ id -> if (id.startsWith("v")) foreign(id) else if (asked++ < 2) foreign(id) else { kotlinx.coroutines.CompletableDeferred<Unit>().await(); emptyList() } })) { open(Route.Path(from, to)) } }
+        for (look in listOf(dark, light, small, large, side)) render("path-apart", look, fake(::foreign)) { open(Route.Path(from, to)) }
+        render("path-offline", dark, fake(near, MusicError.Offline())) { open(Route.Path(from, to)) }
+        for (steps in listOf(6, 12, 20)) moving("path-moving-$steps", steps, fake(near), 2340) { open(Route.Path(from, to)) }
+    }
+
     @Test fun settings() {
         val full = Look("full", 1080, 5600, 2.75f)
         for (look in listOf(dark, light, large, small, side)) render("settings", look) { open(Route.Settings) }
