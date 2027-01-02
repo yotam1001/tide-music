@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -326,8 +327,9 @@ private fun HighTide(tide: YourTide) {
     Words("${hourName(peak)} is when you listen most.", Tide.type.body, Modifier.padding(horizontal = side).padding(top = 2.dp), c.muted, lines = 3)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Canvas(Modifier.fillMaxWidth().height(190.dp).semantics { contentDescription = spokenDay(tide) }) { day(tide.hours, peak, c, side) }
-        Row(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 6.dp).clearAndSetSemantics { }, Arrangement.SpaceBetween) {
-            listOf("Midnight", "6", "Noon", "6", "Midnight").forEach { Words(it, Tide.type.tiny, color = c.muted) }
+        // Each where its hour is, whatever the width of its neighbours.
+        Box(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 6.dp).clearAndSetSemantics { }) {
+            listOf("Midnight", "6", "Noon", "6", "Midnight").forEachIndexed { i, hour -> Words(hour, Tide.type.tiny, Modifier.align(BiasAlignment(i / 2f - 1f, 0f)), c.muted) }
         }
     }
 }
