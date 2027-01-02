@@ -216,7 +216,7 @@ fun PlaylistScreen(route: Route.Playlist) {
     val order = reorder.order?.takeIf { it.size == shown.size }
     val field = remember { FocusRequester() }
     var sorting by remember { mutableStateOf(false) }
-    list.LoadMore(model.tracks.hasMore) { model.tracks.more() }
+    list.LoadMore(model.tracks)
     fun play(index: Int = 0, shuffle: Boolean = false, from: List<Track> = shown) { ui.act("Couldn't play ${card.title}") { model.play(if (plain) null else from, index, shuffle) } }
 
     CollectionFrame(card.title, card.artworkUrl, list, {

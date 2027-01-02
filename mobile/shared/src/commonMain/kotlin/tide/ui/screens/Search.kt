@@ -58,7 +58,7 @@ fun SearchScreen() {
     LaunchedEffect(search.submitted, search.filter) { list.scrollToItem(0) }
     fun go(query: String) { keyboard?.hide(); focus.clearFocus(); search.submit(query) }
     val results = search.results
-    if (results != null) list.LoadMore(results.hasMore) { results.more() }
+    if (results != null) list.LoadMore(results)
 
     Column(Modifier.fillMaxSize().padding(top = edges.top)) {
         if (!search.canGoBack) Words("Search", Tide.type.hero, Modifier.padding(start = edges.side, end = edges.side, top = 14.dp).semantics { heading() })

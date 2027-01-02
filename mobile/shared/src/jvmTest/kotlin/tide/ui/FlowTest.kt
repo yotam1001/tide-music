@@ -11,6 +11,7 @@ import tide.Settings
 import tide.data.MusicError
 import tide.model.Rating
 import tide.ui.player.wordSpans
+import tide.ui.screens.LoadMore
 import tide.ui.state.*
 import tide.ui.theme.mainColor
 import tide.ui.theme.sizedArt
@@ -85,6 +86,20 @@ class FlowTest {
             kotlinx.coroutines.runBlocking { ui.graph.session.signOut() }; waitForIdle()
             assertFalse(files.exists("/pages".toPath()), "Nothing stays after signing out")
         }
+    }
+
+    @Test fun shortPagesKeepComingWhileTheEndIsNear() = runDesktopComposeUiTest(width = 400, height = 800) {
+        val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined)
+        // One small row a page: nothing ever scrolls, and the end stays in sight until the last page.
+        val pager = Pager<Int>(scope) { from -> val at = from?.toInt() ?: 0; tide.model.Page(listOf(at), if (at < 9) "${at + 1}" else null) }
+        pager.ensure()
+        setContent {
+            val list = androidx.compose.foundation.lazy.rememberLazyListState()
+            list.LoadMore(pager)
+            androidx.compose.foundation.lazy.LazyColumn(state = list) { items(pager.items.size) { androidx.compose.material3.Text("row $it") } }
+        }
+        waitForIdle()
+        assertEquals((0..9).toList(), pager.items)
     }
 
     @Test fun closingTheStarCardIsForGood() = flow { fake ->
