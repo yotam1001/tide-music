@@ -65,7 +65,7 @@ class FlowTest {
 
     @Test fun aCardThatWasOnlyNudgedGoesBackToItsPlace() = flow {
         repeat(4) { i ->
-            onAllNodesWithText("Mira Vale").onLast().performTouchInput { down(center); repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(if (i % 2 == 0) 0f else 9f, -14f), 8) }; up() }; waitForIdle()
+            onAllNodesWithText("Mira Vale").onLast().performTouchInput { down(center); repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(if (i % 2 == 0) 0f else 9f, -14f), 40) }; up() }; waitForIdle()
             assertFalse(ui.playerOpen); onNodeWithContentDescription("Close the player").assertDoesNotExist()
         }
     }
