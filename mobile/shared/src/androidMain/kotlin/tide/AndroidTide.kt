@@ -55,6 +55,12 @@ import tide.ui.parts.installCovers
 /** Lets other apps read a shared picture, one address at a time. A class of its own, so it can't collide with another library's. */
 class CardFiles : FileProvider()
 
+/**
+ * To be called before anything else in the process. The car and the widget ask for covers without opening Tide; when one
+ * of them was first, a loader with Coil's own settings was made for it, and setting up Tide's afterwards ended the app.
+ */
+fun prepareCovers() = installCovers()
+
 /** Builds the app once per process, on the main thread. */
 class AndroidTide(context: Context) {
     private val app = context.applicationContext
@@ -96,7 +102,6 @@ class AndroidTide(context: Context) {
     fun opened() { _incoming.value = null }
 
     init {
-        installCovers()
         reportListening(playback.player, music, settings, session, scope, System::currentTimeMillis)
         keepListening(playback.player, listening, settings, session, scope, System::currentTimeMillis)
         scope.launch {
