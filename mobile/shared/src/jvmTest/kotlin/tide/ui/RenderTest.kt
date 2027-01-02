@@ -175,7 +175,7 @@ class RenderTest {
     }
 
     @Test fun yourTide() {
-        val tall = Look("tall", 1080, 5400, 2.75f); val tallLight = Look("tall-light", 1080, 5400, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 6600, 2.75f, font = 1.5f)
+        val tall = Look("tall", 1080, 6180, 2.75f); val tallLight = Look("tall-light", 1080, 6180, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 7600, 2.75f, font = 1.5f)
         val year = listened(365)
         val here: TideUi.() -> Unit = { open(Route.YourTide) }
         fun rich() = Fake(listening = year)

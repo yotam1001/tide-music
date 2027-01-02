@@ -172,7 +172,7 @@ private fun Total(seconds: Int, modifier: Modifier) = BoxWithConstraints(modifie
                 withStyle(SpanStyle(fontSize = size * .36f, letterSpacing = 0.em)) { append(" $unit") }
             }
         },
-        Modifier.clearAndSetSemantics { }, Tide.colors.text, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * .92f, letterSpacing = (-.025f).em), maxLines = 1, softWrap = false,
+        Modifier.clearAndSetSemantics { }, Tide.colors.text, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * .92f, letterSpacing = (-.005f).em), maxLines = 1, softWrap = false,
     )
 }
 
@@ -207,7 +207,7 @@ private fun Bars(tide: YourTide, modifier: Modifier) {
             }
             Row(Modifier.fillMaxWidth().padding(top = 7.dp).clearAndSetSemantics { }) {
                 bars.indices.forEach { i ->
-                    Box(Modifier.weight(1f), Alignment.Center) { barLabel(tide, i, narrow)?.let { Words(it, Tide.type.tiny, Modifier.wrapContentWidth(unbounded = true), if (i == named) c.text else c.muted) } }
+                    Box(Modifier.weight(1f), Alignment.Center) { barLabel(tide, i, narrow)?.let { Words(it, Tide.type.tiny, Modifier.wrapContentWidth(if (tide.span == Span.Month && i == bars.lastIndex) Alignment.End else Alignment.CenterHorizontally, unbounded = true), if (i == named) c.text else c.muted) } }
                 }
             }
         }
