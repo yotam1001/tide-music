@@ -267,20 +267,19 @@ private fun BottomBar(ui: TideUi, under: Dp, modifier: Modifier) {
 
 /**
  * Tabs on a card of their own. The open one spells out its name on a pill, which can be dragged along the bar
- * as well as tapped into place. [Animatable] holds where the pill is, in tabs.
+ * as well as tapped into place. [Slid] holds where the pill is, in tabs.
  */
 @Composable
 private fun FloatingBar(ui: TideUi, foot: Dp, modifier: Modifier) {
     val c = Tide.colors
     val motion = Tide.motion
     val shape = RoundedCornerShape(FloatHeight / 2)
-    val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val tabs = ui.tabs
     val open = tabs.indexOf(ui.tab).coerceAtLeast(0)
-    val pill = remember { Animatable(open.toFloat()) }
+    val pill = remember { Slid(open.toFloat()) }
     var held by remember { mutableStateOf(false) }
-    suspend fun settle(at: Int) { if (motion) pill.animateTo(at.toFloat(), spring(.72f, 420f)) else pill.snapTo(at.toFloat()) }
+    suspend fun settle(at: Int) { if (motion) pill.to(at.toFloat(), spring(.72f, 420f)) else pill.value = at.toFloat() }
     LaunchedEffect(open, held) { if (!held) settle(open) }
     val rtl = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     BoxWithConstraints(
@@ -295,7 +294,7 @@ private fun FloatingBar(ui: TideUi, foot: Dp, modifier: Modifier) {
         val drag = rememberDraggableState { by ->
             val before = pill.value.roundToInt()
             val to = (pill.value + (if (rtl) -by else by) / each).coerceIn(0f, tabs.lastIndex.toFloat())
-            scope.launch { pill.snapTo(to) }
+            pill.value = to
             if (to.roundToInt() != before) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         }
         Layout(

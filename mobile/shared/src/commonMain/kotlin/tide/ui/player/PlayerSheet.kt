@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -192,33 +193,40 @@ private fun ProgressLine(modifier: Modifier = Modifier) {
 private fun Mini(track: Track, now: NowPlaying, artHidden: Boolean) {
     val ui = LocalUi.current
     val scope = rememberCoroutineScope()
-    val slide = remember { Animatable(0f) }
+    val slide = remember { Slid(0f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    // What the card says while the song that was pushed away is leaving; the next one is already being made ready.
+    val latest by rememberUpdatedState(track)
+    var leaving by remember { mutableStateOf<Track?>(null) }
+    val shown = leaving ?: track
     val motion = Tide.motion
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     Box(Modifier.fillMaxWidth().padding(horizontal = MiniMargin).height(MiniHeight).clip(RoundedCornerShape(MiniCorner))) {
         Row(
             Modifier.fillMaxSize().clickable(onClickLabel = "Open the player", role = Role.Button) { ui.playerOpen = true }
-                .draggable(rememberDraggableState { scope.launch { slide.snapTo(slide.value + it) } }, Orientation.Horizontal, onDragStopped = {
+                .draggable(rememberDraggableState { slide.value += it }, Orientation.Horizontal, onDragStarted = { settling?.cancel(); leaving = null }, onDragStopped = { speed -> settling = scope.launch {
                     val far = slide.value
                     val way = if (far < 0) -1 else 1
-                    if (abs(far) < with(density) { 56.dp.toPx() } && abs(it) < 900 || it * way < -300) slide.animateTo(0f, spring(stiffness = 500f))
+                    if (abs(far) < with(density) { 56.dp.toPx() } && abs(speed) < 900 || speed * way < -300) slide.to(0f, spring(stiffness = 500f), speed)
                     else {
                         // The song leaves the way it was pushed, and the other one comes in from across.
                         val edge = with(density) { 150.dp.toPx() }
-                        if (motion) slide.animateTo(way * edge, tween(120, easing = LinearEasing), it)
                         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        leaving = latest
+                        // At once, so that the work of a new song is done while the old one is on its way out.
                         if (way < 0) ui.player.next() else ui.player.previous()
-                        if (motion) { slide.snapTo(-way * edge * .6f); slide.animateTo(0f, tween(260, easing = LinearOutSlowInEasing)) } else slide.snapTo(0f)
+                        try { if (motion) slide.to(way * edge, tween(140, easing = LinearEasing)) } finally { leaving = null }
+                        if (motion) { slide.value = -way * edge * .6f; slide.to(0f, tween(260, easing = LinearOutSlowInEasing)) } else slide.value = 0f
                     }
-                }).padding(start = MiniGap, end = 4.dp),
+                } }).padding(start = MiniGap, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TrackArt(track, MiniArt, Modifier.graphicsLayer { alpha = if (artHidden) 0f else 1f }, corner = 6.dp)
+            TrackArt(shown, MiniArt, Modifier.graphicsLayer { alpha = if (artHidden) 0f else 1f }, corner = 6.dp)
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp).graphicsLayer { translationX = slide.value; alpha = (1f - abs(slide.value) / 150.dp.toPx()).coerceIn(0f, 1f) }) {
-                Words(track.title, Tide.type.strong)
+                Words(shown.title, Tide.type.strong)
                 // Two lines of very large text don't fit the bar; the title is the one that is missed.
-                if (LocalDensity.current.fontScale < 1.5f) Words(track.artist, Tide.type.meta, color = Tide.colors.muted)
+                if (LocalDensity.current.fontScale < 1.5f) Words(shown.artist, Tide.type.meta, color = Tide.colors.muted)
             }
             PlayGlyph(now, 26.dp)
             IconAction(Icons.Next, "Next song", glyph = 24.dp) { ui.player.next() }
