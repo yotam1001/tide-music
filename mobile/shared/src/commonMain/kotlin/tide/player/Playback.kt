@@ -102,6 +102,10 @@ data class AudioSettings(
 
 enum class RepeatMode { Off, All, One }
 
+/** A stretch of a song, to be played instead of the whole. */
+@Serializable
+data class Part(val track: Track, val fromMs: Long, val toMs: Long)
+
 data class PlayerState(
     val queue: List<Track> = emptyList(),
     val index: Int = -1,
@@ -115,6 +119,8 @@ data class PlayerState(
     val sleepAtEpochMs: Long? = null,
     val sleepAfterTrack: Boolean = false,
     val error: String? = null,
+    /** Where the current entry begins and ends, when it is only a part of its song. */
+    val part: LongRange? = null,
 ) {
     val current: Track? get() = queue.getOrNull(index)
 }
@@ -142,6 +148,11 @@ interface PlayerController {
     fun sleepIn(minutes: Int?)
     fun sleepAfterTrack(on: Boolean)
     fun stop()
+    /**
+     * Plays stretches of songs one after another, each fading into the next. In the queue they behave like songs; seeking
+     * out of one lets go of its edges, and the song then plays on. Nothing follows the last.
+     */
+    fun playParts(parts: List<Part>, startIndex: Int = 0, contextTitle: String = "") {}
 }
 
 enum class DownloadStatus { Queued, Downloading, Done, Failed }

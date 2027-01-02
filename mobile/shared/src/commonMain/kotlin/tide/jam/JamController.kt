@@ -18,6 +18,7 @@ import tide.data.SessionStore
 import tide.model.Account
 import tide.model.Track
 import tide.player.EngineState
+import tide.player.Part
 import tide.player.PlayerController
 import tide.player.PlayerState
 import tide.player.RepeatMode
@@ -535,6 +536,7 @@ class JamController internal constructor(
         }
 
         override fun stop() = if (engine.following.value) leave() else inner.stop()
+        override fun playParts(parts: List<Part>, startIndex: Int, contextTitle: String) = own { playParts(parts, startIndex, contextTitle) }
     }
 
     private companion object {

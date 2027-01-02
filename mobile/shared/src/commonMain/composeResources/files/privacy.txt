@@ -8,6 +8,8 @@ Your downloads with their lyrics, settings, recent searches, pinned playlists, b
 
 The songs you listened to in the last year, with the time and how long you heard them, for the page Your tide. The first time you open that page, Tide also asks YouTube Music for your listening history once, and keeps it there. It keeps the recap playlists YouTube made for you the same way, once you open a period that has one. Nothing of it is sent anywhere. Signing out removes it, and you can delete it or turn it off under Sound and lyrics.
 
+The moments you kept, with the song, the part of it and the line that is sung there. They are never sent anywhere unless you share them. Signing out deletes them.
+
 Home as you last saw it, and the albums, playlists and artists you opened last, so that they are there at once the next time. Signing out deletes them.
 
 Songs you just heard, and the beginning of the one that comes next, up to the limit you set under Downloads and storage.

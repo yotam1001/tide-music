@@ -371,6 +371,29 @@ class FlowTest {
         pressOnPage(hasText("Play the story")); press("Close the story"); assertNull(ui.tale)
     }
 
+    @Test fun twoTapsKeepThePartAndItsEndsCanBeMoved() = flow(Fake(moments = keptMoments(none = true), player = FakePlayer((0..3).map { Songs.track(it) })), { playerOpen = true; lyrics(Songs.track(0)).ensure() }) { fake ->
+        onAllNodesWithContentDescription("Cover of Low Season").onFirst().performTouchInput { doubleClick(center) }; waitForIdle()
+        val kept = ui.moments.all!!.single()
+        // At 80.3 seconds the fourth line is sung: whole lines from the second to the fifth.
+        assertEquals(66_000L..90_000L, kept.fromMs..kept.toMs); assertEquals("Slow harbour, hold me while the evening falls", kept.line)
+        onNodeWithText("Kept in Moments").assertExists(); assertEquals(0, ui.graph.settings.settings.value.momentHints)
+        onNodeWithContentDescription("Where it begins").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(72f) }; waitForIdle()
+        assertEquals(72_000L, ui.moments.all!!.single().fromMs)
+        onAllNodesWithContentDescription("Cover of Low Season").onFirst().performTouchInput { doubleClick(center) }; waitForIdle()
+        assertEquals(1, ui.moments.all!!.size, "The same part is taken up again, not kept twice"); onNodeWithText("One of your moments").assertExists()
+        press("Done"); onNodeWithText("One of your moments").assertDoesNotExist(); assertTrue(fake.player.calls.none { it.startsWith("seek") }, "The music plays on")
+        ui.moments.mark(); waitForIdle(); press("Remove it"); assertTrue(ui.moments.all!!.isEmpty()); ui.message!!.run(); waitForIdle(); assertEquals(1, ui.moments.all!!.size)
+    }
+
+    @Test fun momentsPlayBackToBackAndAreSharedAsText() = flow(Fake(moments = keptMoments()), { select(Tab.Library) }) { fake ->
+        onNodeWithText("Moments").performScrollTo(); tap("Moments"); assertEquals(Route.Moments, ui.route)
+        tap("Play them all")
+        val call = fake.player.calls.last(); assertTrue(call.startsWith("parts [v0 72000-90000, ") && call.endsWith("0 Your moments"), call)
+        press("Share them as text")
+        val text = fake.platform.calls.last(); assertTrue("\u201CSlow harbour, hold me while the evening falls\u201D\nSlow Harbour, Mira Vale, from 1:12 to 1:30\nhttps://music.youtube.com/watch?v=v0&t=72" in text, text)
+        assertNull(ui.graph.session.account.value?.name?.takeIf { it in text }, "Nothing about the listener")
+    }
+
     @Test fun homeSaysWhereItEnds() = flow {
         scrollTo("You're all caught up"); val before = ui.topRequests
         onNodeWithText("Back to top").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); waitForIdle(); assertEquals(before + 1, ui.topRequests)

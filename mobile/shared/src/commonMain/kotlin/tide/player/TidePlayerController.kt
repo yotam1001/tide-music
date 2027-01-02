@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import tide.SettingsStore
 import tide.data.MusicError
@@ -42,7 +43,7 @@ class TidePlayerController(
     private val mayResume: () -> Boolean = { true },
 ) : PlayerController {
     /** A place in the queue. The same song can hold several. */
-    private class Entry(val id: Long, val track: Track)
+    private class Entry(val id: Long, val track: Track, val part: LongRange? = null) { val begins get() = part?.first ?: 0L }
 
     private var nextId = 0L
     private var queue = emptyList<Entry>()
@@ -80,6 +81,10 @@ class TidePlayerController(
     private var sleepJob: Job? = null
     private var sleepAt: Long? = null
     private var sleepAfterTrack = false
+    /** Two reasons to be quieter than usual: falling asleep, and the edges of a part. */
+    private var sleepLevel = 1f
+    private var partLevel = 1f
+    private var partJob: Job? = null
 
     private var savedQueue: List<Any?>? = null
     private var savedPosition: SavedPosition? = null
@@ -117,6 +122,14 @@ class TidePlayerController(
             shuffleAroundCurrent()
         }
         load(index)
+        commit()
+    }
+
+    override fun playParts(parts: List<Part>, startIndex: Int, contextTitle: String) {
+        if (parts.isEmpty()) return
+        newQueue(contextTitle, null)
+        queue = parts.map { Entry(nextId++, it.track.copy(recommended = false), it.fromMs..it.toMs) }
+        load(startIndex.coerceIn(queue.indices))
         commit()
     }
 
@@ -299,7 +312,7 @@ class TidePlayerController(
         if (current == null) return
         clearTrouble()
         when {
-            position() > RESTART_AFTER_MS || (index == 0 && repeat != RepeatMode.All) -> seekTo(0)
+            position() - (current?.begins ?: 0) > RESTART_AFTER_MS || (index == 0 && repeat != RepeatMode.All) -> seekTo(current?.begins ?: 0)
             index == 0 -> advance(queue.lastIndex)
             else -> advance(index - 1)
         }
@@ -308,6 +321,7 @@ class TidePlayerController(
 
     override fun seekTo(ms: Long) {
         val to = ms.coerceAtLeast(0)
+        current?.part?.let { if (to !in it) letGo() }
         when {
             current == null -> return
             waiting -> load(index, to)
@@ -336,19 +350,19 @@ class TidePlayerController(
 
     override fun sleepIn(minutes: Int?) {
         sleepJob?.cancel()
-        engine.setVolume(1f)
+        sleepLevel = 1f; mix()
         sleepAt = minutes?.takeIf { it > 0 }?.let { clock() + it * 60_000L }
         val end = sleepAt
         if (end != null) sleepJob = scope.launch {
             delay(end - SLEEP_FADE_MS - clock())
             while (clock() < end) {
-                if (view().playing) engine.setVolume((end - clock()).toFloat() / SLEEP_FADE_MS)
+                if (view().playing) { sleepLevel = (end - clock()).toFloat() / SLEEP_FADE_MS; mix() }
                 delay(SLEEP_STEP_MS)
             }
             sleepAt = null
             stayStopped()
             if (waiting) finish() else if (parkedAt == null) engine.pause()
-            engine.setVolume(1f)
+            sleepLevel = 1f; mix()
             commit()
         }
         publish()
@@ -356,6 +370,62 @@ class TidePlayerController(
 
     override fun sleepAfterTrack(on: Boolean) {
         sleepAfterTrack = on
+        commit()
+    }
+
+    // Parts of songs
+
+    private fun mix() = engine.setVolume(sleepLevel * partLevel)
+
+    /** The listener went past the edges of a part: from now on it is the whole song. */
+    private fun letGo() {
+        val now = current ?: return
+        val whole = Entry(now.id, now.track)
+        queue = queue.map { if (it === now) whole else it }
+        unshuffled = unshuffled?.map { if (it === now) whole else it }
+        partEnds()
+    }
+
+    private fun partEnds() {
+        partJob?.cancel(); partJob = null
+        if (partLevel != 1f) { partLevel = 1f; mix() }
+    }
+
+    /** Fades the current part in and out at its edges, and goes on to the next one in time. */
+    private fun followPart() {
+        partEnds()
+        val entry = current ?: return
+        val part = entry.part ?: return
+        partLevel = 0f; mix()
+        partJob = scope.launch {
+            while (current === entry) {
+                // First the engine has to hear of it: until then it still tells where the last part ended.
+                delay(PART_STEP_MS)
+                // Nothing wakes the phone while the music is paused or loading.
+                _state.first { it.engine.playing && !it.engine.buffering }
+                val at = position()
+                val left = ((part.last - at) / settings.settings.value.audio.speed).toLong()
+                // Far past the end is where another part of the same song was; the jump back is on its way.
+                if (at > part.last + STALE_MS) continue
+                if (left <= 0) return@launch partOver()
+                partLevel = minOf((at - part.first + PART_STEP_MS).toFloat() / PART_IN_MS, left.toFloat() / PART_OUT_MS).coerceIn(0f, 1f); mix()
+                if (partLevel >= 1f) delay((left - PART_OUT_MS).coerceIn(0, 2_000))
+            }
+        }
+    }
+
+    private fun partOver() {
+        val following = followingIndex()
+        when {
+            sleepAfterTrack -> {
+                sleepAfterTrack = false
+                following?.let { index = it }
+                park(current?.begins ?: 0)
+            }
+            following != null -> advance(following)
+            // After the last, play starts them all again.
+            else -> { index = 0; park(current?.begins ?: 0) }
+        }
         commit()
     }
 
@@ -382,7 +452,9 @@ class TidePlayerController(
         when {
             following != null && queue[following].track.videoId == videoId -> {
                 index = following
-                arrived(0)
+                arrived(current?.begins ?: 0)
+                // The engine joined the two at the song's beginning, which is not where a part begins.
+                current?.part?.let { engine.seekTo(it.first) }
                 engineNext(force = true)
                 if (sleepAfterTrack) {
                     sleepAfterTrack = false
@@ -488,8 +560,10 @@ class TidePlayerController(
 
     private fun load(at: Int, fromMs: Long = 0) {
         index = at
-        arrived(fromMs)
-        engine.load(queue[at].track, fromMs, true)
+        val part = queue[at].part
+        val from = if (part != null && fromMs !in part) part.first else fromMs
+        arrived(from)
+        engine.load(queue[at].track, from, true)
         engineNext(force = true)
     }
 
@@ -504,12 +578,14 @@ class TidePlayerController(
         stayStopped()
         startedAt = fromMs
         current?.let { remember(it.track.videoId) }
+        followPart()
     }
 
     private fun park(atMs: Long) {
         waiting = false
         stayStopped()
         parkedAt = atMs
+        partEnds()
         prepared = null
         engine.stop()
     }
@@ -534,7 +610,7 @@ class TidePlayerController(
 
     // Radio and Autoplay
 
-    private fun mayRefill() = autoplay && repeat == RepeatMode.Off
+    private fun mayRefill() = current?.part == null && autoplay && repeat == RepeatMode.Off
 
     private fun moreNeeded() = radioSeed != null ||
         (mayRefill() && index >= 0 && parkedAt == null && queue.lastIndex - index <= REFILL_AT)
@@ -614,6 +690,7 @@ class TidePlayerController(
     private fun newQueue(title: String, playlistId: String?) {
         generation++
         waiting = false
+        partEnds()
         cancelMore()
         clearTrouble()
         sleepAfterTrack = false
@@ -680,6 +757,7 @@ class TidePlayerController(
             sleepAtEpochMs = sleepAt,
             sleepAfterTrack = sleepAfterTrack,
             error = error,
+            part = current?.part,
         )
     }
 
@@ -689,7 +767,8 @@ class TidePlayerController(
         if (shape != savedQueue) {
             savedQueue = shape
             val places = queue.withIndex().associate { (i, it) -> it.id to i }
-            storage.save(SavedQueue(queue.map { it.track }, unshuffled?.mapNotNull { places[it.id] }, repeat, contextTitle, contextPlaylistId))
+            storage.save(SavedQueue(queue.map { it.track }, unshuffled?.mapNotNull { places[it.id] }, repeat, contextTitle, contextPlaylistId,
+                queue.withIndex().mapNotNull { (i, it) -> it.part?.let { part -> i to listOf(part.first, part.last) } }.toMap()))
         }
         val at = SavedPosition(index, current?.track?.videoId.orEmpty(), position())
         if (at != savedPosition) storage.save(at)
@@ -699,7 +778,7 @@ class TidePlayerController(
     private fun restore() {
         val (saved, at) = storage.load() ?: return
         if (saved.tracks.isEmpty()) return
-        queue = saved.tracks.map(::entry)
+        queue = saved.tracks.mapIndexed { i, track -> Entry(nextId++, track, saved.parts[i]?.takeIf { it.size == 2 && it[0] < it[1] }?.let { it[0]..it[1] }) }
         unshuffled = saved.unshuffled?.takeIf { it.sorted() == queue.indices.toList() }?.map(queue::get)
         repeat = saved.repeat
         contextTitle = saved.contextTitle
@@ -714,6 +793,10 @@ class TidePlayerController(
 
     private companion object {
         const val RESTART_AFTER_MS = 3_000L
+        const val PART_IN_MS = 500L
+        const val PART_OUT_MS = 1_200L
+        const val PART_STEP_MS = 40L
+        const val STALE_MS = 2_500L
         const val REFILL_AT = 2
         const val MAX_ATTEMPTS = 3
         const val RETRY_MS = 10_000L

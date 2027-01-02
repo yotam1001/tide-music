@@ -74,6 +74,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tide.model.Track
 import tide.ui.DarkSystemBars
+import tide.ui.moments.KeptOr
+import tide.ui.moments.MomentHint
+import tide.ui.moments.TrimOr
+import tide.ui.moments.keepsMoments
 import tide.ui.parts.*
 import tide.ui.state.*
 import tide.ui.theme.Icons
@@ -136,7 +140,7 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                     Column(Modifier.weight(1.15f).fillMaxHeight(), Arrangement.Center) {
                         TopBar(track, fade)
                         Spacer(Modifier.weight(1f))
-                        Title(track, now, false, fade, small = true); WaveSeek(fade); Transport(now, fade, 58.dp); Spacer(Modifier.height(8.dp)); Dock(track, fade)
+                        KeptOr(track, fade) { Title(track, now, false, fade, small = true) }; TrimOr(track, fade) { WaveSeek(fade) }; Transport(now, fade, 58.dp); Spacer(Modifier.height(8.dp)); Dock(track, fade)
                         Spacer(Modifier.weight(1f))
                     }
                 }
@@ -145,7 +149,7 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
                     Column(Modifier.weight(1.1f).fillMaxHeight().padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         TopBar(track, fade)
                         Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 16.dp)) { Region(turning, track, PlayerPanel.Art, progress, root, margin, fade) }
-                        Column(Modifier.widthIn(max = 560.dp).padding(bottom = 28.dp)) { Title(track, now, false, fade); WaveSeek(fade); Transport(now, fade.padding(top = 6.dp), 72.dp) }
+                        Column(Modifier.widthIn(max = 560.dp).padding(bottom = 28.dp)) { KeptOr(track, fade) { Title(track, now, false, fade) }; TrimOr(track, fade) { WaveSeek(fade) }; Transport(now, fade.padding(top = 6.dp), 72.dp) }
                     }
                     Column(Modifier.weight(1f).fillMaxHeight().then(fade).padding(top = 8.dp, end = 24.dp, bottom = 20.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = .26f))) {
                         val panel = if (ui.panel == PlayerPanel.Lyrics) PlayerPanel.Lyrics else PlayerPanel.Queue
@@ -188,6 +192,7 @@ private fun Upright(
     track: Track, now: NowPlaying, panel: PlayerPanel, bleed: Boolean, width: Dp, height: Dp, side: Dp,
     progress: () -> Float, root: () -> LayoutCoordinates?, margin: Dp, fade: Modifier, safe: Modifier,
 ) {
+    val ui = LocalUi.current
     val turning = remember { Turning() }
     val front = inFront(track, turning)
     if (bleed) BleedCover(turning, panel == PlayerPanel.Art, width, side, progress, margin)
@@ -199,11 +204,13 @@ private fun Upright(
         val stage = onCover && height >= 740.dp
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (!bleed || panel != PlayerPanel.Art) Region(turning, track, panel, progress, root, margin, fade)
-            if (stage) Stage(front, fade.then(inner).turned(turning, 90.dp).align(Alignment.BottomCenter).padding(bottom = 14.dp))
+            if (panel == PlayerPanel.Art) MomentHint(track, fade.align(Alignment.TopCenter).padding(top = 8.dp))
+            // What was just kept says the same line below.
+            if (stage && ui.moments.editing == null) Stage(front, fade.then(inner).turned(turning, 90.dp).align(Alignment.BottomCenter).padding(bottom = 14.dp))
         }
         Column(inner.padding(horizontal = 24.dp)) {
-            Title(front, now, panel != PlayerPanel.Art, fade, small = height < 700.dp, menu = onCover, words = Modifier.turned(turning, 56.dp))
-            WaveSeek(fade) { if (onCover) Unusual() }
+            KeptOr(front, fade) { Title(front, now, panel != PlayerPanel.Art, fade, small = height < 700.dp, menu = onCover, words = Modifier.turned(turning, 56.dp)) }
+            TrimOr(track, fade) { WaveSeek(fade) { if (onCover) Unusual() } }
             val air = ((height - 640.dp) / 14).coerceIn(4.dp, 16.dp)
             Transport(now, fade.padding(top = air / 2, bottom = air + 4.dp), if (height < 700.dp) 62.dp else 72.dp)
             Dock(track, fade, upNext = stage)
@@ -338,7 +345,7 @@ private fun BleedCover(turning: Turning, shown: Boolean, width: Dp, side: Dp, pr
                 alpha = if (page == pager.currentPage || progress() > .98f) 1f else 0f
                 val past = (pager.currentPage - page + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
                 translationX = past * size.width * .55f * if (rtl) -1 else 1
-            }.semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" },
+            }.keepsMoments(page == state.index).semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" },
         ) { ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, width * 1.4f) }
     }
 }
@@ -385,7 +392,7 @@ private fun CardCover(turning: Turning, progress: () -> Float, root: () -> Layou
         ) { page ->
             val track = state.queue.getOrNull(page) ?: return@HorizontalPager
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (page == pager.currentPage || progress() > .98f) 1f else 0f }, Alignment.Center) {
-                Box(Modifier.shadow(28.dp, RoundedCornerShape(18.dp)).size(side).clip(RoundedCornerShape(18.dp)).semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" }) {
+                Box(Modifier.shadow(28.dp, RoundedCornerShape(18.dp)).size(side).clip(RoundedCornerShape(18.dp)).keepsMoments(page == state.index).semantics { contentDescription = "Cover of ${track.album.ifEmpty { track.title }}" }) {
                     ArtFill(track.artworkUrl, track.album.ifEmpty { track.title }, Cover.Song, side)
                 }
             }

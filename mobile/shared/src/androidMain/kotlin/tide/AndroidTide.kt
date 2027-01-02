@@ -33,6 +33,8 @@ import tide.data.Updates
 import tide.data.AccountSession
 import tide.data.LinkTarget
 import tide.data.ListeningStore
+import tide.data.MomentStore
+import tide.data.forgetMoments
 import tide.data.LyricsStore
 import tide.data.PageStore
 import tide.data.Ratings
@@ -83,11 +85,12 @@ class AndroidTide(context: Context) {
     // Jams talk to a relay, so they get a client that has never seen an account.
     val playback = AndroidPlayback(app, music, resolver, settings, session, HttpClient(OkHttp), lyrics, scope, Ratings())
 
+    private val moments = MomentStore(FileSystem.SYSTEM, app.filesDir.toOkioPath() / "moments")
     private val listening = ListeningStore(FileSystem.SYSTEM, app.filesDir.toOkioPath() / "listening")
     private val cards = CardShelf(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "cards", System::currentTimeMillis)
 
     val graph = AppGraph(music, session, playback.player, playback.downloads, settings, Actions(), playback.jams, playback.ratings, Updates(HttpClient(OkHttp)),
-        PageStore(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "pages"), listening)
+        PageStore(FileSystem.SYSTEM, app.cacheDir.toOkioPath() / "pages"), listening, moments)
 
     private val _incoming = MutableStateFlow<LinkTarget?>(null)
     /** What a link from another app leads to, until [opened] says that it is on the screen. */
@@ -103,6 +106,7 @@ class AndroidTide(context: Context) {
 
     init {
         reportListening(playback.player, music, settings, session, scope, System::currentTimeMillis)
+        forgetMoments(moments, session, scope)
         keepListening(playback.player, listening, settings, session, scope, System::currentTimeMillis)
         scope.launch {
             session.load()

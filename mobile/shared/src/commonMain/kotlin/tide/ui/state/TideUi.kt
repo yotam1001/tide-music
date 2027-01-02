@@ -179,6 +179,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     val home = HomeModel(this)
     val search = SearchModel(this)
     val library = LibraryModel(this)
+    internal val moments = tide.ui.moments.MomentsModel(this)
     private val details = LinkedHashMap<String, Any>()
 
     @Suppress("UNCHECKED_CAST")

@@ -20,6 +20,8 @@ data class SavedQueue(
     val repeat: RepeatMode = RepeatMode.Off,
     val contextTitle: String = "",
     val contextPlaylistId: String? = null,
+    /** Entries that are only a part of their song, by their place in [tracks]: from and to, in milliseconds. */
+    val parts: Map<Int, List<Long>> = emptyMap(),
 )
 
 /** Kept apart from the queue because it changes every few seconds. */

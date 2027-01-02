@@ -125,6 +125,17 @@ fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int
     return store
 }
 
+/** What an invented listener kept: lines of every length, a song without words, and two parts of one song. */
+fun keptMoments(who: Account? = FakeSession().account.value, none: Boolean = false): tide.data.MomentStore {
+    val store = tide.data.MomentStore(okio.fakefilesystem.FakeFileSystem(), "/moments".toPath(), Dispatchers.Unconfined)
+    val lines = listOf(0 to "Slow harbour, hold me while the evening falls", 7 to "We were only ever passing through", 11 to "", 2 to "And I counted all the headlights coming over the bridge, and I gave every one of them your name", 6 to "Nothing here is asking much of me", 0 to "All the lights are leaning on the sea", 3 to "Oh, the tide")
+    if (!none) kotlinx.coroutines.runBlocking {
+        lines.asReversed().forEachIndexed { i, (song, line) -> store.keep(tide.data.listenerKey(who), tide.data.Moment(i + 1L, Songs.track(song), if (i == 6) 72_000 else 84_000L - i * 1_000, if (i == 6) 90_000 else 103_000L + i * 700, line)) }
+        Songs.hebrew(1).let { store.keep(tide.data.listenerKey(who), tide.data.Moment(0, it, 66_000, 84_000, "נמל שקט, תחזיק אותי עד הבוקר")) }
+    }
+    return store
+}
+
 /** [timed] is how closely the lyrics are timed: by word, by line or not at all. */
 class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word", val past: List<Pair<String, List<Track>>>? = null, val recaps: List<Card> = emptyList()) : MusicService {
     val calls = mutableListOf<String>()
@@ -219,6 +230,11 @@ class FakePlayer(tracks: List<Track> = emptyList(), playing: Boolean = true) : P
     override fun sleepIn(minutes: Int?) { calls += "sleep $minutes"; state.update { it.copy(sleepAtEpochMs = minutes?.let { m -> NOW + m * 60_000L }) } }
     override fun sleepAfterTrack(on: Boolean) { calls += "sleepAfter $on"; state.update { it.copy(sleepAfterTrack = on) } }
     override fun stop() {}
+    override fun playParts(parts: List<Part>, startIndex: Int, contextTitle: String) {
+        calls += "parts ${parts.map { "${it.track.videoId} ${it.fromMs}-${it.toMs}" }} $startIndex $contextTitle"
+        start(parts.map { it.track }, startIndex, contextTitle, null)
+        state.update { it.copy(part = parts[startIndex].run { fromMs..toMs }, engine = it.engine.copy(positionMs = parts[startIndex].fromMs)) }
+    }
 }
 
 class FakeDownloads(items: List<Download> = emptyList()) : Downloads {
@@ -251,12 +267,12 @@ class Fake(
     val music: FakeMusic = FakeMusic(), val session: FakeSession = FakeSession(),
     val player: FakePlayer = FakePlayer((0..5).map { Songs.track(it) } + (6..12).map { Songs.track(it, recommended = true) }),
     val downloads: FakeDownloads = FakeDownloads(), settings: Settings = Settings(animations = false), val platform: FakePlatform = FakePlatform(),
-    pages: tide.data.PageStore? = null, listening: tide.data.ListeningStore? = null,
+    pages: tide.data.PageStore? = null, listening: tide.data.ListeningStore? = null, moments: tide.data.MomentStore? = null,
 ) {
     val settings = FakeSettings(settings)
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val jams = JamController(HttpClient(MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }), player, JamEngine(SilentEngine, scope), scope, null)
-    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams, pages = pages, listening = listening)
+    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams, pages = pages, listening = listening, moments = moments)
 }
 
 private object SilentEngine : AudioEngine {

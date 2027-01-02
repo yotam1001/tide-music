@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import tide.model.*
 import tide.player.DownloadStatus
+import tide.ui.moments.MomentMenu
 import tide.ui.parts.*
 import tide.ui.player.sleepWords
 import tide.ui.player.speedWords
@@ -22,7 +23,7 @@ import kotlin.math.roundToInt
 fun sheetTitle(sheet: Sheet) = when (sheet) {
     is Sheet.Song -> "Options for ${sheet.track.title}"; is Sheet.AddToPlaylist -> "Add to playlist"; is Sheet.NewPlaylist -> "New playlist"
     is Sheet.PlaylistMenu -> "Options for ${sheet.card.title}"; is Sheet.Rename -> "Rename playlist"; is Sheet.Delete -> "Delete playlist"; is Sheet.Artists -> "Artists"
-    Sheet.Sleep -> "Sleep timer"; Sheet.Speed -> "Playback speed"; Sheet.Accounts -> "Accounts"; Sheet.SignOut -> "Sign out"; Sheet.ForgetListening -> "Delete your listening"
+    Sheet.Sleep -> "Sleep timer"; Sheet.Speed -> "Playback speed"; is Sheet.OfMoment -> "Options for a moment"; Sheet.Accounts -> "Accounts"; Sheet.SignOut -> "Sign out"; Sheet.ForgetListening -> "Delete your listening"
 }
 
 @Composable
@@ -34,6 +35,7 @@ fun ColumnScope.SheetContent(sheet: Sheet) = when (sheet) {
     is Sheet.Rename -> NameSheet("Rename playlist", sheet.card.title, "Rename") { ui, name -> ui.renamePlaylist(sheet.card, name) }
     is Sheet.Delete -> Confirm("Delete ${sheet.card.title}?", "This removes the playlist from YouTube Music on all your devices. The songs stay available.", "Delete") { it.deletePlaylist(sheet.card) }
     is Sheet.Artists -> ArtistChoice(sheet.track)
+    is Sheet.OfMoment -> MomentMenu(sheet.moment)
     Sheet.Sleep -> SleepSheet()
     Sheet.Speed -> SpeedSheet()
     Sheet.Accounts -> AccountsSheet()
@@ -78,6 +80,7 @@ private fun SongMenu(track: Track, from: SongOrigin) {
     }
     if (track.albumId != null) MenuRow(Icons.Disc, "Go to album") { run { ui.openAlbum(track) } }
     if (from == SongOrigin.Player) {
+        if (ui.moments.on) MenuRow(Icons.Drop, "Keep this part") { run { ui.panel = PlayerPanel.Art; ui.moments.mark() } }
         MenuRow(Icons.Sleep, "Sleep timer") { ui.sheet = Sheet.Sleep }
         MenuRow(Icons.Speed, "Playback speed") { ui.sheet = Sheet.Speed }
     }

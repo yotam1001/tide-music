@@ -3,6 +3,7 @@ package tide
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
+import tide.data.MomentStore
 import tide.data.MusicService
 import tide.data.ListeningStore
 import tide.data.PageStore
@@ -58,6 +59,8 @@ data class Settings(
     val firstOpenedMs: Long = 0,
     /** Tide asks for a star on GitHub once. Any answer, closing it too, is the last. */
     val starAnswered: Boolean = false,
+    /** How often the player may still say how a part of a song is kept. None once the listener has done it. */
+    val momentHints: Int = 3,
 )
 
 interface SettingsStore {
@@ -101,4 +104,6 @@ class AppGraph(
     val pages: PageStore? = null,
     /** What was listened to, kept on this phone. Null hides "Your tide". */
     val listening: ListeningStore? = null,
+    /** The best parts of songs, kept on this phone. Null hides "Moments". */
+    val moments: MomentStore? = null,
 )

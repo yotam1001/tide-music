@@ -22,7 +22,8 @@ jobs:
           - { part: screens-lyrics, only: "-Prenders=only", screens: "^lyrics" }
           - { part: screens-player, only: "-Prenders=only", screens: "^(player|queue|opening)" }
           - { part: screens-pages, only: "-Prenders=only", screens: "^(home|explore|suggestions|results|jams|library|mood|star)" }
-          - { part: screens-other, only: "-Prenders=only", screens: "^(?!lyrics|player|queue|opening|home|explore|suggestions|results|jams|library|mood|star)" }
+          - { part: screens-moments, only: "-Prenders=only", screens: "^moments" }
+          - { part: screens-other, only: "-Prenders=only", screens: "^(?!lyrics|player|queue|opening|home|explore|suggestions|results|jams|library|mood|star|moments)" }
     env:
       TIDE_RENDER: ${{ matrix.screens || '.' }}
     runs-on: ubuntu-latest

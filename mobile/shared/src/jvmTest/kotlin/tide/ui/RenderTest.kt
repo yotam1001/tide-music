@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.use
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import tide.Settings
 import tide.ThemeMode
@@ -293,6 +294,30 @@ class RenderTest {
             }
         }
         for (look in listOf(dark, small)) render("tide-poster-maker", look, Fake(listening = year), { open(Route.YourTide); poster = posterOf(this, Period.Week, false) })
+    }
+
+    /** The parts of songs that were kept: the page, and how one is kept in the player. */
+    @Test fun moments() {
+        val long = Look("whole", 1080, 5400, 2.75f); val longLight = Look("whole-light", 1080, 5400, 2.75f, theme = ThemeMode.Light)
+        fun fake(none: Boolean = false, player: FakePlayer = FakePlayer((3..8).map { Songs.track(it) }), settings: Settings = Settings(animations = false), downloads: FakeDownloads = FakeDownloads()) = Fake(moments = keptMoments(none = none), player = player, settings = settings, downloads = downloads)
+        for (look in all + rtl + long + longLight) render("moments", look, fake()) { open(Route.Moments) }
+        for (look in listOf(dark, light, small)) render("moments-none", look, fake(none = true)) { open(Route.Moments) }
+        render("moments-none-silent", dark, fake(none = true, player = FakePlayer())) { open(Route.Moments) }
+        fun playing(index: Int): TideUi.() -> Unit = { moments.play(moments.all!!, index); (player as FakePlayer).run { state.value = state.value.copy(engine = state.value.engine.copy(positionMs = state.value.part!!.let { it.first + (it.last - it.first) * 6 / 10 })) } }
+        for (look in listOf(dark, light, tablet, side)) render("moments-playing", look, fake(), { open(Route.Moments) }, playing(0))
+        render("moments-playing-third", dark, fake(), { open(Route.Moments) }, playing(2))
+        render("moments-offline", dark, fake(downloads = mixed), { open(Route.Moments) }) { playing(0)(); (player as FakePlayer).run { state.value = state.value.copy(error = MusicError.Offline().message) } }
+        for (look in listOf(dark, light, large, small)) render("moments-menu", look, fake()) { open(Route.Moments); sheet = Sheet.OfMoment(moments.all!![0]) }
+        for (look in listOf(dark, light)) render("moments-in-library", look, fake()) { select(Tab.Library) }
+        render("moments-in-library-none", dark, fake(none = true)) { select(Tab.Library) }
+        // In the player.
+        val first = { FakePlayer((0..5).map { Songs.track(it) }) }
+        for (look in all + rtl) render("moments-kept", look, fake(none = true, player = first()), { playerOpen = true; lyrics(Songs.track(0)).ensure() }) { moments.mark() }
+        render("moments-kept-card", dark, fake(none = true, player = first(), settings = Settings(animations = false, fullScreenCover = false)), { playerOpen = true }) { moments.mark() }
+        render("moments-kept-wordless", dark, Fake(FakeMusic(empty = true), moments = keptMoments(none = true), player = first()), { playerOpen = true }) { moments.mark() }
+        for (look in listOf(dark, small)) render("moments-marks", look, fake(player = first(), settings = Settings(animations = false, momentHints = 0))) { playerOpen = true }
+        moving("moments-hint", 34, fake(none = true, player = first()), 2340) { playerOpen = true }
+        for (steps in listOf(3, 6)) moving("moments-ripple-$steps", 20 + steps, fake(none = true, player = first()), 2340, 60) { playerOpen = true; scope.launch { kotlinx.coroutines.delay(1_200); moments.mark() } }
     }
 
     @Test fun settings() {

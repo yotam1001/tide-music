@@ -75,6 +75,7 @@ import tide.ui.parts.*
 import tide.ui.card.LyricCardMaker
 import tide.ui.card.TidePosterMaker
 import tide.ui.tale.TaleStory
+import tide.ui.moments.MomentsScreen
 import tide.ui.player.LyricsPanel
 import tide.ui.player.MiniHeight
 import tide.ui.player.PlayerSheet
@@ -224,6 +225,7 @@ private fun Pages(ui: TideUi) {
                 is Route.Playlist -> PlaylistScreen(route)
                 is Route.Artist -> ArtistScreen(route)
                 is Route.Mood -> MoodScreen(route)
+                Route.Moments -> MomentsScreen()
                 Route.YourTide -> YourTideScreen()
                 Route.Settings -> SettingsScreen()
                 Route.LookSettings -> LookSettingsScreen()

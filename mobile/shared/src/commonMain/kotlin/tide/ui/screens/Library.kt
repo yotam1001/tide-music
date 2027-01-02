@@ -28,6 +28,7 @@ import tide.model.Card
 import tide.model.Track
 import tide.player.Download
 import tide.player.DownloadStatus
+import tide.ui.moments.MomentsDoor
 import tide.ui.parts.*
 import tide.ui.state.*
 import tide.ui.theme.Icons
@@ -68,6 +69,7 @@ fun LibraryScreen() {
                 account == null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                     // Counted on the phone, so it is there without an account.
                     item { TideCard() }
+                    item { MomentsDoor() }
                     item { SignInNotice("Your library lives in your account", "Sign in to see your playlists, songs, albums and artists here. Downloads work without an account.") }
                 }
                 else -> Refreshable({ library.refresh() }) {
@@ -82,6 +84,7 @@ fun LibraryScreen() {
                                         Pinned("Downloads", if (saved == 0) "Nothing saved yet" else count(saved, "song"), Icons.Download, Color(0xFF3E8E9B), Color(0xFF123B52), Modifier.weight(1f)) { library.section = LibrarySection.Downloads }
                                     }
                                     TideCard()
+                                    MomentsDoor()
                                 } }
                                 if (covers) grid(library.playlists, ui, columns, tile, Icons.Queue, "No playlists yet", "Make one for a mood, a trip or a person.", start)
                                 else cards(library.playlists, ui, Icons.Queue, "No playlists yet", "Make one for a mood, a trip or a person.", start)
