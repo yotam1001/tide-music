@@ -388,7 +388,14 @@ class FlowTest {
 
     @Test fun theLineBeingSungIsShownOnceAndTheBarNamesTheNextSong() = flow(start = { playerOpen = true }) {
         onNodeWithText("Up next", useUnmergedTree = true).assertExists()
+        assertEquals(1, onAllNodesWithContentDescription("Lyrics").fetchSemanticsNodes().size, "One way to the lyrics, which is the line itself")
+        press("Lyrics"); assertEquals(PlayerPanel.Lyrics, ui.panel); ui.back(); waitForIdle()
         press("Queue"); assertEquals(PlayerPanel.Queue, ui.panel)
+    }
+
+    @Test fun wordsWithoutTimesCanStillBeOpenedFromThePlayer() {
+        flow(Fake(FakeMusic(timed = "none")), { playerOpen = true }) { onNodeWithText("Show lyrics", useUnmergedTree = true).assertExists(); press("Lyrics"); assertEquals(PlayerPanel.Lyrics, ui.panel) }
+        flow(Fake(FakeMusic(empty = true)), { playerOpen = true }) { onNodeWithText("Show lyrics", useUnmergedTree = true).assertDoesNotExist() }
     }
 
     @Test fun myTideBecomesAPicture() = flow(Fake(listening = listened(40)), { open(Route.YourTide) }) { fake ->
