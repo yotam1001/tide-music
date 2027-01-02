@@ -72,6 +72,67 @@ class FlowTest {
         swipeBy(250f); assertEquals(PlayerPanel.Lyrics, ui.panel, "Someone reading ahead can scroll back")
     }
 
+    @Test fun aHeldLineBecomesAPicture() = flow(start = { playerOpen = true; panel = PlayerPanel.Lyrics }) { fake ->
+        onNodeWithText("All the lights are leaning on the sea").performTouchInput { longClick() }; waitForIdle()
+        assertEquals(4..4, ui.lyricDraft?.chosen)
+        assertTrue(fake.player.calls.isEmpty(), "Holding a line must not seek: ${fake.player.calls}")
+        tap("Nothing here is asking much of me"); assertEquals(4..5, ui.lyricDraft?.chosen)
+        onNodeWithContentDescription("Picture with the words: All the lights are leaning on the sea, Nothing here is asking much of me").assertExists()
+        tap("All the lights are leaning on the sea"); assertEquals(5..5, ui.lyricDraft?.chosen)
+        tap("Share picture")
+        val story = fake.platform.pictures.single()
+        assertEquals(1080 to 1920, story.width to story.height)
+        val seen = story.toPixelMap()
+        assertTrue((0 until 1080 step 3).any { x -> (600 until 1400 step 3).any { y -> seen[x, y].run { red > .9f && green > .9f && blue > .9f } } }, "The words are on it")
+        for ((x, y) in listOf(2 to 2, 1077 to 2, 2 to 1917, 1077 to 1917)) assertEquals(1f, seen[x, y].alpha, "The picture reaches its corners")
+        tap("Square"); tap("Cover"); tap("Share picture")
+        fake.platform.pictures.last().let { assertEquals(1080 to 1080, it.width to it.height) }
+        assertTrue(ui.back()); waitForIdle()
+        assertNull(ui.lyricDraft); assertEquals(PlayerPanel.Lyrics, ui.panel, "Back returns to the words")
+        onNodeWithText("All the lights are leaning on the sea").performClick(); waitForIdle()
+        assertEquals("seek 90000", fake.player.calls.first { it.startsWith("seek") }, "A tap still seeks")
+    }
+
+    @Test fun linesWithoutTimesAreSharedToo() = flow(Fake(FakeMusic(timed = "none"), player = FakePlayer(listOf(Songs.track(0)), playing = false)), { playerOpen = true; panel = PlayerPanel.Lyrics }) { fake ->
+        onNodeWithText("Every boat was turning slowly round").performClick(); waitForIdle()
+        assertTrue(fake.player.calls.isEmpty()); assertNull(ui.lyricDraft)
+        onNodeWithText("Every boat was turning slowly round").performTouchInput { longClick() }; waitForIdle()
+        assertEquals(1..1, ui.lyricDraft?.chosen)
+    }
+
+    @Test fun theSongMenuSharesTheLineBeingSung() = flow { fake ->
+        ui.sheet = Sheet.Song(Songs.track(0)); waitForIdle(); tap("Share lyrics")
+        assertNull(ui.sheet); assertEquals(3..3, ui.lyricDraft?.chosen)
+        press("Close the picture"); assertNull(ui.lyricDraft)
+        // A song that isn't playing has no line of its own, so it starts at the first.
+        ui.sheet = Sheet.Song(Songs.track(2)); waitForIdle(); tap("Share lyrics")
+        assertEquals(0..0, ui.lyricDraft?.chosen); assertTrue(fake.player.calls.isEmpty())
+    }
+
+    @Test fun chosenLinesStayTogether() {
+        assertEquals(3..4, (3..3).tapped(4)); assertEquals(2..3, (3..3).tapped(2)); assertEquals(3..6, (3..3).tapped(6))
+        assertEquals(4..7, (3..6).tapped(7), "A fifth line pushes the first out"); assertEquals(2..5, (3..6).tapped(2)); assertEquals(20..20, (3..6).tapped(20))
+        assertEquals(4..6, (3..6).tapped(3)); assertEquals(3..5, (3..6).tapped(6)); assertEquals(5..6, (3..6).tapped(4)); assertEquals(3..3, (3..3).tapped(3), "One line always stays")
+    }
+
+    @Test fun rowsOfAPictureAreEvenAndEndAtAPause() {
+        val no = List(5) { false }
+        assertEquals(listOf(3), tide.ui.card.breaks(listOf(1f, 1f, 1f, 1f, 2f), no, 0f, 2, 10f), "No lost last word")
+        assertEquals(listOf(2), tide.ui.card.breaks(List(5) { 1f }, listOf(false, true, false, false, false), 0f, 2, 10f), "After the comma")
+        assertEquals(listOf(2, 4), tide.ui.card.breaks(List(6) { 1f }, List(6) { false }, 0f, 3, 2f))
+        assertNull(tide.ui.card.breaks(List(5) { 1f }, no, 0f, 2, 2f), "Too many words for the rows")
+    }
+
+    @Test fun aPartOfALongLineSharesTheWholeLine() {
+        val long = "Slow harbour, hold me while the evening falls"
+        val shown = tide.ui.player.splitLine(Songs.lyrics.lines[3], 84_000) { it.length <= 40 }
+        assertEquals(2, shown.size)
+        shown.forEach { part -> assertEquals(long, Songs.lyrics.spoken()[Songs.lyrics.placeOf(part, 99)].text) }
+        // A chorus comes round again: it has to be the one that was held.
+        val twice = tide.model.Lyrics(listOf("Oh, the sea" to 0L, "And away" to 5_000L, "Oh, the sea" to 10_000L).map { (t, at) -> tide.model.LyricLine(t, at) }, true, "")
+        assertEquals(0, twice.placeOf(twice.lines[0], 0)); assertEquals(2, twice.placeOf(twice.lines[2], 2))
+    }
+
     @Test fun aSwipeOrATapPutsTheKeyboardAway() = flow(start = { select(Tab.Search) }) {
         val field = onNodeWithContentDescription("Songs, artists, albums")
         field.performClick(); waitForIdle(); field.assertIsFocused()

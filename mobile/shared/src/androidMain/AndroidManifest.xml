@@ -28,6 +28,16 @@
             android:name="tide.player.CarArtwork"
             android:authorities="${applicationId}.artwork"
             android:exported="true" />
+        <!-- Closed to other apps, except for the one picture the listener has just shared with them. -->
+        <provider
+            android:name="tide.CardFiles"
+            android:authorities="${applicationId}.cards"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/card_files" />
+        </provider>
         <service
             android:name="tide.player.PlaybackService"
             android:exported="true"

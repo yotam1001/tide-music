@@ -174,6 +174,8 @@ class FakePlatform : PlatformActions {
     val calls = mutableListOf<String>()
     override suspend fun signIn(): Boolean { calls += "signIn"; return true }
     override fun share(text: String) { calls += "share $text" }
+    val pictures = mutableListOf<androidx.compose.ui.graphics.ImageBitmap>()
+    override suspend fun sharePicture(picture: androidx.compose.ui.graphics.ImageBitmap) { pictures += picture }
     override fun openUrl(url: String) { calls += "open $url" }
     override val versionName = "0.1.0"
     override val supportsEqualizer = true

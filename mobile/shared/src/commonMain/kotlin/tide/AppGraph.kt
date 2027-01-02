@@ -1,5 +1,6 @@
 package tide
 
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import tide.data.MusicService
@@ -68,6 +69,8 @@ interface PlatformActions {
     /** Opens Google's own sign-in page; returns true once the session was adopted. */
     suspend fun signIn(): Boolean
     fun share(text: String)
+    /** Offers a picture to other apps. It waits in a folder of its own, see [CardShelf], and is sent nowhere by Tide. */
+    suspend fun sharePicture(picture: ImageBitmap)
     fun openUrl(url: String)
     val versionName: String
     /** False hides a control this phone cannot honour. */

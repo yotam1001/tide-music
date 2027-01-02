@@ -1,7 +1,12 @@
 package tide.platform
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Image
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSBundle
 import platform.Foundation.NSURL
@@ -13,17 +18,27 @@ import platform.UIKit.UIWindowScene
 import platform.UIKit.popoverPresentationController
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
+import tide.CardShelf
 import tide.PlatformActions
 
 /** [openSignIn] shows Google's sign-in window and returns true once the session was adopted. */
-class IosPlatformActions(private val openSignIn: suspend () -> Boolean) : PlatformActions {
+class IosPlatformActions(private val cards: CardShelf, private val openSignIn: suspend () -> Boolean) : PlatformActions {
     override suspend fun signIn(): Boolean = openSignIn()
 
+    // A link shared as a link gets a preview and the right apps.
+    override fun share(text: String) = offer(if (text.startsWith("https://") && ' ' !in text) NSURL.URLWithString(text) ?: text else text)
+
+    override suspend fun sharePicture(picture: ImageBitmap) {
+        val file = withContext(Dispatchers.Default) {
+            val png = checkNotNull(Image.makeFromBitmap(picture.asSkiaBitmap()).encodeToData()) { "no picture" }.bytes
+            cards.keep { write(png) }
+        }
+        offer(NSURL.fileURLWithPath(file.toString()))
+    }
+
     @OptIn(ExperimentalForeignApi::class)
-    override fun share(text: String) = dispatch_async(dispatch_get_main_queue()) {
+    private fun offer(item: Any) = dispatch_async(dispatch_get_main_queue()) {
         val top = topViewController() ?: return@dispatch_async
-        // A link shared as a link gets a preview and the right apps.
-        val item: Any = if (text.startsWith("https://") && ' ' !in text) NSURL.URLWithString(text) ?: text else text
         val sheet = UIActivityViewController(activityItems = listOf(item), applicationActivities = null)
         // iPad shows a popover, and crashes without an anchor for it.
         sheet.popoverPresentationController?.let { popover ->

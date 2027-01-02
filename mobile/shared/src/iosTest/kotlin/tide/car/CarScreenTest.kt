@@ -68,6 +68,7 @@ class CarScreenTest {
         val graph = AppGraph(music, session, player, kept, FakeSettings(), object : PlatformActions {
             override suspend fun signIn() = false
             override fun share(text: String) = Unit
+            override suspend fun sharePicture(picture: androidx.compose.ui.graphics.ImageBitmap) = Unit
             override fun openUrl(url: String) = Unit
             override val versionName = ""
             override val supportsEqualizer = false
