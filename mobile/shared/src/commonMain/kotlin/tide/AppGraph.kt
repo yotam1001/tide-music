@@ -3,6 +3,7 @@ package tide
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import tide.data.MusicService
+import tide.data.ListeningStore
 import tide.data.PageStore
 import tide.data.Ratings
 import tide.data.SessionStore
@@ -35,6 +36,8 @@ data class Settings(
     val lyricsShiftMs: Int = 0,
     /** Adds what is played to the account's YouTube Music history, as YouTube's own apps do. On by the owner's choice; desktop asks first. */
     val reportHistory: Boolean = true,
+    /** Counts what is played for the page "Your tide". It never leaves the phone. */
+    val keepListening: Boolean = true,
     val animations: Boolean = true,
     val cacheLimitMb: Int = 512,
     val downloadOnWifiOnly: Boolean = true,
@@ -93,4 +96,6 @@ class AppGraph(
     val updates: Updates? = null,
     /** Null forgets every page when the app closes. */
     val pages: PageStore? = null,
+    /** What was listened to, kept on this phone. Null hides "Your tide". */
+    val listening: ListeningStore? = null,
 )

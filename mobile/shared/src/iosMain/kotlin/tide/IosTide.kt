@@ -24,6 +24,7 @@ import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import tide.data.AccountSession
 import tide.data.LinkTarget
+import tide.data.ListeningStore
 import tide.data.LyricsStore
 import tide.data.PageStore
 import tide.data.Ratings
@@ -41,6 +42,7 @@ import tide.player.Likes
 import tide.player.RemoteModes
 import tide.player.SettingsStoreImpl
 import tide.player.TidePlayerController
+import tide.player.keepListening
 import tide.player.reportListening
 import tide.secret.KeychainSecretStore
 import tide.secret.secretsOf
@@ -76,9 +78,11 @@ class IosTide {
     ).also { audio.onOutputGone = it::stayStopped }
     // Jams talk to a relay, so they get a client that has never seen an account.
     private val jams = JamController(plainClient(), queue, engine, scope, session)
+    // Beside the downloads, which iCloud backups leave out: this never leaves the phone.
+    private val listening = ListeningStore(files, IosDownloads.defaultDirectory() / "listening")
     private val actions = IosPlatformActions { topViewController()?.let { signIn(it, session) } ?: false }
 
-    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings(), pages = PageStore(files, folder(NSCachesDirectory) / "pages"))
+    val graph = AppGraph(music, session, jams.player, downloads, settings, actions, jams, Ratings(), pages = PageStore(files, folder(NSCachesDirectory) / "pages"), listening = listening)
 
     /** What a link from another app leads to, until it is on the screen. */
     internal val incoming = MutableStateFlow<LinkTarget?>(null)
@@ -91,6 +95,7 @@ class IosTide {
     init {
         installCovers()
         reportListening(jams.player, music, settings, session, scope, clock)
+        keepListening(jams.player, listening, settings, session, scope, clock)
         scope.launch {
             sessionLoaded.join()
             session.account.map { it?.run { Triple(index, pageId, handle) } }.distinctUntilChanged().collect { account ->

@@ -163,6 +163,45 @@ class FlowTest {
         ui.pin(card, false); assertFalse(ui.isPinned(card))
     }
 
+    private fun ComposeUiTest.scrollTo(text: String) { onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text)); waitForIdle() }
+
+    @Test fun yourTideOpensFromTheAccountAndPlaysWhatItLists() = flow(Fake(listening = listened(40))) { fake ->
+        ui.sheet = Sheet.Accounts; waitForIdle(); tap("Your tide")
+        assertEquals(Route.YourTide, ui.route); assertNull(ui.sheet)
+        val store = ui.graph.listening!!
+        fun top(span: tide.data.Span) = kotlinx.coroutines.runBlocking { store.tide(ui.who!!, span, NOW, FixedClock.zone) }
+        val week = top(tide.data.Span.Week)
+        onNodeWithContentDescription("${spokenLength(week.seconds)} of listening").assertExists()
+        onNodeWithContentDescription("Friday 15 January", substring = true).performClick(); waitForIdle()
+        onNodeWithText("Friday 15 January").assertExists()
+        scrollTo("Play my top songs"); tap("Play my top songs")
+        assertEquals("play ${week.songs.size.coerceAtMost(25)} 0 Your top songs null false", fake.player.calls.last())
+        assertEquals(week.songs.first().track.videoId, ui.currentId.value)
+        scrollTo(week.songs[2].track.title); onAllNodesWithText(week.songs[2].track.title).onFirst().performClick(); waitForIdle()
+        assertTrue(" 2 Your top songs" in fake.player.calls.last(), fake.player.calls.last())
+        scrollTo("Top artists"); scrollTo(week.artists[1].artist.name); onAllNodesWithText(week.artists[1].artist.name).onLast().performClick(); waitForIdle()
+        assertEquals("artist ${week.artists[1].artist.id}", ui.route.key)
+        ui.back(); ui.tideSpan = 1; waitForIdle()
+        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(0); waitForIdle()
+        onNodeWithContentDescription("${spokenLength(top(tide.data.Span.Month).seconds)} of listening").assertExists()
+    }
+
+    @Test fun yourTideWorksWithoutAnAccountAndCanBeDeleted() = flow(Fake(session = FakeSession(false), player = FakePlayer(), listening = listened(5, null)), { select(Tab.Library); library.section = LibrarySection.History }) {
+        tap("Your tide"); assertEquals(Route.YourTide, ui.route)
+        scrollTo("Delete your listening"); tap("Delete your listening")
+        assertEquals(Sheet.ForgetListening, ui.sheet); tap("Delete")
+        onNodeWithText("It starts with a song").assertExists()
+        assertTrue(kotlinx.coroutines.runBlocking { ui.graph.listening!!.plays("guest") }.isEmpty())
+    }
+
+    @Test fun yourTideCanBeTurnedOffAndOnAgain() = flow(Fake(listening = listened(0)), { open(Route.SoundSettings) }) { fake ->
+        onNodeWithText("Count what I play").performScrollTo().performClick(); waitForIdle()
+        assertFalse(fake.settings.settings.value.keepListening)
+        ui.open(Route.YourTide); waitForIdle()
+        onNodeWithText("Counting is off").assertExists(); tap("Turn on")
+        assertTrue(fake.settings.settings.value.keepListening); onNodeWithText("It starts with a song").assertExists()
+    }
+
     @Test fun aBlockedArtistLeavesWhatWasOfferedAndStaysInWhatWasChosen() {
         val fake = Fake()
         val ui = TideUi(fake.graph, FixedClock, Dispatchers.Unconfined)

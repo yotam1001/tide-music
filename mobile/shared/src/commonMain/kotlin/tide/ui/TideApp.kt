@@ -213,6 +213,7 @@ private fun Pages(ui: TideUi) {
                 is Route.Playlist -> PlaylistScreen(route)
                 is Route.Artist -> ArtistScreen(route)
                 is Route.Mood -> MoodScreen(route)
+                Route.YourTide -> YourTideScreen()
                 Route.Settings -> SettingsScreen()
                 Route.LookSettings -> LookSettingsScreen()
                 Route.SoundSettings -> SoundSettingsScreen()

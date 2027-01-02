@@ -25,14 +25,16 @@ import tide.AppGraph
 import tide.data.MusicError
 import tide.data.without
 import tide.data.LinkTarget
-import tide.ui.theme.stableSeed
+import tide.data.accountNumber
+import tide.data.listenerKey
 import tide.model.*
 import tide.player.PlayerState
 import tide.ui.localHour
+import tide.ui.zoneOffsetMs
 import kotlin.time.Clock
 
 /** The wall clock, replaceable so renders and tests are repeatable. */
-class TideClock(val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }, val hour: () -> Int = ::localHour)
+class TideClock(val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }, val hour: () -> Int = ::localHour, val zone: (Long) -> Long = ::zoneOffsetMs)
 
 /** Who and what is playing, without the position: it only changes when the screen should. */
 data class NowPlaying(
@@ -70,6 +72,8 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
     var sheet by mutableStateOf<Sheet?>(null)
     var playerOpen by mutableStateOf(false)
     var panel by mutableStateOf(PlayerPanel.Art)
+    /** Which [tide.data.Span] "Your tide" shows, by its place. */
+    var tideSpan by mutableStateOf(0)
     /** Asks the screen in front to scroll to its top; the tab bar does this on a second tap. */
     var topRequests by mutableStateOf(0); private set
 
@@ -301,7 +305,7 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
 
     // Home and recommendations, as this listener wants them.
 
-    internal val who get() = graph.session.account.value?.let { stableSeed("${it.index} ${it.pageId ?: it.handle.ifEmpty { it.name }}").toString() }
+    internal val who get() = graph.session.account.value?.let(::accountNumber)
     fun pins(settings: tide.Settings): List<Card> = who?.let { settings.pins[it] }.orEmpty()
     fun isPinned(card: Card) = pins(graph.settings.settings.value).any { it.id == card.id && it.kind == card.kind }
 
@@ -313,6 +317,8 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         }
         say(if (on) "Pinned to Home" else "Removed from Home")
     }
+
+    fun forgetListening() { act("Couldn't delete your listening", "Your listening is deleted") { graph.listening?.clear(listenerKey(graph.session.account.value)) } }
 
     fun isBlocked(artist: ArtistRef) = graph.settings.settings.value.blockedArtists.any { it.same(artist) }
 

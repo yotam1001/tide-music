@@ -12,5 +12,8 @@ internal expect fun ImageRequest.Builder.readable(): ImageRequest.Builder
 /** Hour of the day, 0 to 23, where the listener is. */
 internal expect fun localHour(): Int
 
+/** How far the phone's clock is ahead of UTC at a moment, in milliseconds, summer time included. */
+internal expect fun zoneOffsetMs(at: Long): Long
+
 /** While [on], the phone's own clock and icons are white, whatever the app's theme. */
 @Composable internal expect fun DarkSystemBars(on: Boolean)

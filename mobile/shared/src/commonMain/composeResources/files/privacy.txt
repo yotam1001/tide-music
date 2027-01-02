@@ -6,6 +6,8 @@ Your sign-in, as session cookies locked with a key held by the phone's own secur
 
 Your downloads with their lyrics, settings, recent searches, pinned playlists, blocked artists and the queue. Signing out removes the sign-in and leaves your downloads. Removing the app removes the rest.
 
+The songs you listened to in the last year, with the time and how long you heard them, for the page Your tide. Nothing of it is sent anywhere. Signing out removes it, and you can delete it or turn it off under Sound and lyrics.
+
 Who Tide talks to
 
 Google and YouTube, for everything you browse, play, like or change. They receive your session while you are signed in, and your network address as any site does. You type your Google password on Google's own page; Tide never reads it. While you are signed in, Tide adds what you play to your YouTube Music listening history, as YouTube's own apps do, so that recommendations learn from it. You can turn this off under Sound and lyrics.

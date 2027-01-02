@@ -56,7 +56,7 @@ class RenderTest {
     @BeforeTest fun art() { FakeArt.install(); tide.ui.theme.artWork = kotlinx.coroutines.Dispatchers.Unconfined }
 
     /** On the AWT thread: Compose posts some layout bookkeeping there, which races a scene drawn anywhere else (CMP-10678). */
-    private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, then: (TideUi.() -> Unit)? = null) = show(screen, look, fake, place, then) { TideApp(it) }
+    private fun render(screen: String, look: Look, fake: Fake = Fake(), place: TideUi.() -> Unit = {}, span: Int = 0, then: (TideUi.() -> Unit)? = null) = show(screen, look, fake, { place(); tideSpan = span }, then) { TideApp(it) }
 
     private fun show(screen: String, look: Look, fake: Fake, place: TideUi.() -> Unit, then: (TideUi.() -> Unit)?, content: @Composable (TideUi) -> Unit) =
         try { javax.swing.SwingUtilities.invokeAndWait { draw(screen, look, fake, place, then, content) } } catch (error: java.lang.reflect.InvocationTargetException) { throw error.targetException }
@@ -172,6 +172,21 @@ class RenderTest {
         render("accounts", dark) { sheet = Sheet.Accounts }
         for (look in listOf(dark, light, large)) render("star", look) { askStar() }
         render("toast", dark) { say("Created Rainy desk", "Open") }
+    }
+
+    @Test fun yourTide() {
+        val tall = Look("tall", 1080, 5400, 2.75f); val tallLight = Look("tall-light", 1080, 5400, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 6600, 2.75f, font = 1.5f)
+        val year = listened(365, perDay = 6)
+        val here: TideUi.() -> Unit = { open(Route.YourTide) }
+        fun rich() = Fake(listening = year)
+        for (look in listOf(dark, light, large, small, side, tablet, rtl, tall, tallLight, tallLarge)) render("your-tide-week", look, rich(), here)
+        for (look in listOf(dark, light, tall)) { render("your-tide-month", look, rich(), here, span = 1); render("your-tide-year", look, rich(), here, span = 2) }
+        for (look in listOf(dark, light, large)) render("your-tide-empty", look, Fake(listening = listened(0)), here)
+        render("your-tide-off", dark, Fake(listening = listened(0), settings = Settings(animations = false, keepListening = false)), here)
+        render("your-tide-first-day", tall, Fake(listening = listened(1)), here)
+        for (look in listOf(dark, light)) render("your-tide-in-history", look, rich()) { select(Tab.Library); library.section = LibrarySection.History }
+        render("your-tide-in-history-signed-out", dark, Fake(session = FakeSession(false), player = FakePlayer(), listening = listened(7, null))) { select(Tab.Library); library.section = LibrarySection.History }
+        render("your-tide-in-accounts", dark, rich()) { sheet = Sheet.Accounts }
     }
 
     @Test fun settings() {

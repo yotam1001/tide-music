@@ -66,6 +66,8 @@ fun LibraryScreen() {
             when {
                 section == LibrarySection.Downloads -> LazyColumn(Modifier.fillMaxSize(), list, contentPadding = padding) { downloads(ui, downloads, current, now.playing) }
                 account == null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+                    // Counted on the phone, so it is there without an account.
+                    if (section == LibrarySection.History) item { TideCard() }
                     item { SignInNotice("Your library lives in your account", "Sign in to see your playlists, songs, albums and artists here. Downloads work without an account.") }
                 }
                 else -> Refreshable({ library.refresh() }) {
@@ -86,7 +88,7 @@ fun LibraryScreen() {
                             LibrarySection.Artists -> if (covers) grid(library.artists, ui, columns + 1, (maxAcross - edges.side * 2 - 14.dp * columns) / (columns + 1), Icons.Person, "No artists yet", "Artists you subscribe to or play a lot show up here.") else cards(library.artists, ui, Icons.Person, "No artists yet", "Artists you subscribe to or play a lot show up here.")
                             LibrarySection.Albums -> grid(library.albums, ui, columns, tile, Icons.Disc, "No albums yet", "Save an album and it shows up here.")
                             LibrarySection.Songs -> songs(library.songs, ui, current, now.playing, downloaded)
-                            LibrarySection.History -> history(library.history, ui, current, now.playing)
+                            LibrarySection.History -> { item(key = "tide") { TideCard() }; history(library.history, ui, current, now.playing) }
                             LibrarySection.Downloads -> {}
                         }
                     }

@@ -12,6 +12,7 @@ import tide.jam.JamEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import okio.Path.Companion.toPath
 import tide.AppGraph
 import tide.PlatformActions
 import tide.Settings
@@ -25,7 +26,8 @@ import tide.ui.state.LIKED_ID
 import tide.ui.state.TideClock
 
 const val NOW = 1_800_000_000_000L
-val FixedClock = TideClock({ NOW }, { 20 })
+/** Friday 15 January 2027, 20:00, twelve hours ahead of UTC. */
+val FixedClock = TideClock({ NOW }, { 20 }, { 12 * 3_600_000L })
 
 /** An invented catalogue. Names belong to nobody. */
 object Songs {
@@ -59,6 +61,22 @@ object Songs {
         val start = 66_000L + i * 6000; var at = start
         LyricLine(text, start, start + 6000, text.split(" ").map { w -> LyricWord(w, at, at + 800).also { at += 820 } })
     }, true, "LRCLIB")
+}
+
+/** An invented listener who plays most in the evening and keeps coming back to a few songs. [days] of it, up to [NOW]. */
+fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int = 9): tide.data.ListeningStore {
+    val store = tide.data.ListeningStore(okio.fakefilesystem.FakeFileSystem(), "/listening".toPath(), Dispatchers.Unconfined)
+    val random = kotlin.random.Random(11)
+    val hours = listOf(7, 8, 8, 9, 13, 17, 18, 18, 19, 20, 20, 21, 21, 21, 22, 22, 23)
+    val today = NOW + 12 * 3_600_000L - 20 * 3_600_000L - 12 * 3_600_000L
+    kotlinx.coroutines.runBlocking {
+        for (ago in days - 1 downTo 0) repeat((perDay * (.35f + random.nextFloat() * 1.1f)).toInt()) { n ->
+            val at = today - ago * 86_400_000L + hours.filter { ago > 0 || it < 20 }.random(random) * 3_600_000L + n * 240_000L
+            val song = (random.nextFloat() * random.nextFloat() * 18).toInt()
+            store.keep(tide.data.listenerKey(who), tide.data.Heard(at, Songs.track((song * 5 + 1) % 18), 150 + random.nextInt(110)))
+        }
+    }
+    return store
 }
 
 /** [timed] is how closely the lyrics are timed: by word, by line or not at all. */
@@ -184,12 +202,12 @@ class Fake(
     val music: FakeMusic = FakeMusic(), val session: FakeSession = FakeSession(),
     val player: FakePlayer = FakePlayer((0..5).map { Songs.track(it) } + (6..12).map { Songs.track(it, recommended = true) }),
     val downloads: FakeDownloads = FakeDownloads(), settings: Settings = Settings(animations = false), val platform: FakePlatform = FakePlatform(),
-    pages: tide.data.PageStore? = null,
+    pages: tide.data.PageStore? = null, listening: tide.data.ListeningStore? = null,
 ) {
     val settings = FakeSettings(settings)
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val jams = JamController(HttpClient(MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }), player, JamEngine(SilentEngine, scope), scope, null)
-    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams, pages = pages)
+    val graph = AppGraph(music, session, player, downloads, this.settings, platform, jams, pages = pages, listening = listening)
 }
 
 private object SilentEngine : AudioEngine {

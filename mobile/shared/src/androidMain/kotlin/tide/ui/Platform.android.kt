@@ -15,6 +15,7 @@ import androidx.core.view.WindowCompat
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import java.util.Calendar
+import java.util.TimeZone
 
 internal actual fun ImageRequest.Builder.readable() = allowHardware(false)
 
@@ -24,6 +25,8 @@ internal actual fun ImageRequest.Builder.readable() = allowHardware(false)
 }
 
 internal actual fun localHour(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+
+internal actual fun zoneOffsetMs(at: Long): Long = TimeZone.getDefault().getOffset(at).toLong()
 
 /** How many things on screen want white icons: the open player can lie over a page that does too. */
 private var darkPages = 0
