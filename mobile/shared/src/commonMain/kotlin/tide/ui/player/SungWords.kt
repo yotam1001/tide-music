@@ -123,6 +123,12 @@ internal fun singled(line: TextLayoutResult, spans: List<WordSpan>, measure: Tex
 
 private fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
+/**
+ * How much a word grows at its fullest. It grows from its middle, so a long word is held back: each side may take
+ * part of the space next to it and never reach the neighbour.
+ */
+internal fun growth(wide: Float, tall: Float, held: Float): Float = minOf(.03f + .07f * held, .14f * tall / wide.coerceAtLeast(1f))
+
 /** A word fills in the direction it is read, rising and glowing while it is sung; held notes do so the most. */
 internal fun DrawScope.word(word: Single, graphics: GraphicsContext, now: Long, ink: Color, rest: Float, glows: Boolean, lifts: Boolean) {
     val passed = now - word.startMs
@@ -133,7 +139,7 @@ internal fun DrawScope.word(word: Single, graphics: GraphicsContext, now: Long, 
     if (done >= 1f && awake == 0f) { word.release(graphics); drawText(word.text, ink, word.at); return }
     val held = ((length - 450) / 1400f).coerceIn(0f, 1f)
     val wide = word.text.size.width.toFloat(); val tall = word.text.size.height.toFloat()
-    val grown = 1f + (.03f + .07f * held) * awake
+    val grown = 1f + growth(wide, tall, held) * awake
     val lift = -tall * (.05f + .03f * held) * awake
     val room = ceil(tall * .6f).toInt()
     val frame = IntSize(word.text.size.width + room * 2, word.text.size.height + room * 2)

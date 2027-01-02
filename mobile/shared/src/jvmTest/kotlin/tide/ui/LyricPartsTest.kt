@@ -66,4 +66,10 @@ class LyricPartsTest {
             assertEquals(text, splitLine(LyricLine(text, 0), null, short).joinToString(" ") { it.text })
         assertTrue(listOf(LyricLine("", 5), LyricLine("fits", 9)).inParts(short).size == 2)
     }
+
+    @Test fun aGrowingWordStaysClearOfItsNeighbours() {
+        for (held in listOf(0f, .5f, 1f)) for (wide in listOf(20f, 80f, 300f, 900f))
+            assertTrue(wide * growth(wide, 80f, held) / 2 <= 80f * .07f + .01f, "$wide wide, held $held")
+        assertTrue(growth(80f, 80f, 1f) > growth(80f, 80f, 0f))
+    }
 }
