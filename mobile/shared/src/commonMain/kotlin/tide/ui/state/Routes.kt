@@ -19,6 +19,7 @@ sealed interface Route {
     @Serializable data class Artist(val card: Card) : Route
     @Serializable data class Mood(val title: String, val params: String) : Route
     @Serializable data object YourTide : Route
+    @Serializable data object Rediscover : Route
     @Serializable data object Settings : Route
     @Serializable data object LookSettings : Route
     @Serializable data object SoundSettings : Route
@@ -46,6 +47,7 @@ sealed interface Sheet {
     data class Rename(val card: Card) : Sheet
     data class Delete(val card: Card) : Sheet
     data class Artists(val track: Track) : Sheet
+    data class OfPath(val from: Track, val to: Track) : Sheet
     data object Sleep : Sheet
     data object Speed : Sheet
     data object Accounts : Sheet

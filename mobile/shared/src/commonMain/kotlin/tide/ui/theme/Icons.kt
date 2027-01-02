@@ -82,6 +82,7 @@ object Icons {
     val AddToQueue = icon("AddToQueue", mirror = true) { line("M4 6h16M4 12h10M4 18h7M18 14v7M14.5 17.5h7") }
     val AddToPlaylist = icon("AddToPlaylist", mirror = true) { line("M3.5 6h11M3.5 11h11M3.5 16h6"); line(circle(13.8f, 18f, 2.3f)); line("M16.1 18v-8.5c1 1.7 2.6 2 4.4 2") }
     val Radio = icon("Radio") { fill(circle(12f, 12f, 1.6f)); line("M8.6 15.4a4.8 4.8 0 0 1 0-6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8M5.8 18.2a8.8 8.8 0 0 1 0-12.4M18.2 5.8a8.8 8.8 0 0 1 0 12.4") }
+    val Path = icon("Path") { line(circle(6f, 5.6f, 2.1f)); line(circle(18f, 18.4f, 2.1f)); line("M8.2 5.6h6.3a3.2 3.2 0 0 1 0 6.4h-5a3.2 3.2 0 0 0 0 6.4h6.3") }
     val Download = icon("Download") { line("M12 4v11M7.2 10.5 12 15.3l4.8-4.8M5 19.5h14") }
     val Downloaded = icon("Downloaded") { line(circle(12f, 12f, 8.3f)); line("M8.2 12.3 11 15l4.9-5.5") }
     val Person = icon("Person") { line(circle(12f, 8f, 3.8f)); line("M4.8 20c.4-3.7 3.2-6 7.2-6s6.8 2.3 7.2 6") }

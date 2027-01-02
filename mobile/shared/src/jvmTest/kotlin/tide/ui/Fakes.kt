@@ -89,6 +89,12 @@ object Many {
     }
 }
 
+/** Radios in a world of [Many] songs that lie on a line, each near its neighbours; songs of other catalogues lie at [place]. */
+fun neighbours(reach: Int = 12, place: (String) -> Int): suspend (String) -> List<Track> = { id ->
+    val at = if (id.startsWith("m")) id.drop(1).toInt() else place(id)
+    (1..reach).flatMap { listOf(at - it, at + it) }.filter { it >= 0 && "m$it" != id }.map { Many.track(it) }
+}
+
 /** What a real account's history looks like: every song once, however often it played, and about a week of it. */
 val RealPast = listOf("Today" to 24, "Yesterday" to 31, "This week" to 120, "Last week" to 25).let { groups -> var at = 0; groups.map { (title, n) -> title to List(n) { Many.track(at++) } } }
 val Recaps = listOf("2026 Recap", "September-November Recap '26", "June-August Recap '26", "2025 Recap").mapIndexed { i, name -> Card(CardKind.Playlist, "RC" + "x".repeat(i), name, "YouTube Music", "art://${i + 2}") }
@@ -125,8 +131,19 @@ fun listened(days: Int, who: Account? = FakeSession().account.value, perDay: Int
     return store
 }
 
+/** Someone who had other favourites last summer and autumn, and a recap of the year, and plays none of them now. */
+fun dropped(recap: Boolean = true, lately: Int = 30, hebrew: Boolean = false): tide.data.ListeningStore = listened(20).also { store ->
+    val who = tide.data.listenerKey(FakeSession().account.value)
+    fun old(i: Int) = if (hebrew && i % 2 == 0 && i < 10) Songs.hebrew(i / 2) else Many.track(i * 5 + 2)
+    kotlinx.coroutines.runBlocking {
+        for (i in 0 until lately) store.keep(who, tide.data.Heard(NOW - (i % 14 + 1) * 86_400_000L - i * 300_000L, Many.track(120 + i), 200))
+        for (i in 0..13) repeat(6 + i * 7 % 13) { n -> store.keep(who, tide.data.Heard(NOW - (66 + i * 11 + n * 2) * 86_400_000L - i * 300_000L, old(i), 200)) }
+        if (recap) store.keepRecap(who, tide.data.Recap("RCyear", "2026 Recap", (0..39).map { Many.track(it * 3 + 1) }))
+    }
+}
+
 /** [timed] is how closely the lyrics are timed: by word, by line or not at all. */
-class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word", val past: List<Pair<String, List<Track>>>? = null, val recaps: List<Card> = emptyList()) : MusicService {
+class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val hebrew: Boolean = false, var empty: Boolean = false, val timed: String = "word", val past: List<Pair<String, List<Track>>>? = null, val recaps: List<Card> = emptyList(), val near: suspend (String) -> List<Track> = { emptyList() }) : MusicService {
     val calls = mutableListOf<String>()
     private suspend fun <T> answer(call: String, value: () -> T): T { calls += call; if (hang) CompletableDeferred<Unit>().await(); fail?.let { throw it }; return value() }
     private fun cards(kind: CardKind, n: Int, from: Int = 0) = (from until from + n).map { Songs.card(kind, it) }
@@ -170,7 +187,7 @@ class FakeMusic(var fail: MusicError? = null, var hang: Boolean = false, val heb
     override suspend fun libraryArtists(continuation: String?) = answer("libraryArtists") { Page(cards(CardKind.Artist, 8)) }
     override suspend fun librarySongs(continuation: String?) = answer("librarySongs") { Page((0..15).map { Songs.track(it) }) }
     override suspend fun history() = answer("history") { past ?: if (empty) emptyList() else listOf("Today" to (0..3).map { Songs.track(it) }, "Yesterday" to (4..9).map { Songs.track(it) }) }
-    override suspend fun radio(videoId: String) = answer("radio") { emptyList<Track>() }
+    override suspend fun radio(videoId: String) = answer("radio") { }.let { near(videoId) }
     override suspend fun autoplay(videoId: String, playlistId: String?, exclude: Set<String>) = answer("autoplay") { emptyList<Track>() }
     override suspend fun lyrics(track: Track) = answer("lyrics") { if (empty) null else if (track.videoId.startsWith("h")) Songs.hebrewLyrics else when (timed) { "line" -> Songs.lyrics.copy(lines = Songs.lyrics.lines.map { it.copy(words = emptyList()) }); "none" -> Songs.lyrics.copy(lines = Songs.lyrics.lines.filter { it.text.isNotEmpty() }.map { LyricLine(it.text) }, synced = false); else -> Songs.lyrics } }
     override suspend fun rating(videoId: String): Rating { calls += "rating $videoId"; return if (videoId == "v0") Rating.Liked else Rating.None }

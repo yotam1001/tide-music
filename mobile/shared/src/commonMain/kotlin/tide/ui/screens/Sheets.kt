@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
 fun sheetTitle(sheet: Sheet) = when (sheet) {
     is Sheet.Song -> "Options for ${sheet.track.title}"; is Sheet.AddToPlaylist -> "Add to playlist"; is Sheet.NewPlaylist -> "New playlist"
     is Sheet.PlaylistMenu -> "Options for ${sheet.card.title}"; is Sheet.Rename -> "Rename playlist"; is Sheet.Delete -> "Delete playlist"; is Sheet.Artists -> "Artists"
-    Sheet.Sleep -> "Sleep timer"; Sheet.Speed -> "Playback speed"; Sheet.Accounts -> "Accounts"; Sheet.SignOut -> "Sign out"; Sheet.ForgetListening -> "Delete your listening"
+    Sheet.Sleep -> "Sleep timer"; Sheet.Speed -> "Playback speed"; is Sheet.OfPath -> "Options for the path"; Sheet.Accounts -> "Accounts"; Sheet.SignOut -> "Sign out"; Sheet.ForgetListening -> "Delete your listening"
 }
 
 @Composable
@@ -34,6 +34,7 @@ fun ColumnScope.SheetContent(sheet: Sheet) = when (sheet) {
     is Sheet.Rename -> NameSheet("Rename playlist", sheet.card.title, "Rename") { ui, name -> ui.renamePlaylist(sheet.card, name) }
     is Sheet.Delete -> Confirm("Delete ${sheet.card.title}?", "This removes the playlist from YouTube Music on all your devices. The songs stay available.", "Delete") { it.deletePlaylist(sheet.card) }
     is Sheet.Artists -> ArtistChoice(sheet.track)
+    is Sheet.OfPath -> PathMenu(sheet.from, sheet.to)
     Sheet.Sleep -> SleepSheet()
     Sheet.Speed -> SpeedSheet()
     Sheet.Accounts -> AccountsSheet()
@@ -64,6 +65,7 @@ private fun SongMenu(track: Track, from: SongOrigin) {
         if (from !is SongOrigin.Queue) MenuRow(Icons.AddToQueue, "Add to queue") { run { ui.addToQueue(listOf(track)) } }
     }
     MenuRow(Icons.Radio, "Start song radio") { run { ui.player.playRadio(track); ui.say("Starting radio") } }
+    MenuRow(Icons.Path, "Path to another song") { run { ui.path = tide.ui.path.PathStage(track) } }
     MenuRow(Icons.AddToPlaylist, "Add to playlist") { ui.sheet = Sheet.AddToPlaylist(listOf(track)) }
     if (from != SongOrigin.Player && from !is SongOrigin.Queue) MenuRow(Icons.Check, "Select songs") { run { ui.choose(track) } }
     when (saved) {
@@ -178,6 +180,14 @@ private fun ArtistChoice(track: Track) {
     val ui = LocalUi.current
     SheetTitle("Artists", track.title)
     track.artists.filter { it.id.isNotEmpty() }.forEach { artist -> MenuRow(Icons.Person, artist.name) { ui.open(Route.Artist(Card(CardKind.Artist, artist.id, artist.name))) } }
+}
+
+@Composable
+private fun PathMenu(from: Track, to: Track) {
+    val ui = LocalUi.current
+    val path = ui.path(from, to)
+    MenuRow(Icons.Path, if (path.looking) "Looking for another way" else "Another way") { ui.sheet = null; path.look(another = true) }
+    MenuRow(Icons.AddToPlaylist, "Save as playlist") { ui.sheet = null; if (ui.graph.session.account.value == null) ui.say("Sign in to save it as a playlist", "Sign in") { ui.signIn() } else ui.createPlaylist(path.title, path.songs) }
 }
 
 @Composable

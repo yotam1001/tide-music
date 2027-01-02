@@ -16,6 +16,12 @@ sealed class MusicError(message: String) : Exception(message) {
     class ServerTrouble : Unexpected("YouTube is having trouble. Try again in a few minutes")
 }
 
+/** Whose recording it is: the artist's own song, the artist's clip of it, or something someone else put up. */
+enum class Recording { Song, Clip, Upload }
+
+/** A song that belongs near another, and what kind of [recording] it is. */
+data class Nearby(val track: Track, val recording: Recording = Recording.Song)
+
 /** YouTube Music, read and written as the signed-in listener (or signed out where possible). */
 interface MusicService {
     suspend fun home(continuation: String? = null): Page<Shelf>
@@ -41,6 +47,8 @@ interface MusicService {
     suspend fun trackOf(videoId: String): Track? = null
     /** Song radio. */
     suspend fun radio(videoId: String): List<Track>
+    /** The same radio as far as one answer goes, which is further than a queue needs, and with what each song is. */
+    suspend fun nearby(videoId: String): List<Nearby> = radio(videoId).map { Nearby(it) }
     /** What plays after the queue ends, skipping [exclude]. */
     suspend fun autoplay(videoId: String, playlistId: String?, exclude: Set<String>): List<Track>
     suspend fun lyrics(track: Track): Lyrics?

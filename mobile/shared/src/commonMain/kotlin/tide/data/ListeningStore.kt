@@ -131,7 +131,16 @@ class ListeningStore(
     suspend fun plays(who: String): List<Heard> = withContext(disk) { paths(who).flatMap(::read).sortedBy { it.at } }
 
     /** What the page says about [span], worked out away from the screen: a year can be thousands of plays. */
-    suspend fun tide(who: String, span: Span, now: Long, zone: (Long) -> Long): YourTide = plays(who).let { withContext(disk) { yourTide(it, span, now, zone, pauseFile().read().orEmpty().filter { pause -> pause.to != null || now - pause.from >= SHORT_MS }.map { pause -> localDay(pause.from, zone)..localDay(pause.to ?: now, zone) }) } }
+    suspend fun tide(who: String, span: Span, now: Long, zone: (Long) -> Long): YourTide = plays(who).let { withContext(disk) { yourTide(it, span, now, zone, pauses(now, zone)) } }
+
+    /** Songs to hear again today; see [tide.data.rediscover]. [welcome] says which the listener doesn't mind. */
+    internal suspend fun rediscovered(who: String, now: Long, zone: (Long) -> Long, welcome: (Track) -> Boolean): List<Again> {
+        val plays = plays(who); val recaps = recaps(who)
+        return withContext(disk) { rediscover(plays, recaps, now, zone, pauses(now, zone), welcome) }
+    }
+
+    /** The days on which counting was off, at least for a while. */
+    private fun pauses(now: Long, zone: (Long) -> Long): List<LongRange> = pauseFile().read().orEmpty().filter { pause -> pause.to != null || now - pause.from >= SHORT_MS }.map { pause -> localDay(pause.from, zone)..localDay(pause.to ?: now, zone) }
 
     /** Where the photos of the listener's top artists are, by artist, so that each is asked for once. */
     suspend fun faces(who: String): Map<String, String> = withContext(disk) { faceFile(who).read().orEmpty().filterValues { !it.startsWith(NO_FACE) } }

@@ -144,6 +144,13 @@ class ServiceTest {
         assertEquals("wAEB", server.seen.single().body["params"].string)
     }
 
+    @Test fun whatIsNearSaysWhoseRecordingItIs() = runTest {
+        val server = FakeServer { json(queue("{${song(id(1))}}", "{${song(id(2))}}", "{${song(id(3), type = "MUSIC_VIDEO_TYPE_OMV")}}", "{${song(id(4), type = "MUSIC_VIDEO_TYPE_UGC")}}", *(10..45).map { "{${song(id(it))}}" }.toTypedArray())) }
+        val near = service(server).nearby(id(1))
+        assertEquals(listOf(Recording.Song, Recording.Clip, Recording.Upload), near.take(3).map { it.recording }); assertEquals(listOf(id(2), id(3), id(4)), near.take(3).map { it.track.videoId })
+        assertEquals(39, near.size, "All of the answer, and not only what a queue needs"); assertEquals(1, server.seen.size)
+    }
+
     @Test fun autoplayFallsBackToTheRadio() = runTest {
         val server = FakeServer { json(queue(if (it.body["params"] != null) "{${song(id(6))}}" else "{${song(id(1))}}")) }
         assertEquals(listOf(id(6)), service(server).autoplay(id(1), null, emptySet()).map { it.videoId })

@@ -66,6 +66,7 @@ fun rememberPosition(every: Long, shift: Long = 0, rest: (Long) -> Long = { 0 })
         // Seeks and engine reports land here even while paused.
         ui.player.state.distinctUntilChangedBy { it.engine.positionMs to it.engine.positionAtEpochMs }.collect { position.longValue = ui.position() + shift }
     }
+    LaunchedEffect(ui, shift) { ui.scrubbed.collect { position.longValue = ui.position() + shift } }
     LaunchedEffect(ui, now.playing, now.buffering, now.index, every, shift) {
         position.longValue = ui.position() + shift
         var at = 0L
