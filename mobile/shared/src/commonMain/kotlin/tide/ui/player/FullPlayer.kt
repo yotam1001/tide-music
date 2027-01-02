@@ -190,13 +190,18 @@ private fun Upright(
         val inner = Modifier.widthIn(max = 600.dp)
         val onCover = bleed && panel == PlayerPanel.Art
         if (onCover) CloseOverCover(fade.align(Alignment.Start)) else TopBar(track, fade.then(inner).padding(horizontal = 8.dp))
-        Box(Modifier.weight(1f).fillMaxWidth()) { if (!bleed || panel != PlayerPanel.Art) Region(track, panel, progress, root, margin, fade) }
+        // On a tall phone the line being sung stands large where the cover has sunk into its colours.
+        val stage = onCover && height >= 740.dp
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (!bleed || panel != PlayerPanel.Art) Region(track, panel, progress, root, margin, fade)
+            if (stage) Stage(track, fade.then(inner).align(Alignment.BottomCenter).padding(bottom = 14.dp))
+        }
         Column(inner.padding(horizontal = 24.dp)) {
             Title(track, now, panel != PlayerPanel.Art, fade, small = height < 700.dp, menu = onCover)
             WaveSeek(fade) { if (onCover) Unusual() }
             val air = ((height - 640.dp) / 14).coerceIn(4.dp, 16.dp)
             Transport(now, fade.padding(top = air / 2, bottom = air + 4.dp), if (height < 700.dp) 62.dp else 72.dp)
-            Dock(track, fade)
+            Dock(track, fade, quiet = stage)
             Spacer(Modifier.height(10.dp))
         }
     }
@@ -444,7 +449,7 @@ private fun Transport(now: NowPlaying, modifier: Modifier, side: Dp) {
 
 /** One quiet strip instead of a row of buttons: the line being sung, and what comes next. */
 @Composable
-private fun Dock(track: Track, modifier: Modifier) {
+private fun Dock(track: Track, modifier: Modifier, quiet: Boolean = false) {
     val ui = LocalUi.current
     val c = Tide.colors
     val state by ui.queue.collectAsState()
@@ -460,7 +465,7 @@ private fun Dock(track: Track, modifier: Modifier) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Lyrics, null, Modifier.size(20.dp), if (words) c.accentInk else c.text)
-            SungLine(track, Modifier.weight(1f).padding(start = 12.dp), quiet = words)
+            SungLine(track, Modifier.weight(1f).padding(start = 12.dp), quiet = words || quiet)
         }
         Box(Modifier.width(1.dp).height(24.dp).background(c.text.copy(alpha = .14f)))
         Row(
