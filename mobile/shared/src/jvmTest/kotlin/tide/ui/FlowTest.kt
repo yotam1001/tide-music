@@ -81,7 +81,8 @@ class FlowTest {
     /** A finger on the record's edge, [from] degrees clockwise from three o'clock, that goes round by [by], [step] at a time. */
     private fun ComposeUiTest.goRound(from: Int, by: Int, step: Int = 10, letGo: Boolean = false) {
         fun TouchInjectionScope.edge(degrees: Int) = center + androidx.compose.ui.geometry.Offset(kotlin.math.cos(degrees * kotlin.math.PI / 180).toFloat(), kotlin.math.sin(degrees * kotlin.math.PI / 180).toFloat()) * (width * .42f)
-        disc().performTouchInput { down(edge(from)); for (i in 1..kotlin.math.abs(by) / step) moveTo(edge(from + if (by > 0) i * step else -i * step)); if (letGo) up() }
+        // A long first step would cut across the record, and that pushes it.
+        disc().performTouchInput { down(edge(from)); moveTo(edge(from + if (by > 0) 10 else -10)); for (i in 1..kotlin.math.abs(by) / step) moveTo(edge(from + if (by > 0) i * step else -i * step)); if (letGo) up() }
         waitForIdle()
     }
 
