@@ -56,7 +56,8 @@ data class Palette(
     fun glow(art: Color?): Color = window.mix(art ?: wash ?: if (light) Color(0xFFCF7F78) else Color(0xFF9A4A6C), if (light) .74f else .60f)
 }
 
-private val Color.plain get() = maxOf(red, green, blue) - minOf(red, green, blue) < .08f
+/** Black, white or grey: no colour to dress a page in. */
+internal val Color.plain get() = maxOf(red, green, blue) - minOf(red, green, blue) < .08f
 
 /** The same page with its accent taken from a cover, so an album's buttons belong to the album. */
 fun Palette.dressed(art: Color?): Palette {

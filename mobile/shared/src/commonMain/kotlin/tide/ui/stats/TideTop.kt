@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -156,7 +155,8 @@ private fun RowScope.Half(leader: Leader) {
     val ground = c.window
     Column(Modifier.weight(1f).fillMaxHeight().tap(leader.onClick, leader.onMenu, leader.verb), Arrangement.Bottom) {
         if (leader.big != null) Numeral(leader.big, c.text, Modifier.offset(x = (-4).dp).drawBehind {
-            drawRect(Brush.radialGradient(listOf(ground.copy(alpha = .50f), ground.copy(alpha = 0f)), center, size.maxDimension * .85f), Offset(-size.width, -size.height * .5f), Size(size.width * 3, size.height * 2))
+            val middle = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - 44.dp.toPx() else 44.dp.toPx(), size.height * .52f)
+            drawCircle(Brush.radialGradient(0f to ground.copy(alpha = .46f), .5f to ground.copy(alpha = .26f), 1f to ground.copy(alpha = 0f), center = middle, radius = 104.dp.toPx()), 104.dp.toPx(), middle)
         }, if (leader.big.length > 2) 88.dp else 116.dp)
         // As high with a short name as with a long one, so the two places stand on one line.
         Column(Modifier.padding(top = 2.dp).heightIn(min = with(LocalDensity.current) { 78.sp.toDp() })) {

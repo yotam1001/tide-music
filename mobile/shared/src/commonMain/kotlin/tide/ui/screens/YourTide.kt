@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import tide.data.RankedArtist
 import tide.data.Recap
 import tide.data.Filling
+import tide.data.key
+import tide.data.lead
 import tide.data.localDay
 import tide.data.recapCards
 import tide.data.recapFor
@@ -59,6 +61,7 @@ import tide.ui.theme.LocalPalette
 import tide.ui.theme.Palette
 import tide.ui.theme.Tide
 import tide.ui.theme.dressed
+import tide.ui.theme.plain
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
@@ -144,7 +147,8 @@ fun YourTideScreen() {
     var all by rememberSaveable(span) { mutableStateOf(false) }
     val today = localDay(ui.clock.now(), ui.clock.zone)
     val front = when { year != null -> front(ui, year, faces); tide != null && tide.plays > 0 -> front(ui, tide, faces, today); else -> null }
-    val art = rememberArtColor(front?.first?.url)
+    // A black or grey cover has no colour to give; then the other picture's is the page's.
+    val art = rememberArtColor(front?.first?.url).let { own -> val other = rememberArtColor(front?.second?.url); if (own == null || own.plain) other?.takeIf { !it.plain } ?: own else own }
     val page = Tide.colors
     val past = list.scrolledPast(if (front != null) 620 else 300)
     CompositionLocalProvider(LocalPalette provides remember(page, art) { page.dressed(art) }) {
@@ -167,7 +171,7 @@ fun YourTideScreen() {
                         if (tide.hasShape) item(key = "chart") { Centred { TideChart(tide, today, Modifier.padding(top = 30.dp)) } }
                         when {
                             year != null -> recapList(year, "Top songs", MANY, all, 1, ui) { all = !all }
-                            tide.counted -> songs(tide, all, ui) { all = !all }
+                            tide.songs.size > 3 -> songs(tide, all, ui) { all = !all }
                             tide.lately.isNotEmpty() -> lately(tide.lately, all, ui) { all = !all }
                             else -> item(key = "quiet") { Centred { Words("Nothing played in this time. Try a longer one.", Tide.type.body, Modifier.padding(horizontal = edges.side, vertical = 20.dp), c.muted, lines = 3) } }
                         }
@@ -194,11 +198,12 @@ internal fun front(ui: TideUi, tide: YourTide, faces: Map<String, String>, today
     fun songsBy(artist: RankedArtist) = Leader("${artist.songs}", "songs by", artist.artist.name, "", face(artist), Cover.Artist) { ui.openArtist(artist.artist) }
     val lead = tide.artists.first()
     val different = tide.lately.size
-    val album = tide.albums.firstOrNull()
+    // Another artist's, or both pictures would say the same.
+    val album = tide.albums.firstOrNull { it.track.lead().key != lead.artist.key }
     val runner = tide.artists.getOrNull(1)?.takeIf { it.songs > 1 }
     val first = when {
-        tide.counted -> tide.songs.first().let { song -> Leader("1", "Top song", song.track.title, count(song.plays, "play"), song.track.artworkUrl, Cover.Song, "Play", { ui.sheet = Sheet.Song(song.track) }) { ui.play(tide.songs.take(MANY).map { it.track }, 0, "Your top songs") } }
-        album != null -> Leader("${album.songs}", "songs from", album.title, "", album.track.artworkUrl, Cover.Album) { ui.open(Route.Album(Card(CardKind.Album, album.id, album.title, album.track.artist, album.track.artworkUrl))) }
+        tide.counted -> tide.songs.first().let { song -> Leader("1", "Top song", song.track.title, plays(song.plays), song.track.artworkUrl, Cover.Song, "Play", { ui.sheet = Sheet.Song(song.track) }) { ui.play(tide.songs.take(MANY).map { it.track }, 0, "Your top songs") } }
+        album != null && album.songs >= (runner?.songs ?: 0) -> Leader("${album.songs}", "songs from", album.title, "", album.track.artworkUrl, Cover.Album) { ui.open(Route.Album(Card(CardKind.Album, album.id, album.title, album.track.artist, album.track.artworkUrl))) }
         runner != null -> songsBy(runner)
         else -> tide.lately.first().let { song -> Leader(null, "Last played", song.title, song.artist, song.artworkUrl, Cover.Song, "Play", { ui.sheet = Sheet.Song(song) }) { ui.play(tide.lately.take(MANY), 0, "Lately") } }
     }
@@ -224,6 +229,10 @@ internal fun front(ui: TideUi, tide: YourTide, faces: Map<String, String>, today
             timed && days > 1 -> { say("About "); strong(heardLength(tide.seconds / days)); say(" a day.") }
             !timed && tide.lately.size > 2 -> { say("Last came "); song(tide.lately[0]); say(" and "); song(tide.lately[1]); say(".") }
         }
+        // The song that came up the most since the time before, or else the ones right behind the first.
+        val climber = if (tide.compared) tide.songs.take(10).withIndex().filter { (i, it) -> i > 0 && it.was != null && it.was - i > 1 }.maxByOrNull { (i, it) -> it.was!! - i } else null
+        if (climber != null) { say(" "); song(climber.value.track); say(" came up "); strong("${climber.value.was!! - climber.index} places"); say(".") }
+        else if (tide.songs.size > 2) { say(" "); song(tide.songs[1].track); say(" and "); song(tide.songs[2].track); say(" came next.") }
     }
     val shown = if (tide.counted || first.cover != Cover.Artist) 1 else 2
     val water = if (tide.partial || tide.older || !tide.hasShape) null else swellOf(tide.bars)
@@ -247,6 +256,7 @@ internal fun front(ui: TideUi, recap: Recap, faces: Map<String, String>): Front 
     )
 }
 
+private fun plays(n: Int) = if (n == 1) "1 play" else "${grouped(n)} plays"
 private fun TideUi.openArtist(artist: ArtistRef) = openArtist(Track("", "", artist.name, listOf(artist)))
 
 @Composable
@@ -308,7 +318,7 @@ private fun LazyListScope.songList(title: String, detail: String?, play: String,
 private fun LazyListScope.songs(tide: YourTide, all: Boolean, ui: TideUi, onAll: () -> Unit) =
     songList("Top songs", null, "Play my top songs", tide.songs.take(MANY).map { it.track }, "Your top songs", 1, FEW, all, ui, onAll) { i, track, onClick ->
         val song = tide.songs[i]
-        SongLine(track, count(song.plays, "play"), onClick) { Place(i + 1, song.was, tide.compared) }
+        SongLine(track, plays(song.plays), onClick) { Place(i + 1, song.was, tide.compared) }
     }
 
 /** Songs without places, because nobody counted them. */

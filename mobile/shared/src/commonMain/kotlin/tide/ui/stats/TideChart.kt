@@ -43,7 +43,7 @@ import tide.ui.theme.Tide
 import kotlin.math.roundToInt
 
 /** Two days are a line and not a shape: until there are three, the page says since when it knows instead. */
-internal val YourTide.hasShape get() = bars.count { it.known != Known.No } >= 3
+internal val YourTide.hasShape get() = seconds > 0 && bars.count { it.known != Known.No } >= 3
 
 /** From 0 to 1 once, when this is first shown; at rest from then on, and always without motion. */
 @Composable
@@ -76,9 +76,10 @@ private fun rememberSwell(bars: List<Bar>): State<Swell> {
 internal fun TideChart(tide: YourTide, today: Long, modifier: Modifier = Modifier) {
     val c = Tide.colors
     val side = LocalEdges.current.side
-    val bars = tide.bars
+    // Only what is known gets the page's width; the line above the chart says since when that is.
+    val bars = remember(tide.bars) { tide.bars.dropWhile { it.known == Known.No } }
     val last = bars.lastIndex
-    var picked by remember(tide.span) { mutableStateOf<Int?>(null) }
+    var picked by remember(tide.span, bars.size) { mutableStateOf<Int?>(null) }
     val named = picked ?: tide.best?.let { best -> bars.indexOfFirst { it.at == best.bar.at } } ?: -1
     val narrow = LocalDensity.current.fontScale > 1.2f
     val year = tide.span == Span.Year
@@ -112,7 +113,6 @@ internal fun TideChart(tide: YourTide, today: Long, modifier: Modifier = Modifie
                 if (named >= 0) Spacer(Modifier.fillMaxSize().drawBehind {
                     val x = edge + (size.width - 2 * edge) * part(named)
                     val top = 9.dp.toPx(); val floor = size.height - 1.dp.toPx()
-                    if (bars[named].known == Known.No) { drawLine(c.muted.copy(alpha = .5f), Offset(x, floor - 18.dp.toPx()), Offset(x, floor), 1.5.dp.toPx()); return@drawBehind }
                     val at = Offset(x, floor - (floor - top) * swell.at(part(named)))
                     drawLine(c.accentInk.copy(alpha = .55f), at, Offset(x, floor), 1.5.dp.toPx())
                     drawCircle(c.window, 8.5.dp.toPx(), at); drawCircle(c.text, 5.5.dp.toPx(), at)
@@ -122,8 +122,6 @@ internal fun TideChart(tide: YourTide, today: Long, modifier: Modifier = Modifie
                     val room = wide * (part(to) - part(from))
                     if (room >= 96.dp) Words(text, Tide.type.tiny, Modifier.align(Alignment.BottomStart).padding(start = side + 4.dp + wide * part(from), bottom = 12.dp).width(room).clearAndSetSemantics { }, c.muted, lines = 2, align = TextAlign.Center)
                 }
-                val begun = bars.indexOfFirst { it.known != Known.No }
-                if (begun > 0) over(0, begun, "Not known")
                 bars.indices.filter { bars[it].group != null }.groupBy { bars[it].group!! }.forEach { (days, at) -> over(at.first(), at.last(), stretchName(days, today)) }
                 Row(Modifier.fillMaxSize().padding(horizontal = side)) {
                     bars.forEachIndexed { i, bar ->
@@ -134,7 +132,7 @@ internal fun TideChart(tide: YourTide, today: Long, modifier: Modifier = Modifie
             }
             Box(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 8.dp).clearAndSetSemantics { }) {
                 bars.indices.forEach { i ->
-                    barLabel(tide, i, narrow)?.let { Words(it, Tide.type.tiny, Modifier.align(BiasAlignment(part(i) * 2 - 1, 0f)), if (i == named) c.text else if (bars[i].known == Known.No) c.muted.copy(alpha = .55f) else c.muted) }
+                    barLabel(tide.span, bars, i, narrow)?.let { Words(it, Tide.type.tiny, Modifier.align(BiasAlignment(part(i) * 2 - 1, 0f)), if (i == named) c.text else c.muted) }
                 }
             }
         }

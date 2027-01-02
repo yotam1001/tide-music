@@ -61,13 +61,14 @@ fun knownSince(tide: YourTide, today: Long): String? {
     return "Tide knows your listening since ${if (tide.from == today) "today" else if (tide.from == today - 1) "yesterday" else (if (about) "about " else "") + dayMonth(tide.from)}."
 }
 
-/** What stands under a bar; null where there is no room. A month is counted back from today in weeks. */
-fun barLabel(tide: YourTide, i: Int, narrow: Boolean): String? {
-    val at = tide.bars[i].at
-    return when (tide.span) {
-        Span.Week -> if (i == tide.bars.lastIndex) "Today" else DAYS[weekdayOf(at)].take(3)
-        Span.Month -> if ((tide.bars.lastIndex - i) % 7 != 0) null else if (i == tide.bars.lastIndex) "Today" else dateOf(at).let { "${it.day} ${MONTHS[it.month - 1].take(3)}" }
-        Span.Year -> monthName(at).take(if (narrow) 1 else 3)
+/** What stands under a bar; null where there is no room. Few days go by their names, and many are counted back from today in weeks. */
+fun barLabel(span: Span, bars: List<Bar>, i: Int, narrow: Boolean): String? {
+    val at = bars[i].at
+    return when {
+        span == Span.Year -> monthName(at).take(if (narrow) 1 else 3)
+        i == bars.lastIndex -> "Today"
+        bars.size <= 9 -> DAYS[weekdayOf(at)].take(3)
+        else -> if ((bars.lastIndex - i) % 7 != 0) null else dateOf(at).let { "${it.day} ${MONTHS[it.month - 1].take(3)}" }
     }
 }
 

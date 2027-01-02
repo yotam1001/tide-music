@@ -209,7 +209,7 @@ class RenderTest {
         val tall = Look("tall", 1080, 6400, 2.75f); val tallLight = Look("tall-light", 1080, 6400, 2.75f, theme = ThemeMode.Light); val tallLarge = Look("tall-large-text", 1080, 8200, 2.75f, font = 1.5f)
         val long = Look("long", 1080, 3000, 2.75f); val longLight = Look("long-light", 1080, 3000, 2.75f, theme = ThemeMode.Light)
         val year = listened(400)
-        fun page(name: String, look: Look, fake: Fake, span: Int = 0) = render("your-tide-$name", look, fake, { tideSpan = span; open(Route.YourTide) })
+        fun page(name: String, look: Look, fake: Fake, span: Int = 0) = render("your-tide-$name", look, fake, { home.ensure(); tideSpan = span; open(Route.YourTide) })
         fun rich(player: Boolean = true) = if (player) Fake(listening = year) else Fake(listening = year, player = FakePlayer())
         // What the owner has: YouTube's history with every song once, with and without YouTube's recaps.
         fun real(recaps: Boolean, player: Boolean = true) = FakeMusic(past = RealPast, recaps = if (recaps) Recaps else emptyList()).let { if (player) Fake(it, listening = listened(0)) else Fake(it, listening = listened(0), player = FakePlayer()) }

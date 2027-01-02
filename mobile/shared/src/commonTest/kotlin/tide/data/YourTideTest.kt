@@ -137,6 +137,6 @@ class YourTideTest {
         assertEquals(listOf("7", "365", "1,727", "1,000,000"), listOf(7, 365, 1_727, 1_000_000).map(::grouped))
         assertEquals("1 min", heardLength(4)); assertEquals("0 minutes", spokenLength(0)); assertEquals("123 hr", heardLength(123 * 3600 + 900))
         assertEquals("1 hr 2 min more than the week before", comparison(tide))
-        assertEquals(listOf("Sat", "Today"), listOf(barLabel(tide, 0, false), barLabel(tide, 6, false)))
+        assertEquals(listOf("Sat", "Today"), listOf(0, 6).map { barLabel(Span.Week, tide.bars, it, false) })
     }
 }

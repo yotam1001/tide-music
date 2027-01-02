@@ -324,8 +324,8 @@ class FlowTest {
         tap("Use my YouTube Music history"); assertTrue(kept().isNotEmpty())
     }
 
-    @Test fun aRealHistoryMakesNoChartsOfSongsHeardOnce() = flow(Fake(FakeMusic(past = RealPast, recaps = Recaps), listening = listened(0)), { open(Route.YourTide) }) { fake ->
-        onNodeWithContentDescription("200 songs").assertExists()
+    @Test fun aRealHistoryMakesNoChartsOfSongsHeardOnce() = flow(Fake(FakeMusic(past = RealPast, recaps = Recaps), listening = listened(0)), { home.ensure(); open(Route.YourTide) }) { fake ->
+        onNodeWithContentDescription("175 songs").assertExists() // The eighth day is not of this week.
         onNodeWithText("Top song").assertDoesNotExist(); onNodeWithText("1 play", substring = true).assertDoesNotExist()
         scrollTo("Lately"); onNodeWithText("Top songs").assertDoesNotExist()
         assertTrue(fake.music.calls.none { it.startsWith("playlist RC") }, "No recap is about a week")

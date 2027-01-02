@@ -96,21 +96,24 @@ private val Side = 26.dp
 @Composable
 internal fun TidePoster(poster: Poster, shape: CardShape, first: CardLight, second: CardLight) {
     val story = shape == CardShape.Story
-    val ground = lyricsPalette(first.colour).window.mix(Color(0xFF0B0B0D), .62f)
+    // A cover without colour leaves the poster to the other picture's.
+    val colour = listOfNotNull(first.colour, second.colour).let { all -> all.firstOrNull { !it.plain } ?: all.firstOrNull() }
+    val ground = lyricsPalette(colour).window.mix(Color(0xFF0B0B0D), .62f)
+    val bright = maxOf(first.pool?.bright ?: .4f, second.pool?.bright ?: .4f)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, LocalDensity provides CardDensity) {
         Box(Modifier.fillMaxSize().background(ground)) {
             val high = if (story) 424.dp else 360.dp
             SplitPictures(Modifier.fillMaxWidth().height(high).softEdges(0.dp, if (story) 190.dp else 250.dp), { PictureOf(poster.first, first, high) }, { PictureOf(poster.second, second, high) })
             // Shade for the words at the top, and under the names.
             Spacer(Modifier.fillMaxSize().drawBehind {
-                drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .58f), Color.Transparent), endY = (if (story) 190.dp else 96.dp).toPx()))
+                drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .44f + bright * .36f), Color.Transparent), endY = (if (story) 210.dp else 120.dp).toPx()))
                 val from = (if (story) 220.dp else 100.dp).toPx(); val to = (if (story) 400.dp else 250.dp).toPx()
                 drawRect(Brush.verticalGradient(listOf(Color.Transparent, ground.copy(alpha = .74f)), from, to), Offset(0f, from), Size(size.width, size.height - from))
             })
-            if (story) Foot(poster.swell, first.colour, Modifier.align(Alignment.BottomCenter))
+            if (story) Foot(poster.swell, colour, Modifier.align(Alignment.BottomCenter))
             Row(Modifier.fillMaxWidth().padding(horizontal = Side).padding(top = if (story) 78.dp else 22.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Words(poster.title, Tide.type.section, color = White)
+                    Words(poster.title, Tide.type.section.copy(fontSize = Tide.type.section.fontSize * 1.1f), color = White)
                     if (poster.dates.isNotEmpty()) Words(poster.dates, Tide.type.meta, color = White.copy(alpha = .80f))
                 }
                 // The app's own icon in its own colours: who sees the picture should know it again in a store.
