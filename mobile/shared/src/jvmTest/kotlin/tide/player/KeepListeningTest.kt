@@ -62,6 +62,13 @@ class KeepListeningTest {
         assertTrue(store.plays(who).isEmpty()); assertTrue(store.plays("guest").isEmpty())
     }
 
+    @Test fun aDeletedSongDoesNotComeBackWhileItPlaysOn() = listen { session ->
+        pass(50); store.clear(listenerKey(session.account.value)); pass(20)
+        assertEquals(emptyList(), kept(session))
+        // What is heard from then on is new.
+        pass(20); assertTrue(kept(session).single().second < 45)
+    }
+
     @Test fun anotherAccountHasItsOwn() = listen { session ->
         val first = listenerKey(session.account.value)
         pass(40); session.switchTo(session.accounts()[1]); player.jumpTo(1); pass(40)

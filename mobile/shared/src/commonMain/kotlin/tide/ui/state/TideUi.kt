@@ -356,13 +356,14 @@ class TideUi(val graph: AppGraph, val clock: TideClock = TideClock(), dispatcher
         if (filling && fillingFor == who) return
         filler?.cancel()
         filling = true; fillingFor = who
+        val since = store.cleared.value
         filler = scope.launch {
             try {
                 val thin = store.plays(who).none { it.at < clock.now() - THIN_MS }
                 if (!asked && (store.filling(who) != Filling.Open || !thin)) return@launch
                 val history = music.history()
                 // Another account may have taken over while this one's history was on its way.
-                if (graph.session.account.value == account && graph.settings.settings.value.keepListening) store.fill(who, history, clock.now(), clock.zone)
+                if (graph.session.account.value == account && graph.settings.settings.value.keepListening) store.fill(who, history, clock.now(), clock.zone, since)
             } catch (e: CancellationException) { throw e } catch (e: Throwable) {
                 // Tried again the next time the page opens. The page works without it.
                 if (asked) say(shortProblem("Couldn't get your history", e))

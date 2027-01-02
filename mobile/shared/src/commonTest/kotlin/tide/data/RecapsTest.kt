@@ -36,7 +36,9 @@ class RecapsTest {
     }
 
     @Test fun onlyPlaylistsAreLookedAt() {
-        val cards = listOf(Card(CardKind.Album, "MPRE1", "2026 Recap"), Card(CardKind.Playlist, "PL1", "2026 Recap"), Card(CardKind.Playlist, "PL1", "2026 Recap"), Card(CardKind.Playlist, "PL2", "Coast road"))
-        assertEquals(listOf("PL1"), recapCards(cards).map { it.id })
+        val cards = listOf(Card(CardKind.Album, "MPRE1", "2026 Recap"), Card(CardKind.Playlist, "PL1", "2026 Recap", "Made for Noa"), Card(CardKind.Playlist, "PL1", "2026 Recap", "YouTube Music"), Card(CardKind.Playlist, "PL2", "Coast road", "YouTube Music"),
+            // Someone's own list under that name, and YouTube's from the library.
+            Card(CardKind.Playlist, "PL3", "2026 Recap", "Noa • 20 songs"), Card(CardKind.Playlist, "PL4", "2025 Recap", "YouTube Music • 100 songs"))
+        assertEquals(listOf("PL1", "PL4"), recapCards(cards).map { it.id })
     }
 }
