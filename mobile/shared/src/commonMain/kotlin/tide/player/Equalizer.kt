@@ -23,7 +23,8 @@ class Equalizer(private val sampleRate: Int, private val channels: Int) {
         val z2 = DoubleArray(channels)
     }
 
-    private var bands = emptyList<Band>()
+    /** An array, walked by index: [process] comes past here for every sample, and a list would hand out a new iterator each time. */
+    private var bands = emptyArray<Band>()
     private var preGain = 1.0
     private var songGain = 1.0
     private var gain = 1.0
@@ -36,7 +37,7 @@ class Equalizer(private val sampleRate: Int, private val channels: Int) {
         bands = FREQUENCIES.indices.mapNotNull { i ->
             val db = gainsDb.getOrElse(i) { 0f }.toDouble()
             if (abs(db) < 0.05 || FREQUENCIES[i] >= sampleRate * 0.45) null else peaking(FREQUENCIES[i], db)
-        }
+        }.toTypedArray()
         // Keep the filters' memory when only the amounts moved, so dragging a slider does not click.
         if (old.size == bands.size) bands.forEachIndexed { i, band ->
             old[i].z1.copyInto(band.z1)
@@ -56,6 +57,7 @@ class Equalizer(private val sampleRate: Int, private val channels: Int) {
 
     /** [count] interleaved samples in -1..1, in place. */
     fun process(samples: FloatArray, count: Int) {
+        val bands = bands
         val target = preGain * songGain
         // About 20 ms, so a change is heard as a fade and not as a click.
         val glide = 1.0 - (-1.0 / (0.02 * sampleRate)).let { kotlin.math.exp(it) }
@@ -64,7 +66,8 @@ class Equalizer(private val sampleRate: Int, private val channels: Int) {
             gain = if (abs(target - gain) < 1e-6) target else gain + (target - gain) * glide
             for (c in 0 until channels) {
                 var x = samples[i + c] * gain
-                for (band in bands) {
+                for (b in bands.indices) {
+                    val band = bands[b]
                     val y = band.b0 * x + band.z1[c]
                     band.z1[c] = band.b1 * x - band.a1 * y + band.z2[c]
                     band.z2[c] = band.b2 * x - band.a2 * y
@@ -119,6 +122,15 @@ class Equalizer(private val sampleRate: Int, private val channels: Int) {
         }
     }
 }
+
+/**
+ * How long the player can be left alone with [leftMs] of a song to go, or null while nobody knows how much that is.
+ * Only close to the crossfade, which the next song is made ready [readyMs] before, does it have to be looked at often:
+ * the rest of the song would wake the phone five times a second for nothing. Until then it may [restMs].
+ */
+internal fun fadeRestMs(leftMs: Long?, fadeMs: Long, readyMs: Long, speed: Float, restMs: Long = 1_000): Long =
+    // A rest lasts longer in the song when that plays faster.
+    if (fadeMs > 0 && (leftMs == null || leftMs <= fadeMs + (readyMs + restMs) * speed)) 200 else restMs
 
 /** Equal-power gains (outgoing, incoming) at [progress] 0..1. */
 fun crossfadeGains(progress: Float): Pair<Float, Float> {
