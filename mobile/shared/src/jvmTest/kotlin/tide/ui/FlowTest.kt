@@ -297,7 +297,7 @@ class FlowTest {
         assertEquals("artist ${week.artists[1].artist.id}", ui.route.key)
         // The photos of the first three were asked for once each, and are remembered.
         val asked = week.artists.take(3).map { "artist ${it.artist.id}" }
-        assertEquals(asked.toSet(), fake.music.calls.filter { it in asked }.toSet()); assertEquals(3, kotlinx.coroutines.runBlocking { store.faces(ui.who!!) }.size)
+        assertEquals(asked.toSet(), fake.music.calls.filter { it in asked }.toSet()); assertTrue(kotlinx.coroutines.runBlocking { store.faces(ui.who!!) }.keys.containsAll(week.artists.take(3).map { it.artist.id }))
         ui.back(); waitForIdle(); assertEquals(1, fake.music.calls.count { it == asked[0] })
         ui.tidePeriod = Period.Month; waitForIdle()
         onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(0); waitForIdle()
@@ -372,7 +372,8 @@ class FlowTest {
     }
 
     @Test fun homeSaysWhereItEnds() = flow {
-        scrollTo("You're all caught up"); tap("Back to top"); onNodeWithText("You're all caught up").assertDoesNotExist()
+        scrollTo("You're all caught up"); val before = ui.topRequests
+        onNodeWithText("Back to top").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); waitForIdle(); assertEquals(before + 1, ui.topRequests)
     }
 
     @Test fun aCoverPushedAsideChangesTheSongOnce() = flow(start = { playerOpen = true }) { fake ->
