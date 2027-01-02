@@ -288,15 +288,11 @@ private fun PlayButton(now: NowPlaying, side: Dp, glyph: Dp) {
 
 /** A dot says that it is on, and a [wave] that it does more than that. */
 @Composable
-private fun ToggleGlyph(icon: ImageVector, label: String, on: Boolean, state: String, wave: Boolean = false, onClick: () -> Unit) {
+private fun ToggleGlyph(icon: ImageVector, label: String, on: Boolean, state: String, wave: Boolean = false, onLong: Pair<String, () -> Unit>? = null, onClick: () -> Unit) {
     val c = Tide.colors
     Box(Modifier.semantics { stateDescription = state }, Alignment.Center) {
-        IconAction(icon, label, tint = if (on) c.accentInk else c.text.copy(alpha = .8f), onClick = onClick)
-        if (wave) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(16.dp, 5.dp).drawWithCache {
-            val w = size.width; val middle = size.height / 2; val high = size.height * .8f
-            val line = Path().apply { moveTo(0f, middle); quadraticTo(w * .125f, middle - high, w * .25f, middle); for (i in 1..3) quadraticTo(w * (.125f + i * .25f), middle + if (i % 2 == 1) high else -high, w * (i + 1) / 4, middle) }
-            onDrawBehind { drawPath(line, c.accentInk, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)) }
-        }) else if (on) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(4.dp).clip(CircleShape).background(c.accentInk))
+        IconAction(icon, label, tint = if (on) c.accentInk else c.text.copy(alpha = .8f), onLong = onLong, onClick = onClick)
+        if (wave) SmallWave(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) else if (on) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(4.dp).clip(CircleShape).background(c.accentInk))
     }
 }
 
@@ -304,7 +300,10 @@ private fun ToggleGlyph(icon: ImageVector, label: String, on: Boolean, state: St
 internal fun ShuffleButton() {
     val ui = LocalUi.current
     val state by ui.queue.collectAsState()
-    ToggleGlyph(if (state.smart) Icons.SmartShuffle else Icons.Shuffle, "Shuffle", state.shuffle, if (state.smart) "Smart, with new songs mixed in" else if (state.shuffle) "On" else "Off", wave = state.smart) { ui.nextShuffle() }
+    ToggleGlyph(Icons.Shuffle, "Shuffle", state.shuffle, if (state.smart) "Smart, with new songs mixed in" else if (state.shuffle) "On" else "Off", wave = state.smart, onLong = "Choose how to shuffle" to {
+        // Already chosen by then, so it only has to begin.
+        ui.sheet = Sheet.HowToShuffle { ui.player.setSmartShuffle(ui.graph.settings.settings.value.smartShuffle) }
+    }) { ui.player.setShuffle(!state.shuffle) }
 }
 
 @Composable

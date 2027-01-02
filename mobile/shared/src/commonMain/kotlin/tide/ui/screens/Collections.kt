@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import tide.ui.player.SmallWave
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -126,7 +128,11 @@ private fun RowScope.PlayPair(contextId: String?, enabled: Boolean, onPlay: () -
     val now by ui.now.collectAsState()
     val mine = contextId != null && queue.contextPlaylistId == contextId && now.track != null
     Spacer(Modifier.weight(1f))
-    IconAction(Icons.Shuffle, "Shuffle", glyph = 25.dp, enabled = enabled, onClick = onShuffle)
+    val settings by ui.graph.settings.settings.collectAsState()
+    Box(Modifier.semantics { if (settings.smartShuffle) stateDescription = "Smart" }, Alignment.Center) {
+        IconAction(Icons.Shuffle, "Shuffle", glyph = 25.dp, enabled = enabled, onLong = "Choose how to shuffle" to { ui.sheet = Sheet.HowToShuffle(onShuffle) }, onClick = onShuffle)
+        if (settings.smartShuffle) SmallWave(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp))
+    }
     PlayCircle(mine && now.playing, Modifier.padding(start = 8.dp).offset(x = 12.dp), enabled = enabled) { if (mine) ui.player.togglePlay() else onPlay() }
 }
 

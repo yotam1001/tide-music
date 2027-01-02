@@ -223,6 +223,40 @@ class TidePlayerControllerTest {
         assertTrue(seen.size >= 6, "${seen.size}")
     }
 
+    @Test fun shuffleStartsTheWayItWasChosenLast() = world {
+        music.onRadio = { seed -> (1..25).map { by("New $it", "$seed-$it") } }
+        player.play(twenty(), shuffle = true); assertFalse(now.smart)
+        player.setSmartShuffle(true); player.play(twenty(), shuffle = true)
+        assertTrue(now.smart && fresh.isNotEmpty()); assertEquals(NewSongs.Ready, now.newSongs)
+        player.play(twenty()); assertFalse(now.smart || now.shuffle, "In order stays in order")
+        player.setShuffle(true); assertTrue(now.smart, "As the lock screen does it")
+        player.setShuffle(false); player.setSmartShuffle(false); assertTrue(now.shuffle && !now.smart)
+        player.play(twenty(), shuffle = true); assertFalse(now.smart)
+    }
+
+    @Test fun itTellsHowTheSearchIsGoing() = world {
+        val answer = CompletableDeferred<List<Track>>()
+        music.onRadio = { answer.await() }
+        player.play(twenty()); player.setSmartShuffle(true)
+        assertEquals(NewSongs.Looking, now.newSongs)
+        answer.complete((1..25).map { by("New $it", "new$it") }); assertEquals(NewSongs.Ready, now.newSongs); assertTrue(fresh.isNotEmpty())
+        music.onRadio = { throw MusicError.Offline() }
+        player.play(twenty()); player.setSmartShuffle(true)
+        assertEquals(NewSongs.Offline, now.newSongs)
+        music.onRadio = { seed -> (1..25).map { by("Late $it", "$seed-late$it") } }
+        online.value = false; online.value = true
+        assertEquals(NewSongs.Ready, now.newSongs); assertTrue(fresh.isNotEmpty(), "The connection brings them")
+    }
+
+    @Test fun aKeptSongCanBecomeNewAgain() = world {
+        music.onRadio = { seed -> (1..25).map { by("New $it", "$seed-$it") } }
+        player.play(twenty()); player.setSmartShuffle(true)
+        val at = now.queue.indexOfFirst { it.suggested }; val order = ids
+        player.keepSuggestion(at); player.keepSuggestion(at, keep = false)
+        assertTrue(now.queue[at].suggested); assertEquals(order[at], ids[at]); checkNext()
+        player.setShuffle(false); assertEquals(twenty().map { it.videoId }, ids)
+    }
+
     @Test fun aNewSongCanBeLeftOutOrKept() = world {
         music.onRadio = { seed -> (1..25).map { by("New $it", "$seed-$it") } }
         player.play(twenty()); player.setSmartShuffle(true)
@@ -287,6 +321,12 @@ class TidePlayerControllerTest {
 
     @Test fun aLongListIsPutInOrderBehindTheScenes() = world {
         val all = (1..2_000).map { by("Artist ${it % 60}", "s$it") }
+        repeat(8) {
+            player.play(all)
+            val took = listOf({ player.setSmartShuffle(false) }, { player.setSmartShuffle(true) }, { player.setShuffle(false) }).map { kotlin.time.measureTime { it() }.inWholeMicroseconds / 1000f }
+            if (it == 7) { println("PROBE 2000 songs: shuffle, smart and in order took $took ms, sorting included"); assertTrue(took.max() < 150, "$took") }
+        }
+        player.setSmartShuffle(false)
         player.play(all.take(1_000), shuffle = true)
         player.extend(all.drop(1_000))
         assertEquals(all.map { it.videoId }.toSet(), ids.toSet()); assertEquals(2_000, ids.size)

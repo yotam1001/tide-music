@@ -517,7 +517,7 @@ class JamController internal constructor(
         override fun seekTo(ms: Long) = own { seekTo(ms) }
         override fun setShuffle(on: Boolean) = own { setShuffle(on) }
         override fun setSmartShuffle(on: Boolean) = own { setSmartShuffle(on) }
-        override fun keepSuggestion(index: Int) = own { keepSuggestion(index) }
+        override fun keepSuggestion(index: Int, keep: Boolean) = own { keepSuggestion(index, keep) }
         override fun setRepeat(mode: RepeatMode) = own { setRepeat(mode) }
         override fun setAutoplay(on: Boolean) = own { setAutoplay(on) }
         override fun sleepAfterTrack(on: Boolean) = own { sleepAfterTrack(on) }

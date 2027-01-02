@@ -104,12 +104,14 @@ val LocalOverPhoto = compositionLocalOf { false }
 
 @Composable
 fun IconAction(
-    icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Tide.colors.text, glyph: Dp = 23.dp, enabled: Boolean = true, onClick: () -> Unit,
+    icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Tide.colors.text, glyph: Dp = 23.dp, enabled: Boolean = true,
+    /** What holding it does, and how a screen reader calls that. */
+    onLong: Pair<String, () -> Unit>? = null, onClick: () -> Unit,
 ) {
     val over = LocalOverPhoto.current
     Box(
         modifier.size(48.dp).then(if (over) Modifier.drawBehind { drawCircle(Color.Black.copy(alpha = .46f), 20.dp.toPx()); drawCircle(Color.White.copy(alpha = .14f), 20.dp.toPx(), style = Stroke(1.dp.toPx())) } else Modifier)
-            .clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 24.dp), enabled, role = Role.Button, onClick = onClick)
+            .combinedClickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 24.dp), enabled, role = Role.Button, onLongClickLabel = onLong?.first, onLongClick = onLong?.second, onClick = onClick)
             .semantics { contentDescription = label }.alpha(if (enabled) 1f else .35f),
         Alignment.Center,
     ) { Icon(icon, null, Modifier.size(glyph), tint) }

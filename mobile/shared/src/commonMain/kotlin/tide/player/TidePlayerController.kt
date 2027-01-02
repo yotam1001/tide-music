@@ -98,6 +98,8 @@ class TidePlayerController(
     /** When radios were asked for them, within the last hour. */
     private val askedAt = ArrayDeque<Long>()
     private var askAgainAt = 0L
+    /** The last radios couldn't be reached. */
+    private var cutOffFromIdeas = false
     private val askedAbout = HashSet<String>()
     /** Places after which a new song was taken out by hand. Another doesn't take its place. */
     private val declinedAfter = HashSet<Long>()
@@ -131,7 +133,7 @@ class TidePlayerController(
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.events.collect(::onEvent) }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect(::onEngine) }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { online.collect { connected = it; if (it) onConnection() } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { online.collect { connected = it; if (it) { onConnection(); ideasAgain() } } }
     }
 
     // Queue
@@ -144,6 +146,7 @@ class TidePlayerController(
         if (shuffle) {
             if (startIndex <= 0) index = random.nextInt(queue.size)
             shuffleAroundCurrent()
+            smart = settings.settings.value.smartShuffle
         }
         load(index)
         commit()
@@ -257,7 +260,7 @@ class TidePlayerController(
     override fun setShuffle(on: Boolean) {
         if (on == (unshuffled != null)) return
         val playing = current
-        if (on) shuffleAroundCurrent() else {
+        if (on) { shuffleAroundCurrent(); smart = settings.settings.value.smartShuffle } else {
             forgetIdeas()
             val order = unshuffled.orEmpty()
             // A new song that is playing may finish, after the song it was heard behind.
@@ -271,15 +274,23 @@ class TidePlayerController(
     }
 
     override fun setSmartShuffle(on: Boolean) {
-        if (on == smart || on && current == null) return
-        if (on) {
-            if (unshuffled == null) shuffleAroundCurrent()
-            smart = true
-        } else forgetIdeas()
+        if (current == null) return
+        if (settings.settings.value.smartShuffle != on) settings.update { it.copy(smartShuffle = on) }
+        if (unshuffled != null && on == smart) return
+        if (unshuffled == null) shuffleAroundCurrent()
+        if (on) smart = true else forgetIdeas()
         commit()
     }
 
-    override fun keepSuggestion(index: Int) {
+    override fun keepSuggestion(index: Int, keep: Boolean) {
+        if (!keep) {
+            val mine = queue.getOrNull(index)?.takeIf { smart && !it.track.suggested && !it.track.recommended } ?: return
+            val idea = Entry(mine.id, mine.track.copy(suggested = true))
+            queue = queue.map { if (it === mine) idea else it }
+            unshuffled = unshuffled?.filter { it !== mine }
+            if (prepared === mine) prepared = idea
+            return commit()
+        }
         val idea = queue.getOrNull(index)?.takeIf { it.track.suggested } ?: return
         val mine = Entry(idea.id, idea.track.mine())
         queue = queue.map { if (it === idea) mine else it }
@@ -357,6 +368,7 @@ class TidePlayerController(
     /** Ends Smart shuffle. Only a new song that is playing stays. */
     private fun forgetIdeas() {
         smart = false
+        cutOffFromIdeas = false
         ideasJob?.cancel(); ideasJob = null
         ideas.clear(); askedAbout.clear(); declinedAfter.clear(); sounded.clear()
         compared = null
@@ -430,10 +442,11 @@ class TidePlayerController(
         val seeds = near.shuffled(random).distinctBy { it.lead().key }.take(minOf(2, ASK_AN_HOUR - askedAt.size))
         val asked = generation
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            var unreachable = false
             val found = seeds.map { seed ->
                 askedAt.addLast(clock())
                 askedAbout += seed.videoId
-                try { music.radio(seed.videoId) } catch (stop: CancellationException) { throw stop } catch (_: Exception) { emptyList() }
+                try { music.radio(seed.videoId) } catch (stop: CancellationException) { throw stop } catch (error: Exception) { if (error is MusicError.Offline) unreachable = true; emptyList() }
             }
             val mine = unshuffled.orEmpty().map { it.track }
             val known = heard + settings.settings.value.suggestedSongs + ideas.map { it.videoId } + queue.map { it.track.videoId }
@@ -446,6 +459,7 @@ class TidePlayerController(
             // Some of those nearest to the song rather than always the first ones, and from both radios in turn.
             val picks = fresh.map { songs -> songs.take(15).shuffled(random).distinctBy { it.lead().key }.take(IDEAS_EACH) }
             for (i in 0 until IDEAS_EACH) picks.forEach { songs -> songs.getOrNull(i)?.let { ideas += it.copy(recommended = false, suggested = true, setVideoId = null) } }
+            cutOffFromIdeas = unreachable && picks.all { it.isEmpty() }
             if (picks.all { it.isEmpty() }) askAgainAt = clock() + ASK_AGAIN_MS
             compared = null
             ideasJob = null
@@ -453,6 +467,21 @@ class TidePlayerController(
         }
         ideasJob = job
         job.start()
+        if (ideasJob != null) publish()
+    }
+
+    /** The connection is back, so what it kept from being found is looked for at once. */
+    private fun ideasAgain() {
+        if (!smart || !cutOffFromIdeas) return
+        askAgainAt = 0
+        fetchIdeas()
+    }
+
+    private fun newSongs() = when {
+        !smart || ideas.isNotEmpty() || (index + 1 until queue.size).any { queue[it].track.suggested } -> NewSongs.Ready
+        ideasJob != null || orderJob != null -> NewSongs.Looking
+        cutOffFromIdeas -> NewSongs.Offline
+        else -> NewSongs.Ready
     }
 
     override fun setRepeat(mode: RepeatMode) {
@@ -892,6 +921,7 @@ class TidePlayerController(
             engine = view(),
             shuffle = unshuffled != null,
             smart = smart,
+            newSongs = newSongs(),
             repeat = repeat,
             autoplay = autoplay,
             contextTitle = contextTitle,

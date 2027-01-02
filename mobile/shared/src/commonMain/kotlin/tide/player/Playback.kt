@@ -102,6 +102,9 @@ data class AudioSettings(
 
 enum class RepeatMode { Off, All, One }
 
+/** How Smart shuffle is getting on: there are new songs or none are due, the first are being looked for, or they can't be had now. */
+enum class NewSongs { Ready, Looking, Offline }
+
 data class PlayerState(
     val queue: List<Track> = emptyList(),
     val index: Int = -1,
@@ -109,6 +112,7 @@ data class PlayerState(
     val shuffle: Boolean = false,
     /** Smart shuffle: [shuffle] is on as well, and now and then a song comes along that isn't the listener's. */
     val smart: Boolean = false,
+    val newSongs: NewSongs = NewSongs.Ready,
     val repeat: RepeatMode = RepeatMode.Off,
     val autoplay: Boolean = true,
     /** Where the queue came from, for "Playing from". */
@@ -138,12 +142,12 @@ interface PlayerController {
     fun next()
     fun previous()
     fun seekTo(ms: Long)
-    /** Off ends Smart shuffle too. On leaves it as it is, so places with two states can show and change all three. */
+    /** For places that know two states. On shuffles the way it was chosen last, with new songs or without; off ends both. */
     fun setShuffle(on: Boolean)
-    /** Shuffles and mixes in new songs that fit. Off takes them out again and leaves the shuffle on. */
+    /** Shuffles, with new songs that fit mixed in or without them. The next shuffle starts the same way. */
     fun setSmartShuffle(on: Boolean) {}
-    /** Makes a song that Smart shuffle mixed in one of the listener's own. */
-    fun keepSuggestion(index: Int) {}
+    /** Makes a song that Smart shuffle mixed in one of the listener's own, or without [keep] a new one again. */
+    fun keepSuggestion(index: Int, keep: Boolean = true) {}
     fun setRepeat(mode: RepeatMode)
     fun setAutoplay(on: Boolean)
     fun sleepIn(minutes: Int?)

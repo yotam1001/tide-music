@@ -604,23 +604,76 @@ class FlowTest {
         ui.choose(first); assertTrue(ui.back()); assertNull(ui.chosen)
     }
 
-    @Test fun shuffleHasThreeStates() = flow(start = { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
-        fun state() = ui.player.state.value.run { shuffle to smart }
-        press("Shuffle"); assertEquals(true to false, state())
-        press("Shuffle"); assertEquals(true to true, state())
-        assertTrue("New for you" in ui.message!!.text, "It says what it does")
-        onAllNodes(hasStateDescription("Smart, with new songs mixed in")).onFirst().assertExists()
-        press("Shuffle"); assertEquals(false to false, state())
-        assertEquals(listOf("shuffle true", "smart true", "shuffle false"), fake.player.calls)
+    @Test fun theQueueOffersThreeOrders() = flow(start = { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        fun on(name: String) = onNodeWithText(name).assertIsSelected()
+        on("In order"); onNodeWithText("The order you chose.").assertExists()
+        tap("Shuffle"); on("Shuffle"); onNodeWithText("Your songs, well mixed. What you just heard comes later.").assertExists()
+        tap("Smart"); on("Smart"); onNodeWithText("Your songs, and a new one now and then.").assertExists()
+        fake.player.state.value = fake.player.state.value.copy(newSongs = tide.player.NewSongs.Looking); waitForIdle()
+        onNodeWithText("Looking for songs that fit…").assertExists()
+        fake.player.state.value = fake.player.state.value.copy(newSongs = tide.player.NewSongs.Offline); waitForIdle()
+        onNodeWithText("No connection, so only your own songs for now.").assertExists()
+        tap("In order"); on("In order")
+        assertEquals(listOf("smart false", "smart true", "shuffle false"), fake.player.calls)
     }
 
-    @Test fun aNewSongIsMarkedAndCanBeKeptOrLeftOut() = flow(Fake(player = FakePlayer((0..8).map { Songs.track(it).copy(suggested = it == 2 || it == 3) }, playing = false)), { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
-        fake.player.state.value = fake.player.state.value.copy(shuffle = true, smart = true, contextPlaylistId = LIKED_ID); waitForIdle()
-        assertEquals(2, onAllNodesWithText("New for you").fetchSemanticsNodes().size)
-        press("Add Overpass to Liked Songs")
-        assertTrue("keep 3" in fake.player.calls); assertTrue("rate v3 Liked" in fake.music.calls)
-        press("Leave out Signals"); assertEquals("removeAt 2", fake.player.calls.last())
-        onAllNodesWithText("New for you").assertCountEquals(0)
+    private fun withNew(context: String?) = Fake(player = FakePlayer((0..8).map { Songs.track(it).copy(suggested = it == 2 || it == 3) }, playing = false)).also { it.player.state.value = it.player.state.value.copy(shuffle = true, smart = true, contextPlaylistId = context) }
+
+    @Test fun aNewSongIsKeptAmongLikedSongsAndComesBackOut() = flow(withNew(null), { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        onAllNodesWithText("New for you").assertCountEquals(2)
+        press("Keep Overpass")
+        assertTrue("keep 3 true" in fake.player.calls); assertEquals("rate v3 Liked", fake.music.calls.last())
+        onNodeWithText("Kept in Liked Songs").assertExists(); onNodeWithContentDescription("Overpass is kept").assertExists()
+        tap("Undo")
+        assertEquals("keep 3 false", fake.player.calls.last()); assertEquals("rate v3 None", fake.music.calls.last())
+        onNodeWithContentDescription("Keep Overpass").assertExists()
+        onNodeWithText("Signals").performTouchInput { swipe(center, center.copy(x = center.x + 700f), 200) }; waitForIdle()
+        assertEquals("removeAt 2", fake.player.calls.last()); onNodeWithText("Signals").assertDoesNotExist()
+    }
+
+    @Test fun aNewSongGoesIntoTheListenersOwnPlaylistAndCanBeMoved() = flow(withNew("PL0"), { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        press("Keep Overpass")
+        assertTrue("addTo PL0 [v3]" in fake.music.calls, "${fake.music.calls}")
+        val place = (ui.kept["v3"] ?: error("Not kept")).title
+        onNodeWithText("Kept in $place").assertExists(); tap("Change")
+        assertIs<Sheet.AddToPlaylist>(ui.sheet); tap("Liked Songs")
+        assertNull(ui.sheet); assertTrue("rate v3 Liked" in fake.music.calls); assertEquals(LIKED_ID, ui.kept["v3"]?.id)
+    }
+
+    @Test fun holdingANewSongOpensItsMenuOrMovesIt() = flow(withNew(null), { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        onNodeWithText("Signals").performTouchInput { longClick() }; waitForIdle()
+        assertIs<Sheet.Song>(ui.sheet); assertTrue(fake.player.calls.isEmpty(), "${fake.player.calls}"); ui.back(); waitForIdle()
+        onNodeWithText("Signals").performTouchInput { down(center); advanceEventTime(700); repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, 20f)); advanceEventTime(16) }; up() }; waitForIdle()
+        assertNull(ui.sheet); assertTrue(fake.player.calls.single().startsWith("move 2 "), "${fake.player.calls}")
+    }
+
+    @Test fun thePlayerSaysThatASongIsNew() = flow(Fake(player = FakePlayer((0..4).map { Songs.track(it).copy(suggested = it == 0) }, playing = false)), { playerOpen = true }) { fake ->
+        fake.player.state.value = fake.player.state.value.copy(shuffle = true, smart = true); waitForIdle()
+        onNodeWithText("New for you").assertExists(); press("Keep Slow Harbour"); onNodeWithContentDescription("Slow Harbour is kept").assertExists()
+        fake.player.jumpTo(1); waitForIdle(); onNodeWithText("New for you").assertDoesNotExist()
+    }
+
+    @Test fun holdingShuffleOnAPageOffersBothKinds() = flow(start = { open(Route.Playlist(Songs.playlists[0])) }) { fake ->
+        onAllNodesWithContentDescription("Shuffle").onFirst().performTouchInput { longClick() }; waitForIdle()
+        assertIs<Sheet.HowToShuffle>(ui.sheet); tap("Smart")
+        assertNull(ui.sheet); assertTrue(fake.settings.settings.value.smartShuffle)
+        assertTrue(fake.player.calls.first().endsWith("true"), "${fake.player.calls}")
+    }
+
+    @Test fun twoThousandSongsChangeTheirOrderWithoutAStutter() = flow(Fake(settings = Settings(animations = true), player = FakePlayer((0 until 2_000).map { Songs.track(it) }, playing = false)), { playerOpen = true; panel = PlayerPanel.Queue }) { fake ->
+        val own = fake.player.state.value.queue
+        mainClock.autoAdvance = false
+        val took = (0 until 12).map { n ->
+            val next = if (n % 2 == 0) own.take(1) + own.drop(1).shuffled(kotlin.random.Random(n)) else own
+            val from = System.nanoTime()
+            fake.player.state.value = fake.player.state.value.copy(queue = next, shuffle = n % 2 == 0)
+            mainClock.advanceTimeByFrame(); val first = (System.nanoTime() - from) / 1e6
+            repeat(30) { mainClock.advanceTimeByFrame() }
+            first to (System.nanoTime() - from) / 1e6 / 31
+        }.drop(4)
+        println("PROBE 2000 songs reordered: first frame ${took.map { it.first.toInt() }} ms, then ${took.map { it.second.toInt() }} ms a frame")
+        assertTrue(took.map { it.first }.sorted()[took.size / 2] < 150, "$took")
+        mainClock.autoAdvance = true
     }
 
     @Test fun onlyTheListOfDownloadsFollowsTheirProgress() = flow(start = { select(Tab.Library) }) { fake ->
