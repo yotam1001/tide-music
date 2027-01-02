@@ -91,6 +91,8 @@ internal class CastLink(
         if (over) return
         // Before whoever asked, so that what was said earlier is also known earlier.
         onMessage(message.from, message.namespace, body)
+        // Only says that the device is working on it, or that somebody has to allow it there. The answer comes after.
+        if (body.text("type") == "LAUNCH_STATUS") return
         body.int("requestId")?.let(asked::remove)?.complete(body)
     }
 

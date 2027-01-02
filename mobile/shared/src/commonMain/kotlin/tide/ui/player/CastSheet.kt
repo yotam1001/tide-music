@@ -59,7 +59,7 @@ internal fun CastButton(modifier: Modifier): Boolean {
         Alignment.Center,
     ) {
         val pulse = if (busy && Tide.motion) rememberInfiniteTransition().animateFloat(1f, .35f, infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse)) else null
-        Icon(if (state.away) Icons.CastOn else Icons.Cast, null, Modifier.size(22.dp).graphicsLayer { alpha = pulse?.value ?: 1f }, if (state.phase != CastPhase.Here) c.accentInk else c.text)
+        Icon(if (state.away) Icons.CastOn else Icons.Cast, null, Modifier.size(24.dp).graphicsLayer { alpha = pulse?.value ?: 1f }, if (state.phase != CastPhase.Here) c.accentInk else c.text)
     }
     return true
 }

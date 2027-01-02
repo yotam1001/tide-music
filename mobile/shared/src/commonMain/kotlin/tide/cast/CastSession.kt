@@ -75,11 +75,18 @@ internal class CastSession(
         mine.start()
         mine.tell(DEVICE, CONNECTION, "CONNECT")
         var status = mine.ask(DEVICE, RECEIVER, "GET_STATUS") ?: throw CastTrouble("${device.name} doesn't answer")
+        fun ours(status: JsonObject) = apps(status).firstOrNull { if (join != null) it.text("sessionId") == join else it.text("appId") == PLAYER_APP }
         if (join == null) {
             status = mine.ask(DEVICE, RECEIVER, "LAUNCH", LAUNCH_MS) { put("appId", PLAYER_APP) } ?: throw CastTrouble("${device.name} doesn't answer")
             if (status.text("type") != "RECEIVER_STATUS") throw CastTrouble("${device.name} couldn't start the player")
         }
-        val app = apps(status).firstOrNull { if (join != null) it.text("sessionId") == join else it.text("appId") == PLAYER_APP }
+        var app = ours(status)
+        // Some answer before the player has its address.
+        var patience = if (join == null) 10 else 0
+        while (app?.text("transportId") == null && patience-- > 0) {
+            delay(500)
+            app = mine.ask(DEVICE, RECEIVER, "GET_STATUS")?.let(::ours)
+        }
         transport = app?.text("transportId")
         sessionId = app?.text("sessionId")
         val to = transport ?: throw Missing()
@@ -165,16 +172,17 @@ internal class CastSession(
     /** Follows a finger on the slider without sending every step of it. */
     fun setVolume(level: Float) {
         if (volume.value.level == null) return
+        val muted = volume.value.muted
         volume.value = CastVolume(level.coerceIn(0f, 1f))
         wantedLevel = volume.value.level
         if (levelling?.isActive == true) return
         levelling = scope.launch {
+            // Loud and mute are two things on the device; whoever turns it up wants to hear it.
+            if (muted) link?.ask(DEVICE, RECEIVER, "SET_VOLUME", 2_000) { putJsonObject("volume") { put("muted", false) } }
             while (true) {
                 val next = wantedLevel ?: break
                 wantedLevel = null
                 link?.ask(DEVICE, RECEIVER, "SET_VOLUME", 2_000) { putJsonObject("volume") { put("level", next) } }
-                // Loud and mute are two things on the device; whoever turns it up wants to hear it.
-                link?.ask(DEVICE, RECEIVER, "SET_VOLUME", 2_000) { putJsonObject("volume") { put("muted", false) } }
             }
         }
     }

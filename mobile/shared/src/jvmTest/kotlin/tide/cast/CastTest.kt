@@ -284,6 +284,12 @@ class CastTest {
         near(.5, receiver.volume); assertTrue("SET_VOLUME" !in receiver.asked)
     }
 
+    @Test fun aDeviceThatTakesItsTime() = room {
+        receiver.slowStart = true
+        start("a"); there()
+        near(30.0, receiver.at)
+    }
+
     @Test fun twoDevices() = room {
         FakeReceiver().use { other ->
             start("a", "b"); there()

@@ -47,6 +47,8 @@ internal class FakeReceiver : AutoCloseable {
     @Volatile var refuses: (String) -> Boolean = { false }
     @Volatile var knowsQueues = true
     @Volatile var silent = false
+    /** Answers before the player is up, as newer devices do. */
+    @Volatile var slowStart = false
     @Volatile var closed = false
     @Volatile var app: String? = null
     private var launches = 0
@@ -101,7 +103,12 @@ internal class FakeReceiver : AutoCloseable {
             asked += type
             if (namespace == "receiver") {
                 when (type) {
-                    "LAUNCH" -> { check(body["appId"]!!.jsonPrimitive.content == "CC1AD845"); app = "session-${++launches}"; clear() }
+                    "LAUNCH" -> if (slowStart) {
+                        send("receiver-0", from, "receiver") { put("type", "LAUNCH_STATUS"); put("requestId", id); put("status", "USER_ALLOWED") }
+                        send("receiver-0", from, "receiver") { receiver(id) }
+                        thread(isDaemon = true) { Thread.sleep(600); app = "session-${++launches}" }
+                        return
+                    } else { check(body["appId"]!!.jsonPrimitive.content == "CC1AD845"); app = "session-${++launches}"; clear() }
                     "STOP" -> { app = null; clear() }
                     "SET_VOLUME" -> body["volume"]!!.jsonObject["level"]?.let { volume = it.jsonPrimitive.content.toDouble() }
                 }
