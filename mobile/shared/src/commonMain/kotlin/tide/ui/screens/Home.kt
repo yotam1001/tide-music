@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +67,7 @@ fun HomeScreen() {
     val first = shelves.items.firstOrNull()
     val lead = if (!signedIn) null else home.supermix ?: first?.cards?.firstOrNull { it.artworkUrl != null && it.kind != CardKind.Artist }
     val label = if (lead != null && lead == home.supermix) "Made for you" else first?.title.orEmpty()
-    if (mood == null) list.LoadMore(shelves.hasMore) { shelves.more() }
+    if (mood == null) list.LoadMore(shelves, ahead = 8)
 
     // What leads the page is not repeated right under it.
     val shown = remember(shelves.items, lead) { shelves.items.mapIndexedNotNull { i, shelf -> if (i > 0 || lead == null) shelf else shelf.copy(cards = shelf.cards - lead).takeIf { it.cards.isNotEmpty() } } }
@@ -92,7 +91,7 @@ fun HomeScreen() {
                         shelves.initial -> item(key = " bones") { ShelfBones(3, tile) }
                         error != null && shelves.items.isEmpty() -> item(key = " error") { Failed(error) { shelves.retry(); home.explore.run { if (error != null) reload() else ensure() }; ui.library.playlists.run { if (error != null) retry() } } }
                         error != null -> item(key = " more") { FailedRow(error) { shelves.retry() } }
-                        shelves.hasMore -> item(key = " more") { MoreComing() }
+                        shelves.hasMore -> item(key = " more") { ShelfBones(2, tile) }
                         shelves.items.isEmpty() -> item(key = " empty") { Notice(Icons.Home, "Nothing here yet", "Play a few songs and your mixes will show up here.") { MainButton("Find music", icon = Icons.Search) { ui.select(Tab.Search) } } }
                     }
                 }
@@ -108,7 +107,7 @@ fun HomeScreen() {
 val Shelf.songs get() = cards.size >= 4 && cards.all { it.kind == CardKind.Song }
 
 @Composable
-fun MoreComing() = Box(Modifier.fillMaxWidth().height(72.dp).semantics { contentDescription = "Loading more" }, Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), Tide.colors.accentInk, 2.5.dp) }
+fun MoreComing() = RowBones(4)
 
 @Composable
 private fun HomeBar(account: Account?) {

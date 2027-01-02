@@ -2,6 +2,14 @@
 
 package tide.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.unit.dp
+import tide.ui.parts.softTop
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Density
@@ -11,6 +19,7 @@ import tide.Settings
 import tide.data.MusicError
 import tide.model.Rating
 import tide.ui.player.wordSpans
+import tide.ui.screens.LoadMore
 import tide.ui.state.*
 import tide.ui.theme.mainColor
 import tide.ui.theme.sizedArt
@@ -85,6 +94,34 @@ class FlowTest {
             kotlinx.coroutines.runBlocking { ui.graph.session.signOut() }; waitForIdle()
             assertFalse(files.exists("/pages".toPath()), "Nothing stays after signing out")
         }
+    }
+
+    @Test fun shortPagesKeepComingWhileTheEndIsNear() = runDesktopComposeUiTest(width = 400, height = 800) {
+        val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined)
+        // One small row a page: nothing ever scrolls, and the end stays in sight until the last page.
+        val pager = Pager<Int>(scope) { from -> val at = from?.toInt() ?: 0; tide.model.Page(listOf(at), if (at < 9) "${at + 1}" else null) }
+        pager.ensure()
+        setContent {
+            val list = androidx.compose.foundation.lazy.rememberLazyListState()
+            list.LoadMore(pager)
+            androidx.compose.foundation.lazy.LazyColumn(state = list) { items(pager.items.size) { androidx.compose.material3.Text("row $it") } }
+        }
+        waitForIdle()
+        assertEquals((0..9).toList(), pager.items)
+    }
+
+    @Test fun thePageTopFillsTheGapOfABounce() = runDesktopComposeUiTest(width = 200, height = 400) {
+        setContent {
+            tide.ui.theme.TideTheme(false, null, false) {
+                // As far down as an iPhone's bounce would have it.
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.Blue).padding(top = 100.dp)) {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().softTop(null, Color.Red, 200.dp))
+                }
+            }
+        }
+        waitForIdle()
+        val seen = onRoot().captureToImage().toPixelMap()
+        assertEquals(Color.Red, seen[100, 2]); assertEquals(Color.Red, seen[100, 98])
     }
 
     @Test fun closingTheStarCardIsForGood() = flow { fake ->

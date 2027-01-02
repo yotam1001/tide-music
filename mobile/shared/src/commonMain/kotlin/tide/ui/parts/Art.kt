@@ -1,5 +1,11 @@
 package tide.ui.parts
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
 import tide.ui.theme.largestStill
 import tide.ui.theme.extendedArt
 import androidx.compose.foundation.layout.offset
@@ -183,15 +189,37 @@ private fun NamedCover(number: Int, name: String, side: Dp) {
     }
 }
 
+/**
+ * How far a page is pulled below the top of the screen. iPhones let a page bounce there; what lies behind its top then
+ * stretches to fill the gap, as in Apple Music and Spotify, instead of leaving a bare strip.
+ */
+internal class Stretch {
+    var by by mutableFloatStateOf(0f); private set
+    /** Goes on what stands at the very top of the page. */
+    val watch = Modifier.onGloballyPositioned { by = it.positionInRoot().y.coerceAtLeast(0f) }
+}
+
+@Composable
+internal fun rememberStretch() = remember { Stretch() }
+
+/** A picture at the top grows from its lower edge. */
+internal fun GraphicsLayerScope.stretch(pull: Stretch) {
+    if (size.height <= 0f) return
+    val grown = 1f + pull.by / size.height
+    scaleX = grown; scaleY = grown; transformOrigin = TransformOrigin(.5f, 1f)
+}
+
 /** The song's own colours out of focus behind the top of a page, sinking into [window]. */
 @Composable
 fun Modifier.softTop(url: String?, window: Color, height: Dp): Modifier {
     val soft = rememberSoftArt(url)
     val light = Tide.colors.light
-    return drawBehind {
+    val pull = rememberStretch()
+    return then(pull.watch).drawBehind {
         val h = height.toPx().coerceAtMost(size.height)
-        if (soft != null) drawImage(soft, dstSize = IntSize(size.width.toInt() + 1, h.toInt() + 1), filterQuality = FilterQuality.High, alpha = if (light) .55f else .85f)
-        drawRect(Brush.verticalGradient(0f to window.copy(alpha = if (soft == null) 1f else .34f), .6f to window.copy(alpha = .66f), 1f to window, startY = 0f, endY = h), size = Size(size.width, h + 1))
+        val up = pull.by
+        if (soft != null) drawImage(soft, dstOffset = IntOffset(0, -up.toInt()), dstSize = IntSize(size.width.toInt() + 1, (h + up).toInt() + 1), filterQuality = FilterQuality.High, alpha = if (light) .55f else .85f)
+        drawRect(Brush.verticalGradient(0f to window.copy(alpha = if (soft == null) 1f else .34f), .6f to window.copy(alpha = .66f), 1f to window, startY = -up, endY = h), Offset(0f, -up), Size(size.width, h + up + 1))
     }
 }
 

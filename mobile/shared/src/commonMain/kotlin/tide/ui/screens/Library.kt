@@ -91,10 +91,10 @@ fun LibraryScreen() {
                         }
                     }
                     when (section) {
-                        LibrarySection.Playlists -> list.LoadMore(library.playlists.hasMore) { library.playlists.more() }
-                        LibrarySection.Artists -> list.LoadMore(library.artists.hasMore) { library.artists.more() }
-                        LibrarySection.Albums -> list.LoadMore(library.albums.hasMore) { library.albums.more() }
-                        LibrarySection.Songs -> list.LoadMore(library.songs.hasMore) { library.songs.more() }
+                        LibrarySection.Playlists -> list.LoadMore(library.playlists)
+                        LibrarySection.Artists -> list.LoadMore(library.artists)
+                        LibrarySection.Albums -> list.LoadMore(library.albums)
+                        LibrarySection.Songs -> list.LoadMore(library.songs)
                         else -> {}
                     }
                 }

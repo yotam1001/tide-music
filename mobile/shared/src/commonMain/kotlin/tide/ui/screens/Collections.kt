@@ -69,10 +69,12 @@ private fun CollectionFrame(title: String, artUrl: String?, list: androidx.compo
         } else LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
             item(key = " heading") {
                 // The cover runs from edge to edge and melts into the page; it lags behind the scroll a little.
-                Box(Modifier.fillMaxWidth().drawBehind { drawRect(Brush.verticalGradient(0f to glow, .62f to glow.copy(alpha = .62f), 1f to glow.copy(alpha = 0f))) }) {
+                val pull = rememberStretch()
+                Box(Modifier.fillMaxWidth().then(pull.watch).drawBehind { drawRect(Brush.verticalGradient(0f to glow, .62f to glow.copy(alpha = .62f), 1f to glow.copy(alpha = 0f))) }) {
                     Box(Modifier.fillMaxWidth().height(across).graphicsLayer {
                         val gone = if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset.toFloat() else size.height
                         translationY = gone * .35f
+                        stretch(pull)
                         alpha = 1f - (gone / size.height).coerceIn(0f, 1f) * .8f
                         compositingStrategy = CompositingStrategy.Offscreen
                     }.drawWithContent {
@@ -216,7 +218,7 @@ fun PlaylistScreen(route: Route.Playlist) {
     val order = reorder.order?.takeIf { it.size == shown.size }
     val field = remember { FocusRequester() }
     var sorting by remember { mutableStateOf(false) }
-    list.LoadMore(model.tracks.hasMore) { model.tracks.more() }
+    list.LoadMore(model.tracks)
     fun play(index: Int = 0, shuffle: Boolean = false, from: List<Track> = shown) { ui.act("Couldn't play ${card.title}") { model.play(if (plain) null else from, index, shuffle) } }
 
     CollectionFrame(card.title, card.artworkUrl, list, {
@@ -314,8 +316,9 @@ fun ArtistScreen(route: Route.Artist) {
         val photo = if (wide) min(maxHeight * .62f, 340.dp) else maxWidth / Banner
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
             item(key = " top") {
-                Box(Modifier.fillMaxWidth().then(if (wide) Modifier.glow(glow, c.window, 900.dp) else Modifier.carriedDown(card.artworkUrl, photo, c.window))) {
-                    Box(Modifier.align(Alignment.TopEnd).then(if (wide) Modifier.width(photo * 1.25f) else Modifier.fillMaxWidth()).height(photo).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+                val pull = rememberStretch()
+                Box(Modifier.fillMaxWidth().then(pull.watch).then(if (wide) Modifier.glow(glow, c.window, 900.dp) else Modifier.carriedDown(card.artworkUrl, photo, c.window))) {
+                    Box(Modifier.align(Alignment.TopEnd).then(if (wide) Modifier.width(photo * 1.25f) else Modifier.fillMaxWidth()).height(photo).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; stretch(pull) }.drawWithContent {
                         drawContent()
                         // The photograph sinks into the page, so the name always has even ground.
                         if (wide) {

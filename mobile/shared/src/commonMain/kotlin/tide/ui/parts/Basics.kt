@@ -1,5 +1,6 @@
 package tide.ui.parts
 
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
@@ -246,6 +247,8 @@ private fun Color.mixText(text: Color) = Color(red * .96f + text.red * .04f, gre
 /** A page's coloured top, fading into the window as on desktop. */
 fun Modifier.glow(color: Color, window: Color, height: Dp): Modifier = drawBehind {
     val h = minOf(height.toPx(), size.height)
+    // On into what shows while an iPhone lets the page bounce.
+    drawRect(color, Offset(0f, -size.width), Size(size.width, size.width))
     drawRect(Brush.verticalGradient(0f to color, .45f to color.copy(alpha = .55f), 1f to color.copy(alpha = 0f), startY = 0f, endY = h), size = size.copy(height = h))
 }
 

@@ -58,9 +58,13 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> 
     private var next by mutableStateOf<String?>(null)
     private var job: Job? = null
     private var everything: Job? = null
+    /** Counts the pages that arrived. */
+    internal var turn by mutableStateOf(0); private set
     /** What is shown was kept from another day. */
     var stale by mutableStateOf(false); private set
     val hasMore get() = next != null
+    /** Another page can be asked for right now. */
+    internal val canLoadMore get() = next != null && !loading && error == null
     val initial get() = !started && error == null
 
     fun start(page: Page<T>) { job?.cancel(); everything?.cancel(); items = once(page.items); next = page.continuation; started = true; stale = false; loading = false; error = null }
@@ -102,7 +106,7 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> 
             val page = fetch(from)
             items = once(if (from == null) page.items else items + page.items)
             next = page.continuation.takeIf { it != from && page.items.isNotEmpty() }
-            started = true; stale = false; loading = false
+            started = true; stale = false; loading = false; turn++
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

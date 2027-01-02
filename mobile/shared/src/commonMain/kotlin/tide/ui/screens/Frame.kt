@@ -1,5 +1,6 @@
 package tide.ui.screens
 
+import tide.ui.state.Pager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,12 +47,14 @@ fun LazyListState.scrolledPast(px: Int = 220): Boolean {
     return past
 }
 
-/** Calls [load] as the end comes near. */
+/**
+ * Fetches the next page while fewer than [ahead] items are left below the screen, early enough that the end is rarely
+ * seen. A short page can leave the end as near as it was, and is then followed by another.
+ */
 @Composable
-fun LazyListState.LoadMore(enabled: Boolean, load: () -> Unit) {
-    val near by remember(this) { derivedStateOf { val last = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0; layoutInfo.totalItemsCount > 0 && last >= layoutInfo.totalItemsCount - 6 } }
-    val go by rememberUpdatedState(load)
-    LaunchedEffect(near, enabled) { if (near && enabled) go() }
+fun LazyListState.LoadMore(pager: Pager<*>, ahead: Int = 24) {
+    val near by remember(this, ahead) { derivedStateOf { val last = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0; layoutInfo.totalItemsCount > 0 && last >= layoutInfo.totalItemsCount - ahead } }
+    LaunchedEffect(pager, near, pager.canLoadMore, pager.turn) { if (near && pager.canLoadMore) pager.more() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

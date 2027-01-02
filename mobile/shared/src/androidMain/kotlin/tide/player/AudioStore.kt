@@ -4,6 +4,8 @@ package tide.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -58,6 +60,11 @@ internal fun Throwable.musicError(): MusicError? {
     return if (network) MusicError.Offline() else null
 }
 
+/** Silent unless asked for with `setprop log.tag.TideTiming DEBUG`. Never says which song. */
+private fun timing(what: String, from: Long) {
+    if (Log.isLoggable("TideTiming", Log.DEBUG)) Log.d("TideTiming", "$what ${SystemClock.elapsedRealtime() - from} ms")
+}
+
 /** One song at one quality. Its address is looked up only when bytes are really needed. */
 internal data class SongKey(val videoId: String, val quality: AudioQuality) {
     val cacheKey get() = "$videoId:${quality.name}"
@@ -100,12 +107,16 @@ internal class AudioStore(context: Context, private val resolver: StreamResolver
         val fetch = Fetch(key.videoId).also { this.fetch = it }
         fetch.task = ahead.submit {
             try {
-                if (fetch.stopped || cache.isCached(key.cacheKey, 0, START_BYTES) || isComplete(key)) return@submit
+                if (fetch.stopped || isComplete(key)) return@submit
+                // The beginning is there, but what comes after it still needs the address.
+                if (cache.isCached(key.cacheKey, 0, START_BYTES)) { address(key, false); return@submit }
+                val from = SystemClock.elapsedRealtime()
                 val source = cached.createDataSource()
                 try {
                     source.open(DataSpec.Builder().setUri(key.uri).setLength(START_BYTES).build())
                     val buffer = ByteArray(32 * 1024)
                     while (!fetch.stopped && source.read(buffer, 0, buffer.size) != C.RESULT_END_OF_INPUT) Unit
+                    timing("fetched ahead", from)
                 } finally { source.close() }
             } catch (_: Exception) {
                 // Played for real, the song asks again and says what is wrong.
@@ -246,9 +257,11 @@ private class NetworkSongSource(
         val length = if (end == C.LENGTH_UNSET.toLong()) end else minOf(PART_BYTES, end - position)
         val source = http.createDataSource()
         part = source
+        val from = SystemClock.elapsedRealtime()
         val got = source.open(
             DataSpec.Builder().setUri(info.url).setHttpRequestHeaders(info.headers).setPosition(position).setLength(length).build(),
         )
+        timing("connected at byte $position", from)
         partEnd = if (got == C.LENGTH_UNSET.toLong()) got else position + got
         if (end == C.LENGTH_UNSET.toLong()) end = partEnd
     }
