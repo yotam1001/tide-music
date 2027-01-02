@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Keeps a Tide signed with a free Apple ID opening past its seven days, with Apple's own tools: signs the
 # same copy again with a new profile and installs it over the old one, so songs and sign-in stay.
-# Usage: renew-iphone.sh            renew if under four days are left (what the background job runs)
+# With --updates it also builds and installs newer versions of Tide, once their checks on GitHub have passed.
+# Usage: renew-iphone.sh            renew if under four days are left, then update (what the background job runs)
 #        renew-iphone.sh --now      renew whatever is left
-#        renew-iphone.sh --status   when the copy on the iPhone expires, and the last log lines
-#        renew-iphone.sh --setup <Tide.app> <iPhone UDID>   keep this copy fresh from now on
+#        renew-iphone.sh --status   what is on the iPhone, when it expires, what an update waits for, the last log lines
+#        renew-iphone.sh --updates | --no-updates   turn updates on or off; renewing goes on either way
+#        renew-iphone.sh --setup <Tide.app> <iPhone UDID> [commit]   keep this copy fresh from now on
 #        renew-iphone.sh --kept <iPhone UDID>   succeeds if that iPhone is being kept fresh
 #        renew-iphone.sh --stop     remove the background job and everything it kept
 # Never uninstalls Tide, and never puts it back on an iPhone it was deleted from.
@@ -15,6 +17,11 @@ home="$HOME/Library/Application Support/Tide iPhone renewal"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 log="$home/renew.log"
 day=86400
+# Updates: merged commits of this branch only. The checkout is the job's own, in a path without spaces for Xcode's sake.
+repo=yotam1001/tide-music branch=feat/mobile checks=mobile-ios.yml
+cache="$HOME/Library/Caches/$label"
+# The background job starts without Homebrew's folders.
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 say() {
   echo "$1"
@@ -36,12 +43,12 @@ expiry() {
 stop() {
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null
   rm -f "$plist"
-  rm -rf "$home"
+  rm -rf "$home" "$cache"
   echo "Tide is no longer renewed by itself. The copy on the iPhone stays until it expires."
 }
 
 setup() {
-  local app="$1" device="$2" bundle team
+  local app="$1" device="$2" commit="$3" bundle team
   [ -f "$app/embedded.mobileprovision" ] || { echo "Not a signed Tide: $app"; exit 1; }
   if codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q developer.carplay; then
     echo "A build with Tide's own CarPlay screens is signed by hand, so it can't be renewed here."; exit 1
@@ -57,6 +64,7 @@ setup() {
   printf '%s\n' "$device" >"$home/device"
   printf '%s\n' "$team" >"$home/team"
   printf '%s\n' "$bundle" >"$home/bundle"
+  printf '%s\n' "$commit" >"$home/commit"
   rm -f "$home/warned"
   # An empty app with Tide's id. Building it makes Xcode fetch a profile without building Tide again.
   echo 'int main(void) { return 0; }' >"$home/stub/main.c"
@@ -77,7 +85,7 @@ targets:
         ARCHS: arm64
 END
   (cd "$home/stub" && xcodegen --quiet) || exit 1
-  # Every four hours, and after waking if that was missed.
+  # Every half hour, and after waking if that was missed: the iPhone may be near for a short time only.
   cat >"$plist" <<END
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -85,7 +93,7 @@ END
 <dict>
 	<key>Label</key><string>$label</string>
 	<key>ProgramArguments</key><array><string>/bin/bash</string><string>$home/renew.sh</string></array>
-	<key>StartInterval</key><integer>14400</integer>
+	<key>StartInterval</key><integer>1800</integer>
 	<key>RunAtLoad</key><true/>
 	<key>ProcessType</key><string>Background</string>
 	<key>LowPriorityIO</key><true/>
@@ -114,24 +122,75 @@ cleanup() {
     [ -f "$old" ] || continue
     if [ -z "$renewed" ]; then mv "$old" "$(cat "$(dirname "$old")/from")/"; fi
   done
-  rm -rf "$work"
-  rmdir "$home/lock" 2>/dev/null
+  rm -rf "$work" "$home/lock"
+}
+
+# One run at a time. A lock whose owner is gone belongs to a run that died.
+begin() {
+  local owner
+  if ! mkdir "$home/lock" 2>/dev/null; then
+    owner=$(cat "$home/lock/pid" 2>/dev/null)
+    if [ -z "$owner" ] && [ -z "$(find "$home/lock" -maxdepth 0 -mmin +60)" ] ||
+      [ -n "$owner" ] && ps -p "$owner" -o command= | grep -q renew; then echo "Another renewal or update is running."; exit 0; fi
+    rm -rf "$home/lock"
+    mkdir "$home/lock" 2>/dev/null || exit 0
+  fi
+  echo $$ >"$home/lock/pid"
+  work=$(mktemp -d "${TMPDIR:-/tmp}/tide-renew.XXXXXX") renewed=
+  trap cleanup EXIT
+  trap 'exit 1' INT TERM HUP
+}
+
+# Whether the iPhone answers and still has Tide. Otherwise $why says what is wrong; 2 means Tide was deleted.
+reach() {
+  local list="$work/devices.json" state= i=0 id
+  xcrun devicectl list devices --quiet --json-output "$list" >/dev/null 2>&1
+  while id=$(value "result.devices.$i.hardwareProperties.udid" "$list") || value "result.devices.$i.identifier" "$list" >/dev/null; do
+    if [ "$id" = "$device" ]; then state=$(value "result.devices.$i.connectionProperties.tunnelState" "$list"); fi
+    i=$((i + 1))
+  done
+  why="The iPhone is not reachable by cable or Wi-Fi"
+  if [ -z "$state" ] || [ "$state" = unavailable ]; then return 1; fi
+  why="The iPhone did not answer. Unlock it once"
+  xcrun devicectl device info apps --device "$device" --bundle-id "$bundle" --timeout 60 --quiet \
+    --json-output "$work/apps.json" >/dev/null 2>&1 || return 1
+  why="Tide was removed from the iPhone, so there is nothing to renew"
+  [ -n "$(value result.apps.0.bundleIdentifier "$work/apps.json")" ] || return 2
+}
+
+# Signs the Tide in $1 with the profile and the certificate of the app in $2.
+sign() {
+  local app="$1" like="$2" signer nested
+  codesign -d --entitlements - --xml "$app" >"$work/entitlements.plist" 2>/dev/null &&
+    cp "$like/embedded.mobileprovision" "$app/embedded.mobileprovision" &&
+    (cd "$work" && codesign -d --extract-certificates "$like" 2>/dev/null) || return 1
+  signer=$(openssl x509 -inform DER -in "$work/codesign0" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+  for nested in "$app/Frameworks"/*; do
+    [ -e "$nested" ] || continue
+    codesign --force --sign "$signer" "$nested" >/dev/null 2>&1 || return 1
+  done
+  codesign --force --sign "$signer" --entitlements "$work/entitlements.plist" "$app" >/dev/null 2>&1 &&
+    codesign --verify --deep --strict "$app" >/dev/null 2>&1
+}
+
+# Installs the Tide in $1 over the one on the iPhone; then that is the copy to keep.
+put() {
+  rm -rf "$home/new.app" "$home/old.app"
+  cp -R "$1" "$home/new.app" || return 1
+  if ! xcrun devicectl device install app --device "$device" --timeout 300 "$1" >"$work/install.log" 2>&1; then
+    rm -rf "$home/new.app"; return 1
+  fi
+  mv "$home/Tide.app" "$home/old.app" && mv "$home/new.app" "$home/Tide.app"
+  rm -rf "$home/old.app" "$home/warned"
 }
 
 renew() {
-  local force="$1" device team bundle list state fresh new_expiry signer nested found i dir file id
-  [ -d "$home/Tide.app" ] || { echo "Nothing to renew. Set it up with install-iphone.sh --keep-fresh."; exit 0; }
+  local force="$1" device team bundle why fresh new_expiry found i dir file
   device=$(cat "$home/device"); team=$(cat "$home/team"); bundle=$(cat "$home/bundle")
   expires=$(expiry "$home/Tide.app/embedded.mobileprovision") || { say "The kept copy has no readable profile"; exit 1; }
   left=$((expires - $(date +%s)))
   if [ -z "$force" ] && [ "$left" -ge $((4 * day)) ]; then exit 0; fi
-
-  # A lock older than an hour belongs to a run that died.
-  find "$home/lock" -maxdepth 0 -mmin +60 -exec rmdir {} \; 2>/dev/null
-  mkdir "$home/lock" 2>/dev/null || { echo "Another renewal is running."; exit 0; }
-  work=$(mktemp -d "${TMPDIR:-/tmp}/tide-renew.XXXXXX") renewed=
-  trap cleanup EXIT
-  trap 'exit 1' INT TERM HUP
+  begin
 
   # On battery there is time to wait for a charger, until there isn't.
   if [ -z "$force" ] && [ "$left" -ge $((2 * day)) ] && pmset -g batt | grep -q "Battery Power"; then
@@ -139,19 +198,8 @@ renew() {
   fi
   [ "$(df -k "$home" | awk 'NR == 2 {print $4}')" -ge 2000000 ] || give_up "This Mac has under 2 GB free"
 
-  list="$work/devices.json" state=
-  xcrun devicectl list devices --quiet --json-output "$list" >/dev/null 2>&1
-  i=0
-  while id=$(value "result.devices.$i.hardwareProperties.udid" "$list") || value "result.devices.$i.identifier" "$list" >/dev/null; do
-    if [ "$id" = "$device" ]; then state=$(value "result.devices.$i.connectionProperties.tunnelState" "$list"); fi
-    i=$((i + 1))
-  done
-  if [ -z "$state" ] || [ "$state" = unavailable ]; then give_up "The iPhone is not reachable by cable or Wi-Fi"; fi
-  xcrun devicectl device info apps --device "$device" --bundle-id "$bundle" --timeout 60 --quiet \
-    --json-output "$work/apps.json" >/dev/null 2>&1 || give_up "The iPhone did not answer. Unlock it once"
-  if [ -z "$(value result.apps.0.bundleIdentifier "$work/apps.json")" ]; then
-    say "Tide was removed from the iPhone, so there is nothing to renew"; exit 0
-  fi
+  reach
+  case $? in 1) give_up "$why" ;; 2) say "$why"; exit 0 ;; esac
 
   # Installing closes Tide and would cut the music, so wait until it is closed, up to the last day.
   if [ -z "$force" ] && [ "$left" -ge $day ]; then
@@ -186,36 +234,167 @@ renew() {
     give_up "Apple returned a profile that lasts no longer" 1
 
   # The same Tide with the new profile, signed as Xcode just signed the empty app.
-  cp -R "$home/Tide.app" "$work/Tide.app" &&
-    cp "$fresh/embedded.mobileprovision" "$work/Tide.app/embedded.mobileprovision" &&
-    codesign -d --entitlements - --xml "$home/Tide.app" >"$work/entitlements.plist" 2>/dev/null &&
-    (cd "$work" && codesign -d --extract-certificates "$fresh" 2>/dev/null) || give_up "Could not prepare the new copy" 1
-  signer=$(openssl x509 -inform DER -in "$work/codesign0" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
-  for nested in "$work/Tide.app/Frameworks"/*; do
-    [ -e "$nested" ] || continue
-    codesign --force --sign "$signer" "$nested" >/dev/null 2>&1 || give_up "Could not sign the new copy" 1
-  done
-  codesign --force --sign "$signer" --entitlements "$work/entitlements.plist" "$work/Tide.app" >/dev/null 2>&1 &&
-    codesign --verify --deep --strict "$work/Tide.app" >/dev/null 2>&1 || give_up "Could not sign the new copy" 1
-
-  xcrun devicectl device install app --device "$device" --timeout 300 "$work/Tide.app" >"$work/install.log" 2>&1 ||
-    give_up "The iPhone refused the new copy. Keep it unlocked and near this Mac" 1
+  cp -R "$home/Tide.app" "$work/Tide.app" && sign "$work/Tide.app" "$fresh" || give_up "Could not sign the new copy" 1
+  put "$work/Tide.app" || give_up "The iPhone refused the new copy. Keep it unlocked and near this Mac" 1
   renewed=1
-  rm -rf "$home/old.app"
-  cp -R "$work/Tide.app" "$home/new.app" && mv "$home/Tide.app" "$home/old.app" && mv "$home/new.app" "$home/Tide.app"
-  rm -rf "$home/old.app" "$home/warned"
   say "Renewed until $(date -r "$new_expiry" '+%Y-%m-%d %H:%M')"
 }
 
+# Updates
+
+short() { printf %.7s "$1"; }
+version() { echo "Tide $(value CFBundleShortVersionString "$1/Info.plist") ($(short "${2:-unknown}"))"; }
+# What an update waits for is shown by --status. It is no news, so it is neither logged nor notified.
+hold() { echo "$1"; echo "$1" >"$home/waiting"; exit 0; }
+source_git() { GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 git -C "$cache/source" "$@" 2>/dev/null; }
+
+# Sets $next to the newest commit of the branch whose checks passed. Empty when there is none; fails when offline.
+newest() {
+  local runs="$work/runs.json" i=0 sha seen=
+  next=
+  curl -fsS -m 60 -o "$runs" "https://api.github.com/repos/$repo/actions/workflows/$checks/runs?branch=$branch&per_page=30" 2>/dev/null || return 1
+  mkdir -p "$cache/source" && source_git init -q && source_git config remote.origin.url "https://github.com/$repo.git" &&
+    source_git fetch -q --filter=blob:none --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch" || return 1
+  while sha=$(value "workflow_runs.$i.head_sha" "$runs"); do
+    i=$((i + 1))
+    # The last run of a commit is the one that counts.
+    case "$seen" in *"$sha"*) continue ;; esac
+    seen="$seen $sha"
+    [ "$(value "workflow_runs.$((i - 1)).conclusion" "$runs")" = success ] || continue
+    # A fork may name its branch the same. Only what is in this branch counts.
+    source_git merge-base --is-ancestor "$sha" "refs/remotes/origin/$branch" || continue
+    if [ -z "$next" ] || newer "$sha" "$next"; then next=$sha; fi
+  done
+  return 0
+}
+
+# Whether commit $1 comes after $2. Anything comes after a copy of unknown origin.
+newer() {
+  [ -n "$2" ] || return 0
+  [ "$1" != "$2" ] && source_git merge-base --is-ancestor "$2" "$1"
+}
+
+build() {
+  local app="$cache/source/mobile/iosApp/build/Build/Products/Release-iphoneos/Tide.app" tried
+  tried=$(cat "$home/failed" 2>/dev/null)
+  # One that failed gets another chance later; a newer one does not have to wait for that.
+  if [ "${tried%% *}" = "$next" ] && [ $(($(date +%s) - ${tried##* })) -lt $((day / 4)) ]; then
+    why="$(short "$next") could not be built. It is tried again every few hours"; return 1
+  fi
+  why="$(short "$next") waits for the charger"
+  if pmset -g batt | grep -q "Battery Power"; then return 1; fi
+  why="$(short "$next") waits for 8 GB of free space on this Mac"
+  [ "$(df -k "$home" | awk 'NR == 2 {print $4}')" -ge 8000000 ] || return 1
+  echo "$(short "$next") is being built" >"$home/waiting"
+  # Two hours at most, so that a stuck build can't hold up the renewal.
+  if source_git checkout -q --force --detach "$next" && source_git clean -qfd && rm -rf "$app" &&
+    (cd "$cache/source/mobile/iosApp" && xcodegen --quiet &&
+      GRADLE_OPTS=-Dorg.gradle.daemon=false nice perl -e 'alarm shift; exec @ARGV' 7200 \
+        xcodebuild -quiet -project Tide.xcodeproj -scheme Tide -configuration Release \
+        -destination generic/platform=iOS -derivedDataPath build -allowProvisioningUpdates \
+        DEVELOPMENT_TEAM="$team" TIDE_BUNDLE_ID="$bundle" TIDE_CARPLAY=NO build) >"$work/build.log" 2>&1 &&
+    codesign --verify --deep --strict "$app" >/dev/null 2>&1 && expiry "$app/embedded.mobileprovision" >/dev/null; then
+    rm -rf "$home/ready"
+    mkdir "$home/ready" && cp -R "$app" "$home/ready/Tide.app" && echo "$next" >"$home/ready/commit" && rm -f "$home/failed" && return 0
+  fi
+  # Xcode mentions the lock screen even when it could build, so only together with a missing profile is it the reason.
+  if grep -q "User interaction is not allowed" "$work/build.log" && grep -q "No Account\|No profiles for" "$work/build.log"; then
+    why="$(short "$next") waits until this Mac is unlocked"; return 1
+  fi
+  [ "${tried%% *}" = "$next" ] || say "Could not build $(short "$next"): $(grep -m1 'error:' "$work/build.log" | sed 's/.*error: //' | cut -c1-160)"
+  echo "$next $(date +%s)" >"$home/failed"
+  why="$(short "$next") could not be built. It is tried again every few hours"
+  return 1
+}
+
+# Whether Tide on the iPhone is closed or doing nothing: music takes processor time in any 15 seconds.
+idle() {
+  local id
+  xcrun devicectl device info processes --device "$device" --timeout 60 >"$work/running" 2>/dev/null && [ -s "$work/running" ] || return 1
+  id=$(awk '/\/Tide\.app\/Tide/ {print $1; exit}' "$work/running")
+  [ -n "$id" ] || return 0
+  perl -e 'alarm shift; exec @ARGV' 180 xcrun xctrace record --template "Activity Monitor" --device "$device" --attach "$id" \
+    --time-limit 15s --output "$work/use.trace" >/dev/null 2>&1
+  xcrun xctrace export --input "$work/use.trace" --xpath '/trace-toc/run/data/table[@schema="sysmon-process"]' >"$work/use.xml" 2>/dev/null
+  xcrun python3 - "$work/use.xml" "$id" <<'END' 2>/dev/null
+import sys, xml.etree.ElementTree as tree
+root = tree.parse(sys.argv[1]).getroot()
+ids = {e.get("id"): e for e in root.iter() if e.get("id")}
+names = [e.text for e in root.iter("mnemonic")]
+used = []
+for row in root.iter("row"):
+    cell = dict(zip(names, (ids[e.get("ref")] if e.get("ref") else e for e in row)))
+    if "(%s)" % sys.argv[2] in (cell["process"].get("fmt") or ""):
+        used.append(tuple(cell[n].text for n in ("cpu-total-user", "cpu-total-system")))
+# Too few readings prove nothing.
+sys.exit(0 if len(used) > 8 and len(set(used)) == 1 else 1)
+END
+}
+
+update() {
+  local device team bundle next why have ready app
+  [ -f "$home/updates" ] || exit 0
+  begin
+  device=$(cat "$home/device"); team=$(cat "$home/team"); bundle=$(cat "$home/bundle")
+  have=$(cat "$home/commit" 2>/dev/null) why=
+  if newest; then
+    date '+%Y-%m-%d %H:%M' >"$home/checked"
+    ready=$(cat "$home/ready/commit" 2>/dev/null)
+    if [ -n "$next" ] && newer "$next" "$have"; then
+      if [ -z "$ready" ] || newer "$next" "$ready"; then build; fi
+    elif [ -n "$next" ] && [ "$next" != "$have" ] && ! newer "$have" "$next"; then
+      why="The installed build is not in $branch, so updates wait until it is"
+    fi
+  else
+    why="GitHub could not be asked for updates"
+  fi
+
+  ready=$(cat "$home/ready/commit" 2>/dev/null)
+  # Something newer may have been installed by hand since.
+  if [ -n "$ready" ] && ! newer "$ready" "$have"; then rm -rf "$home/ready"; ready=; fi
+  if [ -z "$ready" ]; then
+    [ -z "$why" ] || hold "$why"
+    rm -f "$home/waiting"; echo "No newer Tide has passed its checks."; exit 0
+  fi
+  reach || hold "$(short "$ready") is ready. $why"
+  idle || hold "$(short "$ready") is ready and waits until Tide isn't playing on the iPhone"
+  app="$work/Tide.app"
+  cp -R "$home/ready/Tide.app" "$app" || hold "$(short "$ready") is ready, but could not be copied"
+  # A renewal since the build has brought a later profile, which the update must not undo.
+  if [ "$(expiry "$app/embedded.mobileprovision")" -lt "$(expiry "$home/Tide.app/embedded.mobileprovision")" ]; then
+    sign "$app" "$home/Tide.app" || hold "$(short "$ready") is ready, but could not be signed"
+  fi
+  put "$app" || hold "$(short "$ready") is ready, but the iPhone refused it. It is tried again"
+  echo "$ready" >"$home/commit"
+  rm -rf "$home/ready" "$home/waiting"
+  say "Updated to $(version "$home/Tide.app" "$ready")"
+}
+
+kept() { [ -d "$home/Tide.app" ] || { echo "Nothing to renew. Set it up with install-iphone.sh --keep-fresh."; exit "$1"; }; }
+
 case "${1:-}" in
-  "") renew "" ;;
-  --now) renew 1 ;;
-  --setup) [ $# -eq 3 ] || { echo "Usage: renew-iphone.sh --setup <Tide.app> <iPhone UDID>"; exit 2; }; setup "$2" "$3" ;;
+  # Each in its own shell, so that neither can stop the other.
+  "") kept 0; (renew ""); result=$?; (update) || result=$?; exit $result ;;
+  --now) kept 0; renew 1 ;;
+  --updates) kept 1; touch "$home/updates"; echo "Newer versions of Tide install by themselves once their checks have passed." ;;
+  --no-updates)
+    rm -rf "$home/updates" "$home/ready" "$home/waiting" "$home/failed" "$home/checked" "$cache"
+    echo "Tide stays at this version. It is still renewed if that is turned on." ;;
+  --setup)
+    [ $# -eq 3 ] || [ $# -eq 4 ] || { echo "Usage: renew-iphone.sh --setup <Tide.app> <iPhone UDID> [commit]"; exit 2; }
+    setup "$2" "$3" "${4:-}" ;;
   --kept) [ -n "${2:-}" ] && [ -d "$home/Tide.app" ] && [ "$(cat "$home/device" 2>/dev/null)" = "$2" ] ;;
   --stop) stop ;;
   --status)
     [ -d "$home/Tide.app" ] || { echo "Tide is not being renewed by itself."; exit 0; }
+    version "$home/Tide.app" "$(cat "$home/commit" 2>/dev/null)"
     echo "Expires $(date -r "$(expiry "$home/Tide.app/embedded.mobileprovision")" '+%Y-%m-%d %H:%M')"
+    if [ -f "$home/updates" ]; then
+      echo "Updates are on, last checked $(cat "$home/checked" 2>/dev/null || echo never)"
+      if [ -f "$home/waiting" ]; then echo "Update: $(cat "$home/waiting")"; fi
+    else
+      echo "Updates are off"
+    fi
     tail -5 "$log" 2>/dev/null ;;
-  *) echo "Usage: renew-iphone.sh [--now | --status | --kept <iPhone UDID> | --setup <Tide.app> <iPhone UDID> | --stop]"; exit 2 ;;
+  *) echo "Usage: renew-iphone.sh [--now | --status | --updates | --no-updates | --kept <iPhone UDID> | --setup <Tide.app> <iPhone UDID> [commit] | --stop]"; exit 2 ;;
 esac

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Builds Tide, signs it with your own (free) Apple ID and installs it on a connected iPhone.
-# Usage: mobile/scripts/install-iphone.sh [--build-only | --keep-fresh | --stop-keeping]
+# Usage: mobile/scripts/install-iphone.sh [--build-only | --keep-fresh | --updates | --no-updates | --stop-keeping]
 #   --keep-fresh    also renew it by itself from now on, before the seven days of a free Apple ID are over
+#   --updates       the same, and install newer versions of Tide by itself once their checks have passed
+#   --no-updates    stay at this version from now on; installs nothing now
 #   --stop-keeping  end that; the copy on the iPhone stays
 # Optional: TIDE_TEAM=<team id>, TIDE_BUNDLE_ID=<unique id>, TIDE_DEVICE=<iPhone UDID>.
 # TIDE_CARPLAY=YES adds Tide's own CarPlay screens; it needs a paid account with Apple's CarPlay approval.
@@ -9,13 +11,15 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-build_only= keep=
+build_only= keep= updates=
 case "${1:-}" in
   "") ;;
   --build-only) build_only=1 ;;
   --keep-fresh) keep=1 ;;
+  --updates) keep=1 updates=1 ;;
+  --no-updates) exec scripts/renew-iphone.sh --no-updates ;;
   --stop-keeping) exec scripts/renew-iphone.sh --stop ;;
-  *) echo "Usage: install-iphone.sh [--build-only | --keep-fresh | --stop-keeping]"; exit 2 ;;
+  *) echo "Usage: install-iphone.sh [--build-only | --keep-fresh | --updates | --no-updates | --stop-keeping]"; exit 2 ;;
 esac
 
 missing=
@@ -145,7 +149,8 @@ tap your Apple ID under Developer App, then Trust.
 END
 # Once kept fresh, a newer Tide has to be the one that is kept, or the next renewal would bring the old one back.
 if [ -n "$keep" ] || scripts/renew-iphone.sh --kept "$device"; then
-  scripts/renew-iphone.sh --setup "$app" "$device"
+  scripts/renew-iphone.sh --setup "$app" "$device" "$(git rev-parse HEAD 2>/dev/null || true)"
+  if [ -n "$updates" ]; then scripts/renew-iphone.sh --updates; fi
 else
   echo "With a free Apple ID it opens for 7 days. Run this again to renew it, or once with --keep-fresh"
   echo "to have this Mac do it. Your songs and sign-in stay."
