@@ -43,6 +43,8 @@ class TideStreamResolver(
     private val session: SessionHeaders,
     js: JsEngine,
     cache: PlayerScriptCache,
+    /** Told which server a song will come from while its address is still being worked out, so a connection can be ready. */
+    private val approach: (origin: String) -> Unit = {},
     private val timing: (what: String, ms: Long) -> Unit = { _, _ -> },
     private val clock: () -> Long,
 ) : StreamResolver {
@@ -190,6 +192,7 @@ class TideStreamResolver(
         if (!address.startsWith("https://")) throw MusicError.Unexpected("YouTube sent an unusable address")
         // The cookie-less client hands out finished addresses.
         if (script == null) return address
+        approach("https://" + address.removePrefix("https://").substringBefore('/'))
         val n = queryValue(address, "n")
         val signature = cipher?.let { it["s"] ?: throw MusicError.Unexpected("YouTube sent no address") }
         val solution = timed("solve") { solver.solve(script.preprocessed, n, signature) }
