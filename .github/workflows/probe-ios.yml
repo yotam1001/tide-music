@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [head, head2]
+        variant: [start, gap, doubled, middle]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,7 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - run: python3 mobile/probe/apply.py ${{ matrix.variant }}
+      - run: python3 mobile/probe/apply.py head
       - name: Play
         working-directory: mobile
         run: |
@@ -32,8 +32,25 @@ jobs:
           xcrun simctl bootstatus "$phone" -b
           scripts/gradle.sh :shared:linkDebugTestIosSimulatorArm64
           T=tide.player.IosPlaybackTest
-          play() { echo "ROUND $1 $2"; xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe" "--ktest_filter=$3" || true; }
-          for k in 1 2 3; do
-            play "$k" apple tide.player.StallProbe.apple
-            play "$k" tide tide.player.StallProbe.tide
+          D="$T.a_download_read_twice*"; X="$T.a_length_read_twice_still_crossfades"
+          case ${{ matrix.variant }} in
+            start) F="$T.plays_*:$T.starts_*:$T.next_song*:$T.a_length_read_twice*:$D" ;;
+            gap) F="$T.next_song*:$X:$D" ;;
+            doubled) F="$T.a_length_read_twice_still_ends_on_time:$X:$D" ;;
+            middle) F="$T.plays_*:$T.starts_*:$X:$D" ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/logs"
+          for k in 1 2 3 4 5 6 7 8 9 10; do
+            echo "ROUND $k ${{ matrix.variant }}"; began=$(date '+%Y-%m-%d %H:%M:%S')
+            xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe" "--ktest_filter=$F" > "$RUNNER_TEMP/logs/round-$k.txt" 2>&1 && name=good || name=BAD
+            echo "RESULT $name"; grep -E "MEASURED|AssertionError|FAILED  \\] tide" "$RUNNER_TEMP/logs/round-$k.txt" || true
+            if [ $name = BAD ] || [ $k = 1 ]; then
+              xcrun simctl spawn "$phone" log show --info --start "$began" --style compact --predicate 'process == "test.kexe" OR process CONTAINS "audio" OR process CONTAINS "mediaserver" OR subsystem CONTAINS "coreaudio" OR subsystem CONTAINS "coremedia" OR subsystem CONTAINS "avfoundation"' > "$RUNNER_TEMP/logs/system-$k-$name.txt" 2>&1 || true
+              log show --start "$began" --style compact --predicate 'process == "coreaudiod" OR eventMessage CONTAINS[c] "overload"' > "$RUNNER_TEMP/logs/host-$k-$name.txt" 2>&1 || true
+            fi
           done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.variant }}
+          path: ${{ runner.temp }}/logs
