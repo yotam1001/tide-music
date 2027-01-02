@@ -15,6 +15,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -49,7 +51,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -189,18 +193,29 @@ private fun Mini(track: Track, now: NowPlaying, artHidden: Boolean) {
     val ui = LocalUi.current
     val scope = rememberCoroutineScope()
     val slide = remember { Animatable(0f) }
+    val motion = Tide.motion
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     Box(Modifier.fillMaxWidth().padding(horizontal = MiniMargin).height(MiniHeight).clip(RoundedCornerShape(MiniCorner))) {
         Row(
             Modifier.fillMaxSize().clickable(onClickLabel = "Open the player", role = Role.Button) { ui.playerOpen = true }
-                .draggable(rememberDraggableState { scope.launch { slide.snapTo((slide.value + it * .6f).coerceIn(-160f, 160f)) } }, Orientation.Horizontal, onDragStopped = {
+                .draggable(rememberDraggableState { scope.launch { slide.snapTo(slide.value + it) } }, Orientation.Horizontal, onDragStopped = {
                     val far = slide.value
-                    if (far < -90) ui.player.next() else if (far > 90) ui.player.previous()
-                    slide.animateTo(0f, tween(180))
+                    val way = if (far < 0) -1 else 1
+                    if (abs(far) < with(density) { 56.dp.toPx() } && abs(it) < 900 || it * way < -300) slide.animateTo(0f, spring(stiffness = 500f))
+                    else {
+                        // The song leaves the way it was pushed, and the other one comes in from across.
+                        val edge = with(density) { 150.dp.toPx() }
+                        if (motion) slide.animateTo(way * edge, tween(120, easing = LinearEasing), it)
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        if (way < 0) ui.player.next() else ui.player.previous()
+                        if (motion) { slide.snapTo(-way * edge * .6f); slide.animateTo(0f, tween(260, easing = LinearOutSlowInEasing)) } else slide.snapTo(0f)
+                    }
                 }).padding(start = MiniGap, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TrackArt(track, MiniArt, Modifier.graphicsLayer { alpha = if (artHidden) 0f else 1f }, corner = 6.dp)
-            Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp).graphicsLayer { translationX = slide.value }) {
+            Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp).graphicsLayer { translationX = slide.value; alpha = (1f - abs(slide.value) / 150.dp.toPx()).coerceIn(0f, 1f) }) {
                 Words(track.title, Tide.type.strong)
                 // Two lines of very large text don't fit the bar; the title is the one that is missed.
                 if (LocalDensity.current.fontScale < 1.5f) Words(track.artist, Tide.type.meta, color = Tide.colors.muted)

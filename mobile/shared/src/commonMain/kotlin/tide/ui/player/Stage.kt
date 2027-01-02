@@ -27,6 +27,7 @@ import tide.model.Track
 import tide.ui.parts.LocalUi
 import tide.ui.state.LyricDraft
 import tide.ui.state.PlayerPanel
+import tide.ui.state.placeOf
 import tide.ui.theme.Tide
 
 /** The line being sung, large and lit word by word, on the player itself. Nothing at all for songs without timed words. */

@@ -374,6 +374,12 @@ class FlowTest {
         scrollTo("You're all caught up"); tap("Back to top"); onNodeWithText("You're all caught up").assertDoesNotExist()
     }
 
+    @Test fun aCoverPushedAsideChangesTheSongOnce() = flow(start = { playerOpen = true }) { fake ->
+        fun push(part: Float, back: Boolean = false) { onRoot().performTouchInput { val y = height * .2f; val from = androidx.compose.ui.geometry.Offset(width * if (back) .2f else .8f, y); swipe(from, from.copy(x = from.x + width * part * if (back) 1 else -1), 250) }; waitForIdle() }
+        push(.6f); assertEquals(listOf("jumpTo 1"), fake.player.calls.filter { it.startsWith("jumpTo") })
+        push(.06f); assertEquals(1, fake.player.calls.count { it.startsWith("jumpTo") }, "A touch that barely moves changes nothing")
+    }
+
     @Test fun theLineBeingSungIsShownOnceAndTheBarNamesTheNextSong() = flow(start = { playerOpen = true }) {
         onNodeWithText("Up next", useUnmergedTree = true).assertExists()
         press("Queue"); assertEquals(PlayerPanel.Queue, ui.panel)
