@@ -73,8 +73,11 @@ class FixtureTest {
     }
 
     @Test fun suggestions() = runTest {
-        assertEquals("daft punk", service.suggestions("daft pu").first())
-        assertTrue(service.suggestions("d").isEmpty())
+        val offered = service.suggestions("daft pu")
+        assertEquals("daft punk", offered.words.first())
+        assertEquals(listOf(CardKind.Artist, CardKind.Song, CardKind.Song), offered.found.map { it.kind })
+        assertTrue(offered.found.all { it.title.isNotEmpty() && it.artworkUrl != null })
+        assertEquals(tide.model.Suggestions(), service.suggestions("d"))
     }
 
     @Test fun searchEverything() = runTest {

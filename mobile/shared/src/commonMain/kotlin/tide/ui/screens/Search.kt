@@ -75,7 +75,11 @@ fun SearchScreen() {
                 search.text.isNotBlank() -> {
                     val matching = settings.searchHistory.filter { it.contains(search.text.trim(), true) }.take(3)
                     items(matching, key = { "past $it" }) { Suggestion(Icons.History, it, { search.type(it) }) { go(it) } }
-                    items((search.suggestions - matching.toSet()).distinct(), key = { "new $it" }) { Suggestion(Icons.Search, it, { search.type(it) }) { go(it) } }
+                    // What was probably meant comes first: it opens or plays without a page of results in between.
+                    items(search.suggestions.found, key = { "found ${it.kind} ${it.id}" }) { card ->
+                        CardRow(card, active = card.kind == CardKind.Song && card.id == current, playing = now.playing, onMenu = menuFor(card)) { keyboard?.hide(); focus.clearFocus(); ui.tap(card) }
+                    }
+                    items((search.suggestions.words - matching.toSet()).distinct(), key = { "new $it" }) { Suggestion(Icons.Search, it, { search.type(it) }) { go(it) } }
                 }
                 else -> explore(ui, settings.searchHistory) { go(it) }
             }

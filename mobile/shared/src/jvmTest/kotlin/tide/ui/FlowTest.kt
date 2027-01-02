@@ -262,6 +262,15 @@ class FlowTest {
         ui.back(); assertEquals("", ui.search.text); assertEquals(Tab.Search, ui.tab)
     }
 
+    @Test fun aSongPlaysWhileItsNameIsStillBeingTyped() = flow { fake ->
+        press("Search")
+        onNodeWithContentDescription("Songs, artists, albums").performTextInput("mir")
+        waitUntil(5_000) { ui.search.suggestions.found.isNotEmpty() }; waitForIdle()
+        onAllNodesWithText(Songs.track(1).title).onFirst().performClick(); waitForIdle()
+        assertTrue(fake.player.calls.any { it.startsWith("play") }, fake.player.calls.toString())
+        assertNull(ui.search.submitted); onNodeWithContentDescription("Songs, artists, albums").assertIsNotFocused()
+    }
+
     @Test fun signedOutHomeInvitesAndStillWorks() = flow(Fake(session = FakeSession(false), player = FakePlayer())) { fake ->
         onNodeWithText("Listen again").assertExists()
         tap("Sign in"); assertEquals(listOf("signIn"), fake.platform.calls)
