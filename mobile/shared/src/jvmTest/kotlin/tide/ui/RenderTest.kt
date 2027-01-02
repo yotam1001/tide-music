@@ -299,6 +299,18 @@ class RenderTest {
     /** Radios with nothing in common: every song leads to others of its own. */
     private suspend fun foreign(id: String) = neighbours { if (it == "v0") 30 else 44 }(id.substringBefore(' ')).take(6).map { it.copy(videoId = "${it.videoId} $id", title = "${it.title} $id", artists = emptyList(), artist = "${it.artist} $id") }
 
+    /** Three ways to show a path on one screen, to choose from. */
+    @Test fun pathTakes() {
+        fun song(title: String, artist: String, art: Int, seconds: Int) = tide.model.Track("p$art", title, artist, listOf(tide.model.ArtistRef("UCp$artist", artist)), artworkUrl = "art://$art", durationSeconds = seconds)
+        val way = listOf(song("Slow Harbour", "Mira Vale", 0, 214), song("These Quiet Rooms", "Ida Fenn", 101, 187), song("Hold On to Me", "Marlow", 204, 243), song("Winter Signal", "Ada Lisle", 4, 172), song("Lanterns", "Kilo & June", 200, 205),
+            song("Only in the Evening", "Lena Roe", 106, 231), song("Salt and Static", "North Arcade", 202, 198), song("לילה לבן", "תחנת לילה", 3, 226), song("Coming Down Slowly", "Teo Lark", 103, 190), song("מכתב מהים", "הגל החמישי", 12, 217), song("רחוב שקט, חלון פתוח", "אור ים", 201, 208), song("Before the Morning", "Nils Amber", 110, 179), song("עוד סיבוב אחד", "בית ישן", 7, 236))
+        val takes = listOf<@Composable (tide.ui.path.Journey) -> Unit>({ tide.ui.path.TakeShores(it) }, { tide.ui.path.TakeSwell(it) }, { tide.ui.path.TakeDrive(it) })
+        takes.forEachIndexed { i, take -> for ((name, look, focus) in listOf(Triple("", dark, 5), Triple("-hebrew", dark, 10), Triple("", small, 5), Triple("-pale", dark, 7))) show("path-take-${i + 1}$name", look, Fake(), {}, null) { ui ->
+            val way = if (name == "-pale") listOf(way[4]) + way.subList(1, 4) + way[0] + way.subList(5, 12) + way[1].copy(artworkUrl = "art://5", videoId = "pale") else way
+            CompositionLocalProvider(LocalUi provides ui) { TideTheme(false, null, false) { take(tide.ui.path.Journey(way, focus, 7, way.sumOf { it.durationSeconds!! } / 60, "Home to the coast")) } }
+        } }
+    }
+
     /** From one song to another, from the question to the last stop. */
     @Test fun path() {
         val from = Songs.track(0); val to = Songs.track(7); val years = listened(30)

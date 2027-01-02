@@ -226,7 +226,7 @@ private class Room(val wide: Dp, val high: Dp, val bars: PaddingValues) {
     val inner = min(wide, 620.dp)
 }
 
-private val Pairs = listOf(
+internal val Pairs = listOf(
     Color(0xFF8E1F45) to Color(0xFFFFA48A), Color(0xFF0B5A57) to Color(0xFFA6F0CF), Color(0xFF4B2A99) to Color(0xFFFFA8D2),
     Color(0xFFA8370F) to Color(0xFFFFE0A8), Color(0xFF16357C) to Color(0xFF9AD2FF),
 )
@@ -303,7 +303,7 @@ private fun SceneOf(ui: TideUi, tale: Tale, scene: Scene, room: Room, number: In
 }
 
 /** Cuts off the air a font keeps over its capitals and under its baseline, which at these sizes is as high as a line of words. */
-private fun Modifier.tight(size: androidx.compose.ui.unit.TextUnit, under: Float = .26f) = layout { text, limits ->
+internal fun Modifier.tight(size: androidx.compose.ui.unit.TextUnit, under: Float = .26f) = layout { text, limits ->
     val placed = text.measure(limits)
     val em = size.toPx()
     val top = (placed[FirstBaseline] - em * .78f).roundToInt()
@@ -313,7 +313,7 @@ private fun Modifier.tight(size: androidx.compose.ui.unit.TextUnit, under: Float
 
 /** Words as large as [wide] allows, and not larger than [most]. */
 @Composable
-private fun Loud(text: String, wide: Dp, most: Dp, modifier: Modifier = Modifier, lines: Int = 1, color: Color = Color.White) {
+internal fun Loud(text: String, wide: Dp, most: Dp, modifier: Modifier = Modifier, lines: Int = 1, color: Color = Color.White, align: androidx.compose.ui.text.style.TextAlign? = null) {
     // Measured and not guessed, so that no word is ever broken.
     val measure = rememberTextMeasurer()
     val style = Tide.type.hero.copy(letterSpacing = (-.03f).em)
@@ -326,7 +326,7 @@ private fun Loud(text: String, wide: Dp, most: Dp, modifier: Modifier = Modifier
         // A long name also has to fit its lines, with some room lost where they break.
         min(most, wide * .985f / maxOf(part, whole / lines * 1.18f, .1f)).toSp()
     }
-    Text(text, modifier.tight(size), color, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), maxLines = lines, softWrap = lines > 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    Text(text, modifier.tight(size), color, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), textAlign = align, maxLines = lines, softWrap = lines > 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
 
 @Composable
