@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import okio.FileSystem
 import okio.Path
 import tide.model.*
@@ -53,6 +54,14 @@ class PageStore(
                 ?.sortedByDescending { files.metadataOrNull(it)?.lastModifiedAtMillis ?: 0 }?.drop(MOST * 3 / 4)
                 ?.forEach { try { files.delete(it) } catch (_: okio.IOException) { } }
         }
+    }
+
+    /** The recaps YouTube has shown so far. It puts them on Home some days and not on others. */
+    suspend fun recaps(who: String): List<Card> = page(who, "recaps", "seen", ListSerializer(Card.serializer())).orEmpty()
+    suspend fun sawRecaps(who: String, cards: List<Card>) {
+        val before = recaps(who)
+        val all = (cards + before).distinctBy { it.id }.take(12)
+        if (all != before) keep(who, "recaps", "seen", ListSerializer(Card.serializer()), all)
     }
 
     /** Only ids made of plain letters become file names. */

@@ -122,7 +122,8 @@ private fun rememberRecaps(period: Period): Recaps {
     val known by produceState<Pair<List<Recap>, Filling>?>(null, account, changes) { listenerKey(account).let { who -> value = store.recaps(who) to store.filling(who) } }
     val kept = known?.first.orEmpty()
     val allowed = account != null && settings.keepListening && known != null && known?.second != Filling.Deleted
-    val cards = if (allowed) recapCards(ui.home.shelves.items.flatMap { it.cards } + ui.library.playlists.items) else emptyList()
+    val seen by produceState(emptyList<tide.model.Card>(), account) { value = ui.who?.let { ui.graph.pages?.recaps(it) }.orEmpty() }
+    val cards = if (allowed) recapCards(ui.home.shelves.items.flatMap { it.cards } + ui.library.playlists.items + seen) else emptyList()
     val today = localDay(ui.clock.now(), ui.clock.zone)
     val titles = cards.map { it.title } + kept.map { it.title }
     val card = recapFor(period.span, cards, today) { it.title }

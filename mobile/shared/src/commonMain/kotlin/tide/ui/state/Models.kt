@@ -2,6 +2,7 @@ package tide.ui.state
 
 import tide.player.Download
 import tide.data.SavedHome
+import tide.data.recapCards
 import tide.data.SavedPlaylist
 import tide.data.parseLink
 import androidx.compose.runtime.Stable
@@ -38,6 +39,7 @@ class HomeModel(private val ui: TideUi) {
             // All of it, or the next start would again run into the end of a short page.
             do delay(4_000) while (!shelves.started || shelves.stale || (shelves.loading || shelves.canLoadMore) && looks++ < 8)
             store.keepHome(who, SavedHome(shelves.items.dropLast(shelves.kept).take(24), explore.value, ui.library.playlists.items.take(12)))
+            recapCards(shelves.items.flatMap { it.cards }).let { if (it.isNotEmpty()) store.sawRecaps(who, it) }
         }
     }
     fun refresh(): Job = ui.scope.launch { explore.reload(); ui.library.playlists.takeIf { ui.graph.session.account.value != null }?.reload(); shelves.reload().join() }

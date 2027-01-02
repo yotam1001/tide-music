@@ -200,6 +200,14 @@ class FlowTest {
         assertEquals(listOf("a", "x", "c", "y", "z"), pager.items); assertEquals(0, pager.kept)
     }
 
+    @Test fun aRecapIsRememberedOnDaysYouTubeDoesNotShowIt() = kotlinx.coroutines.test.runTest {
+        val store = tide.data.PageStore(okio.fakefilesystem.FakeFileSystem(), "/pages".toPath(), Dispatchers.Unconfined)
+        val autumn = Songs.playlists[0].copy(id = "PLautumn", title = "September-November Recap '26"); val year = autumn.copy(id = "PLyear", title = "2026 Recap")
+        assertEquals(emptyList(), store.recaps("7"))
+        store.sawRecaps("7", listOf(autumn)); store.sawRecaps("7", listOf(year)); store.sawRecaps("7", emptyList())
+        assertEquals(listOf("PLyear", "PLautumn"), store.recaps("7").map { it.id }); assertEquals(emptyList(), store.recaps("8"))
+    }
+
     @Test fun aPlaylistIsThereAtOnceTheSecondTime() {
         val store = tide.data.PageStore(okio.fakefilesystem.FakeFileSystem(), "/pages".toPath(), Dispatchers.Unconfined)
         val list = Songs.playlists[0]
