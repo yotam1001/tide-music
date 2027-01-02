@@ -26,6 +26,20 @@ phone; whoever leads one may cast.
 `adb shell setprop debug.tide.cast 10.0.2.2:8009` adds "Test device"; the phone then offers its songs on 127.0.0.1, so
 `adb forward tcp:PORT tcp:PORT` with the port from the log lets the computer fetch them.
 
+## What only a real device can show
+
+Tried so far against the fake receiver in `jvmTest`, and by hand from the Android emulator against a pretend device on a
+computer. Never on a real one. Ask the owner first, and keep the volume low.
+
+1. It is found, with the right name and kind; also a speaker group and a TV that is off.
+2. A streamed song plays by itself. `TideCast` in the log says whether YouTube let the device in or the phone took over.
+3. YouTube's fragmented AAC files play, seek and report the right length; so do downloads, also Android's Opus ones.
+4. One song follows the other without a long gap, and the queue here follows.
+5. Title, artist and cover on a TV; volume from the list and the phone's keys; a TV with fixed volume has no slider.
+6. Speed other than 1×.
+7. An hour with the screen off, and the battery it takes. Wi-Fi off and on again. Another app taking the device.
+8. Paused for over ten minutes, then play. Tide closed by the system while it plays, then opened again.
+
 ## iPhone: to finish on a Mac
 
 Everything is in `shared/src/iosMain/kotlin/tide/cast/IosCast.kt`, plus small changes in `IosTide` and `IosAudioEngine`

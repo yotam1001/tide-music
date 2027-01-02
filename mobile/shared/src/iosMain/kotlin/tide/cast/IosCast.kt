@@ -206,7 +206,7 @@ private object AppleCastNetwork : CastNetwork {
 
         override fun close() {
             if (!polite) return nw_connection_cancel(connection)
-            nw_connection_send(connection, null, _nw_content_context_final_message, true) { nw_connection_cancel(connection) }
+            nw_connection_send(connection, null, _nw_content_context_final_send, true) { nw_connection_cancel(connection) }
         }
 
         private fun dispatch_data_t.copyTo(into: ByteArray): Int {

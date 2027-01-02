@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.FileHandle
 import okio.FileSystem
 import okio.Path
 import tide.data.MusicError
@@ -65,11 +66,11 @@ internal class PhoneSongs(
 
     private fun file(path: Path): CastSong? = try {
         val length = files.metadata(path).size ?: 0
-        val head = files.openReadOnly(path).use { file -> ByteArray(12).also { file.read(0, it, 0, it.size) } }
+        val head = open(path) { file -> ByteArray(12).also { file.read(0, it, 0, it.size) } }
         songType(head)?.let { type ->
             CastSong(type, length, null, null) { from, count ->
                 try {
-                    files.openReadOnly(path).use { file ->
+                    open(path) { file ->
                         val bytes = ByteArray(count)
                         var got = 0
                         while (got < count) { val more = file.read(from + got, bytes, got, count - got); if (more < 0) break; got += more }
@@ -79,6 +80,11 @@ internal class PhoneSongs(
             }
         }
     } catch (_: okio.IOException) { null }
+
+    private inline fun <T> open(path: Path, work: (FileHandle) -> T): T {
+        val file = files.openReadOnly(path)
+        try { return work(file) } finally { file.close() }
+    }
 
     private class Refused : Exception()
 
