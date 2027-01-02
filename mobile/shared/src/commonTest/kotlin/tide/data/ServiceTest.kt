@@ -3,6 +3,9 @@ package tide.data
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import tide.model.*
 import kotlin.test.*
@@ -254,11 +257,36 @@ class ServiceTest {
     @Test fun ratingReadsTheSongsOwnMenu() = runTest {
         fun menu(offered: String, toggled: Boolean) = """"menu":{"menuRenderer":{"items":[{"toggleMenuServiceItemRenderer":{"isToggled":$toggled,"defaultServiceEndpoint":{"likeEndpoint":{"status":"$offered"}}}}]}},"""
         var current = menu("LIKE", false)
-        val service = service(FakeServer { json(queue("{${song(id(1), menu = current)}}")) })
-        assertEquals(Rating.None, service.rating(id(1)))
+        fun fresh() = service(FakeServer { json(queue("{${song(id(1), menu = current)}}")) })
+        assertEquals(Rating.None, fresh().rating(id(1)))
         current = menu("INDIFFERENT", false)
-        assertEquals(Rating.Liked, service.rating(id(1)))
+        assertEquals(Rating.Liked, fresh().rating(id(1)))
         current = menu("LIKE", true)
-        assertEquals(Rating.Liked, service.rating(id(1)))
+        assertEquals(Rating.Liked, fresh().rating(id(1)))
+    }
+
+    @Test fun aSongIsAskedAboutOnce() = runTest {
+        var status = 200
+        val server = FakeServer { seen ->
+            delay(50)
+            if (seen.endpoint == "next") json(queue("{${song(seen.body["videoId"].string!!)}}"), status) else json("{}")
+        }
+        val session = FakeSession(true)
+        val service = service(server, session)
+        fun asked() = server.seen.count { it.endpoint == "next" }
+        // As a song begins: the heart on the screen, the one in the notification and the words, before the first answer is there.
+        listOf(launch { service.rating(id(1)) }, launch { service.rating(id(1)) }, launch { service.lyrics(Track(id(1), "", "")) }).joinAll()
+        assertEquals(1, asked())
+        assertEquals(id(1), service.trackOf(id(1))?.videoId)
+        assertEquals(1, asked())
+        service.rate(id(1), Rating.Liked)
+        service.rating(id(1))
+        assertEquals(2, asked(), "A rating that was changed is read again")
+        session.pageId = "42"
+        service.rating(id(1))
+        assertEquals(3, asked(), "Another channel has ratings of its own")
+        status = 500
+        repeat(2) { assertFailsWith<MusicError> { service.rating(id(2)) } }
+        assertEquals(5, asked(), "A failure is not an answer")
     }
 }
