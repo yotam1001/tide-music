@@ -9,6 +9,15 @@ if v=='noairplay': ed(E,'AVQueuePlayer().apply { allowsExternalPlayback = false 
 if v=='oldhurry': ed(E,'!wanted || song.item == null || song.seekTarget != null','!wanted || !song.ready || song.seekTarget != null')
 ed(E,'    /** Volumes of the players in use','    internal fun probeAt() = current?.item?.currentTime()?.ms()\n\n    internal fun probe() = listOfNotNull(current, leaving).joinToString(" | ") { "${it.track.videoId} state ${it.player?.timeControlStatus} rate ${it.player?.rate} at ${it.item?.currentTime()?.ms()} seek ${it.seekTarget} ahead ${it.aheadMs} ready ${it.ready} len ${it.durationMs} hurried ${it.hurried}" }\n\n    /** Volumes of the players in use')
 ed(E,'fileHead(url, info.headers)?.let','(if (platform.Foundation.NSProcessInfo.processInfo.environment["NOLIST"] != null) null else fileHead(url, info.headers))?.let')
+def off(name, old, new=None): ed(E, old, new or 'if ("%s" !in probeOff) { %s }' % (name, old))
+off('HURRY','song.hurried = true; player.playImmediatelyAtRate(settings.speed.coerceIn(0.5f, 2f))','song.hurried = true; if ("HURRY" !in probeOff) player.playImmediatelyAtRate(settings.speed.coerceIn(0.5f, 2f))')
+off('BUFFER','item.preferredForwardBufferDuration = if (early) EARLY_SECONDS else AHEAD_SECONDS','if ("BUFFER" !in probeOff) { item.preferredForwardBufferDuration = if (early) EARLY_SECONDS else AHEAD_SECONDS }')
+off('PITCH','item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain')
+off('TRIM','if (durationMs < told) item','if ("TRIM" !in probeOff && durationMs < told) item')
+off('NOWPLAYING','nowPlaying.update(new, settings.speed)')
+L='mobile/shared/src/iosMain/kotlin/tide/player/SongPlaylist.kt'
+ed(L,'setDelegate(this, dispatch_get_main_queue())','setDelegate(this, if ("QUEUE" in probeOff) platform.darwin.dispatch_queue_create("tide.playlist", null) else dispatch_get_main_queue())')
+ed(L,'/** Never in the form','internal val probeOff: String by lazy { platform.Foundation.NSProcessInfo.processInfo.environment["OFF"] as? String ?: "" }\n\n/** Never in the form')
 s=io.open(T,encoding='utf-8').read()
 i=s.index('fun a_download_read_twice_still_ends_on_time'); j=s.index('val from = nowMs()',i); a='until("end") { heard.isNotEmpty() }'; k=s.index(a,j)
 s=s[:k]+'until("end") { tell(offline); heard.isNotEmpty() }'+s[k+len(a):]

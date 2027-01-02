@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [alone, gap-list, gap-file, bare]
+        variant: [one, two, three, four]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,13 +39,14 @@ jobs:
             xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe" "--ktest_filter=$3" > "$RUNNER_TEMP/logs/$2-$1.txt" 2>&1 && echo "RESULT $2 good" || echo "RESULT $2 BAD"
             grep -E "STALL|AssertionError|IllegalState" "$RUNNER_TEMP/logs/$2-$1.txt" || true
           }
-          for k in 1 2 3 4 5 6 7 8 9 10; do
-            case ${{ matrix.variant }} in
-              alone) play $k list "$X:$D"; SIMCTL_CHILD_NOLIST=1 play $k file "$X:$D" ;;
-              gap-list) play $k list "$T.next_song*:$X:$D" ;;
-              gap-file) SIMCTL_CHILD_NOLIST=1 play $k file "$T.next_song*:$X:$D" ;;
-              bare) [ $k -gt 4 ] || { play $k bare_list tide.player.StallProbe.bare_list; play $k bare_file tide.player.StallProbe.bare_file; } ;;
-            esac
+          case ${{ matrix.variant }} in
+            one) V="HURRY BUFFER" ;;
+            two) V="PITCH TRIM" ;;
+            three) V="NOWPLAYING QUEUE" ;;
+            four) V="HURRY+BUFFER+PITCH+TRIM+NOWPLAYING+QUEUE HURRY+BUFFER" ;;
+          esac
+          for k in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            for v in NONE $V; do SIMCTL_CHILD_OFF=$v play $k $v "$X:$D"; done
           done
       - uses: actions/upload-artifact@v4
         if: always()
