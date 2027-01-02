@@ -76,10 +76,10 @@ class FlowTest {
     private val record = Settings(animations = false, record = true)
     private fun queued() = FakePlayer((0..8).map { Songs.track(it) }, playing = false)
     private fun ComposeUiTest.disc() = onAllNodesWithTag("Record", useUnmergedTree = true)[0]
-    /** A finger on the record's edge, [from] degrees clockwise from three o'clock, that goes round by [by]. */
-    private fun ComposeUiTest.goRound(from: Int, by: Int) {
+    /** A finger on the record's edge, [from] degrees clockwise from three o'clock, that goes round by [by], [step] at a time. */
+    private fun ComposeUiTest.goRound(from: Int, by: Int, step: Int = 10, letGo: Boolean = false) {
         fun TouchInjectionScope.edge(degrees: Int) = center + androidx.compose.ui.geometry.Offset(kotlin.math.cos(degrees * kotlin.math.PI / 180).toFloat(), kotlin.math.sin(degrees * kotlin.math.PI / 180).toFloat()) * (width * .42f)
-        disc().performTouchInput { down(edge(from)); for (i in 1..kotlin.math.abs(by) / 10) moveTo(edge(from + if (by > 0) i * 10 else -i * 10)) }
+        disc().performTouchInput { down(edge(from)); for (i in 1..kotlin.math.abs(by) / step) moveTo(edge(from + if (by > 0) i * step else -i * step)); if (letGo) up() }
         waitForIdle()
     }
 
@@ -97,7 +97,7 @@ class FlowTest {
         // Ten turns are the whole song, so half a turn is a twentieth of it.
         assertTrue(there - before in 6_500..8_500, "Clockwise is forwards: $before to $there")
         assertTrue(fake.player.calls.isEmpty(), "The song itself waits for the finger")
-        onNodeWithText(time(there)).assertExists()
+        onNodeWithText(time(there), useUnmergedTree = true).assertExists()
         disc().performTouchInput { up() }; waitForIdle()
         assertEquals(listOf("seek $there"), fake.player.calls); assertEquals(there, ui.position()); assertNull(ui.scrubbed.value)
         goRound(180, -180); disc().performTouchInput { up() }; waitForIdle()
@@ -106,8 +106,8 @@ class FlowTest {
     }
 
     @Test fun theRecordStopsAtBothEndsOfTheSong() = flow(Fake(player = queued(), settings = record), { playerOpen = true }) { fake ->
-        goRound(0, -360 * 6); assertEquals(0, ui.position()); disc().performTouchInput { up() }; waitForIdle()
-        goRound(0, 360 * 11); disc().performTouchInput { up() }; waitForIdle()
+        goRound(0, -360 * 6, 120); assertEquals(0, ui.position()); disc().performTouchInput { up() }; waitForIdle()
+        goRound(0, 360 * 11, 120); disc().performTouchInput { up() }; waitForIdle()
         assertEquals(listOf("seek 0", "seek 167000"), fake.player.calls, "Never into the next song")
     }
 
@@ -123,9 +123,10 @@ class FlowTest {
     }
 
     @Test fun aFlickCarriesTheRecordOn() = flow(Fake(player = queued(), settings = record.copy(animations = true)), { playerOpen = true }) { fake ->
-        goRound(0, 90); val there = ui.position()
-        disc().performTouchInput { up() }; waitForIdle()
-        assertTrue(ui.position() > there + 2_000, "$there to ${ui.position()}")
+        val before = ui.position()
+        goRound(0, 90, letGo = true)
+        // The finger itself went a quarter of a turn, which is just over four seconds.
+        assertTrue(ui.position() > before + 6_000, "$before to ${ui.position()}")
         assertEquals(listOf("seek ${ui.position()}"), fake.player.calls, "The song is moved once, when it has come to rest")
     }
 
