@@ -6,6 +6,9 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,8 +16,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +55,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -56,13 +63,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.min
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import tide.data.cleanTitle
 import tide.model.Track
 import tide.ui.DarkSystemBars
 import tide.ui.card.Mark
@@ -77,6 +87,7 @@ import tide.ui.stats.facing
 import tide.ui.stats.shortName
 import tide.ui.theme.*
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -94,7 +105,7 @@ internal fun TaleStory(ui: TideUi, modifier: Modifier = Modifier) {
 }
 
 /** How long a scene stays, in seconds. The last one stays until it is left. */
-private fun lasts(scene: Scene) = when (scene) { is Opening -> 4.5f; is Amount -> 6f; is Star -> 7f; is Five -> 7.5f; is HighWater -> 6.5f; is Ending -> 3f }
+private fun lasts(scene: Scene) = when (scene) { is Opening -> 4.5f; is Amount -> 6f; is Star -> 7f; is Five -> 7.5f; is HighWater -> 6.5f; is Guess -> 9f; is Type -> 7f; is Extremes -> 6.5f; is Wall -> 7f; is Ending -> 3f }
 /** A moment at which everything in a scene has come to rest. */
 private const val AT_REST = 60f
 private val Arrive = CubicBezierEasing(.16f, 1f, .3f, 1f)
@@ -116,6 +127,8 @@ private fun Told(ui: TideUi, tale: Tale) {
     // The scene that is being left, whether the next one comes in over it, and how far the water is.
     var leaving by remember { mutableStateOf<Int?>(null) }
     var forward by remember { mutableStateOf(true) }
+    // What was guessed, for the scene after it to answer.
+    var guessed by remember { mutableStateOf<Boolean?>(null) }
     var flood by remember { mutableFloatStateOf(1f) }
     // Where the scene that is being left stood, so that nothing in it jumps on its way out.
     var leftAt by remember { mutableFloatStateOf(0f) }
@@ -174,7 +187,7 @@ private fun Told(ui: TideUi, tale: Tale) {
                 for (i in order) key(i) {
                     val over = leaving != null && (i == at) == forward
                     Box(Modifier.fillMaxSize().then(if (over) Modifier.flooded { if (forward) flood else 1 - flood } else Modifier)) {
-                        SceneOf(ui, tale, scenes[i], room, i, if (i == at) ({ time.floatValue }) else ({ leftAt }))
+                        SceneOf(ui, tale, scenes[i], room, i, if (i == at) ({ time.floatValue }) else ({ leftAt }), guessed.takeIf { scenes.getOrNull(i - 1) is Guess }, { guessed = it }) { if (i == index) go(i + 1) }
                     }
                 }
             }
@@ -212,6 +225,11 @@ private class Room(val wide: Dp, val high: Dp, val bars: PaddingValues) {
     /** A line of words doesn't get wider than a tablet can be read. */
     val inner = min(wide, 620.dp)
 }
+
+private val Pairs = listOf(
+    Color(0xFF8E1F45) to Color(0xFFFFA48A), Color(0xFF0B5A57) to Color(0xFFA6F0CF), Color(0xFF4B2A99) to Color(0xFFFFA8D2),
+    Color(0xFFA8370F) to Color(0xFFFFE0A8), Color(0xFF16357C) to Color(0xFF9AD2FF),
+)
 
 /** A cover's colour, made deep enough for white words; without one, a colour of Tide's own. */
 private fun ground(art: Color?, number: Int): Color {
@@ -259,15 +277,22 @@ private fun DrawScope.water(level: Float, time: Float, ink: Color) {
 }
 
 @Composable
-private fun SceneOf(ui: TideUi, tale: Tale, scene: Scene, room: Room, number: Int, time: () -> Float) {
+private fun SceneOf(ui: TideUi, tale: Tale, scene: Scene, room: Room, number: Int, time: () -> Float, guessed: Boolean?, onGuess: (Boolean) -> Unit, onNext: () -> Unit) {
     val art = rememberArtColor(scene.cover)
-    val ground = remember(art, number) { ground(art, number) }
-    val ink = ground.mix(Color.White, .48f)
+    // A scene with a picture wears its colour. The others have two loud ones of their own, and no two in a row the same.
+    val pictured = scene is Opening || scene is Wall || scene is Star && (scene.plays.isNotEmpty() || scene.artist != null)
+    val pair = Pairs[number % Pairs.size]
+    val ground = if (pictured) remember(art, number) { ground(art, number) } else pair.first
+    val ink = if (pictured) ground.mix(Color.White, .48f) else pair.second
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(ground.mix(Color.White, .93f), ground.mix(Color.Black, .74f)))), Alignment.BottomCenter) {
         when (scene) {
-            is Opening -> OpeningScene(ui, tale, scene, room, ground, ink, time)
+            is Opening -> OpeningScene(ui, tale, scene, room, ground, ink, time, onNext)
             is Amount -> AmountScene(scene, room, ink, time)
-            is Star -> StarScene(ui, scene, room, ground, ink, time)
+            is Star -> StarScene(ui, scene, when (guessed) { true -> "You knew it"; false -> "Not quite. It was"; null -> scene.before }, room, ground, ink, time)
+            is Guess -> GuessScene(scene, room, ink, time, onGuess, onNext)
+            is Type -> TypeScene(scene, room, ink, time)
+            is Extremes -> ExtremesScene(scene, room, ink, time)
+            is Wall -> WallScene(scene, room, ground, time)
             is Five -> FiveScene(ui, scene, room, ink, time)
             is HighWater -> HighWaterScene(scene, room, ground, time)
             is Ending -> EndingScene(ui, scene, room, time)
@@ -305,7 +330,7 @@ private fun Loud(text: String, wide: Dp, most: Dp, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun OpeningScene(ui: TideUi, tale: Tale, scene: Opening, room: Room, ground: Color, ink: Color, time: () -> Float) {
+private fun OpeningScene(ui: TideUi, tale: Tale, scene: Opening, room: Room, ground: Color, ink: Color, time: () -> Float, onNext: () -> Unit) {
     // What was played, drifting by.
     val side = room.unit * .40f
     Box(Modifier.fillMaxSize().clearAndSetSemantics { }.drawWithContent {
@@ -332,6 +357,10 @@ private fun OpeningScene(ui: TideUi, tale: Tale, scene: Opening, room: Room, gro
                 tale.offered.forEach { Chip(it.label, it == tale.period) { ui.pickTide(it) } }
             }
         }
+        // Only when asked: whatever is playing now would stop.
+        if (tale.music.isNotEmpty()) CompositionLocalProvider(LocalPalette provides Tide.colors.copy(accent = Color.White, onAccent = Color(0xFF151214))) {
+            MainButton("Play it with my music", Modifier.padding(top = 16.dp).arrives(time, 1f), Icons.Play) { ui.play(tale.music, 0, scene.lines.joinToString(" ")); onNext() }
+        }
     }
 }
 
@@ -345,7 +374,7 @@ private fun AmountScene(scene: Amount, room: Room, ink: Color, time: () -> Float
         val rising by remember(scene) { derivedStateOf { grouped((scene.number * since(time(), .6f, 1.9f)).roundToInt()) } }
         // As large as the whole number lets it be from the first digit on.
         val size = with(LocalDensity.current) { min(room.unit * .50f, wide / (whole.length * .62f)).toSp() }
-        Text(rising, Modifier.padding(top = 22.dp, bottom = 4.dp).arrives(time, .5f, 50.dp).clearAndSetSemantics { }.tight(size, .10f), Color.White, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), maxLines = 1, softWrap = false)
+        Text(rising, Modifier.padding(top = 22.dp, bottom = 4.dp).arrives(time, .5f, 50.dp).clearAndSetSemantics { }.tight(size, .10f), ink, style = Tide.type.hero.copy(fontSize = size, lineHeight = size * 1.02f, letterSpacing = (-.03f).em), maxLines = 1, softWrap = false)
         Loud(scene.unit, wide, room.unit * .15f, Modifier.arrives(time, .8f).clearAndSetSemantics { })
         Words(scene.after, Tide.type.section, Modifier.padding(top = 18.dp).arrives(time, 2.1f).clearAndSetSemantics { }, Color.White.copy(alpha = .90f), lines = 4)
     }
@@ -355,11 +384,11 @@ private fun AmountScene(scene: Amount, room: Room, ink: Color, time: () -> Float
 private const val REVEAL = 1.35f
 
 @Composable
-private fun StarScene(ui: TideUi, scene: Star, room: Room, ground: Color, ink: Color, time: () -> Float) {
+private fun StarScene(ui: TideUi, scene: Star, before: String, room: Room, ground: Color, ink: Color, time: () -> Float) {
     val pictured = scene.plays.isNotEmpty() || scene.artist != null
     // First only the question.
     Box(Modifier.fillMaxSize().padding(horizontal = room.side).graphicsLayer { alpha = 1 - since(time(), REVEAL, .35f); translationY = -since(time(), REVEAL, .5f) * 60.dp.toPx() }.clearAndSetSemantics { }, Alignment.Center) {
-        Loud(scene.before, room.inner - room.side * 2, room.unit * .15f, Modifier.width(room.inner - room.side * 2).arrives(time, .1f, 40.dp), lines = 3)
+        Loud(before, room.inner - room.side * 2, room.unit * .15f, Modifier.width(room.inner - room.side * 2).arrives(time, .1f, 40.dp), lines = 3)
     }
     // Covers are square, and a face is easier to find in a square as well.
     val high = minOf(room.wide * 1.14f, room.high * .66f)
@@ -374,7 +403,7 @@ private fun StarScene(ui: TideUi, scene: Star, room: Room, ground: Color, ink: C
     } else Canvas(Modifier.fillMaxSize()) { water(.46f * since(time(), REVEAL, 1.4f), time(), ink) }
     Column(Modifier.width(room.inner).padding(horizontal = room.side).padding(bottom = room.foot + if (pictured) 10.dp else room.high * .28f)) {
         Column(Modifier.semantics(mergeDescendants = true) { contentDescription = "${scene.before} ${scene.name}. ${scene.detail}" }) {
-            Words(scene.before, Tide.type.card, Modifier.arrives(time, REVEAL + .35f).clearAndSetSemantics { }, Color.White.copy(alpha = .88f))
+            Words(before, Tide.type.card, Modifier.arrives(time, REVEAL + .35f).clearAndSetSemantics { }, Color.White.copy(alpha = .88f))
             Loud(shortName(scene.name), room.inner - room.side * 2, room.unit * .20f, Modifier.padding(top = 4.dp).arrives(time, REVEAL + .45f, 70.dp).clearAndSetSemantics { }, lines = 3)
             Words(scene.detail, Tide.type.section, Modifier.padding(top = 8.dp).arrives(time, REVEAL + .8f).clearAndSetSemantics { }, Color.White.copy(alpha = .90f), lines = 2)
         }
@@ -407,7 +436,7 @@ private fun FiveScene(ui: TideUi, scene: Five, room: Room, ink: Color, time: () 
                         .semantics(mergeDescendants = true) { contentDescription = "${if (row.place != null) "Number ${row.place}, " else ""}${row.name}, ${row.detail}" },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (row.place != null) Loud("${row.place}", 200.dp, if (i == 0) each * .74f else each * .48f, Modifier.width(each * .62f).clearAndSetSemantics { })
+                    if (row.place != null) Loud("${row.place}", 200.dp, if (i == 0) each * .74f else each * .48f, Modifier.width(each * .62f).clearAndSetSemantics { }, color = ink)
                     val round = if (row.kind == Cover.Artist) CircleShape else RoundedCornerShape(if (i == 0) 14.dp else 9.dp)
                     Art(row.url, row.name, row.kind, side, Modifier.shadow(if (i == 0) 18.dp else 6.dp, round), round)
                     Column(Modifier.weight(1f).padding(start = 14.dp).clearAndSetSemantics { }) {
@@ -418,6 +447,115 @@ private fun FiveScene(ui: TideUi, scene: Five, room: Room, ink: Color, time: () 
             }
             if (scene.plays.isNotEmpty()) PlayIt(ui, "Play them all", scene.plays, scene.title, Modifier.arrives(time, 3.4f))
         }
+    }
+}
+
+@Composable
+private fun GuessScene(scene: Guess, room: Room, ink: Color, time: () -> Float, onGuess: (Boolean) -> Unit, onNext: () -> Unit) {
+    var chosen by remember { mutableStateOf<Int?>(null) }
+    Canvas(Modifier.fillMaxSize()) { water(.14f * since(time(), .2f, 1.6f), time(), ink.copy(alpha = .6f)) }
+    if (chosen != null) LaunchedEffect(Unit) { delay(650); onNext() }
+    Column(Modifier.fillMaxHeight().width(room.inner).padding(horizontal = room.side).padding(top = room.top + 4.dp, bottom = room.foot), Arrangement.Center) {
+        val wide = room.inner - room.side * 2
+        Loud(scene.question, wide, room.unit * .125f, Modifier.arrives(time, .1f).semantics { heading() }, lines = 3, color = ink)
+        Spacer(Modifier.height(24.dp))
+        val side = min(wide * .40f, (room.high - room.top - room.foot) * .25f)
+        scene.options.chunked(2).forEachIndexed { row, pair ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceEvenly) {
+                pair.forEachIndexed { column, option ->
+                    val i = row * 2 + column
+                    val lit by animateFloatAsState(if (chosen == null || chosen == i) 1f else .30f, if (Tide.motion) tween(200) else snap())
+                    val large by animateFloatAsState(if (chosen == i) 1.07f else 1f, if (Tide.motion) spring(.5f, 420f) else snap())
+                    Column(
+                        Modifier.width(side + 12.dp).graphicsLayer { val part = since(time(), .5f + i * .12f); val grown = (.6f + .4f * part) * large; scaleX = grown; scaleY = grown; alpha = part * lit }
+                            .clickable(remember { MutableInteractionSource() }, null, chosen == null, role = Role.Button) { chosen = i; onGuess(i == scene.answer) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Art(option.url?.let(::facing), option.name, option.kind, side, Modifier.border(if (chosen == i) 4.dp else 0.dp, if (chosen == i) ink else Color.Transparent, CircleShape), CircleShape)
+                        Words(shortName(option.name), Tide.type.card, Modifier.padding(top = 8.dp), Color.White, align = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TypeScene(scene: Type, room: Room, ink: Color, time: () -> Float) {
+    val wide = room.inner - room.side * 2
+    Canvas(Modifier.fillMaxSize()) { water(.22f * since(time(), .3f, 1.8f), time(), ink.copy(alpha = .7f)) }
+    Column(Modifier.fillMaxHeight().width(room.inner).padding(horizontal = room.side).padding(top = room.top, bottom = room.foot), Arrangement.Center) {
+        // The artists go round like a record, with the turning slowed from a spin to a drift.
+        val disc = min(wide, room.high * .40f)
+        Box(Modifier.align(Alignment.CenterHorizontally).size(disc).clearAndSetSemantics { }, Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) { val part = since(time(), .1f, 1.2f); for (i in 0..6) drawCircle(ink.copy(alpha = .55f - i * .06f), size.minDimension * (.17f + i * .052f) * part, style = Stroke((if (i == 0) 3f else 1.1f).dp.toPx())) }
+            val side = disc * .24f
+            scene.covers.forEachIndexed { i, url ->
+                Art(url, url, Cover.Song, side, Modifier.graphicsLayer {
+                    val now = time(); val part = since(now, .3f + i * .07f, 1f)
+                    val turn = (i / scene.covers.size.toFloat() + (1 - since(now, .2f, 2.4f)) * -.6f + now.coerceAtMost(12f) * .012f) * 2 * PI.toFloat()
+                    val out = (disc.toPx() - side.toPx()) / 2 * part
+                    translationX = cos(turn) * out; translationY = sin(turn) * out; alpha = part; scaleX = part; scaleY = part
+                }, CircleShape)
+            }
+            androidx.compose.foundation.Image(androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.Logo), null, Modifier.size(disc * .20f).graphicsLayer { val part = since(time(), .1f); scaleX = part; scaleY = part })
+        }
+        Words("You are", Tide.type.page, Modifier.padding(top = 26.dp).arrives(time, 1.2f), Color.White.copy(alpha = .90f))
+        Loud("The ${scene.name}", wide, room.unit * .21f, Modifier.padding(top = 4.dp).arrives(time, 1.4f, 60.dp).semantics { heading() }, color = ink)
+        Words(scene.detail, Tide.type.section, Modifier.padding(top = 10.dp).arrives(time, 2.1f), Color.White.copy(alpha = .92f), lines = 4)
+    }
+}
+
+@Composable
+private fun ExtremesScene(scene: Extremes, room: Room, ink: Color, time: () -> Float) {
+    val wide = room.inner - room.side * 2
+    Canvas(Modifier.fillMaxSize()) { water(.10f * since(time(), .2f, 1.6f), time(), ink.copy(alpha = .6f)) }
+    Column(Modifier.fillMaxHeight().width(room.inner).padding(horizontal = room.side).padding(top = room.top + 4.dp, bottom = room.foot), Arrangement.Center) {
+        val whole = scene.long.durationSeconds!!.toFloat()
+        listOf("The longest" to scene.long, "The shortest" to scene.short).forEachIndexed { i, (kind, track) ->
+            val at = .3f + i * 1.3f
+            val side = min(wide * .34f, room.high * .17f)
+            Column(Modifier.padding(vertical = 16.dp).semantics(mergeDescendants = true) { }) {
+                Words(kind, Tide.type.page, Modifier.arrives(time, at), Color.White.copy(alpha = .90f))
+                Loud(tide.ui.state.time(track.durationSeconds!! * 1000L), wide, room.unit * .25f, Modifier.padding(top = 6.dp).arrives(time, at + .15f, 50.dp), color = ink)
+                // As long as the song is beside the other one.
+                Canvas(Modifier.fillMaxWidth().height(12.dp).clearAndSetSemantics { }) {
+                    val long = size.width * track.durationSeconds!! / whole * since(time(), at + .4f, 1.3f)
+                    val from = if (layoutDirection == LayoutDirection.Rtl) size.width - long else 0f
+                    if (long > 0f) drawRoundRect(ink, Offset(from, 0f), Size(long, size.height), CornerRadius(size.height / 2))
+                }
+                Row(Modifier.padding(top = 12.dp).arrives(time, at + .5f), verticalAlignment = Alignment.CenterVertically) {
+                    TrackArt(track, side * .62f, corner = 10.dp)
+                    Column(Modifier.padding(start = 14.dp)) { Words(shortName(track.cleanTitle), Tide.type.section, color = Color.White, lines = 2); Words(track.artist, Tide.type.body, color = Color.White.copy(alpha = .84f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WallScene(scene: Wall, room: Room, ground: Color, time: () -> Float) {
+    val columns = if (scene.covers.size >= 70) 6 else if (scene.covers.size >= 40) 5 else 4
+    val many = if (room.wide > 700.dp) columns * 2 else columns
+    val side = room.wide / many
+    Box(Modifier.fillMaxSize().clipToBounds().clearAndSetSemantics { }) {
+        // As high as the screen or higher; then it drifts up, so that the last rows are seen as well.
+        val rows = maxOf((room.high / side).toInt() + 1, (scene.covers.size + many - 1) / many)
+        Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer { translationY = -((side * rows - room.high).toPx()).coerceAtLeast(0f) * FastOutSlowInEasing.transform(((time() - 1.4f) / 5f).coerceIn(0f, 1f)) }) {
+            repeat(rows) { row -> Row { repeat(many) { column ->
+                val url = scene.covers[(row * many + column) % scene.covers.size]
+                Art(url, url, Cover.Song, side, Modifier.graphicsLayer {
+                    // They wash in from the lower corner.
+                    val part = since(time(), ((rows - row) * .05f + column * .06f).coerceAtMost(1.5f), .6f)
+                    alpha = part; scaleX = .5f + .5f * part; scaleY = .5f + .5f * part
+                }, androidx.compose.ui.graphics.RectangleShape)
+            } } }
+        }
+        Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .55f), .16f to Color.Transparent, .48f to ground.copy(alpha = 0f), .74f to ground.copy(alpha = .88f), 1f to ground)) })
+    }
+    Column(Modifier.width(room.inner).padding(horizontal = room.side).padding(bottom = room.foot + 14.dp)) {
+        Loud(scene.title, room.inner - room.side * 2, room.unit * .18f, Modifier.arrives(time, 1.3f, 60.dp).semantics { heading() }, lines = 3)
+        Words(scene.detail, Tide.type.section, Modifier.padding(top = 10.dp).arrives(time, 1.8f), Color.White.copy(alpha = .92f), lines = 2)
     }
 }
 

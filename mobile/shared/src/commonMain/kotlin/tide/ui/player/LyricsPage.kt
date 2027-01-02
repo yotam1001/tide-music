@@ -14,6 +14,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import tide.model.Track
 import tide.ui.parts.*
@@ -54,7 +56,14 @@ internal fun LyricsPage(track: Track, now: NowPlaying, pull: Pull, modifier: Mod
             LyricsPanel(track, Modifier.weight(1f).widthIn(max = 640.dp), side = 24.dp, page = true, pull = pull)
             Column(Modifier.widthIn(max = 640.dp).padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 WaveSeek()
-                PlayCircle(now.playing, Modifier.padding(top = 6.dp), side = 64.dp) { ui.player.togglePlay() }
+                // In the same order in every language, as on the player.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(30.dp), Alignment.CenterVertically) {
+                        IconAction(Icons.Previous, "Previous song", Modifier.size(60.dp), glyph = 32.dp) { ui.player.previous() }
+                        PlayCircle(now.playing, side = 64.dp) { ui.player.togglePlay() }
+                        IconAction(Icons.Next, "Next song", Modifier.size(60.dp), glyph = 32.dp) { ui.player.next() }
+                    }
+                }
             }
         } }
     }

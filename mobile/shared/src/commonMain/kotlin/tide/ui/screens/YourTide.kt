@@ -98,7 +98,7 @@ private fun rememberFaces(artists: List<RankedArtist>): Map<String, String> {
     val ui = LocalUi.current
     val store = ui.graph.listening ?: return emptyMap()
     val account by ui.graph.session.account.collectAsState()
-    val ids = artists.take(3).map { it.artist.id }.filter { it.isNotEmpty() }
+    val ids = artists.take(5).map { it.artist.id }.filter { it.isNotEmpty() }
     return produceState(emptyMap<String, String>(), account, ids) {
         val who = listenerKey(account)
         value = store.faces(who)
@@ -180,16 +180,17 @@ fun YourTideScreen() {
     }
     // Another time's numbers are still here for a moment after a new one was chosen, and must not be told under its name.
     val scenes = remember(front != null, tide, book, faces, period) { if (front == null) emptyList() else if (book != null) scenes(book, faces, front.poster) else if (tide?.span == period.span) scenes(tide, faces, today, front.poster) else emptyList() }
+    val music = book?.tracks ?: tide?.let { if (it.counted) it.songs.take(MANY).map { song -> song.track } else it.lately.take(MANY) }.orEmpty()
     // Around New Year everyone looks back at the year.
     val newYear = dateOf(today).month.let { it == 12 || it == 1 }
     LaunchedEffect(ui.taleDue, recaps.ready, recaps.failed, scenes, period, offered) {
         if (!ui.taleDue || !recaps.ready || tide == null) return@LaunchedEffect
         if (newYear && !ui.tidePicked && Period.Year in offered && period != Period.Year) { ui.tidePeriod = Period.Year; return@LaunchedEffect }
-        if (scenes.isNotEmpty()) { ui.tale = Tale(period, offered, scenes); ui.taleDue = false } else if (recaps.failed) ui.taleDue = false
+        if (scenes.isNotEmpty()) { ui.tale = Tale(period, offered, scenes, music = music); ui.taleDue = false } else if (recaps.failed) ui.taleDue = false
     }
     LaunchedEffect(recaps.failed) { if (recaps.failed && ui.tale != null) ui.say("That recap didn't open") }
     // A photo that arrives late, or another time the listener chose, goes on in the story that is open.
-    LaunchedEffect(scenes, period) { if (ui.tale != null && scenes.isNotEmpty()) ui.tale = Tale(period, offered, scenes) }
+    LaunchedEffect(scenes, period) { if (ui.tale != null && scenes.isNotEmpty()) ui.tale = Tale(period, offered, scenes, music = music) }
     // A black or grey cover has no colour to give; then the other picture's is the page's.
     val own = rememberArtColor(front?.first?.url)
     val others = rememberArtColor(front?.second?.url)
@@ -209,7 +210,7 @@ fun YourTideScreen() {
                     Column(Modifier.fillMaxWidth().softTop(if (lent) front?.second?.url else front?.first?.url, c.window, if (front != null) 760.dp else 620.dp)) {
                         if (front != null) {
                             Diptych(front.first, front.second, art, edges.top + if (low) 262.dp else 352.dp)
-                            Centred { Opening(front, if (scenes.isEmpty()) null else ({ ui.tale = Tale(period, offered, scenes) })) { ui.poster = front.poster } }
+                            Centred { Opening(front, if (scenes.isEmpty()) null else ({ ui.tale = Tale(period, offered, scenes, music = music) })) { ui.poster = front.poster } }
                         } else Centred { Plain(tide, today, offered, period, quiet = !waiting && period != Period.Season) }
                     }
                 }

@@ -39,6 +39,19 @@ class TaleTest {
         assertEquals(listOf<Int?>(1, 2, 3, 4, 5), story.filterIsInstance<Five>().last().rows.map { it.place })
     }
 
+    @Test fun theQuestionHasItsAnswerAndOnlyWithAClearOne() {
+        fun faced(tracks: List<Track>) = scenes(Recap("RC", "2026 Recap", tracks.map { it.copy(artworkUrl = "cover ${it.videoId}", durationSeconds = 100 + it.videoId.length * 90) }), emptyMap(), poster)
+        fun by(name: String, n: Int) = (1..n).map { song("$name$it", name) }
+        val story = faced(by("Mira", 6) + by("Osk", 4) + by("Lowlands", 3) + by("Anna", 2) + by("Bo", 9).map { it.copy(artists = listOf(ArtistRef("UC${it.videoId}", it.videoId)), artist = it.videoId) })
+        val asked = story.filterIsInstance<Guess>().single()
+        assertEquals("Mira", asked.options[asked.answer].name); assertEquals(4, asked.options.map { it.name }.distinct().size)
+        assertTrue(story[story.indexOf(asked) + 1] is Star, "The answer follows the question")
+        assertEquals("Mixer", story.filterIsInstance<Type>().single().name)
+        story.filterIsInstance<Extremes>().single().run { assertTrue(long.durationSeconds!! > short.durationSeconds!!) }
+        assertEquals(24, story.filterIsInstance<Wall>().single().covers.size)
+        assertTrue(faced(by("Mira", 4) + by("Osk", 4) + by("Low", 4) + by("Anna", 4)).none { it is Guess })
+    }
+
     @Test fun tooLittleIsNoStory() { assertTrue(told(emptyList()).isEmpty()); assertTrue(told(listOf(old("a", "Mira"), old("b", "Osk"))).isEmpty()) }
 
     @Test fun aRecapIsToldInYouTubesOrder() {

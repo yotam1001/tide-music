@@ -382,6 +382,10 @@ class FlowTest {
         push(.06f); assertEquals(1, fake.player.calls.count { it.startsWith("jumpTo") }, "A touch that barely moves changes nothing")
     }
 
+    @Test fun theLyricsPageSkipsSongs() = flow(start = { playerOpen = true; panel = PlayerPanel.Lyrics }) { fake ->
+        press("Next song"); press("Previous song"); assertEquals(listOf("next", "previous"), fake.player.calls); assertEquals(PlayerPanel.Lyrics, ui.panel)
+    }
+
     @Test fun theLineBeingSungIsShownOnceAndTheBarNamesTheNextSong() = flow(start = { playerOpen = true }) {
         onNodeWithText("Up next", useUnmergedTree = true).assertExists()
         press("Queue"); assertEquals(PlayerPanel.Queue, ui.panel)
