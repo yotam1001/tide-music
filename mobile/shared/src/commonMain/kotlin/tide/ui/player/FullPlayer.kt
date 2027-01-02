@@ -106,8 +106,8 @@ internal fun FullPlayer(track: Track, now: NowPlaying, progress: () -> Float, ro
             val safe = Modifier.padding(insets)
             val upright = !landscape
             // The cover starts at the very top of the screen and is a little taller than wide. Covers are square,
-            // so that costs a twentieth of it on either side; the page carries on below in its colours.
-            val side = min(maxWidth * 1.12f, maxHeight * .58f)
+            // so that costs a tenth of it on either side; the page carries on below in its colours.
+            val side = min(maxWidth * 1.24f, maxHeight * .60f)
             val extended = rememberExtendedArt(track.artworkUrl, if (upright) 0f else .12f, if (upright) side / maxHeight else .6f)
             // The lyrics lie over the player as a sheet: 0 covers it, 1 is out of sight below.
             val motion = Tide.motion
@@ -325,7 +325,9 @@ private fun BleedCover(turning: Turning, shown: Boolean, width: Dp, side: Dp, pr
             fun left(part: Float) = Color.Black.copy(alpha = 1f - (1f - part) * t)
             // Only the clock lies on the cover, and it stays readable on a white one.
             drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .38f * t), Color.Transparent), endY = 96.dp.toPx()))
-            drawRect(Brush.verticalGradient(.56f to Color.Black, .68f to left(.84f), .78f to left(.52f), .87f to left(.22f), .94f to left(.05f), .98f to left(0f), 1f to left(0f)), blendMode = BlendMode.DstIn)
+            // A long name can bring the sung line up over its foot, where a white cover would swallow it.
+            drawRect(Brush.verticalGradient(.58f to Color.Transparent, 1f to Color.Black.copy(alpha = .50f * t)))
+            drawRect(Brush.verticalGradient(.66f to Color.Black, .76f to left(.84f), .84f to left(.52f), .91f to left(.22f), .96f to left(.05f), .99f to left(0f), 1f to left(0f)), blendMode = BlendMode.DstIn)
         },
         beyondViewportPageCount = 1, key = { it }, userScrollEnabled = shown,
     ) { page ->
