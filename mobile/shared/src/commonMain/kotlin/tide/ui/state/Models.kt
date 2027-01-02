@@ -16,7 +16,7 @@ import tide.model.*
 
 @Stable
 class HomeModel(private val ui: TideUi) {
-    val shelves = Pager(ui.scope) { ui.music.home(it) }
+    val shelves = Pager(ui.scope, same = { it.title }) { ui.music.home(it) }
     val explore = Loader(ui.scope) { ui.music.explore() }
     var mood by mutableStateOf<MoodCategory?>(null); private set
 
@@ -34,8 +34,8 @@ class HomeModel(private val ui: TideUi) {
         keeping = ui.scope.launch {
             store.home(who)?.let { old -> shelves.show(old.shelves); old.explore?.let(explore::show); ui.library.playlists.show(old.playlists) }
             // A moment after the real page, so that its covers and the playlists are there too; without a connection that can take long.
-            do delay(4_000) while (!shelves.started || shelves.stale)
-            store.keepHome(who, SavedHome(shelves.items.take(10), explore.value, ui.library.playlists.items.take(12)))
+            do delay(4_000) while (!shelves.started || shelves.stale || shelves.kept > 0 && shelves.error == null)
+            store.keepHome(who, SavedHome(shelves.items.dropLast(shelves.kept).take(24), explore.value, ui.library.playlists.items.take(12)))
         }
     }
     fun refresh(): Job = ui.scope.launch { explore.reload(); ui.library.playlists.takeIf { ui.graph.session.account.value != null }?.reload(); shelves.reload().join() }

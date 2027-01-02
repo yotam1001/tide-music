@@ -67,7 +67,7 @@ fun HomeScreen() {
     val first = shelves.items.firstOrNull()
     val lead = if (!signedIn) null else home.supermix ?: first?.cards?.firstOrNull { it.artworkUrl != null && it.kind != CardKind.Artist }
     val label = if (lead != null && lead == home.supermix) "Made for you" else first?.title.orEmpty()
-    if (mood == null) list.LoadMore(shelves, ahead = 8)
+    if (mood == null) list.LoadMore(shelves, ahead = 16)
     // Last time's page hides that today's never came; it is fetched without anyone scrolling down to where it says so.
     shelves.error?.let { if (shelves.stale) ComesBack(it) { home.again() } }
 
@@ -77,7 +77,7 @@ fun HomeScreen() {
         val wide = maxWidth >= 700.dp
         val tile = if (maxWidth >= 600.dp) 164.dp else 146.dp
         Refreshable({ home.refresh() }) {
-            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp), cacheWindow = Ready) {
                 item(key = " top", contentType = "top") {
                     Column(Modifier.softTop(now.track?.artworkUrl.takeIf { Tide.colors.wash != null } ?: (if (signedIn) lead?.artworkUrl else null) ?: now.track?.artworkUrl, Tide.colors.window, 500.dp).padding(top = edges.top)) {
                         HomeBar(account)
@@ -286,7 +286,7 @@ fun MoodScreen(route: Route.Mood) {
     val edges = LocalEdges.current
     val list = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = edges.bottom + 24.dp), cacheWindow = Ready) {
             item { Box(Modifier.glow(Tide.colors.glow(null), Tide.colors.window, 260.dp).fillMaxWidth().padding(top = edges.top + 62.dp, start = edges.side, end = edges.side)) { Words(route.title, Tide.type.hero, Modifier.semantics { heading() }, lines = 2) } }
             val shelves = loader.value
             when {

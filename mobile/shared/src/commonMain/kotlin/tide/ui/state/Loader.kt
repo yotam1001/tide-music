@@ -68,7 +68,12 @@ open class Loader<T : Any>(
  * pages, the second repeats the end of the first, and a repeated key would end the app.
  */
 @Stable
-class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> Any)? = null, private val fetch: suspend (continuation: String?) -> Page<T>) {
+class Pager<T : Any>(
+    private val scope: CoroutineScope, private val id: ((T) -> Any)? = null,
+    /** Tells an entry of today from the same one kept from another day. With it, a kept page is replaced piece by piece and never gets shorter under the finger. */
+    private val same: ((T) -> Any)? = null,
+    private val fetch: suspend (continuation: String?) -> Page<T>,
+) {
     var items by mutableStateOf<List<T>>(emptyList())
     var started by mutableStateOf(false); private set
     var loading by mutableStateOf(false); private set
@@ -80,12 +85,14 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> 
     internal var turn by mutableStateOf(0); private set
     /** What is shown was kept from another day. */
     var stale by mutableStateOf(false); private set
+    /** How many of the [items], at their end, are still from another day. */
+    var kept by mutableStateOf(0); private set
     val hasMore get() = next != null
     /** Another page can be asked for right now. */
     internal val canLoadMore get() = next != null && !loading && error == null
     val initial get() = !started && error == null
 
-    fun start(page: Page<T>) { job?.cancel(); everything?.cancel(); items = once(page.items); next = page.continuation; started = true; stale = false; loading = false; error = null }
+    fun start(page: Page<T>) { job?.cancel(); everything?.cancel(); items = once(page.items); next = page.continuation; started = true; stale = false; kept = 0; loading = false; error = null }
 
     private fun once(all: List<T>) = if (id == null) all else all.distinctBy(id)
 
@@ -93,7 +100,7 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> 
     fun show(old: List<T>) { if (!started && old.isNotEmpty()) { items = once(old); started = true; stale = true } }
 
     /** Back to the beginning, as if never opened. */
-    fun reset() { job?.cancel(); everything?.cancel(); items = emptyList(); next = null; started = false; stale = false; loading = false; error = null }
+    fun reset() { job?.cancel(); everything?.cancel(); items = emptyList(); next = null; started = false; stale = false; kept = 0; loading = false; error = null }
 
     fun ensure() { if (!started && !loading && error == null) reload() }
 
@@ -122,8 +129,12 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val id: ((T) -> 
     private fun launch(from: String?): Job = scope.launch {
         try {
             val page = fetch(from)
-            items = once(if (from == null) page.items else items + page.items)
+            val old = if (same == null) emptyList() else if (stale) items else items.takeLast(kept)
+            val mine = once(if (from == null) page.items else items.dropLast(kept) + page.items)
             next = page.continuation.takeIf { it != from && page.items.isNotEmpty() }
+            val rest = if (same == null || next == null) emptyList() else mine.mapTo(HashSet(), same).let { here -> (if (stale) old.drop(mine.size) else old.drop(page.items.size)).filter { same(it) !in here } }
+            kept = rest.size
+            items = mine + rest
             started = true; stale = false; loading = false; turn++
         } catch (e: CancellationException) {
             throw e

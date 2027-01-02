@@ -1,5 +1,6 @@
 package tide.ui.screens
 
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -53,6 +54,12 @@ fun PageBar(title: String, scrolled: Boolean, modifier: Modifier = Modifier, gro
     }
 }
 
+/**
+ * Rows are made, and their covers asked for, a good screen before they are seen, and stay a while after: making a shelf
+ * takes longer than one frame has, and would show as a stutter at the edge.
+ */
+internal val Ready = LazyLayoutCacheWindow(aheadFraction = 1.5f, behindFraction = 1f)
+
 /** True once the list has left its heading behind. */
 @Composable
 fun LazyListState.scrolledPast(px: Int = 220): Boolean {
@@ -67,7 +74,7 @@ fun LazyListState.scrolledPast(px: Int = 220): Boolean {
 @Composable
 fun LazyListState.LoadMore(pager: Pager<*>, ahead: Int = 24) {
     val near by remember(this, ahead) { derivedStateOf { val last = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0; layoutInfo.totalItemsCount > 0 && last >= layoutInfo.totalItemsCount - ahead } }
-    LaunchedEffect(pager, near, pager.canLoadMore, pager.turn) { if (near && pager.canLoadMore) pager.more() }
+    LaunchedEffect(pager, near, pager.canLoadMore, pager.turn) { if ((near || pager.kept > 0) && pager.canLoadMore) pager.more() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -188,6 +188,18 @@ class FlowTest {
         for (y in listOf(2, 50, 98)) assertTrue(seen[100, y].red > .5f, "at $y: ${seen[100, y]}")
     }
 
+    @Test fun aKeptPageGivesWayPieceByPiece() = kotlinx.coroutines.test.runTest {
+        val pages = mapOf(null to tide.model.Page(listOf("a", "x"), "2"), "2" to tide.model.Page(listOf("c", "y"), "3"), "3" to tide.model.Page(listOf("z"), null))
+        val pager = Pager<String>(this, same = { it }) { pages.getValue(it) }
+        pager.show(listOf("a", "b", "c", "d", "e"))
+        pager.reload().join()
+        assertEquals(listOf("a", "x", "c", "d", "e"), pager.items); assertEquals(3, pager.kept)
+        pager.more(); testScheduler.advanceUntilIdle()
+        assertEquals(listOf("a", "x", "c", "y", "e"), pager.items)
+        pager.more(); testScheduler.advanceUntilIdle()
+        assertEquals(listOf("a", "x", "c", "y", "z"), pager.items); assertEquals(0, pager.kept)
+    }
+
     @Test fun aPlaylistIsThereAtOnceTheSecondTime() {
         val store = tide.data.PageStore(okio.fakefilesystem.FakeFileSystem(), "/pages".toPath(), Dispatchers.Unconfined)
         val list = Songs.playlists[0]
