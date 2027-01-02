@@ -12,18 +12,25 @@ if [ -z "$phone" ]; then
   echo "No iPhone simulator. Install one with: xcodebuild -downloadPlatform iOS" >&2
   exit 1
 fi
-xcrun simctl bootstatus "$phone" -b
-
-# Run on the booted phone, not with Gradle's own runner: that has no audio service.
+# Everything is built before the phone starts: a new one is busy for minutes, and slowed a download until it broke.
 scripts/gradle.sh :shared:linkDebugTestIosSimulatorArm64
-xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe"
-
 (cd iosApp && xcodegen --quiet)
 run() {
   xcodebuild -quiet -project iosApp/Tide.xcodeproj -scheme Tide -configuration Debug \
     -destination "id=$phone" -derivedDataPath iosApp/build "$@"
 }
 run build-for-testing
+
+xcrun simctl bootstatus "$phone" -b
+# It goes on tidying up after that, and the sound checks measure time.
+for _ in $(seq 1 36); do
+  awk -v load="$(sysctl -n vm.loadavg | awk '{print $2}')" -v cores="$(sysctl -n hw.ncpu)" 'BEGIN {exit !(load < cores)}' && break
+  sleep 5
+done
+
+# Run on the booted phone, not with Gradle's own runner: that has no audio service.
+xcrun simctl spawn "$phone" "$PWD/shared/build/bin/iosSimulatorArm64/debugTest/test.kexe"
+
 xcrun simctl install "$phone" iosApp/build/Build/Products/Debug-iphonesimulator/Tide.app
 
 # A song left paused last time: the player has something to show without playing anything.
